@@ -1,0 +1,68 @@
+// Bundle the browser client into dist/.
+import { build } from 'esbuild';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = path.join(root, 'dist');
+const assets = path.join(dist, 'assets');
+fs.rmSync(dist, { recursive: true, force: true });
+fs.mkdirSync(assets, { recursive: true });
+
+const watch = process.argv.includes('--dev');
+
+await build({
+  entryPoints: { app: path.join(root, 'web/main.jsx') },
+  bundle: true,
+  format: 'esm',
+  splitting: false,
+  target: ['es2022'],
+  outdir: assets,
+  minify: !watch,
+  sourcemap: true,
+  jsx: 'automatic',
+  jsxImportSource: 'preact',
+  loader: { '.css': 'css', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
+  assetNames: 'fonts/[name]-[hash]',
+  define: { 'process.env.NODE_ENV': watch ? '"development"' : '"production"' },
+  logLevel: 'info',
+});
+
+const pdfjs = path.join(root, 'node_modules/pdfjs-dist');
+fs.copyFileSync(path.join(pdfjs, 'build/pdf.worker.min.mjs'), path.join(assets, 'pdf.worker.min.mjs'));
+fs.cpSync(path.join(pdfjs, 'cmaps'), path.join(assets, 'pdfjs/cmaps'), { recursive: true });
+fs.cpSync(path.join(pdfjs, 'standard_fonts'), path.join(assets, 'pdfjs/standard_fonts'), { recursive: true });
+fs.cpSync(path.join(pdfjs, 'wasm'), path.join(assets, 'pdfjs/wasm'), { recursive: true });
+// The DjVu decoder (djvu-rs, MIT) is loaded on demand when a DjVu file opens.
+const djvu = path.join(root, 'node_modules/djvu-rs');
+const djvuOut = path.join(assets, 'djvu');
+fs.rmSync(djvuOut, { recursive: true, force: true });
+for (const f of ['djvu_rs.js', 'LICENSE', 'THIRD_PARTY_NOTICES', 'scalar/djvu_rs.js', 'scalar/djvu_rs_bg.wasm', 'simd128/djvu_rs.js', 'simd128/djvu_rs_bg.wasm']) {
+  fs.mkdirSync(path.dirname(path.join(djvuOut, f)), { recursive: true });
+  fs.copyFileSync(path.join(djvu, f), path.join(djvuOut, f));
+}
+
+const html = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8').replaceAll('%BUILD%', String(Date.now()));
+fs.writeFileSync(path.join(dist, 'index.html'), html);
+// The logo (branding/): the small mark is the favicon, the medium one the sign-in page logo.
+fs.copyFileSync(path.join(root, 'branding/webaitex-logo-small.svg'), path.join(dist, 'favicon.svg'));
+fs.copyFileSync(path.join(root, 'branding/webaitex-logo-small-64.png'), path.join(dist, 'favicon-64.png'));
+fs.copyFileSync(path.join(root, 'branding/webaitex-logo-medium.svg'), path.join(dist, 'logo.svg'));
+// The model marks on agent replies (branding/build-model-icons.cjs).
+fs.cpSync(path.join(root, 'branding/model-icons'), path.join(dist, 'model-icons'), { recursive: true });
+// Precompressed copies of the compressible files (served by Accept-Encoding).
+if (!watch) {
+  const zlib = await import('node:zlib');
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+  for (const f of walk(dist)) {
+    if (!/\.(js|mjs|css|html|svg|json|wasm|ttf|pfb)$/i.test(f)) continue;
+    const buf = fs.readFileSync(f);
+    if (buf.length < 1024) continue;
+    const br = zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } });
+    if (br.length < buf.length * 0.9) fs.writeFileSync(`${f}.br`, br);
+    const gz = zlib.gzipSync(buf, { level: 9 });
+    if (gz.length < buf.length * 0.9) fs.writeFileSync(`${f}.gz`, gz);
+  }
+}
+console.log('Built dist/');

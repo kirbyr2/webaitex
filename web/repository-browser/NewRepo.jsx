@@ -1,0 +1,78 @@
+// The New Git Repository form: initialize the shown directory (or a new
+// subfolder) with the .gitignore and optional .latexmkrc templates, or start
+// a Codex / Claude Code conversation there to create it with help.
+import { useEffect, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { useStore } from '../store.js';
+import { t } from '../i18n.js';
+import { openDirectoryWorkspace, repoCreationPrompt, errorToast, toast } from '../actions.js';
+import { IconCodex, IconClaude } from '../components/icons.jsx';
+
+/**
+ * The New Git Repository screen: initialize the shown directory, or start a
+ * Codex / Claude Code conversation in it to create a repository with help.
+ */
+export function NewRepoScreen({ listing, onBack, onDone }) {
+  const [name, setName] = useState('');
+  const settings = useStore((s) => s.settings || {});
+  const defs = useStore((s) => (s.serverInfo && s.serverInfo.templateDefaults) || {});
+  const gitignoreTemplate = settings.gitignoreTemplate ?? defs.gitignore ?? '';
+  const latexmkrcTemplate = settings.latexmkrcTemplate ?? defs.latexmkrc ?? '';
+  // What the target folder already has (this folder; a new subfolder has nothing).
+  const [existing, setExisting] = useState(null);
+  const [gitignore, setGitignore] = useState(null);
+  const [withRc, setWithRc] = useState(false);
+  const [rc, setRc] = useState(null);
+  const [rcEdited, setRcEdited] = useState(false);
+  useEffect(() => {
+    api.get('/api/fs/init-info', { path: listing.path }).then(setExisting).catch(() => setExisting({ gitignore: null, latexmkrc: null }));
+  }, [listing.path]);
+  const target = name.trim() ? { gitignore: null, latexmkrc: null } : (existing || { gitignore: null, latexmkrc: null });
+  const giValue = gitignore != null ? gitignore : (target.gitignore != null ? target.gitignore : gitignoreTemplate);
+  const rcValue = rc != null ? rc : (target.latexmkrc != null ? target.latexmkrc : latexmkrcTemplate);
+  useEffect(() => { setGitignore(null); setRc(null); setRcEdited(false); }, [!!name.trim()]);
+  const create = async () => {
+    try {
+      let dir = listing.path;
+      if (name.trim()) dir = (await api.post('/api/fs/mkdir', { parent: listing.path, name: name.trim() })).path;
+      const body = { path: dir, gitignore: giValue };
+      if (withRc) { body.latexmkrc = rcValue; body.latexmkrcEdited = rcEdited; }
+      const r = await api.post('/api/fs/git-init', body);
+      // The listing refreshes: the new repository offers its blue Open button.
+      onDone(r.path);
+      toast(t('Initialized {p}', { p: r.path }));
+    } catch (e) { errorToast(e); }
+  };
+  return (
+    <div class="new-repo">
+      <div class="section-label">{t('New Git Repository')}</div>
+      <p class="muted small">{t('In {p}', { p: listing.path })}</p>
+      <label class="field"><span>{t('Folder name (empty: use this folder)')}</span>
+        <input value={name} placeholder="paper" onInput={(e) => setName(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') create(); }} />
+      </label>
+      <label class="field"><span>{target.gitignore != null ? t('.gitignore (this folder’s existing file)') : t('.gitignore (from Settings → LaTeX)')}</span>
+        <textarea class="template-editor gitignore-editor" spellcheck={false} rows={8} value={giValue} aria-label=".gitignore" onInput={(e) => setGitignore(e.currentTarget.value)} />
+      </label>
+      <label class="check"><input type="checkbox" class="create-latexmkrc" checked={withRc} onChange={(e) => setWithRc(e.currentTarget.checked)} /> {t('Create .latexmkrc')}</label>
+      {withRc && <label class="field"><span>{target.latexmkrc != null ? t('.latexmkrc (existing; kept unless you edit it)') : t('.latexmkrc (from Settings → LaTeX)')}</span>
+        <textarea class="template-editor latexmkrc-editor" spellcheck={false} rows={10} value={rcValue} aria-label=".latexmkrc" onInput={(e) => { setRc(e.currentTarget.value); setRcEdited(true); }} />
+      </label>}
+      <p class="muted small">{t('These edits apply to this repository only. Change the defaults under Settings → LaTeX.')}</p>
+      <button class="btn primary small" onClick={create}>{name.trim() ? t('Create and initialize') : t('Initialize this folder')}</button>
+      <div class="section-label">{t('Create with an agent')}</div>
+      <p class="muted small">{t('Starts a conversation in {p} with an editable request to create the repository with these templates. Nothing is sent or initialized until you press Send.', { p: listing.path })}</p>
+      <div class="browser-actions">
+        {['codex', 'claude'].map((a) => (
+          <button key={a} class="btn small" data-agent={a} onClick={() => {
+            // The form as it is at the click: blank name = this folder; .latexmkrc only when checked.
+            const prompt = repoCreationPrompt({ folder: listing.path, name, gitignore: giValue, latexmkrc: withRc ? rcValue : null });
+            onDone(null);
+            openDirectoryWorkspace(listing.path, a, { prompt });
+          }}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {a === 'codex' ? 'Codex' : 'Claude Code'}</button>
+        ))}
+      </div>
+      <button class="btn ghost small" onClick={onBack}>{t('Cancel')}</button>
+    </div>
+  );
+}
+

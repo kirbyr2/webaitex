@@ -1,0 +1,305 @@
+// Agent service: live sessions for Codex and Claude Code, model lists,
+// native history and rounds of edits for the review workflow.
+import { EventEmitter } from 'node:events';
+import crypto from 'node:crypto';
+import * as claude from './claude.js';
+import * as codex from './codex.js';
+import { codexServer } from './codex.js';
+
+export const AGENTS = ['codex', 'claude'];
+
+class AgentService extends EventEmitter {
+  constructor() {
+    super();
+    this.sessions = new Map(); // key -> { session, repo, agent, task }
+    this.models = { claude: claude.cachedModels(), codex: { models: [], fetchedAt: 0 } };
+    this.permissionModes = { claude: [], codex: ['untrusted', 'on-request', 'never'] };
+    // Close idle native processes; a later message resumes the session from history.
+    this.reaper = setInterval(() => this.reapIdle(), 60_000);
+    this.reaper.unref();
+  }
+
+  reapIdle(maxIdleMs = 20 * 60_000) {
+    const now = Date.now();
+    for (const [k, e] of this.sessions) {
+      if (e.session.running || now - (e.lastActive || 0) < maxIdleMs) continue;
+      try { e.session.close(); } catch { /* already closed */ }
+      this.sessions.delete(k);
+    }
+  }
+
+  async refreshModels(agent) {
+    if (!agent || agent === 'claude') {
+      this.models.claude = await claude.fetchModels();
+      this.permissionModes.claude = await claude.fetchPermissionModes();
+    }
+    if (!agent || agent === 'codex') {
+      this.models.codex = await codexServer.fetchModels();
+    }
+    this.emit('models', this.capabilities());
+    return this.capabilities();
+  }
+
+  capabilities() {
+    return {
+      claude: {
+        models: this.models.claude.models || [], error: this.models.claude.error || null, fetchedAt: this.models.claude.fetchedAt,
+        nativeDefaults: this.models.claude.nativeDefaults || null,
+        nativePermissionMode: this.models.claude.permissionMode, permissionModes: this.permissionModes.claude,
+        plan: this.permissionModes.claude.includes('plan'), goal: true,
+      },
+      codex: {
+        models: this.models.codex.models || [], error: this.models.codex.error || null, fetchedAt: this.models.codex.fetchedAt,
+        nativeDefaults: this.models.codex.nativeDefaults || null,
+        permissionModes: this.permissionModes.codex, workModes: ['default', 'plan'], plan: true, goal: true,
+      },
+    };
+  }
+
+  async authStatus() {
+    const [c, x] = await Promise.all([claude.authStatus(), codexServer.authStatus()]);
+    return { claude: { ...c, signInCommand: 'claude auth login' }, codex: { ...x, signInCommand: 'codex login --device-auth' } };
+  }
+
+  key(agent, id) { return `${agent}:${id}`; }
+
+  /** Get or create a live session. A null id creates a new conversation. */
+  getSession(agent, repo, id, settings) {
+    if (id) {
+      const s = this.sessions.get(this.key(agent, id));
+      if (s) { s.lastActive = Date.now(); if (settings) s.session.applySettings(settings); return s; }
+    }
+    const Cls = agent === 'claude' ? claude.ClaudeSession : codex.CodexSession;
+    return this.adopt(agent, repo, new Cls({ repo, sessionId: id || null, settings: settings || {} }));
+  }
+
+  /** Register a live session object (new conversations get a temporary key until their id is known). */
+  adopt(agent, repo, session) {
+    const id = session.sessionId;
+    const entry = { session, repo, agent, task: null, lastActive: Date.now(), tempKey: id ? null : `new-${crypto.randomBytes(4).toString('hex')}` };
+    const k = id ? this.key(agent, id) : entry.tempKey;
+    this.sessions.set(k, entry);
+    session.on('event', (ev) => {
+      entry.lastActive = Date.now();
+      if (ev.type === 'session' && ev.sessionId && entry.tempKey) {
+        this.sessions.delete(entry.tempKey);
+        this.sessions.set(this.key(agent, ev.sessionId), entry);
+        entry.tempKey = null;
+      }
+      if (ev.type === 'goal') entry.goal = ev.goal;
+      // A turn the agent started by itself (a goal it continues) without a
+      // task of WebAiTeX's: it is a task of its own, from now until it stops.
+      if (ev.type === 'turn_started' && ev.auto && !entry.task) {
+        entry.task = { id: crypto.randomBytes(6).toString('hex'), paper: null, startedAt: Date.now(), roundId: null, auto: true };
+        this.emit('taskStart', { agent, repo, sessionId: session.sessionId, task: entry.task });
+      }
+      this.emit('event', { agent, repo, sessionId: session.sessionId, task: entry.task, ...ev });
+      if (ev.type === 'turn_completed' && !ev.continues) {
+        const task = entry.task;
+        entry.task = null;
+        // A turn the user (or a stop condition) stopped ends as interrupted, whatever the CLI reports.
+        const status = entry.interruptRequested ? 'interrupted' : ev.status;
+        const stopReason = entry.interruptRequested ? (entry.stopReason || 'user') : null;
+        entry.interruptRequested = false;
+        entry.stopReason = null;
+        if (task) this.emit('taskEnd', { agent, repo, sessionId: session.sessionId, task, status, stopReason });
+      }
+    });
+    return entry;
+  }
+
+  /**
+   * Send a turn. `paper` is the paper the task targets: it keeps targeting it
+   * even if the user switches papers while it runs.
+   */
+  async send({ agent, repo, sessionId, pendingKey = null, paper, parts, settings, onStart, clientTaskId, inner = false }) {
+    // A rewind of this conversation in progress: deliveries wait until it settles.
+    if (sessionId && !inner && this.locks && this.locks.get(this.key(agent, sessionId))) await this.locks.get(this.key(agent, sessionId));
+    // A Claude Code branch that starts with this message.
+    const pending = !sessionId && pendingKey ? this.sessions.get(pendingKey) : null;
+    if (!sessionId && pendingKey && !pending) throw new Error('The branch is no longer available; branch the conversation again');
+    const entry = pending || this.getSession(agent, repo, sessionId, settings);
+    if (pending && settings) pending.session.applySettings(settings);
+    if (entry.session.running) throw new Error('A task is already running in this conversation');
+    const firstLine = (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join(' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const task = { id: (typeof clientTaskId === 'string' && /^[\w-]{1,64}$/.test(clientTaskId)) ? clientTaskId : crypto.randomBytes(6).toString('hex'), paper: paper || null, startedAt: Date.now(), roundId: null, title: firstLine };
+    if (onStart) task.roundId = await onStart(task);
+    entry.task = task;
+    this.emit('taskStart', { agent, repo, sessionId: entry.session.sessionId, task });
+    let details;
+    try {
+      details = await entry.session.send(parts);
+    } catch (e) {
+      entry.task = null;
+      this.emit('taskEnd', { agent, repo, sessionId: entry.session.sessionId, task, status: 'failed', error: e.message });
+      throw e;
+    }
+    return { sessionId: entry.session.sessionId, tempKey: entry.tempKey, task, details };
+  }
+
+  /** One rewind-and-resubmit at a time per conversation; queued deliveries wait for it. */
+  serial(agent, sessionId, fn) {
+    this.locks = this.locks || new Map();
+    const k = this.key(agent, sessionId);
+    const prev = this.locks.get(k) || Promise.resolve();
+    const run = prev.catch(() => {}).then(fn);
+    const tail = run.catch(() => {});
+    this.locks.set(k, tail);
+    tail.then(() => { if (this.locks.get(k) === tail) this.locks.delete(k); });
+    return run;
+  }
+
+  busy(agent, sessionId) { return !!(this.locks && this.locks.get(this.key(agent, sessionId))); }
+
+  /**
+   * Rewrite a conversation from a user message: rewind natively before it,
+   * then submit `parts` (the revision, or the original input for Retry) on
+   * the same conversation. Errors carry stage 'rewind' (nothing changed) or
+   * 'send' (rewound; the submission alone can be retried).
+   */
+  async rewindSend({ agent, repo, sessionId, target, parts, settings, onStart, clientTaskId }) {
+    if (!sessionId) throw new Error('The conversation has not started yet');
+    return this.serial(agent, sessionId, async () => {
+      const entry = this.getSession(agent, repo, sessionId, settings);
+      try { await entry.session.rewindTo(target); } catch (e) { e.stage = 'rewind'; throw e; }
+      this.emit('event', { agent, repo, sessionId, type: 'rewound', target });
+      try {
+        return { ...(await this.send({ agent, repo, sessionId, parts, settings, onStart, clientTaskId, inner: true })), rewound: true };
+      } catch (e) {
+        e.stage = 'send';
+        // Nothing runs now: let the session go (Codex frees the thread for other clients).
+        if (entry.session.release && !entry.session.running) entry.session.release();
+        throw e;
+      }
+    });
+  }
+
+  /**
+   * Branch conversation at a reply: Codex forks the thread through that turn
+   * (thread/fork); Claude Code forks the session at that entry when the new
+   * conversation's first message starts it (--fork-session).
+   */
+  async branch({ agent, repo, sessionId, at }) {
+    if (!sessionId || !at) throw new Error('This reply has no native id; reload the conversation and try again');
+    if (agent === 'codex') {
+      // The fork runs on the branch's own app-server (the original's may be
+      // busy or hold its thread): the new thread's only writer is the branch,
+      // which releases it until its first message resumes it there.
+      const s = new codex.CodexSession({ repo, sessionId: null, settings: {} });
+      const id = await s.forkFrom(sessionId, at.turnId);
+      this.adopt(agent, repo, s);
+      return { sessionId: id };
+    }
+    const s = new claude.ClaudeSession({ repo, sessionId: null, settings: {} });
+    s.forkFrom = { sessionId, at: at.uuid };
+    const entry = this.adopt(agent, repo, s);
+    return { pendingKey: entry.tempKey };
+  }
+
+  /** A side question (/btw) to a running Claude Code conversation. */
+  async sideQuestion({ agent, sessionId, question }) {
+    if (agent !== 'claude') throw new Error('Side questions are available for Claude Code');
+    const e = sessionId ? this.find(agent, sessionId) : null;
+    if (!e) throw new Error('The conversation is not running here');
+    if (!e.session.sideQuestion) throw new Error('Side questions are unavailable');
+    return e.session.sideQuestion(question);
+  }
+
+  /** Deliver a queued follow-up to the running turn of a conversation. */
+  async steer({ agent, sessionId, parts, clientId }) {
+    const e = sessionId ? this.find(agent, sessionId) : null;
+    if (!e || !e.session.running) throw new Error('The reply has already finished');
+    if (!e.session.steer) throw new Error('This agent cannot take a message during a reply');
+    e.lastActive = Date.now();
+    return e.session.steer(parts, clientId);
+  }
+
+  /**
+   * Native goal operations. Codex: thread/goal/* (set, edit, pause, resume,
+   * clear, get) at any time. Claude Code: /goal clear and /goal (status) on an
+   * idle conversation; setting a goal is a message (/goal <condition>) sent
+   * like any other, see the send route.
+   */
+  async goalAction({ agent, repo, sessionId, action, objective, settings }) {
+    if (agent === 'codex') {
+      if (!sessionId && action !== 'set') throw new Error('No goal is set in this conversation');
+      const entry = this.getSession(agent, repo, sessionId, settings);
+      const goal = await entry.session.goalAction(action, objective);
+      return { goal, sessionId: entry.session.sessionId };
+    }
+    if (!sessionId) throw new Error('No goal is set in this conversation');
+    const entry = this.getSession(agent, repo, sessionId, settings);
+    if (action === 'get') return { goal: await entry.session.goalStatus(), sessionId };
+    if (action === 'clear') return { goal: await entry.session.goalClear(), sessionId };
+    throw new Error('Claude Code sets a goal with a /goal message');
+  }
+
+  /**
+   * A conversation's goal as its native record holds it: the live session's
+   * state, else Codex's thread/goal/get or Claude Code's transcript.
+   */
+  async goalState(agent, sessionId) {
+    if (!sessionId) return null;
+    const e = this.find(agent, sessionId);
+    if (e && e.goal !== undefined) return e.goal;
+    if (agent === 'codex') {
+      const r = await codexServer.request('thread/goal/get', { threadId: sessionId });
+      return codex.codexGoal(r && r.goal);
+    }
+    return claude.transcriptGoal(sessionId);
+  }
+
+  /** Host path of a file an agent reported (its sandbox may remap /tmp). */
+  hostPath(agent, sessionId, p) {
+    const e = sessionId ? this.find(agent, sessionId) : null;
+    return e && e.session.hostPath ? e.session.hostPath(p) : p;
+  }
+
+  find(agent, sessionId) {
+    return this.sessions.get(this.key(agent, sessionId)) || [...this.sessions.values()].find((e) => e.agent === agent && e.session.sessionId === sessionId) || null;
+  }
+
+  /**
+   * Stop the whole ongoing execution (Stop, and the automatic stop
+   * conditions): the agent's native stop, confirmed before it resolves —
+   * Codex pauses an active goal and interrupts every turn until none runs;
+   * Claude Code interrupts its query (its goal stays set, idle until the next
+   * message). `reason`: 'user' | 'duration' | 'tokens'.
+   */
+  async stop(agent, sessionId, reason = 'user') {
+    const e = this.find(agent, sessionId);
+    if (!e) return { stopped: true, already: true };
+    if (e.session.running || e.goal?.status === 'active') { e.interruptRequested = true; e.stopReason = e.stopReason && e.stopReason !== 'user' ? e.stopReason : reason; }
+    try {
+      return await e.session.stop();
+    } catch (err) {
+      e.interruptRequested = e.session.running;
+      throw err;
+    }
+  }
+
+  respondApproval(agent, sessionId, requestId, decision, answers) {
+    const e = this.find(agent, sessionId);
+    return e ? e.session.respondApproval(requestId, decision, answers) : false;
+  }
+
+  running(repo) {
+    return [...this.sessions.values()].filter((e) => e.session.running && (!repo || e.repo === repo)).map((e) => ({ agent: e.agent, sessionId: e.session.sessionId, task: e.task, goal: e.goal || null }));
+  }
+
+  async listSessions(agent, repo) {
+    if (agent === 'claude') return { sessions: await claude.listSessions(repo) };
+    return codex.listSessions(repo);
+  }
+
+  async readSession(agent, id) {
+    if (agent === 'claude') return claude.readSession(id);
+    return codex.readSession(id);
+  }
+
+  shutdown() {
+    for (const e of this.sessions.values()) e.session.close();
+  }
+}
+
+export const agents = new AgentService();

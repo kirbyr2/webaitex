@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="WebAiTeX"><defs>
+    <linearGradient id="Sbg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2563eb"/><stop offset=".55" stop-color="#7c3aed"/><stop offset="1" stop-color="#db2777"/>
+    </linearGradient>
+    <radialGradient id="Shl" cx="24" cy="12" r="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".32"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="Ssp" x1="80" y1="14" x2="116" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fde68a"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#Sbg)"/>
+  <rect width="128" height="128" rx="28" fill="url(#Shl)"/>
+  <path d="M22 92C22 112 45 113 48 93L57 37C61 17 82 17 82 34" fill="none" stroke="#fff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M103 37Q106.4 50.6 120 54Q106.4 57.4 103 71Q99.6 57.4 86 54Q99.6 50.6 103 37Z" fill="url(#Ssp)"/>
+  </svg>

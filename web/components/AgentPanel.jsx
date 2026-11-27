@@ -1,0 +1,837 @@
+// Codex / Claude Code chat: native sessions, messages, approvals, the
+// draft of notes and general comment, model and permission pickers.
+import { createPortal } from 'preact/compat';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useStore, getState, setState, updateIn } from '../store.js';
+import { api } from '../api.js';
+import { t } from '../i18n.js';
+import {
+  CONV_KEY, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
+  agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
+  dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
+  steerQueued, unqueueToDraft, retryQueued, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast,
+} from '../actions.js';
+import { openContextMenu } from './ContextMenu.jsx';
+import { clickTip, isMac } from '../prefs.js';
+import { copyMathSource } from '../math.js';
+import { noteColor } from '../pdf/PdfViewer.jsx';
+import { renderMarkdown } from '../markdown.js';
+import { ChatHistory } from './ChatHistory.jsx';
+import { DraftStrip } from './DraftStrip.jsx';
+import { removeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
+import { UserMessage, AssistantMessage, RetryDialog, messageImages } from './ChatMessages.jsx';
+import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
+import { useReplyGestures, ReplyMarkers } from '../replynotes.jsx';
+import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
+import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconCodex, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose } from './icons.jsx';
+
+const AGENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
+
+function timeAgo(ms) {
+  if (!ms) return '';
+  const d = (Date.now() - ms) / 1000;
+  if (d < 60) return t('just now');
+  if (d < 3600) return t('{n} min ago', { n: Math.round(d / 60) });
+  if (d < 86400) return t('{n} h ago', { n: Math.round(d / 3600) });
+  return new Date(ms).toLocaleDateString();
+}
+
+function Popover({ open, onClose, children, className = '', anchor = 'up', width: wanted = 320 }) {
+  const marker = useRef();
+  const popup = useRef();
+  const [position, setPosition] = useState(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const parent = marker.current.parentElement;
+    const place = () => {
+      const box = parent.getBoundingClientRect();
+      const width = Math.min(window.innerWidth - 16, className === 'sessions-pop' ? Math.max(260, box.width) : wanted);
+      const spaceAbove = box.top - 12;
+      const spaceBelow = window.innerHeight - box.bottom - 12;
+      const above = anchor === 'up' ? spaceAbove >= 120 || spaceAbove > spaceBelow : spaceBelow < 120 && spaceAbove > spaceBelow;
+      setPosition({
+        width, minWidth: 0, left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)),
+        top: above ? 'auto' : box.bottom + 4, bottom: above ? window.innerHeight - box.top + 4 : 'auto',
+        maxHeight: Math.max(40, Math.min(480, above ? spaceAbove : spaceBelow)),
+      });
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(parent);
+    const scroll = (e) => { if (!popup.current?.contains(e.target)) place(); };
+    window.addEventListener('resize', place);
+    document.addEventListener('scroll', scroll, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+      document.removeEventListener('scroll', scroll, true);
+    };
+  }, [open, anchor, className, wanted]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e) => {
+      if (e.target.closest && e.target.closest('.context-menu')) return; // a row's context menu belongs to the popover
+      if (!popup.current?.contains(e.target) && !marker.current?.parentElement.contains(e.target)) onClose();
+    };
+    const escape = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open, onClose]);
+  return <><span hidden ref={marker} />{open && position && createPortal(
+    <div ref={popup} class={`popover chat-popup ${className}`} style={position}>{children}</div>, document.body
+  )}</>;
+}
+
+function ApprovalCard({ agent, sessionId, req }) {
+  const [answers, setAnswers] = useState({});
+  if (req.kind === 'question') {
+    const qs = req.questions || [];
+    return (
+      <div class="approval" data-request-id={req.requestId}>
+        <div class="approval-title">{t(req.title)}</div>
+        {qs.map((q, i) => (
+          <div class="approval-q" key={i}>
+            <div>{q.question || q.header}</div>
+            <div class="approval-opts">
+              {(q.options || []).map((o) => (
+                <button key={o.label} class={`btn small ${answers[q.question || q.id] === o.label ? 'primary' : ''}`} title={o.description || ''} onClick={() => setAnswers({ ...answers, [q.id || q.question]: o.label })}>{o.label}</button>
+              ))}
+            </div>
+          </div>
+        ))}
+        <div class="approval-actions">
+          <button class="btn" onClick={() => respondApproval(agent, sessionId, req.requestId, 'deny')}>{t('Dismiss')}</button>
+          <button class="btn primary" onClick={() => respondApproval(agent, sessionId, req.requestId, 'allow', answers)}>{t('Answer')}</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div class="approval" data-request-id={req.requestId}>
+      <div class="approval-title">{t(req.title)}</div>
+      {req.tool && <div class="muted small">{req.tool}</div>}
+      {(req.detail || req.input) && <pre class="approval-detail">{req.detail || JSON.stringify(req.input, null, 2)}</pre>}
+      <div class="approval-actions">
+        {req.options.map((o) => (
+          <button key={o.id} class={`btn ${['allow', 'accept'].includes(o.id) ? 'primary' : ''}`} onClick={() => respondApproval(agent, sessionId, req.requestId, o.id)}>{t(o.label)}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Pickers.
+
+const EFFORT_LABELS = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
+export const effortLabel = (e) => (e ? t(EFFORT_LABELS[e] || (e.charAt(0).toUpperCase() + e.slice(1))) : t('Default effort'));
+
+/** "1.5x speed" → "1.5×" (the native multiplier, when the CLI states one). */
+const speedFactor = (tier) => { const m = /(\d+(?:\.\d+)?)\s*x\b/i.exec((tier && (tier.description || tier.name)) || ''); return m ? `${m[1]}×` : null; };
+
+const findModel = (models, id) => (id ? models.find((m) => m.id === id) || models.find((m) => m.model === id) || null : null);
+
+/**
+ * What the next request will use: the user's settings for this conversation,
+ * else what the running native session reported, else the CLI's defaults.
+ */
+export function resolveAgentSettings(agent, caps, settings, native) {
+  const c = (caps && caps[agent]) || {};
+  const models = c.models || [];
+  const nd = c.nativeDefaults || {};
+  const nat = settings.useDefaults ? {} : native || {};
+  const modelId = settings.model || nat.model || nd.model || null;
+  const entry = findModel(models, modelId) || (!settings.model && agent === 'claude' ? findModel(models, nd.model) : null);
+  const modelName = (entry && entry.displayName) || (!settings.model && nd.modelName) || modelId || t('Default model');
+  const efforts = entry ? entry.efforts || [] : [];
+  let effort = settings.effort || null;
+  if (!effort && !settings.model) effort = nat.effort || nd.effort || null;
+  if (!effort && entry && entry.defaultEffort) effort = entry.defaultEffort;
+  const speeds = entry ? entry.speeds || [] : [];
+  const speed = settings.speed || nat.speed || nd.speed || 'standard';
+  const tier = speeds.find((x) => x.id === speed) || null;
+  return { models, entry, modelId, modelName, efforts, effort, speeds, speed, tier, fast: speed !== 'standard' && speed !== 'default' };
+}
+
+const speedText = (r) => (r.fast ? `${t(r.tier ? r.tier.name : 'Fast')}${r.tier && r.tier.description ? ` (${r.tier.description})` : ''}` : t('Standard'));
+
+function EffortSlider({ efforts, value, onChange, agent }) {
+  const track = useRef();
+  const [drag, setDrag] = useState(null);
+  const n = efforts.length;
+  const idx = drag != null ? drag : efforts.indexOf(value);
+  const pos = (i) => (n > 1 ? (i / (n - 1)) * 100 : 50);
+  const at = (clientX) => {
+    const b = track.current.getBoundingClientRect();
+    const f = Math.min(1, Math.max(0, (clientX - b.left - 14) / Math.max(1, b.width - 28)));
+    return Math.round(f * (n - 1));
+  };
+  if (!n) return <div class="effort-slider empty muted small">{t('This model has no effort levels.')}</div>;
+  return (
+    <div class={`effort-slider agent-${agent}`} ref={track} role="slider" tabIndex={0} aria-label={t('Reasoning effort')}
+      aria-valuemin={0} aria-valuemax={n - 1} aria-valuenow={idx < 0 ? undefined : idx} aria-valuetext={effortLabel(efforts[idx])}
+      onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDrag(at(e.clientX)); }}
+      onPointerMove={(e) => { if (drag != null && e.currentTarget.hasPointerCapture(e.pointerId)) setDrag(at(e.clientX)); }}
+      onPointerUp={(e) => { if (drag == null) return; const i = at(e.clientX); setDrag(null); if (efforts[i] !== value) onChange(efforts[i]); }}
+      onPointerCancel={() => setDrag(null)}
+      onKeyDown={(e) => {
+        const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+        if (!d) return;
+        e.preventDefault();
+        const i = Math.min(n - 1, Math.max(0, (idx < 0 ? 0 : idx) + d));
+        if (efforts[i] !== value) onChange(efforts[i]);
+      }}>
+      <div class="effort-rail">
+        <div class="effort-fill" style={{ width: idx < 0 ? '0' : `calc(${pos(idx)}% * (100% - 28px) / 100% + 14px)` }} />
+        {efforts.map((e, i) => <span key={e} class={`effort-tick ${i <= idx ? 'in' : ''}`} style={{ left: `calc(14px + (100% - 28px) * ${pos(i) / 100})` }} title={effortLabel(e)} />)}
+        {idx >= 0 && <span class="effort-thumb" style={{ left: `calc(14px + (100% - 28px) * ${pos(idx) / 100})` }} />}
+      </div>
+    </div>
+  );
+}
+
+function ModelSelector({ agent, sessionId }) {
+  const caps = useStore((s) => s.caps);
+  const own = useStore((s) => (s.agentSettings || {})[chatKey(agent, sessionId)]);
+  useStore((s) => JSON.stringify(((s.settings || {}).agentDefaults || {})[agent] || {})); // re-render when defaults change
+  useStore((s) => JSON.stringify((s.agentPrefs || {})[agent] || {})); // and when this repository's preferences change
+  const native = useStore((s) => ((s.chats || {})[chatKey(agent, sessionId)] || {}).native || null);
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState(false);
+  const settings = own || agentSettingsFor(agent, sessionId);
+  const r = resolveAgentSettings(agent, caps, settings, native);
+  const label = `${r.modelName} · ${effortLabel(r.effort)}`;
+  const speedLabel = t('Speed: {s}', { s: speedText(r) });
+  const c = (caps && caps[agent]) || {};
+  const nd = c.nativeDefaults || {};
+  const chooseModel = (m) => {
+    const patch = { model: m ? m.id : null };
+    const efforts = m ? m.efforts || [] : (findModel(r.models, nd.model) || {}).efforts || [];
+    // Keep the level when the new model has it; otherwise the model's default.
+    patch.effort = settings.effort && efforts.includes(settings.effort) ? settings.effort : null;
+    const speeds = m ? m.speeds || [] : (findModel(r.models, nd.model) || {}).speeds || [];
+    if (settings.speed && settings.speed !== 'standard' && !speeds.some((x) => x.id === settings.speed)) patch.speed = null;
+    setAgentSettings(agent, sessionId, patch);
+    setList(false);
+  };
+  const toggleSpeed = () => {
+    if (!r.speeds.length) return;
+    // Standard → each native tier in turn → Standard.
+    const order = ['standard', ...r.speeds.map((x) => x.id)];
+    const next = order[(order.indexOf(r.fast ? r.speed : 'standard') + 1) % order.length];
+    setAgentSettings(agent, sessionId, { speed: next });
+  };
+  const factor = r.fast ? speedFactor(r.tier) : null;
+  return (
+    <div class="picker model-picker">
+      <button class={`picker-btn model-btn agent-${agent}`} title={`${label} · ${speedLabel}\n${clickTip(t('open model, effort and speed settings'), t('open the full model list'))}`} aria-label={t('Model: {m}, effort: {e}, {s}', { m: r.modelName, e: effortLabel(r.effort), s: speedLabel })} aria-haspopup="dialog" aria-expanded={open}
+        onClick={() => { setOpen(!open); setList(false); if (!open) refreshModels(agent); }}
+        onContextMenu={(e) => { e.preventDefault(); setOpen(true); setList(true); refreshModels(agent); }}>
+        <span class="ellipsis">{label} ·</span>
+        <span class={`speed-mark ${r.fast ? 'on' : 'off'}`} title={speedLabel}><IconBolt size={14} filled={r.fast} /><span class="sr-only">{speedLabel}</span></span>
+        <IconChevronDown size={12} />
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} className={`model-pop agent-${agent}`} width={340}>
+        {!list ? (
+          <div class="model-compact" role="dialog" aria-label={t('Model settings')}>
+            <div class="model-top">
+              <button class={`speed-toggle ${r.fast ? 'on' : ''}`} disabled={!r.speeds.length} aria-pressed={r.fast}
+                title={r.speeds.length ? speedLabel : t('This model offers only standard speed')} aria-label={speedLabel} onClick={toggleSpeed}>
+                <IconBolt size={22} filled={r.fast} />
+                <span class="speed-caption">{r.fast ? (factor || t(r.tier ? r.tier.name : 'Fast')) : (r.speeds.length ? t('Standard') : '')}</span>
+              </button>
+              <div class="model-center">
+                <div class="effort-name">{effortLabel(r.effort)}</div>
+                <button class="model-name" title={t('Choose a model')} onClick={() => setList(true)} aria-haspopup="listbox">{r.modelName} <IconChevronRight size={14} /></button>
+              </div>
+              <button class="set-default" title={t('Restore the model, effort and speed set in Agent defaults')} onClick={() => restoreAgentDefaults(agent, sessionId)}>
+                <IconUndo size={16} /> {t('Set default')}
+              </button>
+            </div>
+            <EffortSlider agent={agent} efforts={r.efforts} value={r.effort} onChange={(e) => setAgentSettings(agent, sessionId, { effort: e })} />
+            <div class="model-foot muted small">
+              {[settings.model ? null : t('model: CLI default'), settings.effort ? null : t('effort: CLI default'), settings.speed ? null : t('speed: CLI default')].filter(Boolean).join(' · ')}
+            </div>
+          </div>
+        ) : (
+          <div class="model-list-view">
+            <div class="pop-title"><button class="linkish" onClick={() => setList(false)}>‹ {t('Back')}</button><span>{t('Model')}</span></div>
+            <div class="model-list" role="listbox" aria-label={t('Model')}>
+              <button role="option" aria-selected={!settings.model} class={`pop-item ${!settings.model ? 'sel' : ''}`} onClick={() => chooseModel(null)}>
+                <span class="menu-check">{!settings.model && <IconCheck size={14} />}</span>{t('Use CLI default')}{nd.modelName ? <span class="muted small"> ({nd.modelName})</span> : ''}
+              </button>
+              {r.models.map((m) => (
+                <button key={m.id} role="option" aria-selected={settings.model === m.id} class={`pop-item ${settings.model === m.id ? 'sel' : ''}`} title={m.description} onClick={() => chooseModel(m)}>
+                  <span class="menu-check">{settings.model === m.id && <IconCheck size={14} />}</span>{m.displayName}<span class="muted small"> {m.description ? `— ${m.description}` : ''}</span>
+                </button>
+              ))}
+              {!r.models.length && <div class="muted small pad">{c.error ? c.error : t('Loading models…')}</div>}
+            </div>
+          </div>
+        )}
+      </Popover>
+    </div>
+  );
+}
+
+const PERMISSION_LABELS = {
+  default: 'Default', manual: 'Ask before actions', acceptEdits: 'Accept edits', auto: 'Auto', bypassPermissions: 'Bypass permissions', dontAsk: "Don't ask (deny unapproved)", plan: 'Plan (read-only)',
+  untrusted: 'Ask for untrusted commands', 'on-request': 'Ask when needed', never: 'Never ask',
+};
+
+function CheckItem({ on, onClick, children, role = 'menuitemradio' }) {
+  return <button role={role} aria-checked={on} class={`pop-item check-item ${on ? 'sel' : ''}`} onClick={onClick}><span class="menu-check">{on && <IconCheck size={14} />}</span><span>{children}</span></button>;
+}
+
+function PermissionsMenu({ agent, sessionId }) {
+  const caps = useStore((s) => s.caps);
+  const own = useStore((s) => (s.agentSettings || {})[chatKey(agent, sessionId)]);
+  const native = useStore((s) => ((s.chats || {})[chatKey(agent, sessionId)] || {}).native || null);
+  const sandbox = useStore((s) => (s.serverInfo || {}).sandbox || null);
+  const folder = useStore((s) => (s.repo ? s.repo.path : ''));
+  const [open, setOpen] = useState(false);
+  const [approvals, setApprovals] = useState(false);
+  const settings = own || agentSettingsFor(agent, sessionId);
+  const modes = (caps && caps[agent] && caps[agent].permissionModes) || [];
+  const legacyPlan = agent === 'codex' && settings.permissionMode === 'plan';
+  const cur = legacyPlan ? null : settings.permissionMode || null;
+  const workMode = settings.workMode || (legacyPlan ? 'plan' : 'default');
+  const nativeMode = agent === 'claude' ? ((native && native.permissionMode) || (caps && caps.claude && caps.claude.nativePermissionMode)) : ((native && native.approvalPolicy) || (caps && caps.codex && caps.codex.nativeDefaults && caps.codex.nativeDefaults.approvalPolicy));
+  const setMode = (patch) => setAgentSettings(agent, sessionId, patch);
+  const active = agent === 'codex' ? workMode === 'plan' || !!cur : !!cur;
+  const summary = agent === 'codex' ? `${t(workMode === 'plan' ? 'Plan' : 'Default')} · ${cur ? t(PERMISSION_LABELS[cur] || cur) : t('Native session setting')}` : (cur ? t(PERMISSION_LABELS[cur] || cur) : t('Native session setting'));
+  return (
+    <div class="picker">
+      <button class={`btn icon shield-btn ${active ? 'on' : ''} ${workMode === 'plan' || cur === 'plan' ? 'plan-on' : ''}`} title={`${t(agent === 'codex' ? 'Work mode and execution approval' : 'Permission mode')}: ${summary}`}
+        aria-label={`${t(agent === 'codex' ? 'Work mode and execution approval' : 'Permission mode')}: ${summary}`} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(!open); setApprovals(false); }}>
+        <IconShield size={17} />
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} className={`perm-pop agent-${agent}`} width={330}>
+        {agent === 'codex' ? (
+          <div role="menu">
+            <div class="pop-title">{t('Working mode')}</div>
+            <div class="perm-row">
+              {['default', 'plan'].map((m) => <CheckItem key={m} on={workMode === m} onClick={() => setMode({ workMode: m, permissionMode: cur })}>{t(m === 'plan' ? 'Plan' : 'Default')}</CheckItem>)}
+            </div>
+            <div class="pop-sep" />
+            <div class="pop-title">{t('Execution approval')}</div>
+            <button class="pop-item disclosure" aria-expanded={approvals} onClick={() => setApprovals(!approvals)}>
+              {cur ? t(PERMISSION_LABELS[cur] || cur) : t('Native session setting')}{!cur && nativeMode ? <span class="muted small"> ({t(PERMISSION_LABELS[nativeMode] || nativeMode)})</span> : ''} <IconChevronDown size={12} />
+            </button>
+            {approvals && <div class="perm-list">
+              <CheckItem on={!cur} onClick={() => { setMode({ permissionMode: null, workMode }); setApprovals(false); }}>{t('Native session setting')}{nativeMode ? <span class="muted small"> ({nativeMode})</span> : ''}</CheckItem>
+              {modes.filter((m) => m !== 'plan').map((m) => <CheckItem key={m} on={cur === m} onClick={() => { setMode({ permissionMode: m, workMode }); setApprovals(false); }}>{t(PERMISSION_LABELS[m] || m)}<span class="muted small"> {m}</span></CheckItem>)}
+            </div>}
+            <div class="muted small pad perm-note">
+              {workMode === 'plan'
+                ? t('Plan: Codex plans without editing. WebAiTeX runs the turn in Codex’s read-only sandbox under every approval policy.')
+                : t('Default: Codex runs in its workspace-write sandbox. It can write only inside {f} and a private temporary directory, and has no network access.', { f: folder })}
+              {' '}{t('Execution approval decides when Codex asks you before it runs a command or makes a change outside the sandbox; requests appear in this chat.')}
+            </div>
+          </div>
+        ) : (
+          <div role="menu">
+            <div class="pop-title">{t('Permission mode')}</div>
+            <CheckItem on={!cur} onClick={() => { setMode({ permissionMode: null }); setOpen(false); }}>{t('Native session setting')}{nativeMode ? <span class="muted small"> ({t(PERMISSION_LABELS[nativeMode] || nativeMode)})</span> : ''}</CheckItem>
+            {modes.map((m) => <CheckItem key={m} on={cur === m} onClick={() => { setMode({ permissionMode: m }); setOpen(false); }}>{t(PERMISSION_LABELS[m] || m)}<span class="muted small"> {m}</span></CheckItem>)}
+            <div class="muted small pad perm-note">
+              {t('Modes supported by the installed Claude Code CLI, passed as --permission-mode.')}{' '}
+              {sandbox && sandbox.claude === 'bubblewrap'
+                ? t('WebAiTeX runs Claude Code in a bubblewrap sandbox: it can write only inside {f}, its own state directories and a private temporary directory, whatever the mode.', { f: folder })
+                : t('No sandbox is available on this server: the permission mode is the only limit on what Claude Code may do.')}
+              {' '}{t('Permission requests appear in this chat for you to allow or deny.')}
+            </div>
+          </div>
+        )}
+      </Popover>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Conversation titles: the same presentation in the title bar, the history
+// and the recent list. The title truncates with an ellipsis (full text in a
+// 400 ms tooltip); a small floating pin sits in reserved space: filled when
+// pinned, an outline on hover otherwise. Clicking the pin toggles it.
+
+/** How long a single click on a list row waits for a possible double-click. */
+export const CONFIRM_CLICK_MS = 260;
+
+function InlineRename({ value, onDone }) {
+  const ref = useRef();
+  const done = useRef(false);
+  useEffect(() => { const el = ref.current; if (el) { el.focus(); el.select(); } }, []);
+  const finish = (v) => { if (done.current) return; done.current = true; onDone(v); };
+  return (
+    <input ref={ref} class="conv-rename" value={value} aria-label={t('Rename conversation')}
+      onClick={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { e.preventDefault(); finish(e.currentTarget.value); }
+        if (e.key === 'Escape') { e.preventDefault(); finish(null); }
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)} />
+  );
+}
+
+function ConvTitle({ s, editing = false, onRename, onPin, pinnable = true }) {
+  const title = (s && s.title) || '';
+  return (
+    <span class={`conv-title ${s && s.pinned ? 'pinned' : ''}`}>
+      {editing
+        ? <InlineRename value={title} onDone={onRename} />
+        : <span class="conv-title-text" data-tip={title}>{title}</span>}
+      {pinnable && (
+        <button type="button" class={`conv-pin ${s.pinned ? 'on' : ''}`} data-action="pin" aria-pressed={!!s.pinned}
+          title={s.pinned ? t('Unpin') : t('Pin')} aria-label={s.pinned ? t('Unpin') : t('Pin')}
+          onPointerDown={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); onPin(); }}>
+          <IconPin size={11} filled={!!s.pinned} />
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** Pinned first, then by most recent activity. */
+export function sortConversations(list) {
+  return [...list].sort((a, b) => ((b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) || ((Date.parse(b.updatedAt) || b.updatedAt || 0) - (Date.parse(a.updatedAt) || a.updatedAt || 0)));
+}
+
+/** A row of the history or the recent list: a confirmed single click opens it, a double-click renames it in place. */
+function SessionRow({ s, agent, selected, detail, editing, onOpen, onEdit, onRename, onPin, onMenu }) {
+  const running = useStore((st) => !!((st.chats || {})[`${agent}:${s.id}`] || {}).running || !!(st.runningSessions || {})[`${agent}:${s.id}`]);
+  const timer = useRef(null);
+  const editingNow = useRef(editing);
+  editingNow.current = editing;
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <div role="button" tabIndex={0} class={`session-item ${selected ? 'sel' : ''} ${s.pinned ? 'pinned' : ''}`} data-session={s.id} data-id={s.id}
+      title={clickTip(t('continue this conversation'), t('pin, rename, copy the resume command, open its repository or hide it'))}
+      onContextMenu={onMenu}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(); } if (e.key === 'F2') { e.preventDefault(); onEdit(); } }}
+      // The second press of a double-click cancels the pending open at once, and
+      // a row being renamed never opens, whatever the order of late events.
+      onMouseDown={(e) => { if (e.detail > 1) clearTimeout(timer.current); }}
+      onClick={(e) => {
+        if (editing || e.detail > 1) return;
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => { if (!editingNow.current) onOpen(); }, CONFIRM_CLICK_MS);
+      }}
+      onDblClick={(e) => { e.preventDefault(); clearTimeout(timer.current); onEdit(); }}>
+      {running && <span class={`run-dot agent-${agent}`} data-running aria-label={t('Running')} />}
+      <ConvTitle s={s} editing={editing} onRename={onRename} onPin={onPin} />
+      <span class="muted small session-detail">{detail}</span>
+    </div>
+  );
+}
+
+/** The model of a reply without its own record: the request's model, else the conversation's current one. */
+function replyModel(msgs, k, chat) {
+  for (let i = k - 1; i >= 0; i -= 1) {
+    const m = msgs[i];
+    if (m.role !== 'user') continue;
+    const model = (m.details && m.details.model) || (m.params && m.params.model);
+    if (model && !/^\(/.test(model)) return model;
+    break;
+  }
+  return (chat.native && chat.native.model) || null;
+}
+
+export function AgentPanel({ agent }) {
+  const repo = useStore((s) => s.repo);
+  const tab = useStore((s) => (s.tabs || []).find((x) => x.id === s.activeTabId) || null);
+  const sessionId = useStore((s) => ((s.conversations || {})[CONV_KEY] || {})[agent] || null);
+  const chat = useStore((s) => (s.chats || {})[chatKey(agent, sessionId)] || null);
+  const draftId = useStore((s) => activeDraftId(s));
+  const draft = useStore((s) => getDraft(s));
+  const draftCount = useStore((s) => storeOf(s).order.length);
+  const closing = useStore((s) => s.draftClose || null);
+  const auth = useStore((s) => s.agentAuth && s.agentAuth[agent]);
+  const scope = useStore((s) => s.repo?.directoryOnly ? 'repo' : s.sessionScope || 'repo');
+  const [sessions, setSessions] = useState(null);
+  const [recent, setRecent] = useState(null); // This repository, for the empty chat area
+  const [editing, setEditing] = useState(null); // 'title' | `list:${id}` | `recent:${id}`
+  const [showSessions, setShowSessions] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [sending, setSending] = useState(false);
+  const panelRef = useRef();
+  const draftRef = useRef();
+  const [draftHeight, setDraftHeight] = useState(null);
+  const resizeDraft = (pointerY) => {
+    const panel = panelRef.current.getBoundingClientRect();
+    const el = draftRef.current;
+    const controls = el.querySelector('.composer-row').offsetHeight;
+    // Never smaller than the fixed parts (draft tabs, suggestion, controls) plus a usable input or Notes list.
+    const flexible = el.querySelector(el.classList.contains('with-notes') ? '.draft-notes' : '.general-input');
+    const fixed = el.getBoundingClientRect().height - (flexible ? flexible.getBoundingClientRect().height : 0);
+    const minimum = Math.max(controls + 100, Math.ceil(fixed) + 64);
+    setDraftHeight(Math.max(minimum, Math.min(panel.height - 76, panel.bottom - pointerY)));
+  };
+  const listRef = useRef();
+  useReplyGestures(listRef, agent, sessionId);
+
+  useEffect(() => { if (sessionId && !chat) loadChat(agent, sessionId); }, [agent, sessionId]);
+
+  const [showHidden, setShowHidden] = useState(false);
+  const loadSessions = async (sc = scope) => {
+    try {
+      const r = await api.get('/api/agents/sessions', { agent, repo: repo.path, directoryOnly: repo.directoryOnly, scope: sc });
+      setSessions(r.sessions || []);
+      if (sc === 'repo') setRecent(r.sessions || []);
+    } catch (e) { setSessions([]); errorToast(e); }
+  };
+  const loadRecent = async () => {
+    try {
+      const r = await api.get('/api/agents/sessions', { agent, repo: repo.path, directoryOnly: repo.directoryOnly, scope: 'repo' });
+      setRecent(r.sessions || []);
+    } catch { setRecent([]); }
+  };
+  useEffect(() => { loadRecent(); setEditing(null); }, [agent, repo && repo.path, sessionId]);
+
+  // The conversation's suggestion: inline in an empty Prompt input (even with
+  // Notes or images), in the strip above the input while it holds text.
+  const convSuggestion = useStore((s) => currentSuggestion(s, chatKey(agent, sessionId)));
+  const draftEmpty = useStore((s) => isDraftEmpty(activeDraftId(s), s));
+  const hasText = !!(draft.text || '').length;
+  const focusInput = () => setTimeout(() => { const el = draftRef.current && draftRef.current.querySelector('.general-input'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 0);
+  /** Accept: an empty draft takes it; a draft with text, a Note or an image stays and a new draft holds the suggestion. */
+  const acceptSuggestion = () => {
+    if (!convSuggestion) return;
+    if (draftEmpty) { dismissSuggestion(agent, sessionId); setPromptText(convSuggestion); focusInput(); return; }
+    const id = newDraftWithText(convSuggestion, { foreground: true, focus: true });
+    if (id) dismissSuggestion(agent, sessionId);
+  };
+  const suggestion = convSuggestion ? {
+    inline: hasText ? null : convSuggestion,
+    strip: hasText ? convSuggestion : null,
+    accept: acceptSuggestion,
+    dismiss: () => dismissSuggestion(agent, sessionId),
+  } : null;
+  /** ↑ in the empty composer: the last prompt the user sent in this conversation, as an editable draft. */
+  const recallLastPrompt = () => {
+    const users = ((chat && chat.messages) || []).filter((m) => m.role === 'user' && (m.text || '').trim());
+    if (!users.length) return false;
+    dismissSuggestion(agent, sessionId);
+    setPromptText(users[users.length - 1].text);
+    focusInput();
+    return true;
+  };
+  const patchMeta = async (s0, patch) => {
+    const m = await setConversationMeta(agent, s0.id, patch);
+    if (!m) return;
+    const upd = (list) => (list ? list.map((x) => (x.id === s0.id ? { ...x, pinned: !!m.pinned, hidden: !!m.hidden, title: m.title || x.nativeTitle || x.title } : x)) : list);
+    setSessions(upd);
+    setRecent(upd);
+    setTitleMeta((cur) => (cur && cur.id === s0.id ? { ...cur, pinned: !!m.pinned, title: m.title || cur.nativeTitle || cur.title } : cur));
+  };
+  const renameTo = (s0, v) => {
+    setEditing(null);
+    if (v == null) return;
+    const trimmed = v.trim();
+    if (trimmed === (s0.title || '')) return;
+    patchMeta(s0, { title: !trimmed || trimmed === (s0.nativeTitle || '') ? null : trimmed });
+  };
+  const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+  const resumeCommand = (s0) => {
+    const dir = s0.cwd || repo.path;
+    return `cd ${shq(dir)} && ${agent === 'codex' ? `codex resume ${shq(s0.id)}` : `claude --resume ${shq(s0.id)}`}`;
+  };
+  const openContaining = async (s0) => {
+    const dir = s0.cwd;
+    if (!dir) return;
+    setShowSessions(false);
+    try {
+      const info = await api.get('/api/fs/init-info', { path: dir });
+      if (info.isRepo) await openRepo(info.path || dir);
+      else await openDirectoryWorkspace(dir, agent);
+      setState({ activity: agent, lastAgent: agent });
+      selectConversation(agent, activeTab(), s0.id);
+    } catch (e) { errorToast(e); }
+  };
+  const sessionMenu = (e, s0) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openContextMenu(e, [
+      { label: s0.pinned ? t('Unpin') : t('Pin'), onClick: () => patchMeta(s0, { pinned: !s0.pinned }) },
+      { label: t('Rename'), onClick: async () => { const v = await promptText(t('Rename conversation'), s0.title || ''); if (v != null) renameTo(s0, v); } },
+      { label: t('Copy terminal resume command'), disabled: !s0.id, title: s0.id ? resumeCommand(s0) : t('The native conversation id is not available'), onClick: () => copyText(resumeCommand(s0), t('Resume command copied')) },
+      { label: t('Open containing repository'), disabled: !s0.cwd, title: s0.cwd || undefined, onClick: () => openContaining(s0) },
+      { sep: true },
+      s0.hidden ? { label: t('Restore conversation'), onClick: () => patchMeta(s0, { hidden: false }) } : { label: t('Hide conversation'), onClick: () => patchMeta(s0, { hidden: true }) },
+    ], { label: s0.title });
+  };
+  const listed = sortConversations((sessions || []).filter((x) => (showHidden ? x.hidden : !x.hidden)));
+  const recentListed = sortConversations((recent || []).filter((x) => !x.hidden)).slice(0, 12);
+  useEffect(() => { if (showSessions) loadSessions(); }, [showSessions, scope, agent]);
+
+  const historyVersion = `${(chat && chat.messages && chat.messages.length) || 0}:${chat && chat.messages && chat.messages.length ? JSON.stringify(chat.messages[chat.messages.length - 1]).length : 0}:${((chat && chat.approvals) || []).length}:${chat && chat.running ? 1 : 0}`;
+
+  const running = !!(chat && chat.running);
+  const queue = (chat && chat.queue) || [];
+  const cKey = chatKey(agent, sessionId);
+  const numbered = draft.notes;
+  const hasImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
+  // While Claude Code works on a nonempty draft: Queue (Enter) and BTW (Cmd/Ctrl+Enter).
+  const btwMode = agent === 'claude' && running && !draftEmpty && !!sessionId;
+
+  const doSend = async (id = null) => {
+    if (sending) return;
+    setSending(true);
+    await sendDraft({ agent, tab, draftId: id });
+    setSending(false);
+  };
+  const onSend = () => {
+    // With nothing written, Send accepts the visible suggestion and submits it once.
+    if (draftEmpty && convSuggestion) { dismissSuggestion(agent, sessionId); setPromptText(convSuggestion); }
+    doSend();
+  };
+  const onBtw = () => {
+    if (!btwMode || hasImage) return;
+    const text = draftMessagePreview(activeDraftId()).text;
+    if (text) askSideQuestion(agent, sessionId, text, { draftId: activeDraftId() });
+  };
+  // Cmd/Ctrl+Enter in the composer: BTW while Claude works (inactive when the draft holds an image).
+  useEffect(() => {
+    const key = (e) => {
+      if (e.key !== 'Enter' || !(isMac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey) return;
+      if (!draftRef.current || !draftRef.current.contains(document.activeElement)) return;
+      if (!btwMode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onBtw();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  });
+
+  /** The Send dropdown and a draft tab's context menu: the same entries, order and actions. */
+  const menuItems = () => {
+    const did = activeDraftId();
+    const targets = mergeTargets(did);
+    const items = [
+      { label: t('Preview & edit message'), onClick: () => setPreview(true) },
+      // The Goal submenu: the native goal's state and the agent's own operations (also during execution).
+      { label: t('Goal'), action: 'goal', openAt: (at) => openGoalMenu(at, agent) },
+      { label: t('Task notification settings…'), action: 'task-settings', disabled: !running, title: running ? undefined : t('Available while a task runs in this conversation'), onClick: () => openTaskSettings(agent, sessionId) },
+      { label: t('Delete current draft'), action: 'delete-draft', onClick: () => removeDraft(activeDraftId()) },
+    ];
+    if (storeOf().order.length > 1) {
+      items.push({ label: t('Merge into another draft'), action: 'merge', disabled: !targets.length, title: targets.length ? undefined : t('No other draft holds anything'),
+        sub: () => targets.map((id) => ({ label: `${storeOf().order.indexOf(id) + 1} · ${tabTitle(draftView(getState(), id))}`, onClick: () => mergeDraft(did, id) })) });
+    }
+    return items;
+  };
+  const openMenuAt = (at) => {
+    const items = menuItems();
+    openContextMenu(at, items.map((it) => ({ ...it, label: it.openAt ? `${it.label} ›` : it.label, onClick: it.openAt ? () => setTimeout(() => it.openAt(at), 0) : it.sub ? () => setTimeout(() => openContextMenu(at, [{ heading: t('Merge into another draft') }, ...it.sub()], { label: t('Merge into another draft') }), 0) : it.onClick })), { label: t('Draft') });
+  };
+
+  const foreign = chat && chat.cwd && repo && chat.cwd !== repo.path;
+  const known = sessionId ? ((sessions || []).find((x) => x.id === sessionId) || (recent || []).find((x) => x.id === sessionId)) : null;
+  const [titleMeta, setTitleMeta] = useState(null);
+  useEffect(() => { setTitleMeta(null); }, [sessionId]);
+  const sessionTitle = sessionId ? ((titleMeta && titleMeta.title) || (known && known.title) || (chat && chat.title) || (chat && chat.messages && chat.messages.find((m) => m.role === 'user')?.text) || sessionId) : (chat && chat.branchOf ? t('Branch of a conversation') : t('New conversation'));
+  const current = sessionId ? { ...(known || { id: sessionId, cwd: chat && chat.cwd, updatedAt: 0 }), ...(titleMeta || {}), id: sessionId, title: String(sessionTitle).replace(/\s+/g, ' ') } : null;
+  const msgs = (chat && chat.messages) || [];
+  const lastAssistant = (() => { for (let k = msgs.length - 1; k >= 0; k -= 1) if (msgs[k].role === 'assistant') return k; return -1; })();
+
+  return (
+    <div class="agent-panel" ref={panelRef}>
+      <div class="agent-head">
+        <span class="agent-icon">{agent === 'claude' ? <IconClaude size={16} /> : <IconCodex size={16} />}</span>
+        <div role="button" tabIndex={0} class="session-btn" data-tip={current ? undefined : t('Show conversation history')} aria-label={t('Show conversation history')} aria-expanded={showSessions}
+          onContextMenu={current ? (e) => sessionMenu(e, current) : undefined}
+          onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setShowSessions(!showSessions); } if (e.key === 'F2' && current) { e.preventDefault(); setEditing('title'); } }}
+          onClick={(e) => { if (editing === 'title' || e.detail > 1) return; setShowSessions(!showSessions); }}
+          onDblClick={(e) => { e.preventDefault(); setShowSessions(false); if (current) setEditing('title'); }}>
+          {current
+            ? <ConvTitle s={current} editing={editing === 'title'} onRename={(v) => renameTo(current, v)} onPin={() => patchMeta(current, { pinned: !current.pinned })} />
+            : <span class="conv-title"><span class="conv-title-text session-title">{sessionTitle}</span></span>}
+          <IconChevronDown size={12} />
+        </div>
+        <button class="btn icon" title={t('Start a new conversation')} aria-label={t('Start a new conversation')} onClick={() => { setShowSessions(false); newConversation(agent, tab); }}><IconPlus size={16} /></button>
+        <Popover open={showSessions} onClose={() => setShowSessions(false)} anchor="down" className="sessions-pop">
+          <div class="seg small">
+            <button class={scope === 'repo' && !showHidden ? 'on' : ''} onClick={() => { setShowHidden(false); setState({ sessionScope: 'repo' }); }}>{t(repo.directoryOnly ? 'Current folder' : 'This repository')}</button>
+            <button hidden={repo.directoryOnly} class={scope === 'all' && !showHidden ? 'on' : ''} onClick={() => { setShowHidden(false); setState({ sessionScope: 'all' }); }}>{t('All repositories')}</button>
+            <button class={`hidden-view ${showHidden ? 'on' : ''}`} title={t('Conversations you hid from this list')} onClick={() => setShowHidden(!showHidden)}>{t('Hidden')}{(sessions || []).some((x) => x.hidden) ? ` (${sessions.filter((x) => x.hidden).length})` : ''}</button>
+            <button class="btn icon tiny" title={t('Refresh the list')} aria-label={t('Refresh the list')} onClick={() => loadSessions()}><IconRefresh size={13} /></button>
+          </div>
+          <div class="sessions-list">
+            {sessions == null && <div class="muted small pad">{t('Loading…')}</div>}
+            {sessions && !listed.length && <div class="muted small pad">{showHidden ? t('No hidden conversations.') : t('No conversations yet.')}</div>}
+            {listed.map((s) => (
+              <div key={s.id} class={`session-row-wrap ${s.pinned ? 'pinned' : ''}`}>
+                <SessionRow s={s} agent={agent} selected={s.id === sessionId} editing={editing === `list:${s.id}`}
+                  detail={`${timeAgo(s.updatedAt)}${(scope === 'all' || showHidden) && s.cwd ? ` · ${s.cwd}` : ''}`}
+                  onOpen={() => { selectConversation(agent, tab, s.id); setShowSessions(false); }}
+                  onEdit={() => setEditing(`list:${s.id}`)} onRename={(v) => renameTo(s, v)}
+                  onPin={() => patchMeta(s, { pinned: !s.pinned })} onMenu={(e) => sessionMenu(e, s)} />
+                {showHidden && <button class="btn small restore-btn" onClick={() => patchMeta(s, { hidden: false })}>{t('Restore')}</button>}
+              </div>
+            ))}
+          </div>
+        </Popover>
+      </div>
+      {auth && !auth.signedIn && (
+        <div class="signin-banner">
+          <b>{t('{a} is not signed in.', { a: AGENT_NAMES[agent] })}</b> {t('Sign in on the VPS over SSH:')} <code>{auth.signInCommand}</code>
+          <button class="btn small" onClick={async () => { const r = await api.get('/api/agents/capabilities'); setState({ caps: r.capabilities, agentAuth: r.auth }); }}>{t('Check again')}</button>
+        </div>
+      )}
+      <ChatHistory agent={agent} chatId={chatKey(agent, sessionId)} listRef={listRef} version={historyVersion} onCopy={copyMathSource}>
+        {chat && chat.loading && <div class="muted small pad">{t('Loading conversation…')}</div>}
+        {chat && chat.error && <div class="msg-error">{chat.error}</div>}
+        {!sessionId && !(chat && chat.messages && chat.messages.length) && (
+          <div class="empty-chat">
+            <div class="recent-convs" data-recent-conversations>
+              <h3 class="recent-heading">{t('Recent chat history')}</h3>
+              <div class="muted small section-label">{t(repo.directoryOnly ? 'Recent conversations in this folder' : 'Recent conversations in this repository')}</div>
+              {recent == null && <div class="muted small pad">{t('Loading…')}</div>}
+              {recent && !recentListed.length && <div class="muted small recent-empty">{t('No conversations here yet. Your next message starts one.')}</div>}
+              {recentListed.length > 0 && (
+                <div class="recent-list" data-recent-list>
+                  {recentListed.map((s) => (
+                    <SessionRow key={s.id} s={s} agent={agent} selected={false} editing={editing === `recent:${s.id}`} detail={timeAgo(s.updatedAt)}
+                      onOpen={() => selectConversation(agent, tab, s.id)}
+                      onEdit={() => setEditing(`recent:${s.id}`)} onRename={(v) => renameTo(s, v)}
+                      onPin={() => patchMeta(s, { pinned: !s.pinned })} onMenu={(e) => sessionMenu(e, s)} />
+                  ))}
+                </div>
+              )}
+            </div>
+            <p>{t('Select text in the PDF to add notes, or write a general comment below.')}</p>
+            <p class="muted small">{t('Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds no prompt.', { a: AGENT_NAMES[agent] })}</p>
+          </div>
+        )}
+        {chat && msgs.map((m, k) => (m.role === 'user'
+          ? <UserMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} />
+          : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />))}
+        {chat && (chat.approvals || []).map((a) => <ApprovalCard key={a.requestId} agent={agent} sessionId={sessionId} req={a} />)}
+        {running && <div class="running-line"><span class="spinner" /> {t('{a} is working…', { a: AGENT_NAMES[agent] })} {chat.task && chat.task.paper ? <span class="muted small">({chat.task.paper})</span> : ''}</div>}
+        {sessionId && <ReplyMarkers listRef={listRef} agent={agent} sessionId={sessionId} version={historyVersion} />}
+      </ChatHistory>
+      <GoalIndicator agent={agent} sessionId={sessionId} />
+      {foreign && <div class="file-banner warn">{t('This conversation belongs to {p}. Open that repository to continue it.', { p: chat.cwd })}</div>}
+      {chat && chat.btw && (
+        <div class={`btw-view ${chat.btw.status}`} role="status" data-btw>
+          <div class="btw-head"><b>/btw</b> <span class="muted">{chat.btw.question}</span><span class="spacer" /><button class="btn icon tiny" aria-label={t('Dismiss')} title={t('Dismiss')} onClick={() => dismissSideQuestion(agent, sessionId)}><IconClose size={12} /></button></div>
+          {chat.btw.status === 'asking' && <div class="muted small"><span class="spinner" /> {t('Asking…')}</div>}
+          {chat.btw.status === 'answered' && <div class="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(chat.btw.answer || '') }} />}
+          {chat.btw.status === 'error' && <div class="msg-error">{t('Side question unavailable: {e}', { e: chat.btw.error })}</div>}
+        </div>
+      )}
+      <div class="compose-resize" role="separator" aria-orientation="horizontal" aria-label={t('Resize message area')} tabIndex={0}
+        onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); } }}
+        onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeDraft(e.clientY); }}
+        onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); resizeDraft(draftRef.current.getBoundingClientRect().top + (e.key === 'ArrowUp' ? -18 : 18)); } }} />
+      <div class={`draft ${draftHeight != null ? 'manual-height' : ''} ${numbered.length ? 'with-notes' : ''} ${draftCount > 1 ? 'multi-drafts' : 'single-draft'}`} ref={draftRef} style={draftHeight == null ? undefined : { height: draftHeight }}>
+        <DraftStrip onTabMenu={(e) => openMenuAt(e)} />
+        {queue.length > 0 && (
+          <div class="queued-list" aria-label={t('Queued messages')}>
+            {queue.map((q) => (
+              <div key={q.id} class={`queued-msg ${q.status}`} data-queue-id={q.id}>
+                <span class="queued-label">{q.status === 'steering' ? t('Steering…') : q.status === 'failed' ? t('Not sent') : t('Queued')}</span>
+                <span class="queued-text" title={q.text || ''}>{(q.text || '').replace(/\s+/g, ' ').slice(0, 160) || t('(image)')}{(q.images || []).length ? ` · ${t('{n} image(s)', { n: q.images.length })}` : ''}</span>
+                {running && q.status !== 'steering' && q.status !== 'failed' && <button class="btn small steer-btn" title={t('Deliver this message to the running reply now; the agent takes it into account while it keeps working')} onClick={() => steerQueued(agent, cKey, q.id)}>{t('Steer')}</button>}
+                {!running && q.status === 'failed' && <button class="btn small" onClick={() => retryQueued(agent, cKey, q.id)}>{t('Send')}</button>}
+                {q.status !== 'steering' && <button class="btn icon tiny" data-action="unqueue" title={t('Back to the composer for editing')} aria-label={t('Back to the composer for editing')} onClick={() => unqueueToDraft(cKey, q.id)}><IconClose size={12} /></button>}
+                {q.status === 'steering' && <span class="queued-note muted small">{t('Waiting for {a} to take it into the current reply', { a: AGENT_NAMES[agent] })}</span>}
+                {q.error && <span class="queued-error small" role="status">{q.error}{q.status === 'steerFailed' ? ` ${t('It stays queued.')}` : ''}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+        <DraftComposer agent={agent} onSend={onSend} sending={sending} suggestion={suggestion} onUpArrow={recallLastPrompt} />
+        <div class="composer-row">
+          <PermissionsMenu agent={agent} sessionId={sessionId} />
+          <ModelSelector agent={agent} sessionId={sessionId} />
+          <span class="spacer" />
+          {running && <button class="btn danger" data-action="stop" disabled={!!(chat && chat.stopping)} title={chat && chat.goal && chat.goal.status === 'active' ? t('Stop the whole execution, including the goal’s further turns') : t('Stop the running turn')} onClick={() => stopAgent(agent, sessionId)}><IconStop size={14} /> {chat && chat.stopping ? t('Stopping…') : t('Stop')}</button>}
+          {btwMode && (
+            <span class="tip-wrap" data-tip={hasImage ? t('Text only') : undefined}>
+              <button class="btn btw-btn" data-action="btw" disabled={hasImage || sending} aria-disabled={hasImage} title={hasImage ? undefined : t('Ask a side question about this conversation ({k}+Enter)', { k: isMac ? 'Cmd' : 'Ctrl' })} onClick={onBtw}>BTW</button>
+            </span>
+          )}
+          <div class={`split-btn send-${agent}`} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!sending) setMenu(true); }}>
+            <button class="btn primary main" data-action="send" disabled={sending || foreign} title={clickTip(running ? t('queue this message; it is sent when the reply finishes') : t('send'), t('open send options'))} onClick={onSend}>{running && !draftEmpty ? t('Queue') : numbered.length ? t('Send ({n})', { n: numbered.length }) : t('Send')}</button>
+            <button class="btn primary arrow" disabled={sending} title={clickTip(t('open send options'), t('open send options'))} aria-label={t('More send options')} aria-haspopup="menu" onClick={() => setMenu(!menu)}><IconChevronDown size={14} /></button>
+            <Popover open={menu} onClose={() => setMenu(false)} className="send-menu">
+              {menuItems().map((it) => (it.sub || it.openAt
+                ? <button key={it.label} class="pop-item" data-action={it.action} disabled={it.disabled} title={it.title} aria-haspopup="menu" onClick={(e) => { setMenu(false); const r = e.currentTarget.getBoundingClientRect(); const at = { x: r.left, y: r.top }; setTimeout(() => (it.openAt ? it.openAt(at) : openContextMenu(at, [{ heading: t('Merge into another draft') }, ...it.sub()], { label: t('Merge into another draft') })), 0); }}>{it.label} ›</button>
+                : <button key={it.label} class="pop-item" data-action={it.action} disabled={it.disabled} title={it.title} onClick={() => { setMenu(false); it.onClick(); }}>{it.label}</button>))}
+            </Popover>
+          </div>
+        </div>
+      </div>
+      {preview && <PreviewDialog agent={agent} onClose={() => setPreview(false)}
+        onSend={() => { setPreview(false); doSend(); }}
+        onDelete={(id) => { setPreview(false); removeDraft(id); }} />}
+      {closing && closing.id === draftId && <PreviewDialog key={closing.at} agent={agent} title={t('Close this draft?')}
+        onClose={() => setState({ draftClose: null })}
+        onDelete={(id) => removeDraft(id)}
+        onSend={(id) => { setState({ draftClose: null }); doSend(id); }} />}
+      <RetryDialog />
+      <ReleaseSessionDialog />
+    </div>
+  );
+}
+
+/**
+ * Release a Codex conversation's writer lock held by an external Codex CLI:
+ * the owner and the exact command are shown first; the command runs only
+ * after Confirm and run, and only if the same process still holds the lock.
+ */
+function ReleaseSessionDialog() {
+  const d = useStore((s) => s.releaseDialog);
+  const [info, setInfo] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    setInfo(null);
+    try { setInfo(await api.get('/api/agents/codex-lock', { sessionId: d.sessionId })); } catch (e) { setInfo({ error: e.message }); }
+  };
+  useEffect(() => { if (d) load(); }, [d && d.sessionId]);
+  if (!d) return null;
+  const close = () => { setInfo(null); setState({ releaseDialog: null }); };
+  const confirm = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post('/api/agents/codex-lock/release', { sessionId: d.sessionId, pid: info.pid, token: info.token });
+      if (r.status === 'changed') { setInfo({ ...r.owner, changed: true }); return; }
+      toast(r.status === 'free' ? t('The conversation is free; it can be resumed.') : t('Session released. Send your draft again in this conversation.'));
+      for (const x of getState().toasts || []) if (x.lockSession === d.sessionId) dismissToast(x.id);
+      close();
+    } catch (e) { setInfo({ ...info, error: e.message }); } finally { setBusy(false); }
+  };
+  return (
+    <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+      <div class="modal release-dialog" role="dialog" aria-label={t('Release session')}>
+        <div class="modal-title">{t('Release session')}</div>
+        {!info && <div class="muted small">{t('Looking up the lock owner…')}</div>}
+        {info && info.status === 'free' && <p>{t('No process holds this conversation now. It can be resumed.')}</p>}
+        {info && info.status === 'unavailable' && <p class="error">{info.reason}</p>}
+        {info && info.status === 'owned' && (
+          <>
+            {info.changed && <p class="file-banner warn small">{t('The lock owner changed. Review the new command before confirming.')}</p>}
+            <p>{t('Codex CLI process {p} holds this conversation’s writer lock. WebAiTeX will ask it to exit normally with:', { p: info.pid })}</p>
+            <pre class="release-cmd" data-command>{info.command}</pre>
+            <p class="muted small">{t('This can interrupt work still running in that CLI.')}</p>
+            {info.processCommand && <p class="muted small">{t('Process: {c}', { c: info.processCommand })}</p>}
+          </>
+        )}
+        {info && info.error && <p class="error">{info.error}</p>}
+        <div class="modal-actions">
+          <span class="spacer" />
+          <button class="btn" onClick={close}>{t('Cancel')}</button>
+          {info && info.status === 'owned' && <button class="btn danger" data-action="confirm-release" disabled={busy} onClick={confirm}>{t('Confirm and run')}</button>}
+        </div>
+      </div>
+    </div>
+  );
+}

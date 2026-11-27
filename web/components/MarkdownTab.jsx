@@ -1,0 +1,751 @@
+// Markdown files: Source, Preview and Split, like TeX / PDF / Split for papers.
+//
+// The preview is rendered directly from the source (no build) with source line
+// ranges on every block, which notes, navigation in both directions and
+// synchronised scrolling use. Preview tools follow the PDF: Normal selection,
+// Text cursor (quote / insertion point) and Rectangle (region / insertion point).
+import { openSourceCompare } from './CompareTab.jsx';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { loadText } from '../doccache.js';
+import { useStore, setState, getState } from '../store.js';
+import { t } from '../i18n.js';
+import { updateTab, sendDraft, targetAgent, openPath, openIndependentPreview, updateNote, getDraft } from '../actions.js';
+import { ReturnControl } from './ReturnControl.jsx';
+import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
+import { editorApis, previewApis } from '../panes.js';
+import { renderMarkdownDocument, resolveRelative } from '../mdrender.js';
+import { rectangleHandle, dragRectangle } from '../pdf/rectangle.js';
+import { noteColor } from '../pdf/PdfViewer.jsx';
+import { createSourceNote, locateNote, restoreNoteSelection } from '../notes.js';
+import { TextFilePane } from './TextFilePane.jsx';
+import { usePreviewGestures, usePopupDismissOnPress, selectFromLink } from '../gestures.js';
+import { quoteInRect } from '../rectquote.js';
+import { copyMathSource } from '../math.js';
+import { NoteEditor } from './NoteEditor.jsx';
+import { Toolbar, SplitBody } from './DocToolbar.jsx';
+import { DocFind } from './DocFind.jsx';
+import { lastZone } from '../focuszone.js';
+import { toggleElementSelection } from '../drafts.js';
+import { pressElement } from '../draftdrag.js';
+import { isMac, keyLabel, keyBinding } from '../prefs.js';
+import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
+
+const BASE_FONT = 15;
+
+/** Leaf blocks: elements with a source range and no nested block. */
+function leafBlocks(root) {
+  return [...root.querySelectorAll('[data-line]')].filter((el) => !el.querySelector('[data-line]'));
+}
+const range = (el) => ({ start: Number(el.dataset.line), end: Number(el.dataset.lineEnd || el.dataset.line) });
+
+function nodePath(root, node) {
+  const path = [];
+  while (node && node !== root) {
+    const parent = node.parentNode;
+    if (!parent) return null;
+    path.unshift(Array.prototype.indexOf.call(parent.childNodes, node));
+    node = parent;
+  }
+  return node === root ? path : null;
+}
+function resolvePath(root, path) {
+  let node = root;
+  for (const i of path || []) { node = node?.childNodes[i]; if (!node) return null; }
+  return node;
+}
+function domRange(root, sel) {
+  if (!sel || !sel.start || !sel.end) return null;
+  const a = resolvePath(root, sel.start.path);
+  const b = resolvePath(root, sel.end.path);
+  if (!a || !b) return null;
+  try {
+    const r = document.createRange();
+    r.setStart(a, Math.min(sel.start.offset, a.length ?? a.childNodes.length));
+    r.setEnd(b, Math.min(sel.end.offset, b.length ?? b.childNodes.length));
+    return r;
+  } catch { return null; }
+}
+
+export function MarkdownPreview({ tab, text, onUserScroll }) {
+  const repo = useStore((s) => s.repo);
+  const notes = useStore((s) => getDraft(s).notes) || [];
+  const activeId = useStore((s) => s.activeNoteId);
+  const popupId = useStore((s) => s.popupNoteId);
+  const scrollRef = useRef();
+  const docRef = useRef();
+  const start = useRef(null);
+  const programmatic = useRef(0);
+  const [drag, setDrag] = useState(null);
+  const [geom, setGeom] = useState(null);
+  const [flash, setFlash] = useState(null);
+  // The return position (per tab, see returnpos.js): { top } before the last internal-link jump.
+  const saved = useReturn(tab.id);
+  const [btnAt, setBtnAt] = useState(null);
+  const swapRef = useRef(null);
+  swapRef.current = () => {
+    const r = getReturn(tab.id);
+    const el = scrollRef.current;
+    if (!r || !el || !el.offsetParent) return false;
+    const cur = el.scrollTop;
+    programmatic.current = performance.now() + 300;
+    el.scrollTop = r.pos.top;
+    setReturn(tab.id, { top: cur }, { show: false });
+    setBtnAt(Date.now());
+    return true;
+  };
+  useSwapper(tab.id, swapRef);
+  const zoom = tab.mdZoom || 1;
+  const tool = tab.tool || 'normal';
+  const html = useMemo(() => renderMarkdownDocument(text || '', {
+    resolveImage: (u) => {
+      if (!u) return '';
+      if (/^https?:\/\//i.test(u)) return u;
+      const rel = u.startsWith('/') ? u : resolveRelative(tab.path, decodeURI(u));
+      if (rel == null) return '';
+      return tab.source ? tab.source.raw(rel) : api.rawUrl({ repo: repo.path, path: rel });
+    },
+  }), [text, tab.path, repo && repo.path]);
+  const numbered = notes.map((n, i) => ({ ...n, num: i + 1 }));
+  const active = numbered.find((n) => n.id === activeId && n.origin === 'source' && n.source?.file === tab.path) || null;
+
+  const toContent = (clientX, clientY) => {
+    const r = docRef.current.getBoundingClientRect();
+    return { x: (clientX - r.left) / zoom, y: (clientY - r.top) / zoom };
+  };
+  const contentSize = () => ({ w: docRef.current.offsetWidth / zoom, h: docRef.current.offsetHeight / zoom });
+  const blockAt = (clientX, clientY) => {
+    let best = null;
+    for (const el of leafBlocks(docRef.current)) {
+      const r = el.getBoundingClientRect();
+      if (clientY >= r.top && clientY <= r.bottom) {
+        if (!best || r.height < best.r.height) best = { el, r };
+      }
+    }
+    if (best) return best.el;
+    let near = null;
+    for (const el of leafBlocks(docRef.current)) {
+      const r = el.getBoundingClientRect();
+      const d = clientY < r.top ? r.top - clientY : clientY - r.bottom;
+      if (!near || d < near.d) near = { el, d };
+    }
+    return near && near.el;
+  };
+
+  // Geometry of the active note in client-independent content coordinates.
+  useLayoutEffect(() => {
+    if (!active || !docRef.current) { setGeom(null); if (window.CSS && CSS.highlights) CSS.highlights.delete('md-note'); return; }
+    const p = active.preview;
+    let box = null;
+    if (p && p.sel) {
+      const r = domRange(docRef.current, p.sel);
+      if (r) {
+        if (window.CSS && CSS.highlights && window.Highlight) CSS.highlights.set('md-note', new Highlight(r));
+        const b = r.getBoundingClientRect();
+        const o = docRef.current.getBoundingClientRect();
+        box = { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, w: b.width / zoom, h: b.height / zoom };
+      }
+    } else if (window.CSS && CSS.highlights) CSS.highlights.delete('md-note');
+    if (p && p.rect) box = p.rect;
+    if (p && p.caret) box = { x: p.caret.x - 1, y: p.caret.y, w: 2, h: p.caret.h };
+    if (!box) {
+      // Notes written in the source pane: mark the blocks of their lines.
+      const els = leafBlocks(docRef.current).filter((el) => { const g = range(el); return g.end >= active.source.startLine && g.start <= active.source.endLine; });
+      if (els.length) {
+        const o = docRef.current.getBoundingClientRect();
+        const rs = els.map((el) => el.getBoundingClientRect());
+        const top = Math.min(...rs.map((r) => r.top)); const bottom = Math.max(...rs.map((r) => r.bottom));
+        box = { x: 0, y: (top - o.top) / zoom - 2, w: docRef.current.offsetWidth / zoom, h: (bottom - top) / zoom + 4, lines: true };
+      }
+    }
+    setGeom(box);
+  }, [active && active.id, active && JSON.stringify(active.preview), active && active.source && active.source.startLine, html, zoom]);
+  useEffect(() => () => { if (window.CSS && CSS.highlights) CSS.highlights.delete('md-note'); }, []);
+
+  // Reading position: saved about 150 ms after scrolling stops (the workspace
+  // save follows 500 ms later); restored once the document has laid out,
+  // and again as images load, until the user scrolls or navigates.
+  const posTimer = useRef(null);
+  const restore = useRef({ done: false, user: false });
+  const blockTop = (el) => el.getBoundingClientRect().top - scrollRef.current.getBoundingClientRect().top + scrollRef.current.scrollTop;
+  const savePosition = () => {
+    clearTimeout(posTimer.current);
+    posTimer.current = setTimeout(() => {
+      posTimer.current = null;
+      if (!scrollRef.current || tab.readOnly) return;
+      const pos = captureBlock(docRef.current, scrollRef.current.scrollTop, blockTop, zoom);
+      const live = getState().tabs.find((x) => x.id === tab.id);
+      if (pos && live && JSON.stringify(live.readPos) !== JSON.stringify(pos)) updateTab(tab.id, { readPos: pos });
+    }, 150);
+  };
+  // Closing the tab saves a pending position at once.
+  useEffect(() => {
+    const flush = (e) => {
+      if ((e.detail != null && e.detail !== tab.id) || !posTimer.current || !scrollRef.current || tab.readOnly) return;
+      clearTimeout(posTimer.current);
+      posTimer.current = null;
+      const pos = captureBlock(docRef.current, scrollRef.current.scrollTop, blockTop, zoom);
+      if (pos) updateTab(tab.id, { readPos: pos });
+    };
+    window.addEventListener('webaitex:flush-position', flush);
+    return () => window.removeEventListener('webaitex:flush-position', flush);
+  });
+  const [topAt, setTopAt] = useState(null); // Back to top after a restored position
+  const applySaved = () => {
+    const el = scrollRef.current;
+    if (!el || restore.current.user || !tab.readPos) return;
+    const top = blockScrollTop(docRef.current, tab.readPos, blockTop, zoom);
+    if (top == null) return;
+    programmatic.current = performance.now() + 250;
+    el.scrollTop = top;
+  };
+  useLayoutEffect(() => {
+    if (restore.current.done || !html || text == null) return undefined;
+    restore.current.done = true;
+    if (!tab.readPos || explicitNavigation(tab)) { restore.current.user = true; backToTopOffered.add(tab.id); return undefined; }
+    applySaved();
+    if (!backToTopOffered.has(tab.id) && !tab.guest) {
+      backToTopOffered.add(tab.id);
+      if (scrollRef.current && scrollRef.current.scrollTop > 40) setTopAt(Date.now());
+    }
+    const imgs = docRef.current ? [...docRef.current.querySelectorAll('img')] : [];
+    const again = () => applySaved();
+    imgs.forEach((i) => i.addEventListener('load', again));
+    const stop = setTimeout(() => { restore.current.user = true; }, 4000);
+    return () => { clearTimeout(stop); imgs.forEach((i) => i.removeEventListener('load', again)); };
+  }, [html]);
+
+  const scrollToY = (y, center = true) => {
+    const el = scrollRef.current;
+    restore.current.user = true;
+    programmatic.current = performance.now() + 250;
+    const top = el.scrollTop + docRef.current.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    el.scrollTop = Math.max(0, top + y * zoom - (center ? el.clientHeight / 2 : 40));
+  };
+
+  // Reveal requests (clicking a note in chat, navigation from the source).
+  useEffect(() => {
+    const req = tab.previewReveal;
+    if (!req || !docRef.current) return;
+    const id = setTimeout(() => {
+      if (req.noteId && req.noteId === active?.id && geom) { scrollToY(geom.y + geom.h / 2); return; }
+      if (req.noteId) return; // waits for the Note's geometry
+      if (req.anchor) {
+        const el = docRef.current.querySelector(`[id="${String(req.anchor).replace(/"/g, '')}"]`);
+        const l = el && Number((el.closest('[data-line]') || el).dataset.line);
+        if (l) { api0.scrollToLine(l, 0, { flash: req.flash !== false }); return; }
+      }
+      if (req.line) api0.scrollToLine(req.line, 0, { flash: req.flash !== false });
+    }, 30);
+    return () => clearTimeout(id);
+  }, [tab.previewReveal && tab.previewReveal.at, geom]);
+
+  const api0 = {
+    centerLine() {
+      const el = scrollRef.current;
+      if (!el || !docRef.current) return null;
+      const r = el.getBoundingClientRect();
+      const block = blockAt(r.left + r.width / 2, r.top + el.clientHeight / 2);
+      if (!block) return null;
+      const b = block.getBoundingClientRect();
+      const g = range(block);
+      const frac = b.height ? Math.min(1, Math.max(0, (r.top + el.clientHeight / 2 - b.top) / b.height)) : 0;
+      const pos = g.start + frac * (g.end - g.start + 1);
+      return { line: Math.floor(pos), frac: pos - Math.floor(pos) };
+    },
+    scrollToLine(line, frac = 0, { flash: doFlash = false } = {}) {
+      if (!docRef.current) return;
+      const blocks = leafBlocks(docRef.current);
+      let target = blocks.find((el) => { const g = range(el); return line >= g.start && line <= g.end; });
+      if (!target) target = blocks.filter((el) => range(el).start <= line).pop() || blocks[0];
+      if (!target) return;
+      const g = range(target);
+      const o = docRef.current.getBoundingClientRect();
+      const b = target.getBoundingClientRect();
+      const within = Math.min(1, Math.max(0, (line - g.start + frac) / (g.end - g.start + 1)));
+      scrollToY((b.top - o.top + b.height * within) / zoom);
+      if (doFlash) { setFlash({ y: (b.top - o.top) / zoom, h: b.height / zoom, at: Date.now() }); setTimeout(() => setFlash(null), 1600); }
+    },
+    findRoot: () => docRef.current,
+    scroller: () => scrollRef.current,
+    selectionLine() {
+      const sel = window.getSelection();
+      if (!sel || !sel.rangeCount || !docRef.current.contains(sel.anchorNode)) return null;
+      const el = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest('[data-line]');
+      return el ? range(el).start : null;
+    },
+  };
+  useEffect(() => { previewApis.set(tab.id, { current: api0 }); return () => previewApis.delete(tab.id); });
+
+  const revealSource = (line) => {
+    updateTab(tab.id, { view: tab.view === 'preview' ? 'split' : tab.view, reveal: { file: tab.path, line, at: Date.now() } });
+  };
+
+  const create = (info, existingId) => {
+    if (tab.readOnly) return null;
+    const lines = String(text || '').split('\n');
+    const source = { file: tab.path, startLine: info.startLine, endLine: info.endLine };
+    const fragment = lines.slice(info.startLine - 1, info.endLine).join('\n');
+    if (existingId) {
+      updateNote(existingId, { kind: info.kind, quote: info.quote, source, preview: info.preview, texFragment: info.kind === 'rect' ? fragment : '' });
+      setState({ activeNoteId: existingId, popupNoteId: existingId });
+      return;
+    }
+    const id = createSourceNote(tab, tab.path, { kind: info.kind, quote: info.quote, startLine: info.startLine, endLine: info.endLine }, true);
+    updateNote(id, { pane: 'preview', preview: info.preview, texFragment: info.kind === 'rect' ? fragment : '' });
+  };
+
+  const pointNote = (clientX, clientY) => {
+    let node = null; let offset = 0;
+    if (document.caretPositionFromPoint) { const c = document.caretPositionFromPoint(clientX, clientY); if (c) { node = c.offsetNode; offset = c.offset; } }
+    else if (document.caretRangeFromPoint) { const c = document.caretRangeFromPoint(clientX, clientY); if (c) { node = c.startContainer; offset = c.startOffset; } }
+    const block = (node && docRef.current.contains(node) ? (node.nodeType === 1 ? node : node.parentElement).closest('[data-line]') : null) || blockAt(clientX, clientY);
+    if (!block) return;
+    const g = range(block);
+    let quote = '';
+    let caret = null;
+    if (node && node.nodeType === 3 && block.contains(node)) {
+      const pre = document.createRange();
+      pre.setStart(block, 0); pre.setEnd(node, offset);
+      const all = block.textContent;
+      const at = pre.toString().length;
+      quote = `${all.slice(Math.max(0, at - 48), at).replace(/\s+/g, ' ').trimStart()}▏${all.slice(at, at + 48).replace(/\s+/g, ' ').trimEnd()}`;
+      const cr = document.createRange();
+      cr.setStart(node, offset); cr.setEnd(node, offset);
+      const b = cr.getClientRects()[0] || block.getBoundingClientRect();
+      const o = docRef.current.getBoundingClientRect();
+      caret = { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, h: Math.max(12, b.height / zoom) };
+    } else {
+      const b = block.getBoundingClientRect();
+      const o = docRef.current.getBoundingClientRect();
+      quote = `▏${block.textContent.slice(0, 80).replace(/\s+/g, ' ')}`;
+      caret = { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, h: Math.min(24, b.height / zoom) };
+    }
+    create({ kind: 'point', quote, startLine: g.start, endLine: g.start, preview: { caret } });
+  };
+
+  /** A rectangle Note for the blocks a content-space rectangle covers. */
+  const rectNote = (rect, hitId) => {
+    const o = docRef.current.getBoundingClientRect();
+    const inside = leafBlocks(docRef.current).filter((el) => {
+      const b = el.getBoundingClientRect();
+      const y0 = (b.top - o.top) / zoom; const y1 = (b.bottom - o.top) / zoom;
+      const x0 = (b.left - o.left) / zoom; const x1 = (b.right - o.left) / zoom;
+      return y1 > rect.y && y0 < rect.y + rect.h && x1 > rect.x && x0 < rect.x + rect.w;
+    });
+    if (!inside.length) return;
+    // The characters inside the box, from their rendered positions (as in the HTML preview);
+    // the source lines are those of their blocks. Images, or text that cannot be located,
+    // quote the touched blocks whole; the quotation is never empty.
+    const client = { x: o.left + rect.x * zoom, y: o.top + rect.y * zoom, w: rect.w * zoom, h: rect.h * zoom };
+    const chars = quoteInRect(docRef.current, client, (el) => !!el.closest('.md-marker, .note-popup, .md-overlay, .katex-mathml, .code-corner, .code-copy, .code-wrap, .md-anchor-preview'));
+    const lineEl = (c) => c && (c.node.parentElement.closest('[data-line]'));
+    const a = lineEl(chars.first); const b = lineEl(chars.last);
+    let quote = chars.text;
+    let startLine = a ? range(a).start : null;
+    let endLine = b ? Math.max(range(b).end, startLine || 0) : null;
+    const images = inside.flatMap((el) => [...(el.tagName === 'IMG' ? [el] : el.querySelectorAll('img'))]).filter((im) => { const bb = im.getBoundingClientRect(); return bb.right > client.x && bb.left < client.x + client.w && bb.bottom > client.y && bb.top < client.y + client.h; });
+    if (images.length) quote = [quote, ...images.map((im) => `[image: ${im.alt || im.dataset.src || im.getAttribute('src') || ''}]`)].filter(Boolean).join('\n');
+    if (!quote) quote = inside.map((el) => (el.tagName === 'PRE' ? el.textContent : el.innerText.replace(/\s+/g, ' ').trim())).filter(Boolean).join('\n');
+    if (!quote) return;
+    if (startLine == null) { startLine = Math.min(...inside.map((el) => range(el).start)); endLine = Math.max(...inside.map((el) => range(el).end)); }
+    create({ kind: 'rect', quote, startLine, endLine, preview: { rect } }, hitId);
+  };
+
+  /** A text Note for the current selection in the preview; false when there is none. */
+  const textNote = () => {
+    const sel = window.getSelection();
+    if (!(sel && !sel.isCollapsed && sel.rangeCount && docRef.current.contains(sel.anchorNode) && sel.toString().trim())) return false;
+    const r = sel.getRangeAt(0);
+    const startEl = (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement).closest('[data-line]');
+    const endEl = (r.endContainer.nodeType === 1 ? r.endContainer : r.endContainer.parentElement).closest('[data-line]');
+    if (!startEl || !endEl) return false;
+    const saved = { start: { path: nodePath(docRef.current, r.startContainer), offset: r.startOffset }, end: { path: nodePath(docRef.current, r.endContainer), offset: r.endOffset } };
+    const quote = sel.toString().replace(/[ \t]+\n/g, '\n').trim();
+    sel.removeAllRanges();
+    create({ kind: 'text', quote, startLine: range(startEl).start, endLine: Math.max(range(startEl).start, range(endEl).end), preview: { sel: saved } });
+    return true;
+  };
+
+  // A press outside the open Note popup hides it first (see gestures.js).
+  usePopupDismissOnPress(scrollRef, !!popupId, () => setState({ popupNoteId: null }));
+  // Pointer-mode gestures (see gestures.js).
+  usePreviewGestures(scrollRef, {
+    active: () => tool === 'normal' && !tab.readOnly,
+    textCommit: () => { textNote(); },
+    rectUpdate: (d, x, y) => setDrag(dragRectangle(toContent(d.x0, d.y0), toContent(x, y), contentSize())),
+    rectCommit: (d, x, y) => {
+      setDrag(null);
+      const rect = dragRectangle(toContent(d.x0, d.y0), toContent(x, y), contentSize());
+      if (rect.w >= 2 && rect.h >= 2) rectNote(rect);
+    },
+    cancel: () => setDrag(null),
+    note: (e, { inSelection }) => {
+      if (inSelection && textNote()) return;
+      pointNote(e.clientX, e.clientY);
+    },
+  });
+
+  const onPointerDown = (e) => {
+    if (e.button !== 0 || !e.isPrimary || e.target.closest('.note-popup, .md-marker')) return;
+    if (e.ctrlKey && !e.metaKey && /Mac/.test(navigator.platform)) return; // macOS secondary click
+    const pt = toContent(e.clientX, e.clientY);
+    const s0 = { x: e.clientX, y: e.clientY, pt, mod: e.ctrlKey || e.metaKey, pointer: e.pointerId, link: !e.altKey && !!e.target.closest('a') };
+    if (tool === 'rect' && !s0.mod) {
+      const r = active && active.preview && active.preview.rect;
+      const handle = r ? rectangleHandle(r, pt, 5 / zoom) : null;
+      s0.hit = handle ? { note: active, handle } : null;
+      e.preventDefault();
+      scrollRef.current.setPointerCapture(e.pointerId);
+    }
+    start.current = s0;
+  };
+  const onPointerMove = (e) => {
+    if (tool !== 'rect') return;
+    const s0 = start.current;
+    const pt = toContent(e.clientX, e.clientY);
+    if (s0 && s0.pointer === e.pointerId && !s0.mod) {
+      setDrag(dragRectangle(s0.pt, pt, contentSize(), s0.hit?.note.preview.rect, s0.hit?.handle));
+      return;
+    }
+    const r = active && active.preview && active.preview.rect;
+    const handle = r ? rectangleHandle(r, pt, 5 / zoom) : null;
+    scrollRef.current.style.setProperty('--rect-cursor', handle ? (handle === 'move' ? 'move' : `${handle}-resize`) : 'crosshair');
+  };
+  const onPointerUp = (e) => {
+    const s0 = start.current;
+    if (!s0 || s0.pointer !== e.pointerId) return;
+    start.current = null;
+    setDrag(null);
+    const moved = Math.hypot(e.clientX - s0.x, e.clientY - s0.y) > 4;
+    if (s0.mod) {
+      // Cmd/Ctrl-click: on a link it opens a new tab (onClick); elsewhere it shows the source.
+      if (!moved && !s0.link) { const b = blockAt(e.clientX, e.clientY); if (b) revealSource(range(b).start); }
+      return;
+    }
+    if (tool === 'normal') return;
+    if (!moved && s0.link) return; // links navigate (see onClick)
+    if (tool === 'rect') {
+      if (moved) {
+        const rect = dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit?.note.preview.rect, s0.hit?.handle);
+        if (!s0.hit && (rect.w < 2 || rect.h < 2)) return;
+        rectNote(rect, s0.hit?.note.id);
+        return;
+      }
+      if (s0.hit) { setState({ activeNoteId: s0.hit.note.id, popupNoteId: s0.hit.note.id }); return; }
+      pointNote(e.clientX, e.clientY);
+      return;
+    }
+    // Text cursor.
+    if (textNote()) return;
+    if (moved) return;
+    pointNote(e.clientX, e.clientY);
+  };
+
+  // Links. Every press is tracked (all buttons), so a press that crosses the
+  // drag threshold never follows the link it started or ended on; the tool's
+  // drag happens instead. Plain click: follow in this preview (a same-file
+  // anchor) or open the project document's tab. Middle-click or Cmd/Ctrl+click:
+  // one new background tab with an independent preview; with Shift, a
+  // foreground tab. Option / Alt ignores links (no navigation, no preview, no
+  // browser download). External web links keep the browser's behaviour.
+  const press = useRef(null);
+  const toolRef = useRef(tool);
+  toolRef.current = tool;
+  const [linkPreview, setLinkPreview] = useState(null); // { html, left, top }
+  const hoverTimer = useRef(null);
+  const hideLinkPreview = () => { clearTimeout(hoverTimer.current); setLinkPreview(null); };
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const down = (e) => {
+      const onLink = e.target.closest && e.target.closest('a');
+      press.current = { x: e.clientX, y: e.clientY, button: e.button, link: e.altKey ? null : onLink || null, dragged: false };
+      hideLinkPreview();
+      // A left drag from a link selects text (Pointer, Text Note) like a drag elsewhere.
+      const tl = toolRef.current;
+      if (onLink && e.button === 0 && !e.shiftKey && !(e.metaKey || e.ctrlKey) && (tl === 'normal' || tl === 'text')) selectFromLink(docRef.current, e);
+    };
+    const move = (e) => {
+      const p = press.current;
+      if (p && e.buttons && !p.dragged && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4) { p.dragged = true; hideLinkPreview(); }
+    };
+    el.addEventListener('pointerdown', down, true);
+    el.addEventListener('pointermove', move, true);
+    return () => { el.removeEventListener('pointerdown', down, true); el.removeEventListener('pointermove', move, true); };
+  }, []);
+  const anchorEl = (id) => docRef.current && docRef.current.querySelector(`[id="${CSS.escape(id)}"]`);
+  /** The same-file anchor a link points to, or null. */
+  const sameFileAnchor = (a) => {
+    const href = a.getAttribute('data-href');
+    if (href == null) return null;
+    if (href.startsWith('#')) return decodeURIComponent(href.slice(1)) || null;
+    const [p, hash] = href.split('#');
+    return hash && resolveRelative(tab.path, decodeURI(p)) === tab.path ? decodeURIComponent(hash) : null;
+  };
+  const jump = (id) => {
+    const el = anchorEl(id);
+    if (!el) return;
+    const top = scrollRef.current ? scrollRef.current.scrollTop : 0;
+    scrollToY((el.getBoundingClientRect().top - docRef.current.getBoundingClientRect().top) / zoom, false);
+    setReturn(tab.id, { top }); // Return to where the link was followed (swappable)
+    setBtnAt(Date.now());
+  };
+  const followLink = (a, { newTab = false, background = false } = {}) => {
+    const href = a.getAttribute('data-href');
+    if (href == null) { if (newTab) window.open(a.href, '_blank', 'noopener,noreferrer'); return; }
+    const same = sameFileAnchor(a);
+    if (same != null) {
+      if (!newTab) { jump(same); return; }
+      if (!tab.guest && !tab.readOnly) openIndependentPreview(tab.path, { anchor: same, background });
+      return;
+    }
+    const [p, hash] = href.split('#');
+    const rel = resolveRelative(tab.path, decodeURI(p));
+    // A guest reads this one document only: other project files are not reachable.
+    if (tab.guest) { tab.onDenied && tab.onDenied(rel); return; }
+    if (!rel || tab.readOnly) return;
+    const anchor = hash ? decodeURIComponent(hash) : null;
+    if (newTab) openIndependentPreview(rel, { anchor, background });
+    else openPath(rel, { anchor });
+  };
+  const onClick = (e) => {
+    const p = press.current;
+    const a = e.target.closest('a') || (p && p.link);
+    if (!a) return;
+    if (e.altKey || (p && p.dragged)) { e.preventDefault(); return; } // Alt ignores links; a drag never follows
+    const mod = isMac ? e.metaKey : e.ctrlKey;
+    if (a.getAttribute('data-href') == null && !mod && !e.shiftKey) return; // external links open in a new tab
+    e.preventDefault();
+    followLink(a, { newTab: mod || e.shiftKey, background: mod && !e.shiftKey });
+  };
+  const onAuxClick = (e) => {
+    if (e.button !== 1) return;
+    const p = press.current;
+    const a = (p && p.link) || e.target.closest('a');
+    if (!a || e.altKey) return;
+    e.preventDefault();
+    if (p && p.dragged) return;
+    followLink(a, { newTab: true, background: !e.shiftKey });
+  };
+  // Hovering a link to a heading or anchor of this file previews the destination.
+  const onLinkOver = (e) => {
+    const a = e.target.closest && e.target.closest('a');
+    if (!a || e.altKey || e.buttons || (press.current && press.current.dragged && e.buttons)) return;
+    const id = sameFileAnchor(a);
+    if (id == null) return;
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => {
+      const el = anchorEl(id);
+      if (!el || !a.isConnected) return;
+      const parts = [];
+      let node = el;
+      let size = 0;
+      for (let k = 0; node && k < 6 && size < 700; k += 1) { const c = node.cloneNode(true); if (c.removeAttribute) c.removeAttribute('id'); parts.push(c.outerHTML); size += (node.textContent || '').length; node = node.nextElementSibling; }
+      const b = a.getBoundingClientRect();
+      const width = Math.min(460, window.innerWidth - 16);
+      setLinkPreview({ html: parts.join(''), left: Math.max(8, Math.min(b.left, window.innerWidth - width - 8)), top: b.bottom + 6 < window.innerHeight - 120 ? b.bottom + 6 : Math.max(8, b.top - 266), width, fontSize: BASE_FONT * zoom * 0.9 });
+    }, 350);
+  };
+  const onLinkOut = (e) => { if (e.target.closest && e.target.closest('a')) hideLinkPreview(); };
+
+  const shown = active && geom;
+  const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
+  const popupTop = shown ? (geom.y + geom.h) * zoom + 8 : 0;
+  return (
+    <div class={`md-preview tool-${tool}`} data-find-pane="preview">
+      <div class="md-scroll" ref={scrollRef} tabIndex={0}
+        onScroll={() => { if (performance.now() > programmatic.current) { restore.current.user = true; onUserScroll?.(); } savePosition(); if (linkPreview) hideLinkPreview(); }}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
+        onPointerCancel={() => { start.current = null; setDrag(null); }} onClick={onClick} onAuxClick={onAuxClick} onCopy={copyMathSource}
+        onMouseOver={onLinkOver} onMouseOut={onLinkOut}>
+        <div class="md-page">
+          <div class="md-doc" ref={docRef} style={{ fontSize: `${BASE_FONT * zoom}px` }} dangerouslySetInnerHTML={{ __html: html }} />
+          <div class="md-overlay" style={{ top: `${docRef.current ? docRef.current.offsetTop : 0}px` }}>
+            {flash && <div class="md-flash" style={{ top: `${flash.y * zoom}px`, height: `${flash.h * zoom}px` }} />}
+            {shown && geom.lines && <div class="md-note-lines" style={{ top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num) }} />}
+            {shown && active.preview?.rect && <div class="md-note-rect" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, width: `${geom.w * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num), background: `${noteColor(active.num)}22` }} />}
+            {shown && active.preview?.caret && <div class="md-note-caret" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, background: noteColor(active.num) }} />}
+            {shown && <button class="md-marker" data-note-id={active.id} style={{ top: `${geom.y * zoom}px`, background: noteColor(active.num) }}
+              onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) { e.stopPropagation(); pressElement(e, active.id); } }}
+              onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { toggleElementSelection(active.id, { enter: true }); return; } setState({ popupNoteId: active.id }); }}>{active.num}</button>}
+            {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}
+            {shown && popupId === active.id && (active.pane === 'preview' || tab.view === 'preview') && (
+              <div class="note-popup md-popup" style={{ top: `${popupTop}px` }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+                <NoteEditor note={active} mode="popup" total={numbered.length} onSend={onSend}
+                  onDelete={() => restoreNoteSelection(active, { root: docRef.current, resolve: domRange })}
+                  onLocate={(n, o) => locateNote(n, o)} />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      {linkPreview && <div class="md-anchor-preview md-doc" aria-hidden="true" style={{ left: `${linkPreview.left}px`, top: `${linkPreview.top}px`, width: `${linkPreview.width}px`, fontSize: `${linkPreview.fontSize}px` }} dangerouslySetInnerHTML={{ __html: linkPreview.html }} />}
+      {topAt && !(saved && btnAt) && <div class="return-corner"><ReturnControl key={topAt} kind="top" onReturn={() => { restore.current.user = true; programmatic.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onExpire={() => setTopAt(null)} /></div>}
+      {saved && btnAt && <div class="return-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}
+    </div>
+  );
+}
+
+function MdSource({ tab, onText, onUserScroll }) {
+  const notes = useStore((s) => getDraft(s).notes);
+  const popupId = useStore((s) => s.popupNoteId);
+  const activeId = useStore((s) => s.activeNoteId);
+  const current = notes?.find((n) => n.id === activeId && n.origin === 'source' && n.source.file === tab.path);
+  const apiRef = useRef(null);
+  useEffect(() => { editorApis.set(tab.id, apiRef); return () => { if (editorApis.get(tab.id) === apiRef) editorApis.delete(tab.id); }; }, [tab.id]);
+  const noteMode = tab.sourceTool === 'note';
+  const repoPath = useStore((s) => s.repo && s.repo.path);
+  const assist = useMemo(() => ({ kind: 'markdown', repo: repoPath, file: tab.path }), [repoPath, tab.path]);
+  return (
+    <div class="tex-pane md-source" data-tab={tab.id} data-find-pane="source">
+      <TextFilePane key={tab.path} path={tab.path} sourceTools={tab} sourceAnchor={current?.source} assist={assist}
+        onSourceNote={noteMode ? (info, writable) => createSourceNote(tab, tab.path, info, writable) : null}
+        onGestureNote={!noteMode ? (info, writable) => createSourceNote(tab, tab.path, info, writable) : null}
+        onFontSize={(texFontSize) => updateTab(tab.id, { texFontSize })} apiRef={apiRef}
+        reveal={tab.reveal && tab.reveal.file === tab.path ? tab.reveal : null} onText={onText} onUserScroll={onUserScroll} />
+      {current && popupId === current.id && current.pane !== 'preview' && tab.view !== 'preview' && <div class="source-note-editor">
+        <NoteEditor note={{ ...current, num: notes.indexOf(current) + 1 }} mode="popup" total={notes.length}
+          onLocate={(n, opts) => locateNote(n, opts)}
+          onSend={(a) => sendDraft({ agent: a || targetAgent(), tab })} />
+      </div>}
+    </div>
+  );
+}
+
+export function MarkdownTab({ tab }) {
+  const repo = useStore((s) => s.repo);
+  const fsChange = useStore((s) => s.fsChange);
+  const [text, setText] = useState(null);
+  const [error, setError] = useState(null);
+  const view = tab.view || 'split';
+  const showSource = view !== 'preview';
+  const showPreview = view !== 'source';
+  // From the memory cache while the file is unchanged (a tab shown again loads nothing).
+  const load = () => loadText(repo.path, tab.path).then((r) => { setText(r.text); setError(null); }).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, [tab.path]);
+  // The editor reports its own text; without it, follow changes on disk.
+  useEffect(() => { if (!showSource && fsChange && fsChange.paths.includes(tab.path)) load(); }, [fsChange]);
+
+  // Synchronised scrolling: the pane the user scrolls drives the other one.
+  const frame = useRef(0);
+  const sync = tab.syncScroll && showSource && showPreview;
+  useEffect(() => () => cancelAnimationFrame(frame.current), [sync]);
+  const follow = (from) => {
+    if (!sync) return;
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      const ed = editorApis.get(tab.id)?.current?.editor?.();
+      const pv = previewApis.get(tab.id)?.current;
+      if (!ed || !pv) return;
+      if (from === 'source') { const c = ed.centerLine(); if (c) pv.scrollToLine(c.line, c.frac); }
+      else { const c = pv.centerLine(); if (c) ed.scrollToLine(c.line, c.frac); }
+    });
+  };
+
+  // Find: the source in Source, the rendered text in Preview, the last clicked pane in Split.
+  const [find, setFind] = useState(null);
+  const findPane = () => {
+    if (!showPreview) return 'source';
+    if (!showSource) return 'preview';
+    const z = lastZone();
+    if (z.kind === 'doc' && (z.tabId === tab.id || !z.tabId) && (z.pane === 'source' || z.pane === 'preview')) return z.pane;
+    const el = document.activeElement;
+    return el && el.closest && el.closest('.md-source') ? 'source' : 'preview';
+  };
+  const openFind = () => setFind({ at: Date.now(), pane: findPane() });
+  useEffect(() => {
+    const h = (e) => { if (e.detail === tab.id) openFind(); };
+    window.addEventListener('webaitex:find', h);
+    return () => window.removeEventListener('webaitex:find', h);
+  });
+  useEffect(() => { if (find && ((find.pane === 'source' && !showSource) || (find.pane === 'preview' && !showPreview))) setFind({ ...find, pane: showSource ? 'source' : 'preview' }); }, [view]);
+
+  return (
+    <div class="paper-tab md-tab" data-tab-pane={tab.id}>
+      <Toolbar tab={tab} kind="markdown" pageInfo={{}} onFind={openFind} />
+      {find && <DocFind pane={find.pane} focusAt={find.at} version={text} onClose={() => setFind(null)}
+        source={{ editor: () => editorApis.get(tab.id)?.current?.editor?.() }}
+        preview={{ root: () => previewApis.get(tab.id)?.current?.findRoot(), scroller: () => previewApis.get(tab.id)?.current?.scroller(), win: () => window }} />}
+      <SplitBody tab={tab} showSource={showSource} showRendered={showPreview}
+        source={<MdSource tab={tab} onText={setText} onUserScroll={() => follow('source')} />}
+        rendered={text == null ? <div class={`pane-message ${error ? 'error' : ''}`}>{error || t('Loading…')}</div> : <MarkdownPreview tab={tab} text={text} onUserScroll={() => follow('preview')} />} />
+      {tab.changesOpen && <MarkdownChanges tab={tab} />}
+    </div>
+  );
+}
+
+/** Cmd/Ctrl+Alt+J in a Markdown tab: source → preview, or preview → source. */
+export function syncMarkdown(tab) {
+  const el = document.activeElement;
+  const ed = editorApis.get(tab.id)?.current?.editor?.();
+  const pv = previewApis.get(tab.id)?.current;
+  if (el && el.closest && el.closest('.md-source') && ed) {
+    const cur = ed.cursor();
+    if (!cur) return;
+    const go = () => previewApis.get(tab.id)?.current?.scrollToLine(cur.line, 0, { flash: true });
+    if (tab.view === 'source') { updateTab(tab.id, { view: 'split', previewReveal: { line: cur.line, at: Date.now() } }); return; }
+    go();
+    return;
+  }
+  const line = pv && pv.selectionLine();
+  const target = line || (pv && pv.centerLine()?.line);
+  if (target) updateTab(tab.id, { view: tab.view === 'preview' ? 'split' : tab.view, reveal: { file: tab.path, line: target, at: Date.now() } });
+}
+
+/** Keep a note's quotation if the source pane rewrites the file (used by notes.js). */
+
+/** The latest agent round's changes to this file: rendered passages side by side, then the source diff. */
+function MarkdownChanges({ tab }) {
+  const repo = useStore((s) => s.repo);
+  const round = useStore((s) => s.markdownRound);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [showSource, setShowSource] = useState(tab.reviewFirst === 'source');
+  useEffect(() => {
+    api.get('/api/markdown/changes', { repo: repo.path, path: tab.path }).then((r) => { setData(r); setError(null); }).catch((e) => setError(e.message));
+  }, [tab.path, round && round.at]);
+  const resolveImage = (u) => {
+    if (!u) return '';
+    if (/^https?:\/\//i.test(u)) return u;
+    const rel = u.startsWith('/') ? u : resolveRelative(tab.path, decodeURI(u));
+    return rel == null ? '' : api.rawUrl({ repo: repo.path, path: rel });
+  };
+  const close = () => updateTab(tab.id, { changesOpen: false, reviewFirst: null });
+  const head = (
+    <div class="dock-head">
+      <span class="dock-title">{t('Changes in the latest round')}</span>
+      {data && data.round && <span class="muted small">{(data.round.agent === 'claude' ? 'Claude Code' : 'Codex')} · {new Date(data.round.endedAt).toLocaleString()}</span>}
+      <span class="spacer" />
+      {data && data.change && <button class={`btn small ${showSource ? 'on' : ''}`} onClick={() => setShowSource(!showSource)}>{showSource ? t('Rendered first') : t('Source first')}</button>}
+      <button class="btn icon tiny" title={t('Close')} aria-label={t('Close the comparison')} onClick={close}>×</button>
+    </div>
+  );
+  if (error) return <div class="changes-dock md-changes">{head}<div class="error pad">{error}</div></div>;
+  if (!data) return <div class="changes-dock md-changes">{head}<div class="muted pad">{t('Loading…')}</div></div>;
+  if (!data.round) return <div class="changes-dock md-changes empty">{head}<div class="muted pad" data-empty="no-round">{t('No agent round yet. Changes appear here after an agent turn in this repository.')}</div></div>;
+  if (!data.change) return <div class="changes-dock md-changes empty">{head}<div class="muted pad" data-empty="unchanged">{t('The latest round did not change this file.')}</div></div>;
+  const rendered = data.change.passages.map((p, i) => (
+    <div key={i} class="md-change" data-passage={i}>
+      <div class="md-change-side before"><button class="md-change-label linkish" data-compare="before" title={t('Open the complete sources side by side (read-only)')} onClick={() => openSourceCompare({ kind: 'markdown', file: tab.path, side: 'before', line: p.oldStart })}>{t('Before')} · {t('line {n}', { n: p.oldStart })}</button><div class="md-doc" dangerouslySetInnerHTML={{ __html: p.before ? renderMarkdownDocument(p.before, { resolveImage }) : `<p class="muted">${t('(nothing)')}</p>` }} /></div>
+      <div class="md-change-side after"><button class="md-change-label linkish" data-compare="after" title={t('Open the complete sources side by side (read-only)')} onClick={() => openSourceCompare({ kind: 'markdown', file: tab.path, side: 'after', line: p.newStart })}>{t('After')} · {t('line {n}', { n: p.newStart })}</button><div class="md-doc" dangerouslySetInnerHTML={{ __html: p.after ? renderMarkdownDocument(p.after, { resolveImage }) : `<p class="muted">${t('(removed)')}</p>` }} /></div>
+    </div>
+  ));
+  const diff = (
+    <div class="md-source-diff" data-diff>
+      {data.change.passages.map((p, i) => (
+        <div key={i} class="diff-hunk">
+          {p.diff.map((d, k) => <div key={k} class={`diff-line ${d.type}`} onClick={() => d.type === 'ins' && updateTab(tab.id, { view: tab.view === 'preview' ? 'split' : tab.view, reveal: { file: tab.path, line: d.line, at: Date.now() } })}><span class="diff-num">{d.line}</span><span class="diff-mark">{d.type === 'del' ? '−' : '+'}</span><span class="diff-text">{d.text || ' '}</span></div>)}
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <div class="changes-dock md-changes">
+      {head}
+      <div class="md-changes-body">
+        {showSource ? <>{diff}<details class="md-changes-fold"><summary>{t('Rendered comparison')}</summary>{rendered}</details></> : <>{rendered}<details class="md-changes-fold" open><summary>{t('Source diff')}</summary>{diff}</details></>}
+      </div>
+    </div>
+  );
+}

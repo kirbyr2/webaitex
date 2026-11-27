@@ -1,0 +1,762 @@
+// Settings: a category list (UI / Shortcuts and gestures / Agents / LaTeX / Login) and one page per
+// category, with a way back. Opening Settings or the agent list never asks the
+// CLIs for their models; only opening an agent's default-model picker does.
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { clearDirectoryCache } from '../repository-browser/core.js';
+import { useStore, setState, getState } from '../store.js';
+import { t, LANGUAGES } from '../i18n.js';
+import { shareUrl } from './ShareDialog.jsx';
+import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, resetWorkspace, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings } from '../actions.js';
+import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaude, IconTerminal, IconCopy } from './icons.jsx';
+import { PanelLayout } from './PanelLayout.jsx';
+import {
+  readerDefaults, editorDefaults, GESTURE_ACTIONS, MOUSE_CHOICES, KEY_CHOICES, gestureBindings, gestureConflicts, gesturesEnabled,
+  mouseName, KEY_ACTIONS, KEY_REFERENCE, keyBinding, keyLabel, keyFromEvent, keyConflict, isMac,
+} from '../prefs.js';
+import { NotificationSettings } from './Notifications.jsx';
+import { isSingleEmoji, DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
+
+const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
+const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
+const ENGINES = [['project', 'Use project engine'], ['pdflatex', 'pdfLaTeX'], ['xelatex', 'XeLaTeX'], ['lualatex', 'LuaLaTeX']];
+
+function fmt(ms) { return ms ? new Date(ms).toLocaleString() : '—'; }
+
+const go = (page) => setState({ settingsPage: page, settingsAnchor: null });
+
+function PageHead({ title, back = null }) {
+  return (
+    <div class="panel-title settings-head">
+      {back !== undefined && back !== false && (
+        <button class="btn icon tiny settings-back" title={t('Back')} aria-label={t('Back')} onClick={() => go(back)}><IconChevronLeft size={14} /></button>
+      )}
+      <span>{title}</span>
+    </div>
+  );
+}
+
+function Check({ checked, onChange, children, title }) {
+  return <label class="check" title={title || undefined}><input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.currentTarget.checked)} /> {children}</label>;
+}
+
+/** A text input saved on blur (or Enter). */
+function TextSetting({ k, label, help, placeholder, type = 'text', settings, min, max }) {
+  const [v, setV] = useState(settings[k] ?? '');
+  useEffect(() => setV(settings[k] ?? ''), [settings[k]]);
+  const commit = () => {
+    const val = type === 'number' ? Number(v) : v;
+    if (val !== settings[k]) saveSettings({ [k]: val });
+  };
+  return (
+    <label class="field">
+      <span>{label}</span>
+      <input type={type} value={v} min={min} max={max} placeholder={placeholder || ''} onInput={(e) => setV(e.currentTarget.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit(); }} />
+      {help && <span class="help">{help}</span>}
+    </label>
+  );
+}
+
+/** A multiline template with explicit Save / Revert / Restore default. */
+function TemplateSetting({ k, title, help, def, id }) {
+  const saved = useStore((s) => (s.settings || {})[k] ?? def ?? '');
+  const [v, setV] = useState(saved);
+  useEffect(() => setV(saved), [saved]);
+  const dirty = v !== saved;
+  return (
+    <section id={id}>
+      <h4>{title}</h4>
+      {help && <p class="muted small">{help}</p>}
+      <textarea class="template-editor" spellcheck={false} rows={Math.min(18, Math.max(6, v.split('\n').length + 1))} value={v} aria-label={title}
+        onInput={(e) => setV(e.currentTarget.value)} />
+      <div class="row-actions">
+        <button class="btn small primary" disabled={!dirty} onClick={() => saveSettings({ [k]: v })}>{t('Save')}</button>
+        <button class="btn small" disabled={!dirty} onClick={() => setV(saved)}>{t('Revert')}</button>
+        <button class="btn small" disabled={v === def} onClick={() => { setV(def); saveSettings({ [k]: def }); }}>{t('Restore default')}</button>
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function CategoryList() {
+  const agentAuth = useStore((s) => s.agentAuth);
+  const repo = useStore((s) => s.repo);
+  const cats = [
+    { id: 'ui', label: t('UI'), help: t('Language, toolbar, layout defaults, reader and editor defaults') },
+    { id: 'shortcuts', label: t('Shortcuts and gestures'), help: t('Mouse gestures for Notes, keyboard shortcuts and tab switching') },
+    { id: 'agents', label: t('Agents'), help: t('Codex and Claude Code: sign-in, default model, effort and speed') },
+    { id: 'latex', label: t('LaTeX'), help: t('Builds, TeX and BibTeX paths, templates for new repositories and new files') },
+    { id: 'login', label: t('Login and Security'), help: t('Browser sign-in, signed-in devices, server and cookies') },
+    { id: 'notifications', label: t('Notifications'), help: t('Telegram and email: verification codes, sign-in logs and agent events') },
+    { id: 'sharing', label: t('Sharing'), help: t('Share links: copy or revoke them') },
+  ];
+  return (
+    <>
+    <div class="settings-cats" role="list">
+      {cats.map((c) => (
+        <button key={c.id} role="listitem" class="settings-cat" data-page={c.id} onClick={() => go(c.id)} title={t('Open {x} settings', { x: c.label })}>
+          <span class="settings-cat-text"><b>{c.label}</b><span class="muted small">{c.help}</span></span>
+          {c.id === 'agents' && agentAuth && <span class="settings-cat-badges">{['codex', 'claude'].map((a) => <span key={a} class={`dot ${agentAuth[a] && agentAuth[a].signedIn ? 'ok' : 'bad'}`} title={`${AGENT_NAME[a]}: ${agentAuth[a] && agentAuth[a].signedIn ? t('Signed in') : t('Not signed in')}`} />)}</span>}
+          <IconChevronRight size={14} />
+        </button>
+      ))}
+    </div>
+    <section class="settings-reset">
+      {repo && !repo.directoryOnly && (
+        <button class="btn danger" data-action="reset-workspace" onClick={() => resetWorkspace(repo.path)}
+          title={t('Close all tabs, forget reading positions and delete unsent drafts of {n}', { n: repo.name })}>{t('Reset current repository workspace')}</button>
+      )}
+      <button class="btn" data-action="restore-all-settings" onClick={() => restoreAllDefaultSettings()}
+        title={t('Preferences return to their defaults; repositories, documents, conversations, drafts, sign-in and share links are kept')}>{t('Restore all default settings')}</button>
+    </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// UI
+
+function ReaderDefaults({ settings }) {
+  const r = readerDefaults();
+  const save = (patch) => saveSettings({ readerDefaults: patch });
+  return (
+    <section id="reader-defaults">
+      <h4>{t('Reader defaults')}</h4>
+      <p class="muted small">{t('New views start with these “…” menu preferences. Build and review choices stay with each repository.')}</p>
+      <label class="field"><span>{t('PDF zoom')}</span>
+        <select value={r.pdfZoom} onChange={(e) => save({ pdfZoom: e.currentTarget.value })}>
+          <option value="fit-width">{t('Fit width')}</option>
+          <option value="fit-page">{t('Fit page')}</option>
+        </select>
+      </label>
+      <Check checked={r.showLineNumbers} onChange={(v) => save({ showLineNumbers: v })}>{t('Show line numbers')}</Check>
+      <Check checked={r.wordWrap} onChange={(v) => save({ wordWrap: v })}>{t('Word wrap')}</Check>
+      <Check checked={r.syncScroll} onChange={(v) => save({ syncScroll: v })}>{t('Sync scroll')}</Check>
+      <Check checked={r.showStatusBar} onChange={(v) => save({ showStatusBar: v })}>{t('Show editor status bar')}</Check>
+      <Check checked={r.showPdfNav} onChange={(v) => save({ showPdfNav: v })}>{t('Show PDF navigation icon')}</Check>
+      <label class="field"><span>{t('Markdown zoom')}</span>
+        <select value={String(r.mdZoom)} onChange={(e) => save({ mdZoom: Number(e.currentTarget.value) })}>
+          {[0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map((z) => <option key={z} value={String(z)}>{Math.round(z * 100)}%</option>)}
+        </select>
+      </label>
+    </section>
+  );
+}
+
+function EditorDefaults() {
+  const e = editorDefaults();
+  const save = (patch) => saveSettings({ editorDefaults: patch });
+  return (
+    <section id="editor-defaults">
+      <h4>{t('Editor defaults')}</h4>
+      <label class="field"><span>{t('Source font size')}</span>
+        <select value={String(e.fontSize)} onChange={(ev) => save({ fontSize: Number(ev.currentTarget.value) })}>
+          {[10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24].map((n) => <option key={n} value={String(n)}>{n}px</option>)}
+        </select>
+      </label>
+      <label class="field"><span>{t('Tab width')}</span>
+        <select value={String(e.tabWidth)} onChange={(ev) => save({ tabWidth: Number(ev.currentTarget.value) })}>
+          {[2, 3, 4, 6, 8].map((n) => <option key={n} value={String(n)}>{n}</option>)}
+        </select>
+      </label>
+      <label class="field"><span>{t('Indentation')}</span>
+        <select value={e.indentWithTabs ? 'tabs' : 'spaces'} onChange={(ev) => save({ indentWithTabs: ev.currentTarget.value === 'tabs' })}>
+          <option value="spaces">{t('Spaces')}</option>
+          <option value="tabs">{t('Tab character')}</option>
+        </select>
+      </label>
+    </section>
+  );
+}
+
+function GestureContext({ context, title, bindings, onChange }) {
+  const conflicts = gestureConflicts(context, bindings);
+  const inConflict = (id) => conflicts.some((c) => c.actions.includes(id));
+  // Rows with the same controls share one heading line: drag actions (mouse +
+  // key) and click actions (mouse + Shift + left-click).
+  const groups = [
+    { kind: 'drag', actions: GESTURE_ACTIONS[context].filter((a) => a.drag), second: t('Key + left drag') },
+    { kind: 'click', actions: GESTURE_ACTIONS[context].filter((a) => !a.drag), second: t('Left-click shortcut') },
+  ].filter((g) => g.actions.length);
+  const row = (a) => {
+    const b = bindings[a.id];
+    const mice = MOUSE_CHOICES[context][a.drag ? 'drag' : 'click'];
+    return (
+      <div key={a.id} class={`gesture-row ${inConflict(a.id) ? 'conflict' : ''}`} data-action={a.id}>
+        <div class="gesture-name">{t(a.label)}</div>
+        <div class="gesture-controls">
+          <label class="gesture-ctl"><span class="ctl-label">{t('Mouse')}</span>
+            <select value={b.mouse || ''} aria-label={`${t(a.label)} — ${t('Mouse')}`} onChange={(e) => onChange(a.id, { ...b, mouse: e.currentTarget.value || null })}>
+              <option value="">{t('None')}</option>
+              {mice.map((m) => <option key={m} value={m}>{mouseName(m)}</option>)}
+            </select>
+          </label>
+          {a.drag ? (
+            <label class="gesture-ctl"><span class="ctl-label">{t('Key + left drag')}</span>
+              <select value={b.key || ''} aria-label={`${t(a.label)} — ${t('Key + left drag')}`} onChange={(e) => onChange(a.id, { ...b, key: e.currentTarget.value || null })}>
+                <option value="">{t('None')}</option>
+                {KEY_CHOICES.map((k) => <option key={k} value={k}>{k === 'Alt' && isMac ? 'Option' : t(k)}</option>)}
+              </select>
+            </label>
+          ) : (
+            <label class="gesture-ctl check small gesture-left-clicks">
+              <input type="checkbox" data-shortcut="shiftClick" checked={!!b.shiftClick} aria-label={`${t(a.label)} — ${t('Shift + left-click')}`} onChange={(e) => onChange(a.id, { ...b, shiftClick: e.currentTarget.checked })} />
+              <span>{t('Shift + left-click')}</span>
+            </label>
+          )}
+        </div>
+      </div>
+    );
+  };
+  return (
+    <div class="gesture-context" data-context={context} id={`gestures-${context}`}>
+      <b class="gesture-context-title">{title}</b>
+      {groups.map((g) => (
+        <div key={g.kind} class="gesture-group" data-kind={g.kind}>
+          <div class="gesture-head" aria-hidden="true"><span>{t('Action')}</span><span>{t('Mouse')}</span><span>{g.second}</span></div>
+          {g.actions.map(row)}
+        </div>
+      ))}
+      {conflicts.length > 0 && <div class="warn-text small" role="alert">{conflicts.map((c) => t('“{v}” is used by: {a}. Each gesture must be unique.', { v: c.value.includes('+left-drag') ? t('{k}+drag', { k: c.value.split('+')[0] }) : mouseName(c.value), a: c.actions.map((id) => t(GESTURE_ACTIONS[context].find((x) => x.id === id).label)).join(', ') })).join(' ')}</div>}
+      <details class="gesture-help">
+        <summary>{t('How these gestures work')}</summary>
+        <dl>
+          {GESTURE_ACTIONS[context].map((a) => [<dt key={`${a.id}-t`}>{t(a.label)}</dt>, <dd key={`${a.id}-d`}>{t(a.help)}</dd>])}
+        </dl>
+        <p>{t('A gesture starts when the pointer moves about 5 px with the button down. Esc cancels it; releasing a key during the drag does not.')}</p>
+        <p>{t('A double-click always selects the word under the pointer.')}</p>
+      </details>
+    </div>
+  );
+}
+
+function ShortcutRow({ action }) {
+  const settings = useStore((s) => s.settings || {});
+  const cur = keyBinding(action.id);
+  const [recording, setRecording] = useState(false);
+  const [pending, setPending] = useState(null);
+  const conflict = pending ? keyConflict(action.id, pending) : null;
+  const save = (keys) => saveSettings({ keyBindings: { ...(settings.keyBindings || {}), [action.id]: keys } });
+  return (
+    <div class="shortcut-row" data-action={action.id}>
+      <div class="gesture-name"><span>{t(action.label)}</span><span class="muted small">{t(action.where)}</span></div>
+      <button class={`btn small key-capture ${recording ? 'on' : ''}`} aria-label={t('Change the shortcut for {a}', { a: t(action.label) })} title={t('Click, then press the new key combination')}
+        onClick={() => { setRecording(true); setPending(null); }}
+        onBlur={() => setRecording(false)}
+        onKeyDown={(e) => {
+          if (!recording) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.key === 'Escape') { setRecording(false); setPending(null); return; }
+          const k = keyFromEvent(e);
+          if (!k) return;
+          setPending(k);
+          setRecording(false);
+          if (!keyConflict(action.id, k)) save(k);
+        }}>
+        <kbd>{recording ? t('Press keys…') : keyLabel(pending && conflict ? pending : cur)}</kbd>
+      </button>
+      <button class="btn small" disabled={cur === action.def && !pending} onClick={() => { setPending(null); save(null); }}>{t('Restore default')}</button>
+      {conflict && <div class="warn-text small" role="alert">{t('{k} is already used for {a}. Choose another combination.', { k: keyLabel(pending), a: conflict })}</div>}
+    </div>
+  );
+}
+
+function GestureSettings({ settings }) {
+  const enabled = gesturesEnabled();
+  const saved = { preview: gestureBindings('preview'), source: gestureBindings('source') };
+  const [draft, setDraft] = useState(saved);
+  useEffect(() => setDraft({ preview: gestureBindings('preview'), source: gestureBindings('source') }), [JSON.stringify((settings.gestures || {}).bindings || {})]);
+  const change = (context, id, b) => {
+    const next = { ...draft, [context]: { ...draft[context], [id]: b } };
+    setDraft(next);
+    // Only a conflict-free guide is saved.
+    if (!gestureConflicts('preview', next.preview).length && !gestureConflicts('source', next.source).length) {
+      saveSettings({ gestures: { bindings: { ...next.preview, ...next.source } } });
+    }
+  };
+  return (
+    <section id="gestures">
+      <p class="muted small">{t('Mouse gestures create Notes in Pointer mode (PDF and Markdown preview) and Normal editing mode (source). The toolbar modes keep working as before.')}</p>
+      <h4 class="sub">{t('Mouse gestures')}</h4>
+      <Check checked={enabled} onChange={(v) => saveSettings({ gestures: { enabled: v } })}>{t('Note mouse shortcuts')}</Check>
+      <div class={enabled ? '' : 'disabled-block'} aria-disabled={!enabled}>
+        <GestureContext context="preview" title={t('PDF / Markdown preview')} bindings={draft.preview} onChange={(id, b) => change('preview', id, b)} />
+        <GestureContext context="source" title={t('TeX / Markdown source')} bindings={draft.source} onChange={(id, b) => change('source', id, b)} />
+      </div>
+      <div class="row-actions">
+        <button class="btn small" onClick={() => { saveSettings({ gestures: { enabled: true, bindings: {} } }); setDraft({ preview: gestureBindings('preview', { settings: {} }), source: gestureBindings('source', { settings: {} }) }); }}>{t('Restore default gestures')}</button>
+        <button class="btn small" onClick={() => setState({ gestureTipShown: {} })}>{t('Show first-use tips again')}</button>
+      </div>
+      <h4 id="keyboard-shortcuts">{t('Keyboard shortcuts')}</h4>
+      {KEY_ACTIONS.map((a) => <ShortcutRow key={a.id} action={a} />)}
+      <div class="row-actions">
+        <button class="btn small" data-action="restore-shortcuts" onClick={() => restoreDefaultShortcuts()}>{t('Restore all default keyboard shortcuts')}</button>
+      </div>
+      <div class="tab-direction" data-setting="tab-direction">
+        <Check checked={settings.reverseTrackpadTabs !== false} onChange={(v) => saveSettings({ reverseTrackpadTabs: v })} title={t('Document tabs and draft tabs')}>{t('Reverse horizontal trackpad swipes')}</Check>
+        <Check checked={settings.reverseWheelTabs === true} onChange={(v) => saveSettings({ reverseWheelTabs: v })} title={t('Document tabs and draft tabs')}>{t('Reverse horizontal mouse wheel')}</Check>
+      </div>
+      <div class="key-ref-wrap">
+        <table class="key-ref">
+          <tbody>
+            {KEY_REFERENCE.map((r) => <tr key={r.keys}><td><kbd>{keyLabel(r.keys)}</kbd></td><td>{t(r.label)}</td><td class="muted small">{t(r.where)}</td></tr>)}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** Every shortcut and gesture setting lives on this page. */
+function ShortcutsPage() {
+  const settings = useStore((s) => s.settings || {});
+  return <GestureSettings settings={settings} />;
+}
+
+/** The emoji on your chat messages: paste one emoji (no typing, picker or upload); Restore default brings back ✍🏻. */
+function EmojiSetting({ settings }) {
+  const cur = settings.userEmoji || DEFAULT_USER_EMOJI;
+  const [err, setErr] = useState(null);
+  return (
+    <div class="field emoji-setting" data-setting="user-emoji">
+      <span>{t('Emoji on your messages')}</span>
+      <span class="emoji-row">
+        <input class="emoji-input" value={cur} aria-label={t('Emoji on your messages')} title={t('Paste one emoji here')} inputMode="none" spellcheck={false}
+          onKeyDown={(e) => { if (!['Tab', 'Escape'].includes(e.key) && !((e.metaKey || e.ctrlKey) && ['v', 'V', 'c', 'C', 'a', 'A'].includes(e.key))) { e.preventDefault(); setErr(t('Paste one emoji (typing is not used here).')); } }}
+          onBeforeInput={(e) => { if (e.inputType !== 'insertFromPaste') e.preventDefault(); }}
+          onDrop={(e) => e.preventDefault()}
+          onPaste={(e) => {
+            e.preventDefault();
+            const v = (e.clipboardData && e.clipboardData.getData('text/plain') || '').trim();
+            if (!isSingleEmoji(v)) { setErr(t('That is not a single emoji. Copy one emoji and paste it here.')); return; }
+            setErr(null);
+            saveSettings({ userEmoji: v });
+          }} />
+        <button class="btn small" disabled={cur === DEFAULT_USER_EMOJI} onClick={() => { setErr(null); saveSettings({ userEmoji: null }); }}>{t('Restore default')}</button>
+      </span>
+      <span class="muted small">{err || t('Shown at the upper right of your messages in the chat. Copy an emoji and paste it into the box.')}</span>
+    </div>
+  );
+}
+
+function UiPage() {
+  const settings = useStore((s) => s.settings || {});
+  const info = useStore((s) => s.serverInfo || {});
+  return (
+    <>
+      <section>
+        <h4>{t('General')}</h4>
+        <label class="field"><span>{t('Language')}</span>
+          <select value={settings.language || 'en'} onChange={(e) => saveSettings({ language: e.currentTarget.value })}>
+            {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+          </select>
+        </label>
+        <TextSetting k="fileBrowserRoot" settings={settings} label={t('File browser starting directory')} placeholder={info.home} help={t('Navigation only. Empty = home directory of the service user.')} />
+        <EmojiSetting settings={settings} />
+      </section>
+      <PanelLayout settings={settings} />
+      <section id="layout-settings">
+        <h4>{t('Layout defaults')}</h4>
+        <label class="field"><span>{t('Default sidebar side')}</span>
+          <select value={settings.swapPanels ? 'right' : 'left'} onChange={(e) => saveSettings({ swapPanels: e.currentTarget.value === 'right' })}>
+            <option value="left">{t('Left (document on the right)')}</option>
+            <option value="right">{t('Right (document on the left)')}</option>
+          </select>
+        </label>
+        <label class="field"><span>{t('Default Split order')}</span>
+          <select value={settings.swapSplit ? 'preview-left' : 'source-left'} onChange={(e) => saveSettings({ swapSplit: e.currentTarget.value === 'preview-left' })}>
+            <option value="source-left">{t('Source left, PDF or preview right')}</option>
+            <option value="preview-left">{t('PDF or preview left, source right')}</option>
+          </select>
+        </label>
+        <p class="muted small">{t('Dragging the sidebar to the other edge, or clicking Split again, swaps sides for the current session or tab only.')}</p>
+      </section>
+      <ReaderDefaults settings={settings} />
+      <EditorDefaults />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Agents
+
+function AgentList() {
+  const agentAuth = useStore((s) => s.agentAuth);
+  const info = useStore((s) => s.serverInfo || {});
+  useEffect(() => { loadCapabilities(); }, []); // sign-in state only; the model list is not refreshed here
+  return (
+    <section>
+      {['codex', 'claude'].map((a) => {
+        const st = agentAuth && agentAuth[a];
+        const Icon = a === 'codex' ? IconCodex : IconClaude;
+        return (
+          <button key={a} class={`settings-cat agent-entry ${a}`} data-agent={a} onClick={() => go(`agent:${a}`)} title={t('Open {x} settings', { x: AGENT_NAME[a] })}>
+            <Icon size={18} />
+            <span class="settings-cat-text"><b>{AGENT_NAME[a]}</b>
+              <span class={`status-pill ${st && st.signedIn ? 'accepted' : 'rejected'}`}>{st ? (st.signedIn ? t('Signed in') : t('Not signed in')) : '…'}</span>
+            </span>
+            <IconChevronRight size={14} />
+          </button>
+        );
+      })}
+      <div class="muted small pad">{t('Sandbox: Claude Code — {c}; Codex — {x}.', { c: info.sandbox ? info.sandbox.claude : '…', x: info.sandbox ? info.sandbox.codex : '…' })}</div>
+    </section>
+  );
+}
+
+/** Sign-in state and controls: run the CLI's sign-in in the Terminal, copy the command, check again. */
+function SignIn({ agent }) {
+  const st = useStore((s) => (s.agentAuth || {})[agent]);
+  const [checking, setChecking] = useState(false);
+  const check = async () => { setChecking(true); await loadCapabilities(); setChecking(false); };
+  if (!st) return <div class="muted small">…</div>;
+  return (
+    <section class="agent-signin" id="sign-in">
+      <h4>{t('Sign-in')}</h4>
+      <div class="agent-status">
+        <span class={`status-pill ${st.signedIn ? 'accepted' : 'rejected'}`}>{st.signedIn ? t('Signed in') : t('Not signed in')}</span>
+        {st.detail && <span class="muted small">{st.detail}</span>}
+      </div>
+      {!st.signedIn && <p class="muted small">{t('Sign in on the VPS with the command below. It opens in the Terminal panel; follow its instructions, then check again.')}</p>}
+      <div class="signin-command"><code>{st.signInCommand}</code>
+        <button class="btn icon tiny" title={t('Copy the sign-in command')} aria-label={t('Copy the sign-in command')} onClick={() => copyText(st.signInCommand)}><IconCopy size={13} /></button>
+      </div>
+      <div class="row-actions">
+        <button class={`btn small ${st.signedIn ? '' : 'primary'}`} onClick={() => setState({ activity: 'terminal', terminalCommand: { text: st.signInCommand, at: Date.now() } })}>
+          <IconTerminal size={13} /> {st.signedIn ? t('Sign in again in the Terminal') : t('Sign in in the Terminal')}
+        </button>
+        <button class="btn small" disabled={checking} onClick={check}><IconRefresh size={13} /> {checking ? t('Checking…') : t('Check sign-in status')}</button>
+      </div>
+    </section>
+  );
+}
+
+/** The model picker shows the saved choice; opening it asks the CLI for its current models. */
+function ModelPicker({ agent, value, nd, onPick }) {
+  const caps = useStore((s) => (s.caps || {})[agent]);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const ref = useRef();
+  const models = (caps && caps.models) || [];
+  const cur = models.find((m) => m.id === value);
+  const label = value ? (cur ? cur.displayName : value) : `${t('Use CLI default')}${nd.modelName || nd.model ? ` (${nd.modelName || nd.model})` : ''}`;
+  useEffect(() => {
+    if (!open) return undefined;
+    const down = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const key = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', down, true);
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key); };
+  }, [open]);
+  const toggle = async () => {
+    if (open) { setOpen(false); return; }
+    setOpen(true);
+    setLoading(true);
+    await refreshModels(agent);
+    setLoading(false);
+  };
+  return (
+    <div class="model-picker" ref={ref}>
+      <span class="field-label">{t('Model')}</span>
+      <button class="btn model-picker-btn" aria-haspopup="listbox" aria-expanded={open} data-saved={value || ''} onClick={toggle} title={t('Choose the default model (the list is fetched from the CLI when opened)')}>
+        <span class="ellipsis">{label}</span><span class="caret">▾</span>
+      </button>
+      {open && (
+        <div class="menu model-picker-list" role="listbox">
+          {loading && <div class="menu-label">{t('Loading models…')}</div>}
+          <button role="option" aria-selected={!value} class={`menu-item ${!value ? 'checked' : ''}`} onClick={() => { setOpen(false); onPick(null, null); }}>{t('Use CLI default')}{nd.modelName || nd.model ? ` (${nd.modelName || nd.model})` : ''}</button>
+          {models.map((m) => (
+            <button key={m.id} role="option" data-model={m.id} aria-selected={value === m.id} class={`menu-item ${value === m.id ? 'checked' : ''}`} onClick={() => { setOpen(false); onPick(m.id, m); }}>
+              {m.displayName}{m.description ? <span class="muted small"> — {m.description}</span> : null}
+            </button>
+          ))}
+          {!loading && !models.length && <div class="menu-label">{t('No models reported. Is the agent signed in?')}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AgentPage({ agent }) {
+  const settings = useStore((s) => s.settings || {});
+  const st = useStore((s) => (s.agentAuth || {})[agent]);
+  const caps = useStore((s) => (s.caps || {})[agent]);
+  const d = { model: null, effort: null, speed: null, ...((settings.agentDefaults || {})[agent] || {}) };
+  const models = (caps && caps.models) || [];
+  const nd = (caps && caps.nativeDefaults) || {};
+  const model = models.find((m) => m.id === (d.model || nd.model)) || models.find((m) => m.model === (d.model || nd.model)) || null;
+  // Only what the selected model supports (unknown models: nothing beyond the CLI default).
+  const efforts = model ? model.efforts || [] : [];
+  const speeds = model ? model.speeds || [] : [];
+  const save = (patch) => saveSettings({ agentDefaults: { [agent]: { ...d, ...patch } } });
+  const cli = (v) => t('Use CLI default') + (v ? ` (${v})` : '');
+  const predict = ((settings.predictNext || {})[agent]) !== false;
+  return (
+    <>
+      <SignIn agent={agent} />
+      <section id="agent-defaults" data-agent={agent}>
+        <h4>{t('Defaults for new conversations')}</h4>
+        {!(st && st.signedIn) ? <p class="muted small">{t('Sign in to choose a default model, effort and speed.')}</p> : (
+          <div class="agent-defaults" data-agent={agent}>
+            <p class="muted small">{t('New conversations start with these settings. In a conversation, “Set default” in the model popover restores them.')}</p>
+            <ModelPicker agent={agent} value={d.model} nd={nd} onPick={(id, m) => {
+              save({ model: id, effort: d.effort && m && !(m.efforts || []).includes(d.effort) ? null : (m || !id ? d.effort : null), speed: d.speed && d.speed !== 'standard' && m && !(m.speeds || []).some((x) => x.id === d.speed) ? null : d.speed });
+            }} />
+            <label class="field"><span>{t('Effort')}</span>
+              <select value={d.effort && efforts.includes(d.effort) ? d.effort : ''} onChange={(e) => save({ effort: e.currentTarget.value || null })}>
+                <option value="">{cli(model && model.defaultEffort ? t(EFFORT_NAMES[model.defaultEffort] || model.defaultEffort) : (nd.effort && !d.model ? t(EFFORT_NAMES[nd.effort] || nd.effort) : ''))}</option>
+                {efforts.map((x) => <option key={x} value={x}>{t(EFFORT_NAMES[x] || x)}</option>)}
+              </select>
+            </label>
+            <label class="field"><span>{t('Speed')}</span>
+              <select value={d.speed && (d.speed === 'standard' || speeds.some((x) => x.id === d.speed)) ? d.speed : ''} onChange={(e) => save({ speed: e.currentTarget.value || null })} disabled={!speeds.length}>
+                <option value="">{cli(nd.speed ? (nd.speed === 'standard' ? t('Standard') : nd.speed) : '')}</option>
+                {speeds.length > 0 && <option value="standard">{t('Standard')}</option>}
+                {speeds.map((x) => <option key={x.id} value={x.id}>{t(x.name)}{x.description ? ` — ${x.description}` : ''}</option>)}
+              </select>
+            </label>
+            {!speeds.length && <span class="help">{t('This model has no speed options.')}</span>}
+          </div>
+        )}
+      </section>
+      <section id="predict-next">
+        <h4>{t('Predict next message')}</h4>
+        <Check checked={predict} onChange={(v) => { saveSettings({ predictNext: { [agent]: v } }); if (!v) clearSuggestions(agent); }}>
+          {t('Suggest my next message in the empty composer')}
+        </Check>
+        <p class="muted small">{t('After each reply, a likely next message appears as faint text. Tab or a click accepts it; typing dismisses it.')}</p>
+      </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// LaTeX
+
+function LatexPage() {
+  const settings = useStore((s) => s.settings || {});
+  const info = useStore((s) => s.serverInfo || {});
+  const repo = useStore((s) => s.repo);
+  const encs = info.encodings || ['UTF-8'];
+  const defs = info.templateDefaults || {};
+  const nt = { encoding: 'UTF-8', engine: 'project', ...(settings.newTexDefaults || {}) };
+  return (
+    <>
+      <section id="repo-defaults">
+        <h4>{t('Defaults for new repositories')}</h4>
+        <p class="muted small">{t('A repository takes these values the first time it is opened. Change the current repository from the PDF toolbar’s … menu.')}</p>
+        <label class="field"><span>{t('Build mode')}</span>
+          <select value={settings.autoBuild ? 'auto' : 'manual'} onChange={(e) => saveSettings({ autoBuild: e.currentTarget.value === 'auto' })}>
+            <option value="auto">{t('Automatic')}</option>
+            <option value="manual">{t('Manual')}</option>
+          </select>
+        </label>
+        <label class="field"><span>{t('Review mode')}</span>
+          <select value={settings.reviewMode} onChange={(e) => saveSettings({ reviewMode: e.currentTarget.value })}>
+            <option value="direct">{t('Direct edits')}</option>
+            <option value="review">{t('Review each change')}</option>
+          </select>
+        </label>
+      </section>
+      <section>
+        <h4>{t('Building')}</h4>
+        <TextSetting k="texmfHome" settings={settings} label={t('Personal texmf tree (TEXMFHOME)')} placeholder={t('inherit from the VPS TeX environment')} help={t('Optional. Used for builds, e.g. a tree with your packages and the Zotero-managed .bib file.')} />
+        <TextSetting k="bibInputs" settings={settings} label={t('Extra BibTeX directories (BIBINPUTS)')} placeholder={t('optional')} />
+        {repo && !repo.directoryOnly && <button class="btn small" onClick={async () => { try { await api.post('/api/review/clear-cache', { repo: repo.path }); setState({ reviews: {} }); toast(t('Comparison cache cleared')); } catch (e) { errorToast(e); } }}>{t('Clear comparison cache')}</button>}
+      </section>
+      <section id="new-tex-defaults">
+        <h4>{t('New TeX file defaults')}</h4>
+        <label class="field"><span>{t('Encoding')}</span>
+          <select value={nt.encoding} onChange={(e) => saveSettings({ newTexDefaults: { encoding: e.currentTarget.value } })}>
+            {encs.map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+        </label>
+        <label class="field"><span>{t('Engine')}</span>
+          <select value={nt.engine} onChange={(e) => saveSettings({ newTexDefaults: { engine: e.currentTarget.value } })}>
+            {ENGINES.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
+          </select>
+        </label>
+        <p class="muted small">{t('A new .tex file starts with % !TeX encoding and, unless the project engine is used, % !TeX program lines.')}</p>
+      </section>
+      <section id="md-encoding">
+        <h4>{t('Markdown encoding default')}</h4>
+        <label class="field"><span>{t('Encoding')}</span>
+          <select value={settings.mdEncoding || 'UTF-8'} onChange={(e) => saveSettings({ mdEncoding: e.currentTarget.value })}>
+            {encs.map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+        </label>
+        <p class="muted small">{t('Used for new Markdown files. Changing a default never converts existing files.')}</p>
+      </section>
+      <TemplateSetting id="gitignore-template" k="gitignoreTemplate" def={defs.gitignore} title={t('Default .gitignore for new repositories')} help={t('The New Git Repository screen starts with this text, or with the folder’s existing .gitignore.')} />
+      <TemplateSetting id="latexmkrc-template" k="latexmkrcTemplate" def={defs.latexmkrc} title={t('Starter .latexmkrc')} help={t('Offered by “Create .latexmkrc” on the New Git Repository screen. An existing .latexmkrc is kept unless you edit it there.')} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Login
+
+function ListenAddress({ settings }) {
+  const [host, setHost] = useState(settings.host ?? '');
+  const [port, setPort] = useState(String(settings.port ?? ''));
+  useEffect(() => { setHost(settings.host ?? ''); setPort(String(settings.port ?? '')); }, [settings.host, settings.port]);
+  const changed = host.trim() !== String(settings.host ?? '') || Number(port) !== Number(settings.port);
+  const addr = (h, p) => `${String(h).includes(':') ? `[${h}]` : h}:${p}`;
+  const reset = () => { setHost(settings.host ?? ''); setPort(String(settings.port ?? '')); };
+  const save = async () => {
+    if (!changed) return;
+    const p = Number(port);
+    if (!host.trim() || !Number.isInteger(p) || p < 1 || p > 65535) { errorToast(new Error(t('Enter a host name or address and a port between 1 and 65535.'))); return; }
+    const ok = await confirmDialog(t('Change the listening address?'), (
+      <div class="listen-confirm">
+        <div><span class="muted">{t('Current')}</span> <code>{addr(settings.host, settings.port)}</code></div>
+        <div><span class="muted">{t('New')}</span> <code>{addr(host.trim(), p)}</code></div>
+        <p class="warn-text">{t('This change takes effect the next time the service starts. If your reverse proxy or SSH tunnel still points to the old address, the web interface may become unreachable.')}</p>
+      </div>
+    ), { okLabel: t('Confirm changes') });
+    if (!ok) { reset(); return; }
+    await saveSettings({ host: host.trim(), port: p });
+    toast(t('Saved. Restart the service to listen on {a}.', { a: addr(host.trim(), p) }));
+  };
+  return (
+    <div class="listen-address">
+      <label class="field"><span>{t('Host')}</span>
+        <input type="text" value={host} onInput={(e) => setHost(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} />
+      </label>
+      <label class="field"><span>{t('Port')}</span>
+        <input type="number" min="1" max="65535" value={port} onInput={(e) => setPort(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} />
+      </label>
+      <div class="row-actions">
+        <button class="btn small primary" disabled={!changed} onClick={save}>{t('Save')}</button>
+        <button class="btn small" disabled={!changed} onClick={reset}>{t('Cancel')}</button>
+      </div>
+    </div>
+  );
+}
+
+function LoginPage() {
+  const settings = useStore((s) => s.settings || {});
+  const info = useStore((s) => s.serverInfo || {});
+  const [sessions, setSessions] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const highlight = useStore((s) => s.highlightSession || null);
+  const loadSessions = async () => { try { setSessions(await api.get('/api/sessions')); } catch (e) { errorToast(e); } };
+  useEffect(() => { loadSessions(); }, []);
+  const revoke = async (body, label) => {
+    if (!(await confirmDialog(t('Revoke sessions'), label, { okLabel: t('Revoke') }))) return;
+    try { await api.post('/api/sessions/revoke', body); loadSessions(); toast(t('Revoked')); } catch (e) { errorToast(e); }
+  };
+  return (
+    <>
+      <section>
+        <h4>{t('Browser sign-in')}</h4>
+        <p class="muted small">{t('A browser signs in with a one-time code from webaitex login <id> on the VPS.')}</p>
+        <TextSetting k="sessionDays" type="number" min={1} max={3650} settings={settings} label={t('Session lifetime (days)')}
+          help={t('Opening the workbench renews the session and its cookie. A browser whose last visit is more than 30 days ago verifies again (code or SSH).')} />
+      </section>
+      <section id="sessions">
+        <h4>{t('Signed-in devices')}</h4>
+        <div class="sessions-table">
+          {sessions && sessions.sessions.map((s) => (
+            <label key={s.id} data-session-id={s.id} class={`session-row ${s.id === sessions.current ? 'current' : ''} ${highlight === s.id ? 'flash' : ''}`}>
+              <input type="radio" name="sess" checked={selected === s.id} onChange={() => setSelected(s.id)} />
+              <div>
+                <div><b>{s.userAgent ? s.userAgent.replace(/^Mozilla\/5\.0 /, '').slice(0, 70) : t('Unknown device')}</b>{s.id === sessions.current && <span class="status-pill accepted">{t('This device')}</span>}</div>
+                <div class="muted small">{t('Last visit {d}', { d: fmt(s.lastVisit || s.lastSeen) })} · {t('last active {d}', { d: fmt(s.lastSeen) })} · {t('expires {d}', { d: fmt(s.expiresAt) })}</div>
+                <div class="muted small session-ips">
+                  <span data-ip="first">{t('First source IP')}: <b>{s.browserIp || t('Unavailable')}</b></span>
+                  <span data-ip="current">{t('Current source IP')}: <b>{s.currentIp || t('Unavailable')}</b></span>
+                </div>
+                {s.activity && s.activity.length > 0 && <div class="muted small">{s.activity.slice(0, 3).map((a) => `${new Date(a.at).toLocaleTimeString()} ${a.what}`).join(' · ')}</div>}
+              </div>
+            </label>
+          ))}
+        </div>
+        <div class="row-actions">
+          <button class="btn small" disabled={!selected} onClick={() => revoke({ ids: [selected] }, t('Revoke the selected session? That device is signed out immediately.'))}>{t('Revoke selected')}</button>
+          <button class="btn small" onClick={() => revoke({ scope: 'others' }, t('Sign out all other devices?'))}>{t('Revoke all others')}</button>
+          <button class="btn small danger" onClick={() => revoke({ scope: 'all' }, t('Sign out every device, including this one?'))}>{t('Revoke all')}</button>
+        </div>
+        <div class="muted small">{t('On the VPS: webaitex sessions, webaitex revoke <id> or webaitex revoke --all.')}</div>
+      </section>
+      <section>
+        <h4>{t('Server')}</h4>
+        <div class="muted small">{t('Listening address and cookie options apply after a restart.')}</div>
+        <ListenAddress settings={settings} />
+        <label class="field"><span>{t('Secure cookies')}</span>
+          <select value={String(settings.cookieSecure)} onChange={(e) => saveSettings({ cookieSecure: e.currentTarget.value === 'auto' ? 'auto' : e.currentTarget.value === 'true' })}>
+            <option value="auto">{t('Automatic (when served over HTTPS)')}</option>
+            <option value="true">{t('Always')}</option>
+            <option value="false">{t('Never')}</option>
+          </select>
+        </label>
+        <div class="muted small">WebAiTeX {info.version} · {t('Configuration')}: <code>{info.configDir}</code></div>
+        <button class="btn small" onClick={signOut}>{t('Sign out')}</button>
+      </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sharing: valid share links with their targets and expiry; copy and revoke.
+
+function SharingPage() {
+  const [list, setList] = useState(null);
+  const load = () => api.get('/api/shares').then((r) => setList(r.shares)).catch((e) => { errorToast(e); setList([]); });
+  useEffect(() => { load(); }, []);
+  const revoke = async (s) => {
+    if (!(await confirmDialog(t('Revoke this share link?'), `${s.file}\n${t('Anyone opening it will see that the share has been revoked.')}`, { okLabel: t('Revoke') }))) return;
+    try { await api.post('/api/shares/revoke', { id: s.id }); load(); } catch (e) { errorToast(e); }
+  };
+  return (
+    <section>
+      <h4>{t('Share links')}</h4>
+      <p class="muted small">{t('Anyone holding a valid link can read its file without an account. Deleting, renaming or moving the file revokes its links.')}</p>
+      {list == null && <div class="muted small">{t('Loading…')}</div>}
+      {list && !list.length && <div class="muted small" data-empty-shares>{t('No share links.')}</div>}
+      <div class="share-list">
+        {(list || []).map((s) => (
+          <div key={s.id} class="share-row" data-share-id={s.id}>
+            <div class="share-target"><b>{s.file}</b><span class="muted small ellipsis" title={s.repo}>{s.repo}</span>
+              <span class="small">{s.expiresAt ? t('Expires {d}', { d: new Date(s.expiresAt).toLocaleString() }) : t('Never expires')}</span></div>
+            <button class="btn small" onClick={() => copyText(shareUrl(s.id), t('Share link copied'))}>{t('Copy')}</button>
+            <button class="btn small danger" data-action="revoke-share" onClick={() => revoke(s)}>{t('Revoke')}</button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function SettingsPanel() {
+  const page = useStore((s) => s.settingsPage || null);
+  const anchor = useStore((s) => s.settingsAnchor);
+  const body = useRef();
+  useLayoutEffect(() => {
+    if (!body.current) return;
+    if (anchor) {
+      const el = body.current.querySelector(`#${anchor.id}`);
+      if (el) { el.scrollIntoView({ block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); }
+    } else body.current.scrollTop = 0;
+  }, [page, anchor && anchor.at]);
+  let title = t('Settings');
+  let back = false;
+  let content = <CategoryList />;
+  if (page === 'ui') { title = t('UI'); back = null; content = <UiPage />; }
+  else if (page === 'shortcuts') { title = t('Shortcuts and gestures'); back = null; content = <ShortcutsPage />; }
+  else if (page === 'agents') { title = t('Agents'); back = null; content = <AgentList />; }
+  else if (page && page.startsWith('agent:')) { const a = page.slice(6); title = AGENT_NAME[a] || a; back = 'agents'; content = <AgentPage agent={a} />; }
+  else if (page === 'latex') { title = t('LaTeX'); back = null; content = <LatexPage />; }
+  else if (page === 'login') { title = t('Login and Security'); back = null; content = <LoginPage />; }
+  else if (page === 'notifications') { title = t('Notifications'); back = null; content = <NotificationSettings />; }
+  else if (page === 'sharing') { title = t('Sharing'); back = null; content = <SharingPage />; }
+  return (
+    <div class="panel settings-panel" data-page={page || 'root'}>
+      <PageHead title={page ? title : t('Settings')} back={page ? back : false} />
+      <div class="panel-body settings" ref={body}>{content}</div>
+    </div>
+  );
+}

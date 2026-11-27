@@ -1,0 +1,16 @@
+.pdf-reading-area { flex: 1; display: flex; min-width: 0; min-height: 0; position: relative; }
+.pdf-reading-area > .pdf-viewer { min-width: 0; }
+.pdf-nav-toggle { position: absolute; z-index: 3; top: 4px; left: 4px; }
+.pdf-nav { width: min(180px, 35%); min-width: 0; padding: 4px; display: flex; flex-direction: column; gap: 6px; border-right: 1px solid var(--border); background: var(--bg); }
+.pdf-nav select { margin-left: 34px; min-height: 30px; max-width: calc(100% - 34px); }
+.pdf-nav-list { overflow: auto; min-height: 0; }
+.pdf-thumb { display: grid; justify-items: center; width: 100%; padding: 6px; gap: 3px; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 4px; }
+.pdf-thumb.selected { border-color: var(--accent); background: var(--bg-soft); }
+.pdf-thumb canvas { background: white; width: 90%; height: auto; box-shadow: 0 1px 4px #0003; }
+.tex-head { flex-wrap: wrap; }
+.tex-head .file-select { max-width: 100%; }
+.tex-editor-status { flex: none; padding: 4px 10px; border-top: 1px solid var(--border); text-align: right; color: var(--muted); font-size: 12px; }
+.tex-pane { position: relative; }
+.source-note-editor { position: absolute; z-index: 4; bottom: 30px; right: 8px; width: min(430px, calc(100% - 16px)); max-height: 55%; overflow: auto; border-radius: 10px; box-shadow: 0 4px 16px #0003; background: var(--bg); }
+.source-note-range { background-color: #ffc43066; }
+.source-note-caret { border-left: 2px solid #b17600; }

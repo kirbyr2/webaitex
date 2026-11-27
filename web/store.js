@@ -1,0 +1,49 @@
+// A tiny global store with selector subscriptions for Preact.
+import { useEffect, useReducer, useRef } from 'preact/hooks';
+
+let state = {};
+const subs = new Set();
+
+export function getState() { return state; }
+
+export function setState(patch) {
+  const next = typeof patch === 'function' ? patch(state) : patch;
+  if (!next) return;
+  state = { ...state, ...next };
+  for (const s of subs) s();
+}
+
+/** Update a nested map entry: update('chats', key, fn | patch). */
+export function updateIn(field, key, patch) {
+  setState((s) => {
+    const cur = (s[field] || {})[key];
+    const val = typeof patch === 'function' ? patch(cur) : { ...(cur || {}), ...patch };
+    return { [field]: { ...(s[field] || {}), [key]: val } };
+  });
+}
+
+export function initState(initial) { state = initial; }
+
+function shallowEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  return false;
+}
+
+export function useStore(selector = (s) => s) {
+  const [, force] = useReducer((x) => x + 1, 0);
+  const selRef = useRef(selector);
+  selRef.current = selector;
+  const valRef = useRef();
+  valRef.current = selector(state);
+  useEffect(() => {
+    const check = () => {
+      const v = selRef.current(state);
+      if (!shallowEqual(v, valRef.current)) { valRef.current = v; force(); }
+    };
+    subs.add(check);
+    check();
+    return () => subs.delete(check);
+  }, []);
+  return valRef.current;
+}

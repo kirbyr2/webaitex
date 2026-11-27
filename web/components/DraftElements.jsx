@@ -1,0 +1,119 @@
+// Pieces shared by every draft element (Note cards, image thumbnails, the
+// general Prompt input): pointer gestures (drag, Cmd/Ctrl-click selection),
+// the element context menu and image thumbnails.
+import { useStore, getState } from '../store.js';
+import { t } from '../i18n.js';
+import { isMac } from '../prefs.js';
+import { openContextMenu } from './ContextMenu.jsx';
+import { openLightbox } from './Chrome.jsx';
+import { IconClose } from './icons.jsx';
+import { storeOf, activeDraftId, attachmentUrl, deleteElements, confirmDialog, draftView } from '../actions.js';
+import { toggleElementSelection, currentSelection, effectiveSelection, moveElements, tabTitle, MAX_DRAFTS, locate } from '../drafts.js';
+import { pressElement } from '../draftdrag.js';
+
+const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey);
+
+/** Whether an element is in the current multiple selection. */
+export const useSelected = (id) => useStore((s) => { const sel = currentSelection(s); return !!(sel && sel.ids.includes(id)); });
+/** Whether selection mode is on (and since when, for the entry animation). */
+export const useSelecting = () => useStore((s) => { const sel = currentSelection(s); return sel ? sel.since : 0; });
+
+/**
+ * Click handling for a selectable element: Cmd/Ctrl-click enters selection
+ * mode with it; in selection mode a plain click toggles it. Returns true
+ * when the click was taken.
+ */
+export function selectionClick(e, id) {
+  const selecting = !!currentSelection();
+  if (!modKey(e) && !selecting) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  toggleElementSelection(id, { enter: true });
+  return true;
+}
+
+/** Props of a draggable, selectable element. `drag`: whether a press anywhere on it drags. */
+export function elementProps(id, type, { drag = true } = {}) {
+  return {
+    'data-el-id': id,
+    'data-el-type': type,
+    onPointerDown: drag ? (e) => { if (!modKey(e)) pressElement(e, id, { source: e.currentTarget }); } : undefined,
+    onClickCapture: (e) => { selectionClick(e, id); },
+    onContextMenu: (e) => elementContextMenu(e, id),
+  };
+}
+
+/** Delete elements after the confirmation that names how many go. */
+export async function confirmDeleteElements(ids) {
+  const targets = () => { const sel = effectiveSelection(ids); return sel.length ? sel : ids.filter(Boolean); };
+  const n = targets().length;
+  if (!n) return false;
+  const ok = await confirmDialog(t('Delete'), t('Delete the selected items from this draft?'), { okLabel: t('Confirm deletion ({n} items)', { n }) });
+  if (ok) deleteElements(targets());
+  return ok;
+}
+
+/**
+ * Right-click on a draft element. With a multiple selection that contains it
+ * the actions apply to the whole selection (which stays selected).
+ */
+export function elementContextMenu(e, id) {
+  if (e.defaultPrevented) return;
+  if (e.target.closest && e.target.closest('textarea, input, .note-quote .quote-word, .inline-editor')) {
+    // Text inputs keep their own menu unless a selection is active.
+    if (!currentSelection()) return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+  const sel = currentSelection();
+  const ids = sel && sel.ids.includes(id) ? sel.ids : [id];
+  const at = { x: e.clientX, y: e.clientY };
+  openContextMenu(at, [
+    { label: t('Move to draft…'), onClick: () => setTimeout(() => moveMenu(at, ids), 0) },
+    { label: t('Delete…'), danger: true, onClick: () => confirmDeleteElements(ids) },
+  ], { label: ids.length > 1 ? t('{n} items selected', { n: effectiveSelection(ids).length }) : t('Draft element') });
+}
+
+/** The destinations of "Move to draft…": other drafts, a new draft, and for images the Notes of a draft. */
+function moveMenu(at, ids) {
+  const st = storeOf();
+  const moving = effectiveSelection(ids, st);
+  const onlyImages = moving.every((x) => (locate(st, x) || {}).type === 'image');
+  const active = activeDraftId();
+  const items = [{ heading: t('Move to draft') }];
+  st.order.forEach((id, i) => {
+    const v = draftView(getState(), id);
+    const title = `${i + 1} · ${tabTitle(v)}`;
+    if (id !== active || onlyImages) items.push({ label: id === active ? `${title} (${t('general attachments')})` : title, disabled: id === active && moving.every((x) => (locate(st, x) || {}).draftId === id && !(locate(st, x) || {}).noteId), onClick: () => moveElements(moving, { draftId: id }) });
+    if (onlyImages) {
+      for (const n of v.notes) {
+        if (moving.includes(n.id)) continue;
+        items.push({ label: ` ${t('Note {n}', { n: n.num })}${n.comment ? ` — ${n.comment.slice(0, 30)}` : ''}`, onClick: () => moveElements(moving, { draftId: id, noteId: n.id }) });
+      }
+    }
+  });
+  items.push({ sep: true });
+  const full = st.order.length >= MAX_DRAFTS;
+  items.push({ label: t('New draft'), disabled: full, title: full ? t('Up to {n} drafts', { n: MAX_DRAFTS }) : undefined, onClick: () => moveElements(moving, { draftId: '+' }, { select: true }) });
+  openContextMenu(at, items, { label: t('Move to draft') });
+}
+
+/** Image thumbnails of a draft or a Note: drag, select, open, remove. */
+export function AttachmentChips({ images, className = '' }) {
+  const repo = useStore((s) => s.repo);
+  const sel = useStore((s) => currentSelection(s));
+  if (!images || !images.length) return null;
+  const gallery = () => images.map((x) => ({ src: attachmentUrl(x.id), name: x.name }));
+  return (
+    <div class={`attach-chips ${className}`}>
+      {images.map((img, i) => (
+        <span class={`attach-chip ${sel && sel.ids.includes(img.id) ? 'el-selected' : ''} ${sel ? 'el-selectable' : ''}`} key={img.id} {...elementProps(img.id, 'image')} title={img.name}>
+          <button class="chip-open" data-drag-ok title={t('View image')} onClick={(e) => { e.stopPropagation(); openLightbox(gallery(), i); }}>
+            <img class="attachment-thumbnail" src={repo ? attachmentUrl(img.id) : ''} alt={img.name} draggable={false} />
+          </button>
+          <button class="chip-x" title={t('Remove')} aria-label={t('Remove')} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); deleteElements([img.id]); }}><IconClose size={12} /></button>
+        </span>
+      ))}
+    </div>
+  );
+}

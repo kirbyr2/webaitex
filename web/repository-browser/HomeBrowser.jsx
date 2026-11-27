@@ -1,0 +1,316 @@
+// The desktop repository home screen's main pane: a file manager for the
+// server (breadcrumbs, the directory listing and its
+// actions) that opens Git repositories into the editing workbench.
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { useStore, setState, getState } from '../store.js';
+import { t } from '../i18n.js';
+import { promptText, errorToast, closeRepo, openDirectoryWorkspace } from '../actions.js';
+import { openContextMenu } from '../components/ContextMenu.jsx';
+import { openShareDialog } from '../components/ShareDialog.jsx';
+import {
+  crumbs, fmtSize, fmtTime, previewable, useSortRule, sortEntries, sortLabel, openSortMenu, isArchive, useDirectory, useDirScroll, recentOf, openGesture, copyDirectLink, directLink,
+  downloadPaths, repoRootOf, confirmDeletePaths, undoLast, recordRename, recordBlocked,
+} from './core.js';
+import { UploadPanel, MoveDialog, extractArchive, droppedItems } from './transfer.jsx';
+import { FilePreview } from './preview.jsx';
+import { startMoveDrag, endMoveDrag, dropTargetProps } from './dragmove.js';
+import { NewRepoScreen } from './NewRepo.jsx';
+import {
+  IconFolder, IconFile, IconRepo, IconLink, IconNewFolder, IconPlus, IconUpload, IconDownload, IconMove, IconArchive, IconTrash, IconRefresh, IconPdf, IconChevronLeft, IconCodex, IconClaude,
+  IconCopy, IconUndo, IconSearch, IconReveal, IconSort,
+} from '../components/icons.jsx';
+
+const editableTarget = (el) => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .cm-editor'));
+
+/** The Select all checkbox: checked, unchecked or indeterminate. */
+function SelectAll({ total, count, onChange }) {
+  const ref = useRef();
+  const all = total > 0 && count === total;
+  useLayoutEffect(() => { if (ref.current) ref.current.indeterminate = count > 0 && !all; });
+  return <input ref={ref} type="checkbox" class="hb-check-all" data-action="select-all" aria-label={t('Select all')} title={t('Select all')} disabled={!total} checked={all} onChange={() => onChange(!all && total > 0)} />;
+}
+
+/** The blue Open button: the same component, states and gestures in the toolbar and on rows. */
+export function OpenButton({ path, label = null, disabled = false, className = '' }) {
+  const g = path ? openGesture(path) : {};
+  return (
+    <button class={`btn primary small open-repo-btn ${className}`} data-open-repo={path || undefined} disabled={disabled || !path}
+      title={path ? t('Open the workbench (middle-click or {k}+click: new window)', { k: /Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl' }) : undefined} {...g}>
+      {label || t('Open')}
+    </button>
+  );
+}
+
+const entryIcon = (e) => (e.isRepo ? <IconRepo size={17} /> : e.isDir ? <IconFolder size={17} class="folder-icon" /> : /\.pdf$/i.test(e.name) ? <IconPdf size={17} /> : <IconFile size={17} />);
+
+export function HomeBrowser({ workspace = null }) {
+  const { listing, error, setError, load, refresh } = useDirectory({ initialPath: workspace ? workspace.path : null });
+  const [selected, setSelected] = useState([]);
+  const anchor = useRef(null);
+  const [preview, setPreview] = useState(null);
+  const [uploading, setUploading] = useState(false); // true, or { initial } after a drop on the list
+  const [moving, setMoving] = useState(null);
+  const [copying, setCopying] = useState(null);
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState(null); // { q, results, truncated } of the filename search
+  const [dropOver, setDropOver] = useState(false);
+  const undoEntry = useStore((s) => s.browserUndo || null);
+  const [creating, setCreating] = useState(false);
+  const [flash, setFlash] = useState(null);
+  const bodyRef = useRef();
+  const linkError = useStore((s) => s.deepLinkError || null);
+  useDirScroll(bodyRef, listing && listing.path);
+  // The Recent panel (sidebar) shows the recent repositories and a tree from the browser root.
+  useEffect(() => { if (listing) setState({ browserRecent: recentOf(listing), browserRoot: listing.root || '/' }); }, [listing]);
+  // Entering a directory (also returning to one) starts with nothing checked and no search.
+  // A search result revealed in its folder: selected, scrolled into view and highlighted once listed.
+  const reveal = useRef(null);
+  useEffect(() => {
+    setSelected([]); anchor.current = null; setQuery(''); setFound(null);
+  }, [listing && listing.path]);
+  useEffect(() => {
+    const r = reveal.current;
+    if (!r || !listing || listing.path !== r.dir || !listing.entries.some((x) => x.path === r.path)) return;
+    reveal.current = null;
+    setSelected([r.path]);
+    setFlash(r.path);
+    setTimeout(() => setFlash((f) => (f === r.path ? null : f)), 1600);
+    requestAnimationFrame(() => {
+      const row = bodyRef.current && bodyRef.current.querySelector(`.hb-row[data-path="${CSS.escape(r.path)}"]`);
+      if (row) row.scrollIntoView({ block: 'center' });
+    });
+  }, [listing]);
+  // Filename search below the shown directory (debounced).
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || !listing) { setFound(null); return undefined; }
+    let live = true;
+    const id = setTimeout(async () => {
+      try { const r = await api.get('/api/fs/search', { path: listing.path, q }); if (live) setFound({ q, ...r }); } catch (e) { if (live) setFound({ q, results: [], error: e.message }); }
+    }, 220);
+    return () => { live = false; clearTimeout(id); };
+  }, [query, listing && listing.path, listing]);
+  useEffect(() => { setSelected([]); anchor.current = null; }, [found && found.q]);
+
+  if (!listing) return <div class="home-browser"><div class="pad muted">{error || t('Loading…')}</div></div>;
+  const searching = !!query.trim();
+  const rule = useSortRule('picker');
+  const entries = searching ? (found ? found.results : []) : sortEntries(listing.entries, rule);
+  const byPath = new Map(entries.map((e) => [e.path, e]));
+  const sel = selected.filter((p) => byPath.has(p));
+  const selEntries = sel.map((p) => byPath.get(p));
+  const oneRepo = selEntries.length === 1 && selEntries[0].isRepo ? selEntries[0].path : null;
+  const openTarget = oneRepo || (!sel.length && listing.isRepo ? listing.path : null);
+  const linkTarget = openTarget;
+  const oneArchive = selEntries.length === 1 && !selEntries[0].isDir && isArchive(selEntries[0].name) ? selEntries[0].path : null;
+  const repoRoot = repoRootOf(listing);
+
+  const browse = (p) => { setError(null); load(p); };
+  /** Leave the search, open the item's folder (the sidebar tree follows the shown folder) and highlight the item. */
+  const revealInFolder = (e) => {
+    const dir = e.path.slice(0, e.path.lastIndexOf('/')) || '/';
+    reveal.current = { dir, path: e.path };
+    setQuery(''); setFound(null);
+    if (dir === listing.path) load(dir, { fresh: true }); else browse(dir);
+  };
+  const select = (e, ev) => {
+    const idx = entries.indexOf(e);
+    if (ev && ev.shiftKey && anchor.current != null) {
+      const [a, b] = [Math.min(anchor.current, idx), Math.max(anchor.current, idx)];
+      setSelected(entries.slice(a, b + 1).map((x) => x.path));
+      return;
+    }
+    if (ev && (ev.metaKey || ev.ctrlKey)) {
+      anchor.current = idx;
+      setSelected((cur) => (cur.includes(e.path) ? cur.filter((x) => x !== e.path) : [...cur, e.path]));
+      return;
+    }
+    anchor.current = idx;
+    setSelected([e.path]);
+  };
+  const newFolder = async () => {
+    const name = await promptText(t('New folder in {p}', { p: listing.path }), '', { placeholder: t('Folder name') });
+    if (!name) return;
+    try { const r = await api.post('/api/fs/mkdir', { parent: listing.path, name }); recordBlocked('mkdir'); await load(listing.path); setSelected([r.path]); } catch (e) { errorToast(e); }
+  };
+  const doDelete = async (paths) => { if (await confirmDeletePaths(paths)) { setSelected([]); refresh(); } };
+  const doExtract = async (p) => { if (await extractArchive(p, listing.path)) refresh(); };
+  const toggle = (e) => { anchor.current = entries.indexOf(e); setSelected((cur) => (cur.includes(e.path) ? cur.filter((x) => x !== e.path) : [...cur, e.path])); };
+  const doRename = async (e) => {
+    const name = await promptText(t('Rename {n}', { n: e.name }), e.name, { placeholder: t('New name') });
+    if (!name || name === e.name) return;
+    try { const r = await api.post('/api/fs/rename', { path: e.path, name }); recordRename(r); setSelected([r.to]); refresh(); } catch (err) { errorToast(err); }
+  };
+  const doUndo = async () => { if (await undoLast()) { setSelected([]); refresh(); } };
+  const undoTitle = !undoEntry ? t('Nothing to undo') : undoEntry.blocked ? t('The last operation cannot be undone') : t('Undo the last move or rename');
+  const onListKey = (ev) => {
+    if (editableTarget(ev.target)) return; // text undo in inputs and editors
+    if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'z') {
+      ev.preventDefault();
+      if (undoEntry && !undoEntry.blocked) doUndo();
+    }
+  };
+  const hasFiles = (ev) => [...((ev.dataTransfer && ev.dataTransfer.types) || [])].includes('Files');
+  const onListDrop = async (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    setDropOver(false);
+    const items = await droppedItems(ev.dataTransfer);
+    if (items.length) setUploading({ initial: items });
+  };
+  const rowMenu = (ev, e) => {
+    ev.preventDefault();
+    if (!sel.includes(e.path)) select(e, null);
+    const targets = sel.includes(e.path) ? sel : [e.path];
+    const items = [];
+    if (e.isRepo) {
+      items.push({ label: t('Open'), onClick: () => openGesture(e.path).onClick({ button: 0, stopPropagation() {}, preventDefault() {} }) });
+      items.push({ label: t('Open in new window'), onClick: () => window.open(directLink(e.path), '_blank', 'noopener') });
+      items.push({ label: t('Copy direct link'), action: 'copy-direct-link', onClick: () => copyDirectLink(e.path) });
+      items.push({ sep: true });
+    }
+    // Search results: the same reveal as the row's own button.
+    if (searching) items.push({ label: t('Reveal in containing folder'), action: 'reveal', onClick: () => revealInFolder(e) }, { sep: true });
+    if (e.isDir) items.push({ label: t('Browse'), onClick: () => browse(e.path) });
+    if (!e.isDir && previewable(e.name)) items.push({ label: t('Preview'), onClick: () => setPreview(e.path) });
+    items.push({ label: targets.length > 1 ? t('Download {n} items', { n: targets.length }) : t('Download'), onClick: () => downloadPaths(targets) });
+    if (!e.isDir && repoRoot) items.push({ label: t('Share file…'), action: 'share-file', onClick: () => openShareDialog({ absPath: e.path }) });
+    if (!e.isDir && isArchive(e.name)) items.push({ label: t('Extract here'), onClick: () => doExtract(e.path) });
+    items.push({ label: t('Rename…'), action: 'rename', onClick: () => doRename(e) });
+    items.push({ label: t('Move to…'), onClick: () => setMoving(targets) });
+    items.push({ label: t('Copy to…'), action: 'copy-to', onClick: () => setCopying(targets) });
+    items.push({ sep: true });
+    items.push({ label: t('Delete…'), danger: true, onClick: () => doDelete(targets) });
+    openContextMenu(ev, items, { label: e.name });
+  };
+  const files = entries.filter((e) => !e.isDir).length;
+  const dirs = entries.length - files;
+
+  return (
+    <div class="home-browser" data-browser-path={listing.path}>
+      {workspace && (
+        <div class="hb-workspace" role="status">
+          <span><b>{t('Agent working directory')}</b> <code>{workspace.path}</code></span>
+          <span class="muted small">{t('Codex and Claude Code work in this folder. Repositories they create appear in the list with Open.')}</span>
+          <span class="spacer" />
+          {listing.path !== workspace.path && <button class="btn small" onClick={() => browse(workspace.path)}>{t('Show working directory')}</button>}
+          <button class="btn small" onClick={closeRepo}>{t('Back to repositories')}</button>
+        </div>
+      )}
+      <div class="hb-head browser-path">
+        <button class="btn icon" disabled={!listing.parent} title={t('Go to the parent folder')} aria-label={t('Go to the parent folder')} onClick={() => browse(listing.parent)}><IconChevronLeft size={16} /></button>
+        <code class="crumbs" title={listing.path}>
+          {crumbs(listing.path).map((c, i) => (
+            <span key={c.path} class="crumb-wrap">{i > 1 && <span class="crumb-sep">/</span>}<button class={`crumb ${c.path === listing.path ? 'current' : ''}`} data-crumb={c.path} onClick={() => browse(c.path)} {...dropTargetProps(c.path)}>{c.name}</button></span>
+          ))}
+        </code>
+        {listing.isRepo && <span class="hb-badge"><IconRepo size={13} /> {t('Git repository')}</span>}
+      </div>
+      <div class="hb-toolbar browser-actions" role="toolbar" aria-label={t('File actions')}>
+        <button class="btn small" onClick={newFolder}><IconNewFolder size={15} /> {t('New Folder')}</button>
+        <button class="btn small" disabled={listing.isRepo} title={listing.isRepo ? t('This folder is already a Git repository') : undefined} onClick={() => setCreating(true)}><IconPlus size={15} /> {t('New Git Repository')}</button>
+        <span class="tb-sep" />
+        <button class="btn small" data-action="upload" onClick={() => setUploading(true)}><IconUpload size={15} /> {t('Upload')}</button>
+        <button class="btn small" data-action="download" disabled={!sel.length} onClick={() => downloadPaths(sel)}><IconDownload size={15} /> {t('Download')}</button>
+        <button class="btn small" data-action="copy-direct-link" disabled={!linkTarget} title={linkTarget ? directLink(linkTarget) : t('Select a Git repository')} onClick={() => copyDirectLink(linkTarget)}><IconLink size={15} /> {t('Copy direct link')}</button>
+        <button class="btn small" data-action="move" disabled={!sel.length} onClick={() => setMoving(sel)}><IconMove size={15} /> {t('Move files')}</button>
+        <button class="btn small" data-action="copy-to" disabled={!sel.length} onClick={() => setCopying(sel)}><IconCopy size={15} /> {t('Copy to…')}</button>
+        <button class="btn small" data-action="extract" disabled={!oneArchive} title={oneArchive ? undefined : t('Select one ZIP, 7z, RAR or tar.gz archive')} onClick={() => doExtract(oneArchive)}><IconArchive size={15} /> {t('Extract')}</button>
+        <button class="btn small" data-action="delete" disabled={!sel.length} onClick={() => doDelete(sel)}><IconTrash size={15} /> {t('Delete')}</button>
+        <button class="btn small" data-action="undo" disabled={!undoEntry || !!undoEntry.blocked} title={undoTitle} onClick={doUndo}><IconUndo size={15} /> {t('Undo')}</button>
+        <span class="spacer" />
+        <button class="btn icon" data-action="sort" aria-haspopup="menu" title={`${t('Sort')}: ${sortLabel(rule)}`} aria-label={`${t('Sort')}: ${sortLabel(rule)}`}
+          onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); openSortMenu({ x: r.left, y: r.bottom + 4 }, 'picker', openContextMenu); }}><IconSort size={15} /></button>
+        <button class="btn icon" title={t('Refresh')} aria-label={t('Refresh')} onClick={refresh}><IconRefresh size={15} /></button>
+        <OpenButton path={openTarget} label={t('Open repository')} className="toolbar-open" />
+      </div>
+      {linkError && <div class="file-banner warn deep-link-error" role="alert">{linkError} <button class="btn icon tiny" aria-label={t('Dismiss')} onClick={() => setState({ deepLinkError: null })}>×</button></div>}
+      {error && <div class="file-banner warn" role="alert">{error}</div>}
+      <div class="hb-search">
+        <IconSearch size={16} class="muted" />
+        <input type="search" class="hb-search-input" data-action="search-files" placeholder={t('Search files')} aria-label={t('Search files')} value={query}
+          onInput={(e) => setQuery(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); } }} />
+        {searching && <span class="muted small hb-search-info">{!found ? t('Searching…') : found.error ? found.error : t('{n} match(es) in {p} and its subfolders', { n: found.results.length, p: listing.path.split('/').pop() || '/' })}{found && found.truncated ? ' +' : ''}</span>}
+      </div>
+      <div class={`hb-body ${dropOver ? 'drop-over' : ''}`} ref={bodyRef} tabIndex={-1} data-file-list onKeyDown={onListKey}
+        onDragOver={(ev) => { if (hasFiles(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; setDropOver(true); } }}
+        onDragLeave={(ev) => { if (!ev.currentTarget.contains(ev.relatedTarget)) setDropOver(false); }}
+        onDrop={onListDrop}>
+        <div class="hb-table" role="grid" aria-label={t('Files in {p}', { p: listing.path })}>
+          <div class="hb-row hb-header" role="row">
+            <span class="hb-check"><SelectAll total={entries.length} count={sel.length} onChange={(on) => { anchor.current = null; setSelected(on ? entries.map((x) => x.path) : []); }} /></span>
+            <span class="hb-icon" /><span class="hb-name-h">{t('Name')}</span><span class="hb-size">{t('Size')}</span><span class="hb-time">{t('Modified')}</span><span class="hb-actions" />
+          </div>
+          {entries.map((e) => (
+            <div key={e.path} role="row" aria-selected={sel.includes(e.path)} class={`hb-row ${sel.includes(e.path) ? 'sel' : ''} ${e.isRepo ? 'is-repo' : ''} ${flash === e.path ? 'flash' : ''}`}
+              data-path={e.path} data-repo={e.isRepo ? e.path : undefined}
+              draggable={sel.includes(e.path)}
+              onDragStart={(ev) => { if (!sel.includes(e.path)) { ev.preventDefault(); return; } startMoveDrag(ev, selEntries); }}
+              onDragEnd={endMoveDrag}
+              {...(e.isDir ? dropTargetProps(e.path) : {})}
+              onClick={(ev) => select(e, ev)}
+              onDblClick={() => (e.isDir ? browse(e.path) : previewable(e.name) && setPreview(e.path))}
+              onContextMenu={(ev) => rowMenu(ev, e)}>
+              <span class="hb-check" onClick={(ev) => ev.stopPropagation()} onDblClick={(ev) => ev.stopPropagation()}>
+                <input type="checkbox" class="hb-row-check" aria-label={e.name} checked={sel.includes(e.path)} onChange={() => toggle(e)} />
+              </span>
+              <span class="hb-icon">{entryIcon(e)}</span>
+              <span class="hb-name">
+                {e.isDir
+                  ? <button class="hb-name-btn tree-main" title={e.path} onClick={(ev) => { ev.stopPropagation(); if (ev.metaKey || ev.ctrlKey || ev.shiftKey) { select(e, ev); return; } browse(e.path); }}>{searching ? e.rel : e.name}</button>
+                  : previewable(e.name)
+                    ? <button class="hb-name-btn hb-file-btn" title={e.path} onClick={(ev) => { ev.stopPropagation(); if (ev.metaKey || ev.ctrlKey || ev.shiftKey) { select(e, ev); return; } setPreview(e.path); }}>{searching ? e.rel : e.name}</button>
+                    : <span class="hb-name-text" title={e.path}>{searching ? e.rel : e.name}</span>}
+                {e.link && <IconLink size={12} class="muted" />}
+              </span>
+              <span class="hb-size muted small">{e.isDir ? '' : fmtSize(e.size)}</span>
+              <span class="hb-time muted small">{fmtTime(e.mtime)}</span>
+              <span class="hb-actions">
+                {!e.isDir && previewable(e.name) && <button class="btn ghost small" data-action="preview" onClick={(ev) => { ev.stopPropagation(); setPreview(e.path); }}>{t('Preview')}</button>}
+                {searching && <button class="btn ghost small icon-only hb-reveal" data-action="reveal" title={t('Reveal in containing folder')} aria-label={t('Reveal in containing folder')} onClick={(ev) => { ev.stopPropagation(); revealInFolder(e); }}><IconReveal size={15} /></button>}
+                {e.isRepo && <OpenButton path={e.path} />}
+              </span>
+            </div>
+          ))}
+          {!entries.length && searching && <div class="hb-empty"><p class="muted">{found ? t('No file names match.') : t('Searching…')}</p></div>}
+          {!entries.length && !searching && (
+            <div class="hb-empty">
+              <p>{t('This folder is empty.')}</p>
+              <p class="muted small">{t('Upload a paper or create a folder. Codex or Claude Code can initialize a repository here.')}</p>
+              <p class="muted small">{t('You can also drop files here to upload them.')}</p>
+              <div class="browser-actions">
+                <button class="btn small" onClick={() => setUploading(true)}><IconUpload size={15} /> {t('Upload')}</button>
+                {['codex', 'claude'].map((a) => (
+                  <button key={a} class="btn small" onClick={() => openDirectoryWorkspace(listing.path, a)}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {a === 'codex' ? 'Codex' : 'Claude Code'}</button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+      <div class="hb-status muted small">
+        {t('{d} folders, {f} files', { d: dirs, f: files })}{sel.length ? ` · ${t('{n} selected', { n: sel.length })}` : ''}
+      </div>
+      {creating && (
+        <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) setCreating(false); }}>
+          <div class="modal wide new-repo-dialog" role="dialog" aria-label={t('New Git Repository')}>
+            <NewRepoScreen listing={listing} onBack={() => setCreating(false)} onDone={async (p) => {
+              setCreating(false);
+              if (!p) return;
+              const parent = p.slice(0, p.lastIndexOf('/')) || '/';
+              await load(parent === listing.path ? listing.path : (p === listing.path ? listing.path : parent));
+              setSelected(p === listing.path ? [] : [p]);
+              setFlash(p);
+              setTimeout(() => setFlash(null), 1600);
+            }} />
+          </div>
+        </div>
+      )}
+      {uploading && <UploadPanel dir={listing.path} initial={uploading.initial || null} onClose={() => setUploading(false)} onDone={refresh} />}
+      {moving && <MoveDialog sources={moving} start={listing.path} onClose={() => setMoving(null)} onDone={() => { setSelected([]); refresh(); }} />}
+      {copying && <MoveDialog copy sources={copying} start={listing.path} onClose={() => setCopying(null)} onDone={() => { setSelected([]); refresh(); }} />}
+      {preview && <FilePreview path={preview} onClose={() => setPreview(null)} />}
+    </div>
+  );
+}

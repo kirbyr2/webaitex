@@ -1,0 +1,32 @@
+# Dependencies and build output
+node_modules/
+dist/
+
+# WebAiTeX's per-repository state (tabs, drafts, attachments)
+.webaitex-local/
+
+# LaTeX build output (for example from a test paper in the checkout)
+_build/
+*.synctex.gz
+*.fdb_latexmk
+*.fls
+
+# Images that agent CLIs save in their working directory
+generated_images/
+
+# Local tool and editor settings
+.claude/settings.local.json
+.vscode/
+.idea/
+
+# Secrets and local environment files
+.env
+.env.*
+*.pem
+*.key
+
+# Logs and OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

@@ -1,0 +1,482 @@
+// The single-row toolbar of a document pane and the Split layout helpers.
+//
+// The toolbar adapts to the width of its own pane: as space runs out it moves
+// the zoom buttons into the … menu first, then Find, then the comparison and
+// build-status controls, and finally the tool groups and page navigation.
+import { openHtmlInBrowser } from './HtmlTab.jsx';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { useStore, setState, getState } from '../store.js';
+import { t } from '../i18n.js';
+import { copyDirectLink } from '../repository-browser/core.js';
+import { openShareDialog } from './ShareDialog.jsx';
+import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool } from '../actions.js';
+import { viewerApis } from '../panes.js';
+import {
+  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo,
+} from './icons.jsx';
+import { openContextMenu } from './ContextMenu.jsx';
+import { noteToolClicked } from './GestureTip.jsx';
+import { flushPendingSaves } from './TextFilePane.jsx';
+import { useEditHistory, undoFile, redoFile } from '../edithistory.js';
+import { readerDefaults, editorDefaults, clickTip, pointerTooltip, editingTooltip, isMac, keyLabel, keyBinding } from '../prefs.js';
+
+export function Menu({ open, onClose, children }) {
+  const ref = useRef();
+  useEffect(() => {
+    if (!open) return undefined;
+    const h = (e) => { if (ref.current && !ref.current.contains(e.target) && !e.target.closest?.('.menu-toggle')) onClose(); };
+    const k = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('mousedown', h);
+    document.addEventListener('keydown', k);
+    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
+  }, [open]);
+  if (!open) return null;
+  return <div class="menu" role="menu" ref={ref}>{children}</div>;
+}
+
+export const MenuItem = ({ checked, onClick, children, disabled, role = 'menuitemcheckbox', ...rest }) => (
+  <button class="menu-item" role={role} aria-checked={checked == null ? undefined : !!checked} disabled={disabled} onClick={onClick} data-action={rest['data-action']}><span class="menu-check">{checked ? <IconCheck size={14} /> : null}</span>{children}</button>
+);
+
+export function Splitter({ onDrag }) {
+  const start = (e) => {
+    e.preventDefault();
+    const move = (ev) => onDrag(ev);
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); document.body.classList.remove('dragging'); };
+    document.body.classList.add('dragging');
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+  return <div class="splitter h" role="separator" aria-orientation="vertical" onMouseDown={start} />;
+}
+
+/** Whether a tab's Split shows the preview (PDF) on the left: the default order, swapped for this tab. */
+export function splitSwapped(tab, s = getState()) {
+  return !!(s.settings && s.settings.swapSplit) !== !!tab.splitSwap;
+}
+
+/**
+ * Source | rendered side by side. `ratio` is the source share. The default
+ * order comes from Settings → UI; clicking Split again swaps it for this tab.
+ * Swapping only reverses the visual order, so both panes keep their state.
+ * `below` (the review panel) spans both panes.
+ */
+export function SplitBody({ tab, source, rendered, showSource, showRendered, below = null }) {
+  const swapped = useStore((s) => splitSwapped(tab, s));
+  const ref = useRef();
+  const ratio = tab.splitRatio || 0.5;
+  const both = showSource && showRendered;
+  return (
+    <div class="paper-body" ref={ref}>
+      <div class={`split ${swapped ? 'swapped' : ''}`}>
+        {showSource && <div key="source" style={{ flex: `${both ? ratio : 1} 1 0` }} class="split-a">{source}</div>}
+        {both && <Splitter onDrag={(e) => {
+          const r = ref.current.getBoundingClientRect();
+          const x = swapped ? r.right - e.clientX : e.clientX - r.left;
+          updateTab(tab.id, { splitRatio: Math.min(0.85, Math.max(0.15, x / r.width)) });
+        }} />}
+        {showRendered && <div key="rendered" style={{ flex: `${both ? 1 - ratio : 1} 1 0` }} class="split-b">{rendered}</div>}
+      </div>
+      {below}
+    </div>
+  );
+}
+
+const MAX_LEVEL = 4;
+
+/**
+ * Undo and Redo for the file the tab edits (edithistory.js), in every view;
+ * the view stays as it is. In the "…" menu (`menu`) when the toolbar is narrow.
+ */
+export function UndoRedo({ tab, menu = false, onDone = null }) {
+  const h = useEditHistory(tab);
+  const run = (fn) => { if (h.repo && h.file) fn(h.repo, h.file); onDone?.(); };
+  const tips = [`${t('Undo')} (${keyLabel('Mod+Z')})`, `${t('Redo')} (${keyLabel('Mod+Shift+Z')})`];
+  if (menu) {
+    return (
+      <>
+        <MenuItem role="menuitem" data-action="undo-edit" disabled={!h.canUndo} title={tips[0]} onClick={() => run(undoFile)}><IconUndo size={14} /> {t('Undo')}</MenuItem>
+        <MenuItem role="menuitem" data-action="redo-edit" disabled={!h.canRedo} title={tips[1]} onClick={() => run(redoFile)}><IconRedo size={14} /> {t('Redo')}</MenuItem>
+      </>
+    );
+  }
+  return (
+    <div class="tool-group undo-group" role="group" aria-label={t('Edit history')}>
+      <button class="tb-btn" data-action="undo-edit" disabled={!h.canUndo} title={tips[0]} aria-label={t('Undo')} onClick={() => run(undoFile)}><IconUndo /></button>
+      <button class="tb-btn" data-action="redo-edit" disabled={!h.canRedo} title={tips[1]} aria-label={t('Redo')} onClick={() => run(redoFile)}><IconRedo /></button>
+    </div>
+  );
+}
+
+/** Measure the toolbar and raise the overflow level until its contents fit. */
+function useOverflowLevel(ref, deps) {
+  const [level, setLevel] = useState(0);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // Start from the full toolbar whenever the width or contents change.
+  useLayoutEffect(() => { setLevel(0); }, [width, ...deps]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !el.clientWidth) return;
+    const style = getComputedStyle(el);
+    const gap = parseFloat(style.columnGap) || 0;
+    let need = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    for (const c of el.children) if (!c.classList.contains('spacer')) need += c.offsetWidth + gap;
+    if (need > el.clientWidth + 1 && level < MAX_LEVEL) setLevel(level + 1);
+  });
+  return level;
+}
+
+function PdfTools({ tab }) {
+  return <div class="tool-group" role="group" aria-label={t('PDF tools')} data-group="pdf"><PdfToolsInner tab={tab} /></div>;
+}
+
+function SourceTools({ tab, label }) {
+  const note = tab.sourceTool === 'note';
+  const tip = useStore((s) => editingTooltip(s));
+  const writeTip = t('Write Note: drag over source text, or click to mark an insertion point');
+  return (
+    <div class="tool-group" role="group" aria-label={label} data-group="source">
+      <button class={`tb-btn ${!note ? 'on' : ''}`} aria-pressed={!note} title={tip} aria-label={t('Normal editing')} data-tool="edit"
+        onClick={() => { updateTab(tab.id, { sourceTool: 'edit' }); noteToolClicked('source'); }}><IconEdit /></button>
+      <button class={`tb-btn ${note ? 'on' : ''}`} aria-pressed={note} title={writeTip} aria-label={t('Write Note')} data-tool="note" onClick={() => updateTab(tab.id, { sourceTool: 'note' })}><IconNoteSource /></button>
+    </div>
+  );
+}
+
+/** Left/right arrows in the active Split button: the arrow toward the source is blue. */
+function SplitArrows({ sourceLeft }) {
+  return (
+    <span class="split-arrows" aria-hidden="true">
+      <svg width="14" height="10" viewBox="0 0 14 10"><path d="M5 1 1 5l4 4M1 5h5" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class={sourceLeft ? 'arrow-source' : 'arrow-other'} /><path d="M9 1l4 4-4 4M13 5H8" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class={sourceLeft ? 'arrow-other' : 'arrow-source'} /></svg>
+    </span>
+  );
+}
+
+/** Download the source file shown in a tab, after saving pending edits. */
+async function downloadSource(path) {
+  await flushPendingSaves(path);
+  downloadRepoFile(path);
+}
+
+function downloadPdf(tab, status) {
+  const repo = getState().repo.path;
+  if (tab.type === 'pdf') { downloadRepoFile(tab.path); return; }
+  if (!status || !status.pdf) return;
+  const name = (status.pdfRel || `${tab.root.replace(/\.tex$/i, '')}.pdf`).split('/').pop();
+  downloadUrl(api.url('/api/paper/pdf', { repo, root: tab.root, v: status.version, download: '1' }), name);
+}
+
+/**
+ * The "…" menu's File group (desktop and mobile), the same in every view:
+ * Download, Open in browser, Create share link and Copy direct link, as each
+ * format allows (a TeX paper: TeX and PDF separately; HTML: no download, it
+ * would lose its relative resources; Markdown and DjVu: no browser view).
+ * Downloads save pending edits first; nothing here moves the reading position.
+ */
+function FileMenu({ tab, kind, status, close }) {
+  const repo = getState().repo.path;
+  const isPaper = kind === 'paper';
+  const path = isPaper ? (tab.texFile || tab.root) : tab.path;
+  const pdfReady = !!(status && status.pdfRel);
+  const item = (action, icon, label, run, disabled = false) => (
+    <MenuItem role="menuitem" data-action={action} disabled={disabled} onClick={() => { close(); run(); }}>{icon} {label}</MenuItem>
+  );
+  const openPdf = () => window.open(isPaper ? api.url('/api/paper/pdf', { repo, root: tab.root, v: status && status.version }) : api.url('/api/raw', { repo, path: tab.path }), '_blank', 'noopener');
+  return (
+    <div class="menu-group file-group" role="group" aria-label={t('File')}>
+      <div class="menu-label">{t('File')}</div>
+      {isPaper && <>
+        {item('download-tex', <IconDownload size={14} />, t('Download TeX'), () => downloadSource(path))}
+        {item('download-pdf', <IconDownload size={14} />, t('Download PDF'), () => downloadPdf(tab, status), !pdfReady)}
+        {item('open-in-browser', <IconExternal size={14} />, t('Open in browser'), openPdf, !pdfReady)}
+      </>}
+      {(kind === 'pdf' || kind === 'markdown' || kind === 'djvu') && item('download', <IconDownload size={14} />, t('Download'), () => downloadSource(path))}
+      {kind === 'pdf' && item('open-in-browser', <IconExternal size={14} />, t('Open in browser'), openPdf)}
+      {kind === 'html' && item('open-html', <IconExternal size={14} />, t('Open in browser'), () => openHtmlInBrowser(tab.path))}
+      {item('share-file', <IconShare size={14} />, t('Create share link…'), () => openShareDialog({ repo, path }))}
+      {isPaper ? <>
+        {item('copy-tex-link', <IconLink size={14} />, t('Copy TeX source link'), () => copyDirectLink(repo, path))}
+        {item('copy-pdf-link', <IconLink size={14} />, t('Copy compiled PDF link'), () => copyDirectLink(repo, status.pdfRel), !pdfReady)}
+      </> : item('copy-direct-link', <IconLink size={14} />, t('Copy direct link'), () => copyDirectLink(repo, tab.path))}
+    </div>
+  );
+}
+
+/** The Build split button: the icon builds; the chevron (or a right-click anywhere on it) opens the build menu. */
+function BuildButton({ tab, status }) {
+  const building = status && status.state === 'building';
+  const menu = (e) => {
+    e.preventDefault();
+    const r = e.currentTarget.closest('.build-split').getBoundingClientRect();
+    openContextMenu(e.type === 'contextmenu' ? e : { clientX: r.left, clientY: r.bottom + 2 }, [
+      { label: t('Force full rebuild'), title: t('Run latexmk -g for this paper, including its bibliography rules'), disabled: building, onClick: () => buildPaper(tab.root, { force: true }) },
+      { label: t('View build log'), onClick: () => setState({ activity: 'diagnostics', showBuildLog: { root: tab.root, at: Date.now() } }) },
+    ], { label: t('Build options') });
+  };
+  return (
+    <div class="build-split" onContextMenu={menu}>
+      <button class="build-btn" title={clickTip(t('build this paper'), t('open the build menu'))} aria-label={t('Build')} onClick={() => buildPaper(tab.root)} disabled={building}><IconPlay size={18} /></button>
+      <button class="build-chevron" title={clickTip(t('open the build menu'), t('open the build menu'))} aria-label={t('Build options')} aria-haspopup="menu" onClick={menu}><IconChevronDown size={12} /></button>
+    </div>
+  );
+}
+
+/**
+ * kind: 'paper' | 'pdf' | 'markdown'. Views: paper tex/pdf/split, markdown
+ * source/preview/split.
+ */
+export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round }) {
+  const settings = useStore((s) => s.repo?.settings || {});
+  const swapped = useStore((s) => splitSwapped(tab, s));
+  const reader = useStore((s) => readerDefaults(s));
+  const ref = useRef();
+  const [menu, setMenu] = useState(false);
+  const mobile = useStore((s) => !!s.mobile);
+  // HTML tabs have the Markdown layout: Source, Preview and Split with preview tools.
+  const md = kind === 'markdown' || kind === 'html';
+  const view = tab.view || (md ? 'split' : 'pdf');
+  const isPaper = kind === 'paper';
+  const showSource = kind === 'paper' ? view !== 'pdf' : md ? view !== 'preview' : false;
+  const showRendered = kind === 'pdf' || kind === 'djvu' || (kind === 'paper' ? view !== 'tex' : view !== 'source');
+  const sourceOnly = showSource && !showRendered;
+  const split = showSource && showRendered;
+  const level = useOverflowLevel(ref, [kind, view, isPaper && !!(status && status.pending)]);
+  const pending = round && round.status === 'ready' ? round.items.filter((i) => i.status === 'pending').length : 0;
+  const goPage = (p) => updateTab(tab.id, { scrollRequest: { page: p, y: 0, top: true, at: Date.now() } });
+  const pref = (k) => (tab[k] !== undefined && tab[k] !== null ? tab[k] : reader[k]);
+  // Source files with an edit history: TeX, Markdown and HTML (disabled for standalone read-only documents; none for guests).
+  const editable = (isPaper || md) && !tab.guest;
+
+  const zoomBy = (dir) => {
+    if (sourceOnly) {
+      const current = tab.texFontSize || getState().codeFontSize || editorDefaults().fontSize;
+      updateTab(tab.id, { texFontSize: Math.max(8, Math.min(40, current + dir)) });
+      return;
+    }
+    if (md) {
+      const z = tab.mdZoom || 1;
+      updateTab(tab.id, { mdZoom: Math.max(0.5, Math.min(3, Math.round((z + dir * 0.1) * 10) / 10)) });
+      return;
+    }
+    const api0 = viewerApis.get(tab.id);
+    const cur = api0 && api0.current ? api0.current.scale() : 1;
+    const f = dir > 0 ? 1.15 : 1 / 1.15;
+    updateTab(tab.id, { zoom: Math.min(6, Math.max(0.25, Math.round(cur * f * 100) / 100)) });
+  };
+  const zoomLabels = sourceOnly ? [t(md ? 'Decrease source font size' : 'Decrease TeX font size'), t(md ? 'Increase source font size' : 'Increase TeX font size')]
+    : md ? [t('Zoom out preview'), t('Zoom in preview')] : [t('Zoom out PDF'), t('Zoom in PDF')];
+  const rotatable = kind === 'pdf' || kind === 'djvu';
+  const rotate = (dir) => updateTab(tab.id, { rotation: (((tab.rotation || 0) + dir * 90) % 360 + 360) % 360 });
+  const zoom = (
+    <div class="tool-group zoom-group" role="group" aria-label={t('Zoom')}>
+      <button class="tb-btn zoom-step" title={zoomLabels[0]} aria-label={zoomLabels[0]} onClick={() => zoomBy(-1)}>−</button>
+      <button class="tb-btn zoom-step" title={zoomLabels[1]} aria-label={zoomLabels[1]} onClick={() => zoomBy(1)}>+</button>
+      {rotatable && <button class="tb-btn rotate-btn" data-action="rotate" title={`${t('Rotate clockwise')}\n${clickTip(t('rotate clockwise'), t('rotate counterclockwise'))}`} aria-label={t('Rotate clockwise')}
+        onClick={() => rotate(1)} onContextMenu={(e) => { e.preventDefault(); rotate(-1); }}><IconRotate /></button>}
+    </div>
+  );
+  const sourceLabel = kind === 'markdown' ? t('Markdown source tools') : kind === 'html' ? t('HTML source tools') : t('TeX tools');
+  const tools = (
+    <>
+      {showSource && <SourceTools tab={tab} label={sourceLabel} />}
+      {showRendered && !md && <PdfTools tab={tab} />}
+      {showRendered && md && <div class="tool-group" role="group" aria-label={t('Preview tools')} data-group="preview"><PdfToolsInner tab={tab} /></div>}
+    </>
+  );
+  const hasPager = !md && showRendered;
+  const pageMenu = (e) => {
+    e.preventDefault();
+    const page = pageInfo.page || 1;
+    openContextMenu(e, [
+      { label: t('Copy current page number'), onClick: () => copyText(String(page)) },
+      { label: t('Copy page as image'), disabled: !pageInfo.num, onClick: async () => {
+        const v = viewerApis.get(tab.id)?.current;
+        try {
+          const blob = v && await v.pageImage(page);
+          if (!blob) throw new Error(t('The page is not available'));
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          toast(t('Page {n} copied as an image', { n: page }));
+        } catch (err) { errorToast(err); }
+      } },
+    ], { label: t('Page') });
+  };
+  const pager = hasPager && (
+    <div class="pager">
+      <button class="tb-btn small" disabled={!pageInfo.num || pageInfo.page <= 1} onClick={() => goPage(pageInfo.page - 1)} title={t('Previous page')} aria-label={t('Previous page')}><IconChevronLeft size={16} /></button>
+      <input class="page-input" aria-label={t('Page')} value={pageInfo.num ? pageInfo.page : '–'} size={3}
+        title={clickTip(t('type a page number and press Enter'), t('copy the page number or the page as an image'))}
+        onContextMenu={pageMenu}
+        onKeyDown={(e) => { if (e.key === 'Enter') { const n = parseInt(e.currentTarget.value, 10); if (n >= 1 && n <= pageInfo.num) goPage(n); } }} />
+      <span class="page-total">/ {pageInfo.num || '–'}</span>
+      <button class="tb-btn small" disabled={!pageInfo.num || pageInfo.page >= pageInfo.num} onClick={() => goPage(pageInfo.page + 1)} title={t('Next page')} aria-label={t('Next page')}><IconChevronRight size={16} /></button>
+    </div>
+  );
+  const findBtn = onFind && <button class="tb-btn" title={t('Find (Ctrl/Cmd+F)')} aria-label={t('Find')} onClick={onFind}><IconSearch /></button>;
+  const openSourceFirst = (e) => { e.preventDefault(); updateTab(tab.id, { changesOpen: true, reviewFirst: 'source', view: tab.view === 'tex' ? 'pdf' : tab.view }); };
+  const changesBtn = (isPaper || kind === 'markdown') && (
+    <button class={`tb-btn changes-btn ${tab.changesOpen ? 'active' : ''}`} title={`${t('Before/after comparison: latest round of edits and their review status')}\n${clickTip(tab.changesOpen ? t('close the comparison') : t('open the comparison'), t('open it with the source diff first'))}`} aria-label={tab.changesOpen ? t('Close the before/after comparison') : t('Open the before/after comparison')}
+      onContextMenu={openSourceFirst}
+      onClick={() => updateTab(tab.id, { changesOpen: !tab.changesOpen, view: isPaper && !tab.changesOpen && tab.view === 'tex' ? 'pdf' : tab.view })}>
+      <IconChanges />{pending > 0 && <span class="badge" aria-label={t('{n} changes to review', { n: pending })}>{pending}</span>}
+    </button>
+  );
+  const buildState = isPaper && (
+    <>
+      {status && status.pending && !settings.autoBuild && status.state !== 'building' && <span class="build-pending">{t('Build pending')}</span>}
+      {status && status.state === 'building' && <span class="build-pending building"><span class="spinner" />{t('Building…')}</span>}
+    </>
+  );
+  const renderedName = md ? t('preview') : 'PDF';
+  const views = kind === 'paper' ? [['tex', 'TeX', t('Show only the TeX source')], ['pdf', 'PDF', t('Show only the PDF')], ['split', t('Split')]]
+    : kind === 'markdown' ? [['source', t('Source'), t('Show only the Markdown source')], ['preview', t('Preview'), t('Show only the preview')], ['split', t('Split')]]
+      : kind === 'html' ? [['source', t('Source'), t('Show only the HTML source')], ['preview', t('Preview'), t('Show only the rendered page')], ['split', t('Split')]] : null;
+  const splitTip = `${view === 'split'
+    ? (swapped ? t('Move source to the left') : t('Move source to the right'))
+    : t('Show the source and the {r} side by side', { r: renderedName })} (${keyLabel(keyBinding('viewSplit'))})`;
+  // The view buttons' tooltips name their shortcut.
+  if (views) for (const v of views) if (v[2]) v[2] = `${v[2]} (${keyLabel(keyBinding(v[0] === 'tex' || v[0] === 'source' ? 'viewSource' : 'viewPreview'))})`;
+
+  if (mobile) {
+    const rect = (tab.tool || 'normal') === 'rect';
+    const filePath = isPaper ? (tab.texFile || tab.root) : tab.path;
+    return (
+      <div class="toolbar m-toolbar" ref={ref}>
+        {hasPager && pager}
+        <button class={`tb-btn m-rect ${rect ? 'active' : ''}`} data-tool="rect" aria-pressed={rect} title={t('Rectangle Note: draw a box to ask about it')} aria-label={t('Rectangle Note')}
+          onClick={() => selectTool(tab.id, rect ? 'normal' : 'rect')}><IconRect /></button>
+        {zoom}
+        <span class="spacer" />
+        <div class="menu-wrap">
+          <button class="tb-btn menu-toggle" title={t('More options')} aria-label={t('More options')} aria-expanded={menu} onClick={() => setMenu(!menu)}><IconMore /></button>
+          <Menu open={menu} onClose={() => setMenu(false)}>
+            {editable && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
+            <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
+          </Menu>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div class={`toolbar level-${level}`} ref={ref} data-level={level}>
+      {views && (
+        <div class="seg" role="tablist" aria-label={t('View')}>
+          {views.map(([v, label, tip]) => {
+            const isSplit = v === 'split';
+            const tt = isSplit ? splitTip : tip;
+            return (
+              <button key={v} role="tab" aria-selected={view === v} class={`${view === v ? 'on' : ''} ${isSplit ? 'split-tab' : ''}`} title={tt} aria-label={isSplit ? tt : undefined} data-view={v}
+                onClick={() => {
+                  if (isSplit && view === 'split') updateTab(tab.id, { splitSwap: !tab.splitSwap });
+                  else updateTab(tab.id, { view: v });
+                }}>
+                {label}{isSplit && view === 'split' && <SplitArrows sourceLeft={!swapped} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {editable && level < 1 && <UndoRedo tab={tab} />}
+      {level < 4 && <>{tools}{pager}</>}
+      {level < 1 && findBtn}
+      {level < 2 && zoom}
+      <span class="spacer" />
+      {level < 3 && changesBtn}
+      {level < 3 && buildState}
+      {isPaper && <BuildButton tab={tab} status={status} />}
+      <div class="menu-wrap">
+        <button class="tb-btn menu-toggle" title={t('More options')} aria-label={t('More options')} aria-expanded={menu} onClick={() => setMenu(!menu)}><IconMore /></button>
+        <Menu open={menu} onClose={() => setMenu(false)}>
+          {editable && level >= 1 && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
+          {level >= 4 && <div class="menu-row overflow-row">{tools}{pager}</div>}
+          {level >= 1 && onFind && <MenuItem role="menuitem" data-action="find" onClick={() => { setMenu(false); onFind(); }}><IconSearch size={14} /> {t('Find')} <span class="muted small">{isMac ? '⌘F' : 'Ctrl+F'}</span></MenuItem>}
+          {level >= 2 && <div class="menu-row overflow-row zoom-overflow">{zoom}{level >= 3 && changesBtn}</div>}
+          {level >= 3 && isPaper && status && (status.pending || status.state === 'building') && <div class="menu-row">{buildState}</div>}
+          {level >= 1 && <div class="menu-sep" />}
+          {isPaper && (
+            <>
+              <div class="menu-label">{t('Current repository settings')}</div>
+              <div class="menu-sublabel">{t('Review mode')}</div>
+              <MenuItem checked={settings.reviewMode !== 'review'} onClick={() => saveRepoSettings({ reviewMode: 'direct' })}>{t('Direct edits')}</MenuItem>
+              <MenuItem checked={settings.reviewMode === 'review'} onClick={() => saveRepoSettings({ reviewMode: 'review' })}>{t('Review each change')}</MenuItem>
+              <div class="menu-sublabel">{t('Build mode')}</div>
+              <MenuItem checked={!!settings.autoBuild} onClick={() => saveRepoSettings({ autoBuild: true })}>{t('Automatic')}</MenuItem>
+              <MenuItem checked={!settings.autoBuild} onClick={() => saveRepoSettings({ autoBuild: false })}>{t('Manual')}</MenuItem>
+              <div class="menu-sep" />
+            </>
+          )}
+          {showSource && (
+            <>
+              <div class="menu-label">{kind === 'markdown' ? t('Markdown source') : kind === 'html' ? t('HTML source') : t('TeX source')}</div>
+              <MenuItem checked={pref('showLineNumbers') !== false} onClick={() => updateTab(tab.id, { showLineNumbers: pref('showLineNumbers') === false })}>{t('Show line numbers')}</MenuItem>
+              <MenuItem checked={pref('showStatusBar') !== false} onClick={() => updateTab(tab.id, { showStatusBar: pref('showStatusBar') === false })}>{t('Show editor status bar')}</MenuItem>
+              <MenuItem checked={pref('wordWrap') !== false} onClick={() => updateTab(tab.id, { wordWrap: pref('wordWrap') === false })}>{t('Word wrap')}</MenuItem>
+            </>
+          )}
+          {split && kind !== 'pdf' && <MenuItem checked={!!pref('syncScroll')} onClick={() => updateTab(tab.id, { syncScroll: !pref('syncScroll') })}>{t('Sync scrolling')}</MenuItem>}
+          {(showSource || split) && <div class="menu-sep" />}
+          {showRendered && !md && (
+            <>
+              <div class="menu-label">{kind === 'djvu' ? 'DjVu' : 'PDF'}</div>
+              <div class="menu-row zoom-row">
+                <span>{t('Zoom')}</span>
+                <button class={`btn small ${tab.zoom === 'fit-width' ? 'on' : ''}`} onClick={() => updateTab(tab.id, { zoom: 'fit-width' })}>{t('Fit width')}</button>
+                <button class={`btn small ${tab.zoom === 'fit-page' ? 'on' : ''}`} onClick={() => updateTab(tab.id, { zoom: 'fit-page' })}>{t('Fit page')}</button>
+              </div>
+              {kind !== 'djvu' && <MenuItem checked={pref('showPdfNav') !== false} onClick={() => updateTab(tab.id, { showPdfNav: pref('showPdfNav') === false })}>{t('Show PDF navigation icon')}</MenuItem>}
+              <div class="menu-sep" />
+            </>
+          )}
+          {md && showRendered && <><MenuItem role="menuitem" onClick={() => updateTab(tab.id, { mdZoom: 1 })}>{t('Reset preview zoom')}</MenuItem><div class="menu-sep" /></>}
+          <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
+          <div class="menu-sep" />
+          {isPaper && (
+            <MenuItem role="menuitem" onClick={async () => { setMenu(false); try { await api.post('/api/review/clear-cache', { repo: getState().repo.path }); setState({ reviews: {} }); toast(t('Comparison cache cleared')); } catch (e) { errorToast(e); } }}>{t('Clear comparison cache')}</MenuItem>
+          )}
+        </Menu>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A tool button with its pushpin in the upper-left corner: shown on hover
+ * (outlined) and kept while the tool is pinned (filled), also while another
+ * tool is in temporary use. Clicking it pins that tool; again unpins it.
+ * Right-clicking (or Control-clicking on macOS) the tool button itself selects
+ * and pins the tool at once; it never unpins, and the browser menu is suppressed.
+ */
+function ToolButton({ tab, id, label, title, onSelect, children }) {
+  const tool = tab.tool || 'normal';
+  const pinned = (tab.pinnedTool || null) === id;
+  return (
+    <span class={`tool-wrap ${pinned ? 'is-pinned' : ''}`}>
+      <button class={`tb-btn ${tool === id ? 'on' : ''}`} aria-pressed={tool === id} data-pinned={pinned ? 'true' : undefined} title={`${title}\n${t('Right-click: select and pin this tool')}`} aria-label={label} data-tool={id}
+        onClick={(e) => { if (isMac && e.ctrlKey) { e.preventDefault(); pinTool(tab.id, id); return; } onSelect(e); }}
+        onContextMenu={(e) => { e.preventDefault(); pinTool(tab.id, id); }}>{children}</button>
+      <button class={`tool-pin ${pinned ? 'on' : ''}`} data-action="pin-tool" data-pin-tool={id} aria-pressed={pinned}
+        title={pinned ? t('Unpin {t}', { t: label }) : t('Pin {t}', { t: label })} aria-label={pinned ? t('Unpin {t}', { t: label }) : t('Pin {t}', { t: label })}
+        onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); togglePinTool(tab.id, id); }}>
+        <IconPin size={10} filled={pinned} />
+      </button>
+    </span>
+  );
+}
+
+function PdfToolsInner({ tab }) {
+  const pointerTip = useStore((s) => pointerTooltip(s));
+  return (
+    <>
+      <ToolButton tab={tab} id="normal" label={t('Pointer')} title={pointerTip} onSelect={() => { selectTool(tab.id, 'normal'); noteToolClicked('preview'); }}><IconPointer /></ToolButton>
+      <ToolButton tab={tab} id="text" label={t('Text Note')} title={t('Text Note: drag to quote, click to mark an insertion point')} onSelect={() => { selectTool(tab.id, 'text'); openNoteAgent(); }}><IconTextCursor /></ToolButton>
+      <ToolButton tab={tab} id="rect" label={t('Rectangle Note')} title={t('Rectangle Note: drag a box around a formula or figure; click to mark an insertion point')} onSelect={() => { selectTool(tab.id, 'rect'); openNoteAgent(); }}><IconRect /></ToolButton>
+    </>
+  );
+}

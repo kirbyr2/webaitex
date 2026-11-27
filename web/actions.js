@@ -1,0 +1,2126 @@
+// Application actions: repository/tab management, workspace persistence,
+// live server events, drafts and agent conversations.
+import { newDraftWithText, newBlankDraft, releaseDraft, restoreDraftTab, takeOutDraft, focusInput } from './drafts.js';
+import { filesChanged, everythingChanged, releaseClosedTabs } from './doccache.js';
+import { filesChanged as historyFilesChanged, tabSourceFile } from './edithistory.js';
+import { clearDirectoryCache } from './repository-browser/core.js';
+import { cyclicIndex } from './tabstrip.js';
+import { clearReturn } from './returnpos.js';
+import { api, live } from './api.js';
+import { getState, setState, updateIn } from './store.js';
+import { t, browserLanguage, saveLanguage, clearSavedLanguage } from './i18n.js';
+import { buildMessage } from '../shared/message.js';
+import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
+import { newViewPrefs } from './prefs.js';
+import { visibleActivities } from '../shared/activity.js';
+
+let uid = 0;
+export const newId = (p = 'id') => `${p}${Date.now().toString(36)}${(uid++).toString(36)}`;
+
+// ---------------------------------------------------------------------------
+// Toasts and dialogs.
+
+// Each toast dismisses itself after `ms`; its timer pauses while the pointer
+// is inside it (Toasts in Chrome.jsx) and resumes with the time left.
+const toastTimers = new Map(); // id → { left, started, handle }
+/** Show a toast. `extra.action` ({ label, onClick, name }) adds a button to it. Returns its id. */
+export function toast(message, kind = 'info', ms = 4000, extra = {}) {
+  const id = newId('t');
+  setState((s) => ({ toasts: [...(s.toasts || []), { id, message, kind, ...extra }] }));
+  toastTimers.set(id, { left: ms, started: Date.now(), handle: setTimeout(() => dismissToast(id), ms) });
+  return id;
+}
+export function dismissToast(id) {
+  const tm = toastTimers.get(id);
+  if (tm) clearTimeout(tm.handle);
+  toastTimers.delete(id);
+  setState((s) => ({ toasts: (s.toasts || []).filter((x) => x.id !== id) }));
+}
+/** Pause (held) or resume a toast's timer; resuming continues with the remaining time. */
+export function holdToast(id, held) {
+  const tm = toastTimers.get(id);
+  if (!tm || !!tm.held === !!held) return;
+  if (held) { clearTimeout(tm.handle); tm.left = Math.max(0, tm.left - (Date.now() - tm.started)); tm.held = true; return; }
+  tm.held = false;
+  tm.started = Date.now();
+  tm.handle = setTimeout(() => dismissToast(id), Math.max(600, tm.left));
+}
+
+export function showDialog(dialog) {
+  return new Promise((resolve) => setState({ dialog: { ...dialog, resolve: (v) => { setState({ dialog: null }); resolve(v); } } }));
+}
+
+export async function promptText(title, value = '', { placeholder = '' } = {}) {
+  return showDialog({ kind: 'prompt', title, value, placeholder });
+}
+
+export async function confirmDialog(title, body, { okLabel } = {}) {
+  return showDialog({ kind: 'confirm', title, body, okLabel });
+}
+
+export function errorToast(e) { toast(e && e.message ? e.message : String(e), 'error', 6000); }
+
+/** "Codex conversation in use": the red warning offers Release session… for that conversation. */
+export const isCodexLockError = (text) => /already has an active writer/.test(text || '');
+export function codexLockWarning(message, sessionId) {
+  const live = (getState().toasts || []).find((x) => x.lockSession === sessionId);
+  if (live) dismissToast(live.id);
+  return toast(message, 'error', 10000, { lockSession: sessionId, action: { name: 'release-session', label: t('Release session…'), onClick: () => setState({ releaseDialog: { sessionId } }) } });
+}
+
+// ---------------------------------------------------------------------------
+// URL state: each browser tab opens one repository independently.
+
+export function repoFromUrl() {
+  return new URLSearchParams(location.search).get('repo');
+}
+
+/** The address bar names the open repository (absolute path) only; a one-time file= goes. */
+function setUrlRepo(repo) {
+  const u = new URL(location.href);
+  u.searchParams.delete('file');
+  u.searchParams.delete('repo');
+  const rest = u.searchParams.toString();
+  const enc = (v) => encodeURIComponent(v).replace(/%2F/gi, '/');
+  history.replaceState(null, '', `${u.pathname}${repo ? `?repo=${enc(repo)}${rest ? `&${rest}` : ''}` : (rest ? `?${rest}` : '')}${u.hash}`);
+}
+
+/**
+ * Open the destination of a direct link: ?repo= (absolute with a leading /,
+ * else relative to the file browser starting directory) and an optional
+ * repository-relative &file=. Unavailable targets show a message.
+ */
+export async function openFromUrl() {
+  const u = new URLSearchParams(location.search);
+  const repo = u.get('repo');
+  const file = u.get('file');
+  if (!repo && !file) return;
+  if (!repo) {
+    setState({ deepLinkError: t('This link names the file {f} but no repository. Choose the repository that contains it.', { f: file }) });
+    return;
+  }
+  let r;
+  try { r = await api.get('/api/fs/resolve', file ? { repo, file } : { repo }); } catch (e) {
+    const p = e.data && e.data.path;
+    setState({ deepLinkError: e.message, ...(p ? { browserPath: p.slice(0, p.lastIndexOf('/')) || '/' } : {}) });
+    setUrlRepo(null);
+    return;
+  }
+  await openRepo(r.repo);
+  if (!getState().repo || getState().repo.path !== r.repo) return;
+  if (!r.file) return;
+  if (r.fileStatus !== 'ok') { setState({ missingFile: r.file }); return; }
+  if (r.paperRoot) { await openPath(r.paperRoot, { view: 'pdf' }); return; }
+  await openPath(r.file, { view: /\.(md|markdown|html?)$/i.test(r.file) ? 'preview' : undefined });
+}
+
+// ---------------------------------------------------------------------------
+// Settings and capabilities.
+
+export async function loadSettings() {
+  const r = await api.get('/api/settings');
+  // The interface language is per browser: a saved choice, else the device preferences.
+  setState({ settings: { ...r.settings, language: browserLanguage() }, serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {} } });
+}
+
+/** Download a URL with the browser's normal download flow (its save location preferences apply). */
+export function downloadUrl(url, name = '') {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/** Download a repository file with its original name and bytes. */
+export function downloadRepoFile(rel) {
+  const s = getState();
+  downloadUrl(api.url('/api/repo/download', { repo: s.repo.path, path: rel }), rel.split('/').pop());
+}
+
+export async function copyText(text, done = t('Copied')) {
+  try { await navigator.clipboard.writeText(text); toast(done); return true; } catch { setState({ copyFallback: text }); return false; }
+}
+
+export async function saveSettings(patch) {
+  if (patch.language) { saveLanguage(patch.language); setState((s) => ({ settings: { ...s.settings, language: patch.language } })); }
+  try {
+    const r = await api.put('/api/settings', patch);
+    setState({ settings: r.settings });
+  } catch (e) { errorToast(e); }
+}
+
+/** Restore all default keyboard shortcuts (gestures and other settings unchanged), after confirmation. */
+export async function restoreDefaultShortcuts() {
+  const ok = await confirmDialog(t('Restore all default keyboard shortcuts?'),
+    t('Every keyboard shortcut returns to this version’s default, including the ones you changed. Mouse gestures, tab-switching directions and all other settings stay as they are.'),
+    { okLabel: t('Restore shortcuts') });
+  if (!ok) return false;
+  await saveSettings({ keyBindings: {} });
+  toast(t('Keyboard shortcuts restored to their defaults'), 'info');
+  return true;
+}
+
+/**
+ * Restore all default settings (Settings home), after confirmation: the
+ * application preferences on the server and this browser's UI preferences.
+ */
+export async function restoreAllDefaultSettings() {
+  const ok = await confirmDialog(t('Restore all default settings?'),
+    t('These return to this version’s defaults: UI (theme, language, toolbar and panel layout, reader and editor defaults, sidebar auto-hide, file-browser sorting, chat emoji), keyboard shortcuts, mouse gestures and tab switching, agent defaults and next-message suggestions, LaTeX build and review options, templates and new-file defaults. Not affected: repositories, documents, conversations, drafts, share links, sign-in and security settings, signed-in devices, notification channels, TeX paths and the file-browser root.'),
+    { okLabel: t('Restore all defaults') });
+  if (!ok) return false;
+  try {
+    const r = await api.post('/api/settings/restore-defaults', {});
+    // This browser's preferences: language (back to the browser's), sidebar, sorting, first-use tips.
+    clearSavedLanguage();
+    for (const k of ['webaitex.sidebarAutoHide', 'webaitex.sort.picker', 'webaitex.sort.tree', 'webaitex.expandButton']) { try { localStorage.removeItem(k); } catch { /* blocked */ } }
+    setState({ settings: { ...r.settings, language: browserLanguage() }, sidebarAutoHide: false, gestureTipShown: {} });
+    toast(t('All settings restored to their defaults'), 'info');
+    return true;
+  } catch (e) { errorToast(e); return false; }
+}
+
+export async function saveRepoSettings(patch) {
+  const repo = getState().repo.path;
+  try {
+    const r = await api.put('/api/repo/settings', { repo, ...patch });
+    if (getState().repo?.path === repo) updateIn('repo', 'settings', () => r.settings);
+  } catch (e) { errorToast(e); }
+}
+
+export async function loadCapabilities() {
+  try {
+    const r = await api.get('/api/agents/capabilities');
+    setState({ caps: r.capabilities, agentAuth: r.auth });
+  } catch (e) { /* not signed in yet */ }
+}
+
+export async function refreshModels(agent) {
+  try {
+    const r = await api.post('/api/agents/refresh-models', { agent });
+    setState({ caps: r.capabilities });
+  } catch (e) { errorToast(e); }
+}
+
+// ---------------------------------------------------------------------------
+// Repository.
+
+export const PROJECT_NAME_PLACEHOLDER = '[project name]';
+
+/**
+ * The editable draft that asks an agent to create a paper repository: the
+ * folder shown in the repository browser, the folder name from the creation
+ * form (or a placeholder) and the full .gitignore and .latexmkrc templates
+ * (Settings → LaTeX defaults, or the form's edited copies).
+ */
+/**
+ * The repository-creation request of the New Git Repository form ("Create with
+ * an agent"): the form's directory, folder name (blank: initialize that
+ * directory itself) and .gitignore; `latexmkrc` (its template) only when
+ * "Create .latexmkrc" is checked — otherwise the request does not mention it.
+ */
+export function repoCreationPrompt({ folder, name = '', gitignore = null, latexmkrc = null }) {
+  const s = getState();
+  const settings = s.settings || {};
+  const defs = (s.serverInfo && s.serverInfo.templateDefaults) || {};
+  const gi = gitignore ?? settings.gitignoreTemplate ?? defs.gitignore ?? '';
+  const block = (text) => { const body = String(text).replace(/\s+$/, ''); const fence = body.includes('```') ? '~~~~' : '```'; return `${fence}\n${body}\n${fence}`; };
+  const project = (name || '').trim();
+  const where = project
+    ? `Create a folder named \`${project}\` inside \`${folder}\` and initialize a Git repository in the new folder. At the root of the new repository, create`
+    : `Initialize a Git repository in \`${folder}\`. At the root of the repository, create`;
+  if (latexmkrc == null || latexmkrc === false) return `${where} \`.gitignore\` using the template below.\n\n.gitignore:\n${block(gi)}\n`;
+  return `${where} \`.gitignore\` and \`.latexmkrc\` using the templates below.\n\n.gitignore:\n${block(gi)}\n\n.latexmkrc:\n${block(latexmkrc)}\n`;
+}
+
+/** Codex or Claude Code in an ordinary folder (no repository); `prompt` seeds a fresh, editable draft once. */
+export async function openDirectoryWorkspace(path, agent, { prompt = null } = {}) {
+  try {
+    const r = await api.post('/api/fs/agent-workspace', { path });
+    closeRepo();
+    clearTimeout(saveTimer);
+    lastSaved = '';
+    savedParts = {};
+    setState({
+      repo: { path: r.path, name: r.path.split('/').pop() || '/', directoryOnly: true },
+      activity: agent, lastAgent: agent, sessionScope: 'repo', treeVersion: 0,
+      chats: {}, conversations: {}, agentSettings: {}, reviews: {}, paperStatus: {},
+      draftStore: normalizeStore((r.workspace || {}).draftStore), suggestions: {},
+    });
+    workspaceReady = true;
+    // The repository-creation request: an editable draft of its own, selected.
+    if (prompt) newDraftWithText(prompt);
+    live.subscribe(r.path, true);
+  } catch (e) { errorToast(e); }
+}
+
+/** Write a pending workspace change of the current repository now (before switching away). */
+export function flushWorkspaceSave() {
+  if (!saveTimer || !workspaceReady) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  saveWorkspaceNow().catch(() => {});
+}
+
+/** Switching repositories closes the previous repository's notification popups (sign-in alerts stay). */
+function dismissPopupsOf(repoPath) {
+  if (repoPath) setState((s) => ({ popups: (s.popups || []).filter((ev) => !ev.repo || ev.repo !== repoPath) }));
+}
+
+export async function openRepo(repo) {
+  const previous = getState().repo;
+  if (previous && previous.path !== repo) dismissPopupsOf(previous.path);
+  flushWorkspaceSave();
+  try {
+    const r = await api.post('/api/repo/open', { repo });
+    clearTimeout(saveTimer);
+    lastSaved = '';
+    savedParts = Object.fromEntries(WS_KEYS.map((k) => [k, JSON.stringify((r.workspace || {})[k] ?? null)]));
+    setUrlRepo(r.repo);
+    setState({ deepLinkError: null, missingFile: null });
+    document.title = `${r.name} — WebAiTeX`;
+    const ws = r.workspace || {};
+    setState({
+      repo: { path: r.repo, name: r.name, papers: r.papers, settings: r.settings },
+      // A restored tab selects its pinned tool; tabs saved without a pin keep their tool.
+      tabs: (ws.tabs || []).filter((x) => x && x.id).map((x) => (x.pinnedTool ? { ...x, tool: x.pinnedTool } : x)),
+      activeTabId: ws.activeTabId || null,
+      docSplit: ws.docSplit || null,
+      // Older vertically stacked layouts open side by side.
+      layout: { sidebarSize: 400, ...(ws.layout || {}), orientation: 'row' },
+      // (the sidebar side chosen by dragging stays for this browser session, across repositories)
+      activity: ws.activity || 'files',
+      conversations: migrateConversations(ws.conversations, ws.tabs, ws.activeTabId),
+      agentSettings: ws.agentSettings || {},
+      agentPrefs: ws.agentPrefs || {},
+      treeVersion: 1,
+      expandedDirs: ws.expandedDirs || {},
+      selectedDir: ws.selectedDir || '.',
+      draftStore: normalizeStore(ws.draftStore), suggestions: ws.suggestions || {}, chats: {}, reviews: {}, paperStatus: {},
+      readingPositions: ws.readingPositions && typeof ws.readingPositions === 'object' ? ws.readingPositions : {},
+    });
+    live.subscribe(r.repo);
+    // Re-open paper tabs to get build status.
+    for (const tab of getState().tabs) if (tab.type === 'paper') refreshPaper(tab.root);
+    workspaceReady = true;
+  } catch (e) {
+    errorToast(e);
+    setUrlRepo(null);
+    setState({ repo: null });
+  }
+}
+
+export function closeRepo() {
+  dismissPopupsOf(getState().repo && getState().repo.path);
+  flushWorkspaceSave();
+  setState({ missingFile: null, docHidden: false });
+  setUrlRepo(null);
+  document.title = 'WebAiTeX';
+  workspaceReady = false;
+  clearTimeout(saveTimer);
+  lastSaved = '';
+  savedParts = {};
+  live.subscribe(null);
+  { const s0 = getState(); if (s0.repo) releaseClosedTabs(s0.repo.path, s0.tabs, []); }
+  setState({ repo: null, tabs: [], activeTabId: null, docSplit: null, activity: 'files' });
+}
+
+// ---------------------------------------------------------------------------
+// Workspace persistence (.webaitex-local/workspace.json).
+
+let workspaceReady = false;
+let saveTimer = null;
+const WS_KEYS = ['tabs', 'activeTabId', 'docSplit', 'layout', 'activity', 'conversations', 'agentSettings', 'agentPrefs', 'expandedDirs', 'selectedDir', 'draftStore', 'suggestions', 'readingPositions'];
+// A folder without a repository keeps only its drafts.
+const FOLDER_KEYS = ['draftStore'];
+let lastSaved = '';
+let savedParts = {}; // key -> JSON of the last workspace sent in full
+const KEEPALIVE_BUDGET = 60000;
+
+function saveWorkspaceNow({ keepalive = false } = {}) {
+  const s = getState();
+  if (!s.repo) return Promise.resolve();
+  const folder = !!s.repo.directoryOnly;
+  const keys = folder ? FOLDER_KEYS : WS_KEYS;
+  const ws = {};
+  for (const k of keys) ws[k] = s[k];
+  // A source comparison tab is temporary: it is not saved with the workspace.
+  if (!folder) ws.tabs = (s.tabs || []).filter((x) => x.type !== 'compare').map(({ transient, ...rest }) => rest);
+  const json = JSON.stringify(ws);
+  if (json === lastSaved) return pendingSave || Promise.resolve();
+  lastSaved = json;
+  const parts = Object.fromEntries(keys.map((k) => [k, JSON.stringify(ws[k] ?? null)]));
+  const where = { repo: s.repo.path, directoryOnly: folder || undefined };
+  if (keepalive) {
+    // The page is going away: the request must outlive it, and a keepalive
+    // body is limited to 64 KB. Send only the changed keys, smallest first
+    // (model preferences, layout, …), so large drafts cannot crowd them out.
+    const changed = keys.filter((k) => parts[k] !== savedParts[k]).sort((a, b) => parts[a].length - parts[b].length);
+    const patch = {};
+    let size = 200 + s.repo.path.length;
+    for (const k of changed) {
+      if (size + parts[k].length + k.length + 4 > KEEPALIVE_BUDGET) continue;
+      patch[k] = ws[k];
+      size += parts[k].length + k.length + 4;
+    }
+    if (!Object.keys(patch).length) return Promise.resolve();
+    fetch('/api/repo/workspace/patch', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...where, patch }) }).catch(() => {});
+    return Promise.resolve();
+  }
+  // After one full save, later saves send only the keys that changed (a tab
+  // switch sends activeTabId, not every tab and draft).
+  const prev = savedParts;
+  const changed = keys.filter((k) => parts[k] !== prev[k]);
+  const full = !Object.keys(prev).length || changed.length === keys.length;
+  savedParts = parts;
+  // Saves reach the server in order (a patch never overtakes the full save before it).
+  const send = () => (full
+    ? api.put('/api/repo/workspace', { ...where, workspace: ws })
+    : api.post('/api/repo/workspace/patch', { ...where, patch: Object.fromEntries(changed.map((k) => [k, ws[k]])) }));
+  const p = (pendingSave ? pendingSave.then(send) : send()).catch((e) => { savedParts = {}; lastSaved = ''; throw e; });
+  const tracked = p.then(() => {}, () => {}).then(() => { if (pendingSave === tracked) pendingSave = null; });
+  pendingSave = tracked;
+  return p;
+}
+let pendingSave = null;
+
+/** Save the workspace now and wait for the server (before sending a draft it resolves). */
+export async function saveWorkspaceAwait() {
+  if (!workspaceReady) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (pendingSave) await pendingSave.catch(() => {});
+  await saveWorkspaceNow();
+}
+
+export function scheduleWorkspaceSave() {
+  if (!workspaceReady) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { saveTimer = null; saveWorkspaceNow().catch(() => {}); }, 500);
+}
+
+// Closing or reloading the page within the debounce must not lose the last change.
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    if (!saveTimer || !workspaceReady) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    saveWorkspaceNow({ keepalive: true });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Workspace reset: shared by Settings ("Reset current repository workspace")
+// and the repository selector's context menu ("Reset workspace").
+
+/** Clear tabs, reading positions and unsent drafts of a repository after confirmation. */
+/** Sign out of this browser (Settings → Security, the repository overview). */
+export async function signOut() {
+  try { const m = await import('./repository-browser/core.js'); m.clearDirectoryCache(); } catch { /* none */ }
+  await api.post('/api/logout');
+  location.reload();
+}
+
+export async function resetWorkspace(repoPath) {
+  const name = repoPath.split('/').pop();
+  const body = [
+    t('This clears, in {p}/.webaitex-local/workspace.json:', { p: repoPath }),
+    `• ${t('all open document tabs and their split layout')}`,
+    `• ${t('the reading positions of those tabs')}`,
+    `• ${t('all unsent Prompt drafts, with their Notes and attachments')}`,
+    t('Files, conversations, agent settings and repository settings are kept.'),
+  ].join('\n');
+  const ok = await confirmDialog(t('Reset the workspace of “{n}”?', { n: name }), body, { okLabel: t('Reset workspace') });
+  if (!ok) return false;
+  const open = getState().repo && getState().repo.path === repoPath;
+  if (open) { clearTimeout(saveTimer); saveTimer = null; }
+  try {
+    await api.post('/api/repo/workspace/reset', { repo: repoPath });
+  } catch (e) { errorToast(e); return false; }
+  if (open) applyWorkspaceReset();
+  toast(t('Workspace of “{n}” reset', { n: name }));
+  return true;
+}
+
+/** The open repository's workspace was reset (here or in another browser tab). */
+export function applyWorkspaceReset() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  setState({
+    tabs: [], activeTabId: null, docSplit: null, draftStore: emptyStore(), readingPositions: {},
+    elementSelection: null, elementDrag: null, draftClose: null, activeNoteId: null, popupNoteId: null,
+  });
+  lastSaved = '';
+  savedParts = {};
+  scheduleWorkspaceSave();
+}
+
+// ---------------------------------------------------------------------------
+// Tabs.
+
+export function activeTab() {
+  const s = getState();
+  return (s.tabs || []).find((x) => x.id === s.activeTabId) || null;
+}
+
+export function tabKey(tab) {
+  if (!tab) return null;
+  if (tab.type === 'paper') return `paper:${tab.root}`;
+  if (tab.type === 'pdf') return `pdf:${tab.path}`;
+  if (tab.type === 'markdown') return `md:${tab.path}`;
+  if (tab.type === 'html') return `html:${tab.path}`;
+  if (tab.type === 'djvu') return `djvu:${tab.path}`;
+  return `file:${tab.path}`;
+}
+
+/**
+ * Reader tools (Pointer, Text Note, Rectangle Note) with a pin: selecting a
+ * tool other than the pinned one activates it for one completed action; then
+ * (or on returning to the tab) the pinned tool resumes.
+ */
+export function selectTool(id, tool) { updateTab(id, { tool }); }
+
+/** Pin a tool (the selected one by default), or unpin it when it is already pinned. */
+export function togglePinTool(id, which = null) {
+  const tab = getState().tabs.find((x) => x.id === id);
+  if (!tab) return;
+  const tool = which || tab.tool || 'normal';
+  updateTab(id, tab.pinnedTool === tool ? { pinnedTool: null } : { pinnedTool: tool, tool });
+}
+
+/** Select a tool and pin it (right-click on a tool button); a pinned tool stays pinned. */
+export function pinTool(id, tool) { updateTab(id, { pinnedTool: tool, tool }); }
+
+/** One action with a temporary tool completed: the pinned tool resumes. */
+export function toolActionDone(id) {
+  const tab = getState().tabs.find((x) => x.id === id);
+  if (tab && tab.pinnedTool && (tab.tool || 'normal') !== tab.pinnedTool) updateTab(id, { tool: tab.pinnedTool });
+}
+
+export function updateTab(id, patch) {
+  setState((s) => ({ tabs: s.tabs.map((x) => (x.id === id ? { ...x, ...(typeof patch === 'function' ? patch(x) : patch) } : x)) }));
+  rememberPosition(id);
+  scheduleWorkspaceSave();
+}
+
+// ---------------------------------------------------------------------------
+// Reading positions by file. Each PDF (a compiled TeX paper by its root),
+// Markdown and HTML document keeps its last reading position in the
+// workspace (readingPositions, saved with it about 500 ms after a change), so
+// closing its tab and opening the file again restores it. The record outlives
+// the tab and its released rendering cache; a workspace reset forgets it.
+
+const POSITION_FIELDS = { pdf: ['page', 'pageFrac'], paper: ['page', 'pageFrac'], markdown: ['readPos'], html: ['readPos'] };
+const MAX_POSITIONS = 300;
+
+/** The readingPositions key of a tab's document, or null for other tabs. */
+export function readingKey(tab) {
+  if (!tab || !POSITION_FIELDS[tab.type]) return null;
+  return `${tab.type}:${tab.type === 'paper' ? tab.root : tab.path}`;
+}
+
+function rememberPosition(id) {
+  const s = getState();
+  const tab = (s.tabs || []).find((x) => x.id === id);
+  const key = readingKey(tab);
+  if (!key || tab.readOnly) return;
+  const rec = {};
+  for (const f of POSITION_FIELDS[tab.type]) if (tab[f] != null) rec[f] = tab[f];
+  if (!Object.keys(rec).length) return;
+  const all = s.readingPositions || {};
+  const old = all[key];
+  if (old && POSITION_FIELDS[tab.type].every((f) => JSON.stringify(old[f]) === JSON.stringify(rec[f]))) return;
+  let next = { ...all, [key]: { ...rec, at: Date.now() } };
+  const keys = Object.keys(next);
+  if (keys.length > MAX_POSITIONS) {
+    keys.sort((a, b) => (next[a].at || 0) - (next[b].at || 0));
+    next = Object.fromEntries(keys.slice(keys.length - MAX_POSITIONS).map((k) => [k, next[k]]));
+  }
+  setState({ readingPositions: next });
+}
+
+/** The saved position for a new tab of this document (the reader restores it and may offer Back to top). */
+function savedPosition(type, file) {
+  const rec = (getState().readingPositions || {})[`${type}:${file}`];
+  if (!rec) return {};
+  const out = {};
+  for (const f of POSITION_FIELDS[type]) if (rec[f] != null) out[f] = rec[f];
+  return out;
+}
+
+/** Ask the readers of a tab to report a pending (debounced) reading position now. */
+export function flushPosition(id) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('webaitex:flush-position', { detail: id }));
+}
+
+/**
+ * Show a tab's source, preview or split view (the view shortcuts), like the
+ * toolbar's view buttons: TeX papers map to TeX / PDF / Split, Markdown and
+ * HTML to Source / Preview / Split. Unlike clicking Split again, repeating
+ * the split shortcut keeps the pane order.
+ */
+export function switchView(tabId, which) {
+  const tab = (getState().tabs || []).find((x) => x.id === tabId);
+  if (!tab) return false;
+  const map = tab.type === 'paper' ? { source: 'tex', preview: 'pdf', split: 'split' }
+    : tab.type === 'markdown' || tab.type === 'html' ? { source: 'source', preview: 'preview', split: 'split' } : null;
+  if (!map) return false;
+  if ((tab.view || (tab.type === 'paper' ? 'pdf' : 'split')) !== map[which]) updateTab(tabId, { view: map[which] });
+  return true;
+}
+
+/** Select the previous (-1) or next (+1) document tab, wrapping around (wheel, swipe and shortcuts). */
+export function stepDocumentTab(dir) {
+  const st = getState();
+  const list = st.tabs || [];
+  const next = list[cyclicIndex(list.findIndex((x) => x.id === st.activeTabId), list.length, dir)];
+  if (next && next.id !== st.activeTabId) activateTab(next.id);
+}
+
+export function activateTab(id) {
+  const s = getState();
+  let tab = s.tabs.find((x) => x.id === id);
+  if (!tab) return;
+  // Returning to a document tab resumes its pinned tool.
+  if (id !== s.activeTabId && tab.pinnedTool && tab.tool && tab.tool !== tab.pinnedTool) {
+    updateTab(id, { tool: tab.pinnedTool });
+    tab = getState().tabs.find((x) => x.id === id);
+  }
+  // A background tab with pending review items opens the comparison.
+  if (tab.type === 'paper') {
+    const round = s.reviews[tab.root];
+    if (round && round.status === 'ready' && round.reviewMode === 'review' && round.items.some((i) => i.status === 'pending') && round.unseen) {
+      updateTab(id, { changesOpen: true });
+      updateIn('reviews', tab.root, { unseen: false });
+    }
+  }
+  // Side by side: a tab already shown takes the focus; another tab replaces
+  // the focused pane.
+  const split = validSplit(s);
+  if (split) {
+    if (split.left === id) setState({ docSplit: { ...split, focus: 'left' } });
+    else if (split.right === id) setState({ docSplit: { ...split, focus: 'right' } });
+    else setState({ docSplit: { ...split, [split.focus]: id } });
+  }
+  setState({ activeTabId: id });
+  scheduleWorkspaceSave();
+}
+
+/** The side-by-side layout if both of its tabs still exist. */
+export function validSplit(s = getState()) {
+  const d = s.docSplit;
+  if (!d || !d.left || !d.right || d.left === d.right) return null;
+  const ids = new Set((s.tabs || []).map((x) => x.id));
+  if (!ids.has(d.left) || !ids.has(d.right)) return null;
+  return { ratio: 0.5, focus: 'left', ...d };
+}
+
+/** Show `id` in the left or right half, next to the tab currently shown. */
+export function splitTab(id, side) {
+  const s = getState();
+  const cur = validSplit(s);
+  const other = side === 'left' ? 'right' : 'left';
+  let next;
+  if (cur) {
+    next = { ...cur, [side]: id, focus: side };
+    if (cur[other] === id) next[other] = cur[side]; // dropping a shown tab on the other half swaps
+  } else {
+    const shown = s.activeTabId;
+    if (!shown || shown === id) {
+      const alt = (s.tabs || []).find((x) => x.id !== id);
+      if (!alt) return;
+      next = { [side]: id, [other]: alt.id, ratio: 0.5, focus: side };
+    } else next = { [side]: id, [other]: shown, ratio: 0.5, focus: side };
+  }
+  setState({ docSplit: next, activeTabId: id });
+  scheduleWorkspaceSave();
+}
+
+export function focusSplitPane(side) {
+  const cur = validSplit();
+  if (!cur || cur.focus === side) return;
+  setState({ docSplit: { ...cur, focus: side }, activeTabId: cur[side] });
+  scheduleWorkspaceSave();
+}
+
+export function setSplitRatio(ratio) {
+  const cur = validSplit();
+  if (cur) { setState({ docSplit: { ...cur, ratio } }); scheduleWorkspaceSave(); }
+}
+
+export function closeTab(id) {
+  flushPosition(id); // a pending position is saved before the tab goes
+  const before = getState().tabs;
+  setState((s) => {
+    const idx = s.tabs.findIndex((x) => x.id === id);
+    const tabs = s.tabs.filter((x) => x.id !== id);
+    let activeTabId = s.activeTabId;
+    let docSplit = s.docSplit;
+    const split = validSplit(s);
+    if (split && (split.left === id || split.right === id)) {
+      // Closing one pane expands the other.
+      activeTabId = split.left === id ? split.right : split.left;
+      docSplit = null;
+    } else if (activeTabId === id) activeTabId = tabs.length ? tabs[Math.max(0, idx - 1)].id : null;
+    return { tabs, activeTabId, docSplit };
+  });
+  clearReturn(id);
+  // The last tab of a file closed: its cached document is released.
+  const r = getState().repo;
+  if (r) releaseClosedTabs(r.path, before, getState().tabs);
+  scheduleWorkspaceSave();
+}
+
+export function moveTab(fromId, toId) {
+  setState((s) => {
+    const tabs = [...s.tabs];
+    const a = tabs.findIndex((x) => x.id === fromId);
+    const b = tabs.findIndex((x) => x.id === toId);
+    if (a < 0 || b < 0) return null;
+    const [m] = tabs.splice(a, 1);
+    tabs.splice(b, 0, m);
+    return { tabs };
+  });
+  scheduleWorkspaceSave();
+}
+
+const basename = (p) => p.split('/').pop();
+
+export async function openPath(rel, { line, view, anchor = null, background = false } = {}) {
+  const s = getState();
+  const lower = rel.toLowerCase();
+  // DjVu: a desktop reader like the standalone PDF one.
+  if (/\.djvu?$/.test(lower)) {
+    const found = s.tabs.find((x) => x.type === 'djvu' && x.path === rel);
+    if (found) { if (!background) activateTab(found.id); return found; }
+    const tab = { id: newId('tab'), type: 'djvu', path: rel, title: basename(rel), page: 1, zoom: 'fit-width', tool: 'normal', pinnedTool: 'normal', ...newViewPrefs('pdf') };
+    setState({ tabs: [...getState().tabs, tab] });
+    if (!background) activateTab(tab.id);
+    return tab;
+  }
+  // Static HTML: Source / Preview / Split. A link may name an anchor and open in the background.
+  if (/\.html?$/.test(lower)) {
+    const found = s.tabs.find((x) => x.type === 'html' && x.path === rel && !x.independent);
+    if (found) {
+      const patch = {};
+      if (line) patch.reveal = { file: rel, line, at: Date.now() };
+      if (anchor) patch.previewReveal = { anchor, at: Date.now() };
+      if (Object.keys(patch).length) updateTab(found.id, patch);
+      if (!background) activateTab(found.id);
+      return found;
+    }
+    const tab = { id: newId('tab'), type: 'html', path: rel, title: basename(rel), view: view || (line ? 'split' : 'preview'), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', openAnchor: anchor || null, reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...(anchor || line ? {} : savedPosition('html', rel)) };
+    setState({ tabs: [...getState().tabs, tab] });
+    if (!background) activateTab(tab.id);
+    return tab;
+  }
+  if (lower.endsWith('.pdf')) {
+    const existing = s.tabs.find((x) => x.type === 'pdf' && x.path === rel && !x.independent);
+    if (existing) { if (!background) activateTab(existing.id); return existing; }
+    const tab = { id: newId('tab'), type: 'pdf', path: rel, title: basename(rel), page: 1, tool: 'normal', pinnedTool: 'normal', ...newViewPrefs('pdf'), ...savedPosition('pdf', rel) };
+    setState({ tabs: [...s.tabs, tab] });
+    if (!background) activateTab(tab.id);
+    return tab;
+  }
+  if (lower.endsWith('.tex')) {
+    try {
+      const r = await api.post('/api/paper/open', { repo: s.repo.path, file: rel });
+      applyPaperStatus(r.root, r.status);
+      if (r.review) updateIn('reviews', r.root, () => r.review);
+      const st = getState();
+      let tab = st.tabs.find((x) => x.type === 'paper' && x.root === r.root);
+      if (tab) {
+        const patch = { texFile: rel };
+        if (line) patch.reveal = { file: rel, line, at: Date.now() };
+        if (view) patch.view = view;
+        else if (rel !== r.root || line) patch.view = tab.view === 'pdf' ? 'tex' : tab.view;
+        updateTab(tab.id, patch);
+        if (!background) activateTab(tab.id);
+        return tab;
+      }
+      const hasPdf = !!(r.status && r.status.pdf);
+      tab = {
+        id: newId('tab'), type: 'paper', root: r.root, title: basename(r.root), texFile: rel,
+        view: view || (rel !== r.root ? 'tex' : (hasPdf ? 'pdf' : 'split')), page: 1, tool: 'normal', pinnedTool: 'normal', changesOpen: false, ...newViewPrefs('paper'),
+        reveal: line ? { file: rel, line, at: Date.now() } : null, ...savedPosition('paper', r.root),
+      };
+      setState({ tabs: [...getState().tabs, tab] });
+      if (!background) activateTab(tab.id);
+      return tab;
+    } catch (e) { errorToast(e); return null; }
+  }
+  if (/\.(md|markdown)$/.test(lower)) {
+    const found = s.tabs.find((x) => x.type === 'markdown' && x.path === rel && !x.independent);
+    if (found) {
+      const patch = {};
+      if (line) patch.reveal = { file: rel, line, at: Date.now() };
+      if (anchor) patch.previewReveal = { anchor, at: Date.now() };
+      if (Object.keys(patch).length) updateTab(found.id, patch);
+      if (!background) activateTab(found.id);
+      return found;
+    }
+    const tab = { id: newId('tab'), type: 'markdown', path: rel, title: basename(rel), view: view || (line ? 'split' : 'preview'), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...(line || anchor ? {} : savedPosition('markdown', rel)), previewReveal: anchor ? { anchor, at: Date.now() } : null };
+    setState({ tabs: [...s.tabs, tab] });
+    if (!background) activateTab(tab.id);
+    return tab;
+  }
+  const existing = s.tabs.find((x) => x.type === 'file' && x.path === rel);
+  if (existing) { if (line) updateTab(existing.id, { reveal: { file: rel, line, at: Date.now() } }); if (!background) activateTab(existing.id); return existing; }
+  const tab = { id: newId('tab'), type: 'file', path: rel, title: basename(rel), reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('file') };
+  setState({ tabs: [...s.tabs, tab] });
+  if (!background) activateTab(tab.id);
+  return tab;
+}
+
+/**
+ * A link's new-tab gesture in a PDF, Markdown or HTML reader (middle-click or
+ * Cmd/Ctrl+click: background; with Shift: foreground): an independent tab of
+ * the destination (also when the file is already open, and for destinations
+ * in the same file), rendered — Markdown and HTML as their preview, a PDF in
+ * the PDF reader. Its name says where it opened (xxx.pdf:page30, xxx.md#heading,
+ * xxx.html#section; the file name alone without one) and stays as it is while
+ * reading. A background open keeps the current tab and focus.
+ */
+export const independentTitle = (rel, { anchor = null, page = null } = {}) => `${basename(rel)}${page ? `:page${page}` : anchor ? `#${anchor}` : ''}`;
+export function openIndependentPreview(rel, { anchor = null, page = null, frac = 0, background = true } = {}) {
+  const lower = rel.toLowerCase();
+  const base = { id: newId('tab'), path: rel, tool: 'normal', pinnedTool: 'normal', independent: true };
+  let tab;
+  if (/\.(md|markdown)$/.test(lower)) tab = { ...base, title: independentTitle(rel, { anchor }), type: 'markdown', view: 'preview', sourceTool: 'edit', ...newViewPrefs('markdown'), previewReveal: anchor ? { anchor, at: Date.now() } : null };
+  else if (/\.html?$/.test(lower)) tab = { ...base, title: independentTitle(rel, { anchor }), type: 'html', view: 'preview', sourceTool: 'edit', openAnchor: anchor || null, ...newViewPrefs('markdown') };
+  else if (lower.endsWith('.pdf')) tab = { ...base, title: independentTitle(rel, { page }), type: 'pdf', page: page || 1, pageFrac: frac || 0, ...newViewPrefs('pdf') };
+  else return openPath(rel, { background });
+  const s = getState();
+  // The new tab goes right after the current one.
+  const i = s.tabs.findIndex((x) => x.id === s.activeTabId);
+  const tabs = [...s.tabs];
+  tabs.splice(i < 0 ? tabs.length : i + 1, 0, tab);
+  setState({ tabs });
+  if (!background) activateTab(tab.id);
+  scheduleWorkspaceSave();
+  return tab;
+}
+
+// ---------------------------------------------------------------------------
+// Papers and builds.
+
+export function applyPaperStatus(root, status) {
+  if (!status) return;
+  updateIn('paperStatus', root, () => status);
+}
+
+export async function refreshPaper(root) {
+  const s = getState();
+  try {
+    const r = await api.get('/api/paper/status', { repo: s.repo.path, root });
+    applyPaperStatus(root, r.status);
+    updateIn('diagnostics', root, () => r.diagnostics || []);
+    updateIn('reviews', root, () => r.review);
+  } catch { /* paper may be gone */ }
+}
+
+export async function buildPaper(root, { force = false } = {}) {
+  const s = getState();
+  try {
+    const r = await api.post('/api/paper/build', { repo: s.repo.path, root, force });
+    applyPaperStatus(root, r.status);
+  } catch (e) { errorToast(e); }
+}
+
+// ---------------------------------------------------------------------------
+// Live events.
+
+export function handleLive(msg) {
+  if (msg.type === 'workspace-reset') { const r = getState().repo; if (r && r.path === msg.repo) applyWorkspaceReset(); return; }
+  const s = getState();
+  switch (msg.type) {
+    case 'paper':
+      applyPaperStatus(msg.root, msg.status);
+      break;
+    case 'built':
+      applyPaperStatus(msg.root, msg.status);
+      updateIn('diagnostics', msg.root, () => msg.diagnostics || []);
+      if (!msg.ok) {
+        const errors = (msg.diagnostics || []).filter((d) => d.severity === 'error').length;
+        if (errors) toast(t('Build failed with {n} error(s). The last readable PDF stays open.', { n: errors }), 'error');
+      }
+      break;
+    case 'build-output':
+      updateIn('buildOutput', msg.root, (cur) => `${cur || ''}${msg.chunk}`.slice(-200000));
+      break;
+    case 'fs':
+      if (s.repo) { filesChanged(s.repo.path, msg.paths); historyFilesChanged(s.repo.path, msg.paths); }
+      // A computed repository size (overview) is out of date after a change.
+      setState((st) => ({ treeVersion: (st.treeVersion || 0) + 1, fsChange: { paths: msg.paths, at: Date.now() }, ...(st.repo && st.repoSizes && st.repoSizes[st.repo.path] != null ? { repoSizes: { ...st.repoSizes, [st.repo.path]: undefined } } : {}) }));
+      break;
+    case 'git':
+      setState((st) => ({ gitVersion: (st.gitVersion || 0) + 1 }));
+      break;
+    case 'review':
+      onReviewEvent(msg);
+      break;
+    case 'agent':
+      if (msg.event) onAgentEvent(msg.event);
+      break;
+    case 'markdown-round':
+      setState({ markdownRound: { id: msg.id, changed: msg.changed, at: Date.now() } });
+      break;
+    case 'task-end':
+      onTaskEnd(msg);
+      if (s.repo?.directoryOnly) setState({ treeVersion: (s.treeVersion || 0) + 1 });
+      break;
+    case 'task-start':
+      // Also a task the agent started by itself (a goal it continues).
+      if (msg.sessionId && !(msg.task && taskChats.has(msg.task.id))) markRunning(msg);
+      break;
+    case 'task-state':
+      onTaskState(msg.task, msg);
+      break;
+    case 'models':
+      setState({ caps: msg.capabilities });
+      break;
+    case 'repo-settings':
+      if (s.repo?.path === msg.repo) updateIn('repo', 'settings', () => msg.settings);
+      break;
+    case 'settings':
+      setState({ settings: msg.settings });
+      break;
+    case 'subscribed':
+      for (const r of msg.running || []) markRunning(r);
+      setState({ tasks: {} });
+      for (const task of msg.tasks || []) onTaskState(task, {});
+      break;
+    case 'revoked':
+      clearDirectoryCache();
+      setState({ auth: { authenticated: false }, revoked: true });
+      break;
+    case 'connected':
+      // Changes may have been missed while disconnected: cached documents are checked again when shown.
+      if (s.connected === false) {
+        everythingChanged();
+        const open = [...new Set((s.tabs || []).flatMap((tab) => [tab.path, tabSourceFile(tab)]).filter(Boolean))];
+        if (s.repo) historyFilesChanged(s.repo.path, open);
+        setState((st) => ({ treeVersion: (st.treeVersion || 0) + 1, fsChange: { paths: open, at: Date.now() } }));
+      }
+      setState({ connected: true });
+      if (s.repo) for (const tab of s.tabs || []) if (tab.type === 'paper') refreshPaper(tab.root);
+      break;
+    case 'disconnected':
+      setState({ connected: false });
+      break;
+    default: break;
+  }
+}
+
+function onReviewEvent(msg) {
+  const s = getState();
+  if (msg.chatOnly) return; // chat-only turn: keep the reading view
+  const round = msg.round;
+  updateIn('reviews', msg.paper, () => (round ? { ...round, unseen: !!msg.ready } : null));
+  if (!round || !msg.ready) {
+    // All items reviewed and compiled: return to the final PDF.
+    if (round && round.status === 'reviewed') maybeCloseChanges(msg.paper);
+    return;
+  }
+  const tab = s.tabs.find((x) => x.type === 'paper' && x.root === msg.paper);
+  if (round.reviewMode === 'review') {
+    if (tab && tab.id === s.activeTabId) {
+      updateTab(tab.id, { changesOpen: true, view: tab.view === 'tex' ? 'pdf' : tab.view, focusItem: round.items.find((i) => i.status === 'pending')?.id || null });
+      updateIn('reviews', msg.paper, { unseen: false });
+    }
+  }
+}
+
+function maybeCloseChanges(paper) {
+  const s = getState();
+  const st = s.paperStatus[paper];
+  const close = () => {
+    const tab = getState().tabs.find((x) => x.type === 'paper' && x.root === paper);
+    if (tab && tab.changesOpen) updateTab(tab.id, { changesOpen: false });
+  };
+  if (st && st.state === 'building') setTimeout(() => maybeCloseChanges(paper), 800);
+  else close();
+}
+
+// ---------------------------------------------------------------------------
+// Prompt drafts: one store per workspace (shared/draftmodel.js). Components
+// read a draft through draftView(), a resolved view whose identity (and the
+// identity of its `notes` list) changes only when its contents change.
+
+const FALLBACK_ID = '00000000-0000-4000-8000-000000000000';
+const EMPTY_STORE = Object.freeze({ v: 2, order: Object.freeze([FALLBACK_ID]), active: FALLBACK_ID, drafts: Object.freeze({ [FALLBACK_ID]: Object.freeze({ members: Object.freeze([]) }) }), elements: Object.freeze({}) });
+
+/** The workspace's draft store (never without a draft). */
+export function storeOf(s = getState()) {
+  const st = s.draftStore;
+  return st && st.v === 2 && Array.isArray(st.order) && st.order.length ? st : EMPTY_STORE;
+}
+
+/** The selected draft's id. */
+export function activeDraftId(s = getState()) {
+  const st = storeOf(s);
+  return st.order.includes(st.active) ? st.active : st.order[0];
+}
+
+/** Change the store; `fn` returns the next store (null: no change). Elements nothing references are dropped. */
+export function writeStore(fn) {
+  setState((s) => {
+    const cur = storeOf(s);
+    const base = cur === EMPTY_STORE ? emptyStore() : cur;
+    const next = fn(base, s);
+    return next ? { draftStore: pruneElements(next) } : null;
+  });
+  scheduleWorkspaceSave();
+}
+
+const viewCache = new Map(); // draft id → { deps, noteDeps, view }
+const EMPTY_VIEW = Object.freeze({ id: null, notes: Object.freeze([]), prompt: null, images: Object.freeze([]), members: Object.freeze([]), text: '' });
+const sameList = (a, b) => a && b && a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** A draft resolved for display: { id, notes, prompt, images, members, text }. */
+export function draftView(s, id) {
+  const store = storeOf(s);
+  const d = store.drafts[id];
+  if (!d) return EMPTY_VIEW;
+  const deps = [d.members];
+  const noteDeps = [];
+  for (const m of d.members) {
+    const el = store.elements[m.uuid];
+    deps.push(el);
+    if (el && el.type === 'note') {
+      noteDeps.push(m.uuid, el);
+      for (const a of el.attachments || []) { const x = store.elements[a.uuid]; deps.push(x); noteDeps.push(x); }
+    }
+  }
+  const c = viewCache.get(id);
+  if (c && sameList(c.deps, deps)) return c.view;
+  const r = resolveDraft(store, id);
+  const notes = c && sameList(c.noteDeps, noteDeps) ? c.view.notes : r.notes;
+  const view = { ...r, notes, text: r.prompt ? r.prompt.text : '' };
+  viewCache.set(id, { deps, noteDeps, view });
+  if (viewCache.size > 64) for (const k of viewCache.keys()) if (!store.drafts[k]) viewCache.delete(k);
+  return view;
+}
+
+/** The view a new draft holding just these elements would have (the + preview tab's title). */
+export function elementsView(s, ids) {
+  const store = storeOf(s);
+  const members = ids.map((id) => ({ uuid: id, type: (store.elements[id] || {}).type })).filter((m) => m.type);
+  const key = '__preview__';
+  const r = resolveDraft({ ...store, drafts: { ...store.drafts, [key]: { members } } }, key);
+  return { ...r, text: r.prompt ? r.prompt.text : '' };
+}
+
+/** The selected draft's view. */
+export function getDraft(s = getState()) { return draftView(s, activeDraftId(s)); }
+
+/** Whether a draft holds an image (standalone, a Note's, or a Note's capture). */
+export const draftHasImageIn = (id, s = getState()) => draftHasImage(storeOf(s), id);
+
+/** Whether a draft is empty (no text, Note or image). */
+export const isDraftEmpty = (id, s = getState()) => draftIsEmptyIn(storeOf(s), id);
+
+/** The selected draft's Notes, numbered from 1 in member order; with doc, only that document's. */
+export function numberedNotes(view, doc = null) {
+  const all = (view && view.notes) || [];
+  return doc == null ? all : all.filter((n) => n.doc === doc);
+}
+
+/** Whether a Note belongs to the document shown in a tab. */
+export const noteOnDoc = (n, tab) => (n.doc != null ? n.doc === tabKey(tab) : n.tabId === tab.id);
+
+/** The draft holding an element (directly, or a Note's attachment): { draftId, noteId|null }. */
+export function ownerOf(uuid, s = getState()) {
+  const st = storeOf(s);
+  for (const [id, d] of Object.entries(st.drafts)) {
+    for (const m of d.members) {
+      if (m.uuid === uuid) return { draftId: id, noteId: null };
+      const el = st.elements[m.uuid];
+      if (el && el.type === 'note' && (el.attachments || []).some((a) => a.uuid === uuid)) return { draftId: id, noteId: m.uuid };
+    }
+  }
+  return null;
+}
+
+/** A new Note in the selected draft, after its other Notes. doc: the document's tab key (or a chat key). */
+export function addNote(doc, note) {
+  const id = uuid();
+  const draftId = activeDraftId();
+  writeStore((st) => {
+    const d = st.drafts[draftId];
+    const members = [...d.members];
+    let at = 0;
+    members.forEach((m, i) => { if (m.type === 'note') at = i + 1; });
+    members.splice(at, 0, { uuid: id, type: 'note' });
+    return { ...st, drafts: { ...st.drafts, [draftId]: { ...d, members } }, elements: { ...st.elements, [id]: { type: 'note', comment: '', attachments: [], doc, ...note } } };
+  });
+  setState({ activeNoteId: id, popupNoteId: id, focusNoteId: id });
+  return id;
+}
+
+/** A Note (resolved, with its images) by id, in any draft. */
+export function findNote(id, s = getState()) {
+  const own = ownerOf(id, s);
+  if (!own || own.noteId) return null;
+  return draftView(s, own.draftId).notes.find((n) => n.id === id) || null;
+}
+
+export function updateNote(id, patch) {
+  writeStore((st) => {
+    const el = st.elements[id];
+    if (!el || el.type !== 'note') return null;
+    const p = typeof patch === 'function' ? patch({ ...el, id }) : patch;
+    const { id: _i, num: _n, images: _m, ...clean } = p || {};
+    return { ...st, elements: { ...st.elements, [id]: { ...el, ...clean } } };
+  });
+}
+
+/** Remove elements (Notes with their attachments, images, prompt text) from wherever they are. */
+export function deleteElements(ids) {
+  const set = new Set(ids);
+  writeStore((st) => {
+    const drafts = {};
+    for (const [id, d] of Object.entries(st.drafts)) drafts[id] = { ...d, members: d.members.filter((m) => !set.has(m.uuid)) };
+    const elements = { ...st.elements };
+    for (const [id, el] of Object.entries(elements)) {
+      if (el.type === 'note' && (el.attachments || []).some((a) => set.has(a.uuid))) elements[id] = { ...el, attachments: el.attachments.filter((a) => !set.has(a.uuid)) };
+    }
+    return { ...st, drafts, elements };
+  });
+  const s = getState();
+  if (set.has(s.popupNoteId)) setState({ popupNoteId: null });
+  if (set.has(s.activeNoteId)) setState({ activeNoteId: null });
+}
+
+export function deleteNote(id) { deleteElements([id]); }
+
+/** Set the general Prompt text of a draft (the selected one by default). */
+export function setPromptText(text, draftId = activeDraftId()) {
+  writeStore((st) => {
+    const d = st.drafts[draftId];
+    if (!d) return null;
+    const m = d.members.find((x) => x.type === 'prompt');
+    if (m) {
+      if ((st.elements[m.uuid] || {}).text === text) return null;
+      return { ...st, elements: { ...st.elements, [m.uuid]: { ...st.elements[m.uuid], text } } };
+    }
+    if (!text) return null;
+    const id = uuid();
+    return { ...st, drafts: { ...st.drafts, [draftId]: { ...d, members: [...d.members, { uuid: id, type: 'prompt' }] } }, elements: { ...st.elements, [id]: { type: 'prompt', text } } };
+  });
+}
+
+/** The URL of an attachment's original (thumbnails, previews). */
+export function attachmentUrl(id, s = getState()) {
+  const r = s.repo;
+  if (!r || !id) return '';
+  return api.url('/api/drafts/attachment', { repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id });
+}
+
+/**
+ * Add images to a draft (owner { draftId }) or to a Note (owner { noteId }),
+ * in the given order: local files are uploaded, repository images (paths)
+ * copied, so later changes to the original leave the attachment intact.
+ * Anything that is not an image is skipped.
+ */
+/** The clipboard held no readable image data: ask for a fresh copy. */
+export function unreadableImageToast() {
+  toast(t('The pasted image could not be read. Copy the original image again, then paste it.'), 'error', 9000);
+}
+
+export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
+  const r = getState().repo;
+  if (!r) return [];
+  const added = [];
+  for (const f of files) {
+    const mime = (f.type || '').toLowerCase();
+    if (!mime.startsWith('image/')) continue;
+    const id = uuid();
+    // Read the bytes first: a pasted file can be a reference whose data the
+    // browser cannot read (an image picked from a clipboard history), which
+    // would otherwise fail the upload with "Failed to fetch".
+    let body;
+    try {
+      body = new Blob([await f.arrayBuffer()], { type: mime });
+      if (!body.size) throw new Error('empty');
+    } catch { unreadableImageToast(); continue; }
+    try {
+      const res = await api.attachment({ repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id, mime }, body);
+      added.push({ id, el: { type: 'image', name: f.name || `pasted-image.${res.ext}`, mime, ext: res.ext } });
+    } catch (e) { errorToast(e); }
+  }
+  for (const rel of repoPaths) {
+    if (!/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(rel)) continue;
+    const id = uuid();
+    try {
+      const res = await api.post('/api/drafts/attachment/copy', { repo: r.path, path: rel, id });
+      added.push({ id, el: { type: 'image', name: res.name, mime: res.mime, ext: res.ext } });
+    } catch (e) { errorToast(e); }
+  }
+  if (!added.length) return [];
+  writeStore((st) => {
+    const elements = { ...st.elements };
+    for (const a of added) elements[a.id] = a.el;
+    if (owner.noteId) {
+      const n = elements[owner.noteId];
+      if (!n) return null;
+      elements[owner.noteId] = { ...n, attachments: [...(n.attachments || []), ...added.map((a) => ({ uuid: a.id, type: 'image' }))] };
+      return { ...st, elements };
+    }
+    const draftId = owner.draftId || st.active;
+    const d = st.drafts[draftId];
+    if (!d) return null;
+    return { ...st, elements, drafts: { ...st.drafts, [draftId]: { ...d, members: [...d.members, ...added.map((a) => ({ uuid: a.id, type: 'image' }))] } } };
+  });
+  return added.map((a) => a.id);
+}
+
+/** Image files or repository image paths carried by a drop (a mixed drop adds only the images). */
+export function droppedImages(dt) {
+  if (!dt) return { files: [], repoPaths: [] };
+  const files = [...(dt.files || [])].filter((f) => (f.type || '').startsWith('image/'));
+  let repoPaths = [];
+  try { const raw = dt.getData(REPO_FILES_MIME); if (raw) repoPaths = JSON.parse(raw).filter((p) => typeof p === 'string'); } catch { /* none */ }
+  return { files, repoPaths };
+}
+/** The drag type of files dragged from the repository file browser. */
+export const REPO_FILES_MIME = 'application/x-webaitex-repo-files';
+
+/** Empty the selected draft (its tab stays). */
+export function clearDraft(draftId = activeDraftId()) {
+  writeStore((st) => (st.drafts[draftId] ? { ...st, drafts: { ...st.drafts, [draftId]: { ...st.drafts[draftId], members: [] } } } : null));
+  setState({ popupNoteId: null, activeNoteId: null });
+}
+
+// ---------------------------------------------------------------------------
+// Agent conversations.
+
+export const chatKey = (agent, sessionId) => `${agent}:${sessionId || 'new'}`;
+
+// The selected conversation of each agent belongs to the repository: switching
+// document tabs keeps it shown, and the next message goes to it.
+export const CONV_KEY = 'repo';
+export function currentConversation(agent, _tab) {
+  const c = (getState().conversations || {})[CONV_KEY] || {};
+  return c[agent] || null;
+}
+
+/**
+ * Workspaces saved by earlier versions kept a selection per document tab:
+ * the active tab's selection wins, then any other tab's.
+ */
+export function migrateConversations(conversations, tabs, activeTabId) {
+  const c = conversations && typeof conversations === 'object' ? conversations : {};
+  const keys = Object.keys(c).filter((k) => k !== CONV_KEY);
+  if (!keys.length) return c[CONV_KEY] ? { [CONV_KEY]: c[CONV_KEY] } : {};
+  const active = (tabs || []).find((x) => x.id === activeTabId);
+  const order = [tabKey(active), ...keys].filter((k, i, a) => k && a.indexOf(k) === i && c[k]);
+  const out = { ...(c[CONV_KEY] || {}) };
+  for (const k of order) for (const [agent, sid] of Object.entries(c[k] || {})) if (!(agent in out) && sid) out[agent] = sid;
+  return { [CONV_KEY]: out };
+}
+
+/**
+ * A suggestion was dismissed or accepted (Tab, its hint, sent directly or
+ * saved to a draft): it goes away for that conversation and stays handled
+ * across tab switches and reloads; only a new suggestion appears.
+ */
+export function dismissSuggestion(agent, sessionId) {
+  const key = chatKey(agent, sessionId);
+  const s = getState();
+  const cur = s.chats[key];
+  const saved = (s.suggestions || {})[key];
+  const text = (cur && cur.suggestion) || (saved && saved.text) || null;
+  if (cur && (cur.suggestion || !cur.typedSince)) updateIn('chats', key, { suggestion: null, typedSince: true });
+  if (text && !(saved && saved.handled && saved.text === text)) {
+    setState((st) => ({ suggestions: { ...(st.suggestions || {}), [key]: { text, handled: true, at: Date.now() } } }));
+    scheduleWorkspaceSave();
+  }
+}
+
+/** The conversation's current suggestion: live, or saved with the workspace and not yet handled. */
+export function currentSuggestion(s, key) {
+  const chat = (s.chats || {})[key];
+  if (chat && chat.suggestion) return chat.suggestion;
+  if (chat && (chat.running || chat.typedSince)) return null;
+  const saved = (s.suggestions || {})[key];
+  return saved && !saved.handled ? saved.text : null;
+}
+
+/** Turning predictions off clears every suggestion of that agent. */
+export function clearSuggestions(agent) {
+  setState((s) => {
+    const chats = { ...s.chats };
+    for (const [k, c] of Object.entries(chats)) if (k.startsWith(`${agent}:`) && c && c.suggestion) chats[k] = { ...c, suggestion: null };
+    return { chats };
+  });
+}
+
+export async function setConversationMeta(agent, id, patch) {
+  try {
+    const r = await api.put('/api/agents/conversation-meta', { agent, id, patch });
+    return r.meta;
+  } catch (e) { errorToast(e); return null; }
+}
+
+/** Append text (e.g. a compiler error) to an agent's draft, keeping its text, Notes and attachments. */
+export function appendToDraft(agent, tab, text) {
+  const cur = getDraft().text;
+  setPromptText(cur ? `${cur.replace(/\s+$/, '')}\n\n${text}` : text);
+  setState({ activity: agent, lastAgent: agent });
+  scheduleWorkspaceSave();
+}
+
+export function selectConversation(agent, _tab, sessionId) {
+  const k = CONV_KEY;
+  setState((s) => ({ conversations: { ...s.conversations, [k]: { ...(s.conversations[k] || {}), [agent]: sessionId } } }));
+  scheduleWorkspaceSave();
+  if (sessionId) loadChat(agent, sessionId);
+}
+
+export async function loadChat(agent, sessionId, { silent = false } = {}) {
+  const key = chatKey(agent, sessionId);
+  const prev = getState().chats[key];
+  if (!silent) updateIn('chats', key, { loading: true });
+  try {
+    const r = await api.get('/api/agents/session', { agent, id: sessionId });
+    const details = (prev && prev.details) || {};
+    updateIn('chats', key, (cur) => ({
+      ...(cur || {}), loading: false, error: null, cwd: r.cwd || null,
+      // A turn running here (a queued message may have started it meanwhile, or the
+      // conversation is opened again mid-turn): keep its live view until it ends;
+      // native history may not hold its message yet.
+      messages: cur && cur.running && (silent || (cur.messages || []).length) ? cur.messages : r.messages.map((m) => (m.role === 'user' && details[m.text] ? { ...m, details: details[m.text] } : m)),
+      live: cur && cur.running ? cur.live : null,
+      // The goal as the native record holds it (live goal events update it).
+      goal: r.goal !== undefined && !(cur && cur.running && cur.goal !== undefined) ? r.goal : cur && cur.goal,
+    }));
+  } catch (e) {
+    updateIn('chats', key, { loading: false, error: e.message });
+  }
+}
+
+const taskChats = new Map(); // clientTaskId -> { key, agent, tabKey }
+
+function markRunning({ agent, sessionId, task, goal }) {
+  const key = chatKey(agent, sessionId);
+  updateIn('chats', key, (c) => ({ ...(c || {}), running: true, task, ...(goal !== undefined ? { goal } : {}) }));
+}
+
+/**
+ * The server's state of a running task (timer, notification settings, stop
+ * conditions); `ended` removes it. Its ongoing-task notice is a workbench
+ * popup that stays until dismissed or until the task ends.
+ */
+function onTaskState(task, extra = {}) {
+  if (!task || !task.taskId) return;
+  const id = `task-notice-${task.taskId}`;
+  if (task.ended || extra.ended) {
+    setState((s) => {
+      const tasks = { ...(s.tasks || {}) };
+      delete tasks[task.taskId];
+      return { tasks, popups: (s.popups || []).filter((p) => p.id !== id), taskSettings: s.taskSettings && s.taskSettings.taskId === task.taskId ? null : s.taskSettings };
+    });
+    return;
+  }
+  setState((s) => {
+    const popups = (s.popups || []).filter((p) => p.id !== id);
+    const show = task.noticeShown && !task.noticeDismissed;
+    const had = (s.popups || []).some((p) => p.id === id);
+    return { tasks: { ...(s.tasks || {}), [task.taskId]: task }, popups: show ? (had ? s.popups : [...popups, { id, type: 'taskNotice', taskId: task.taskId, agent: task.agent, sessionId: task.sessionId, repo: task.repo, sticky: true }]) : popups };
+  });
+}
+
+/** The running task of a conversation, if any. */
+export function taskOf(s, agent, sessionId) {
+  return Object.values(s.tasks || {}).find((x) => x.agent === agent && sessionId && x.sessionId === sessionId) || null;
+}
+
+/** A task's active time now (the server's value plus the time since, unless it waits for the user). */
+export const taskActiveMs = (task, now = Date.now()) => (task ? task.activeMs + (task.waiting ? 0 : Math.max(0, now - task.at)) : 0);
+
+/** Change the running task's own notification settings and stop conditions. */
+export async function updateTask(task, patch) {
+  try {
+    const r = await api.put('/api/agents/task', { agent: task.agent, sessionId: task.sessionId, taskId: task.taskId, patch });
+    onTaskState(r.task, {});
+    return r.task;
+  } catch (e) { errorToast(e); return null; }
+}
+
+export async function dismissTaskNotice(task) {
+  setState((s) => ({ popups: (s.popups || []).filter((p) => p.id !== `task-notice-${task.taskId}`) }));
+  try { const r = await api.post('/api/agents/task/dismiss-notice', { agent: task.agent, sessionId: task.sessionId, taskId: task.taskId }); if (r.task) onTaskState(r.task, {}); } catch { /* ended */ }
+}
+
+export function openTaskSettings(agent, sessionId, taskId) {
+  setState({ taskSettings: { agent, sessionId, taskId: taskId || null, at: Date.now() } });
+}
+
+function liveAssistant(cur) {
+  const msgs = [...((cur && cur.messages) || [])];
+  let last = msgs[msgs.length - 1];
+  if (!last || last.role !== 'assistant' || !last.live) {
+    last = { id: newId('a'), role: 'assistant', items: [], live: true };
+    msgs.push(last);
+  } else {
+    last = { ...last, items: [...last.items] };
+    msgs[msgs.length - 1] = last;
+  }
+  return { msgs, last };
+}
+
+function resolveChatKey(msg) {
+  if (msg.task && taskChats.has(msg.task.id)) return taskChats.get(msg.task.id).key;
+  return chatKey(msg.agent, msg.sessionId);
+}
+
+/** An "agent is waiting for you" popup goes away once its request is answered or its turn ends. */
+function withdrawWaitPopups(match) {
+  const popups = getState().popups || [];
+  if (popups.some((ev) => ev.type === 'aiWaiting' && match(ev))) setState({ popups: popups.filter((ev) => !(ev.type === 'aiWaiting' && match(ev))) });
+}
+
+function onAgentEvent(msg) {
+  let key = resolveChatKey(msg);
+  if (msg.type === 'session' && msg.sessionId) {
+    const info = msg.task && taskChats.get(msg.task.id);
+    const real = chatKey(msg.agent, msg.sessionId);
+    if (info && info.key !== real) {
+      // A new conversation received its native session id.
+      setState((s) => {
+        const chats = { ...s.chats };
+        chats[real] = { ...(chats[info.key] || {}), ...(chats[real] || {}), messages: (chats[info.key] || {}).messages || [] };
+        delete chats[info.key];
+        const conv = { ...s.conversations };
+        conv[info.tabKey] = { ...(conv[info.tabKey] || {}), [msg.agent]: msg.sessionId };
+        const agentSettings = { ...s.agentSettings };
+        if (agentSettings[info.key]) { agentSettings[real] = agentSettings[info.key]; delete agentSettings[info.key]; }
+        return { chats, conversations: conv, agentSettings };
+      });
+      info.key = real;
+      scheduleWorkspaceSave();
+    }
+    return;
+  }
+  switch (msg.type) {
+    case 'text_delta':
+      updateIn('chats', key, (cur) => {
+        const { msgs, last } = liveAssistant(cur);
+        const idx = last.items.findIndex((i) => i.id === msg.itemId);
+        if (idx >= 0) last.items[idx] = { ...last.items[idx], text: (last.items[idx].text || '') + msg.text };
+        else last.items.push({ id: msg.itemId, kind: 'assistant', text: msg.text, streaming: true });
+        return { ...(cur || {}), messages: msgs, running: true };
+      });
+      break;
+    case 'item':
+      updateIn('chats', key, (cur) => {
+        const all = (cur && cur.messages) || [];
+        for (let k = all.length - 2; k >= Math.max(0, all.length - 6); k -= 1) {
+          const m = all[k];
+          const at = m.role === 'assistant' ? m.items.findIndex((i) => i.id === msg.item.id) : -1;
+          if (at >= 0) {
+            const msgs = [...all];
+            const items = [...m.items];
+            items[at] = { ...items[at], ...msg.item, streaming: false };
+            msgs[k] = { ...m, items };
+            return { ...(cur || {}), messages: msgs };
+          }
+        }
+        const { msgs, last } = liveAssistant(cur);
+        const idx = last.items.findIndex((i) => i.id === msg.item.id);
+        if (idx >= 0) last.items[idx] = { ...last.items[idx], ...msg.item, streaming: false };
+        else last.items.push(msg.item);
+        return { ...(cur || {}), messages: msgs };
+      });
+      break;
+    case 'native_settings':
+      updateIn('chats', key, (cur) => ({ ...(cur || {}), native: msg.settings }));
+      break;
+    case 'goal':
+      updateIn('chats', key, (cur) => ({ ...(cur || {}), goal: msg.goal || null }));
+      break;
+    case 'turn_started':
+      // A turn the agent started by itself (the next turn of its goal).
+      updateIn('chats', key, (cur) => ({ ...(cur || {}), running: true, task: msg.task || (cur && cur.task) || null }));
+      break;
+    case 'suggestion': {
+      // A late suggestion is dropped once the user has typed, switched
+      // conversations or turned predictions off.
+      const s = getState();
+      if (((s.settings || {}).predictNext || {})[msg.agent] === false) break;
+      const cur = s.chats[key];
+      if (!cur || cur.running || cur.typedSince) break;
+      const shown = Object.values(s.conversations || {}).some((c) => c && chatKey(msg.agent, c[msg.agent] || null) === key);
+      if (!shown) break;
+      const saved = (s.suggestions || {})[key];
+      if (saved && saved.handled && saved.text === msg.text) break; // already handled
+      updateIn('chats', key, { suggestion: msg.text });
+      setState((st) => ({ suggestions: { ...(st.suggestions || {}), [key]: { text: msg.text, handled: false, at: Date.now() } } }));
+      scheduleWorkspaceSave();
+      break;
+    }
+    case 'approval_request':
+      updateIn('chats', key, (cur) => ({ ...(cur || {}), approvals: [...((cur && cur.approvals) || []).filter((a) => a.requestId !== msg.requestId), msg] }));
+      break;
+    case 'approval_resolved':
+      updateIn('chats', key, (cur) => ({ ...(cur || {}), approvals: ((cur && cur.approvals) || []).filter((a) => a.requestId !== msg.requestId) }));
+      withdrawWaitPopups((ev) => ev.agent === msg.agent && ev.requestId === msg.requestId);
+      break;
+    case 'error':
+      updateIn('chats', key, (cur) => {
+        const { msgs, last } = liveAssistant(cur);
+        last.items.push({ id: newId('e'), kind: 'error', text: msg.message });
+        return { ...(cur || {}), messages: msgs };
+      });
+      if (msg.agent === 'codex' && isCodexLockError(msg.message)) codexLockWarning(msg.message, key.slice('codex:'.length));
+      break;
+    case 'user_message': {
+      // A steered follow-up the agent took: into the running turn, or (Claude Code) as the next turn.
+      updateIn('chats', key, (cur) => {
+        const queue = (cur && cur.queue) || [];
+        const item = queue.find((q) => q.id === msg.clientId);
+        const msgs = [...((cur && cur.messages) || [])];
+        const last = msgs[msgs.length - 1];
+        if (last && last.role === 'assistant' && last.live) msgs[msgs.length - 1] = { ...last, live: false, items: last.items.map((i) => ({ ...i, streaming: false })) };
+        msgs.push({ id: newId('u'), role: 'user', text: item ? item.text || '' : msg.text || '', images: item ? item.images || [] : [], at: new Date().toISOString(), steered: msg.mode });
+        if (item) setTimeout(() => releaseDraft(item.draftId), 0); // the agent took it
+        return { ...(cur || {}), messages: msgs, queue: queue.filter((q) => q.id !== msg.clientId), running: true, suggestion: null, typedSince: true };
+      });
+      if (msg.mode === 'next') toast(t('The reply finished before {a} took the message; it was sent as the next message.', { a: msg.agent === 'claude' ? 'Claude Code' : 'Codex' }));
+      break;
+    }
+    case 'steer_failed': {
+      patchQueued(key, msg.clientId, { status: 'steerFailed', error: t('Steer failed: {e}', { e: msg.error }) });
+      break;
+    }
+    case 'turn_completed':
+      // Requests of a finished turn can no longer be answered.
+      if (!msg.continues) withdrawWaitPopups((ev) => ev.agent === msg.agent && (!msg.sessionId || !ev.sessionId || ev.sessionId === msg.sessionId));
+      updateIn('chats', key, (cur) => {
+        const msgs = [...((cur && cur.messages) || [])];
+        const last = msgs[msgs.length - 1];
+        if (last && last.role === 'assistant') {
+          const items = [...last.items];
+          if (msg.status !== 'completed' && msg.error) items.push({ id: newId('e'), kind: 'error', text: msg.error });
+          // Tool cards are shown only while their tools run.
+          msgs[msgs.length - 1] = { ...last, live: false, items: items.filter((i) => i.kind !== 'tool').map((i) => ({ ...i, streaming: false })) };
+        }
+        return { ...(cur || {}), messages: msgs, running: !!msg.continues, approvals: [], suggestion: null, typedSince: !!msg.continues };
+      });
+      if (!msg.continues) { setTimeout(() => drainQueue(msg.agent, resolveChatKey(msg)), 0); refreshFolderListing(); }
+      if (msg.agent === 'codex' && msg.status !== 'completed' && isCodexLockError(msg.error)) codexLockWarning(msg.error, key.slice('codex:'.length));
+      break;
+    default: break;
+  }
+}
+
+/**
+ * In a folder workspace the agent may have created files or initialized a
+ * repository: list the folder again so a new repository gets its Open button
+ * (the same refresh as refreshBrowser in repository-browser/core.js).
+ */
+function refreshFolderListing() {
+  if (getState().repo?.directoryOnly) setState((s) => ({ browserVersion: (s.browserVersion || 0) + 1 }));
+}
+
+function onTaskEnd(msg) {
+  const info = msg.task && taskChats.get(msg.task.id);
+  const key = info ? info.key : chatKey(msg.agent, msg.sessionId);
+  updateIn('chats', key, { running: false, approvals: [] });
+  if (msg.sessionId) setTimeout(() => loadChat(msg.agent, msg.sessionId, { silent: true }), 400);
+  if (msg.task) taskChats.delete(msg.task.id);
+  setTimeout(() => drainQueue(msg.agent, key), 0);
+  refreshFolderListing();
+}
+
+// The agent preferences a repository remembers (model, speed, effort, work
+// and permission mode), separately for Codex and Claude Code. New
+// conversations in the repository start from them.
+const PREF_KEYS = ['model', 'effort', 'speed', 'workMode', 'permissionMode'];
+
+/** Defaults for new conversations: the repository's last choices, else the global defaults (null = the CLI's own default). */
+export function agentDefaults(agent) {
+  const d = ((getState().settings || {}).agentDefaults || {})[agent] || {};
+  const base = { model: d.model || null, effort: d.effort || null, speed: d.speed || null };
+  const repoPrefs = (getState().agentPrefs || {})[agent];
+  if (!repoPrefs) return base;
+  // The later choice wins: model, effort and speed set in Settings → Agent
+  // defaults after the repository's last choice apply to its new conversations too.
+  const defaultsNewer = !!d.at && (repoPrefs.at || 0) < d.at;
+  const out = { ...base };
+  for (const k of PREF_KEYS) if (k in repoPrefs && !(defaultsNewer && k in base)) out[k] = repoPrefs[k];
+  return out;
+}
+
+export function globalAgentDefaults(agent) {
+  const d = ((getState().settings || {}).agentDefaults || {})[agent] || {};
+  return { model: d.model || null, effort: d.effort || null, speed: d.speed || null };
+}
+
+/**
+ * Settings WebAiTeX passes to the CLI for a conversation. A new conversation
+ * starts from the global defaults; an existing native session without
+ * WebAiTeX overrides keeps its own settings.
+ */
+export function agentSettingsFor(agent, sessionId) {
+  const own = (getState().agentSettings || {})[chatKey(agent, sessionId)];
+  if (own) return own;
+  return sessionId ? {} : agentDefaults(agent);
+}
+
+export function setAgentSettings(agent, sessionId, patch) {
+  const k = chatKey(agent, sessionId);
+  const base = agentSettingsFor(agent, sessionId);
+  const prefPatch = Object.fromEntries(Object.entries(patch).filter(([key]) => PREF_KEYS.includes(key)));
+  setState((s) => ({
+    agentSettings: { ...s.agentSettings, [k]: { ...base, ...patch } },
+    // The repository remembers the choice for its next conversations.
+    agentPrefs: Object.keys(prefPatch).length ? { ...(s.agentPrefs || {}), [agent]: { ...((s.agentPrefs || {})[agent] || {}), ...prefPatch, at: Date.now() } } : s.agentPrefs,
+  }));
+  scheduleWorkspaceSave();
+}
+
+/** "Set default": the session's model, effort and speed go back to the global defaults. */
+export function restoreAgentDefaults(agent, sessionId) {
+  // useDefaults: unset values mean the CLI's own defaults, not whatever the
+  // native session last used (a Codex thread keeps its last model, effort and tier).
+  setAgentSettings(agent, sessionId, { ...globalAgentDefaults(agent), useDefaults: true });
+}
+
+/** Start a new conversation: it takes the current global defaults. */
+export function newConversation(agent, tab) {
+  selectConversation(agent, tab, null);
+  updateIn('chats', chatKey(agent, null), () => null);
+  setState((s) => {
+    const agentSettings = { ...s.agentSettings };
+    delete agentSettings[chatKey(agent, null)];
+    return { agentSettings };
+  });
+  scheduleWorkspaceSave();
+}
+
+/** The leftmost agent shown in the sidebar icon row (Settings → UI → Panel icon layout), or null. */
+export function firstVisibleAgent(s = getState()) {
+  return visibleActivities(s.settings?.activityIcons).find((id) => id === 'codex' || id === 'claude') || null;
+}
+
+/**
+ * Entering Note mode (a PDF Note tool, or a Note started in a document):
+ * a selected visible agent panel stays; otherwise the leftmost visible agent
+ * opens. With no visible agent the current panel stays.
+ */
+export function openNoteAgent() {
+  const s = getState();
+  const vis = visibleActivities(s.settings?.activityIcons);
+  if ((s.activity === 'codex' || s.activity === 'claude') && vis.includes(s.activity)) return s.activity;
+  const a = firstVisibleAgent(s);
+  if (a) setState({ activity: a, lastAgent: a });
+  return a;
+}
+
+/** The agent a PDF Note's Send goes to: the open agent panel, else the last one used. */
+export function targetAgent(s = getState()) {
+  return s.activity === 'codex' || s.activity === 'claude' ? s.activity : (s.lastAgent || 'claude');
+}
+
+/** The message of a draft as the chat shows it while it is being sent: its Markdown and image URLs. */
+export function draftMessagePreview(draftId, s = getState()) {
+  const m = buildMessage(draftView(s, draftId));
+  return { text: m.text, images: m.images.map((img) => ({ id: img.id, name: img.name, mime: img.mime, url: attachmentUrl(img.id, s) })) };
+}
+
+/**
+ * Send a whole draft (the selected one by default) to an agent. The server
+ * resolves the saved draft and its images, so the workspace is saved first.
+ * The draft leaves the strip at once; while a reply is running in the
+ * conversation it is queued and delivered when the reply finishes. It is
+ * released once the agent has taken it; a failure puts it back for retry.
+ */
+export async function sendDraft({ agent, tab, draftId = null }) {
+  const s = getState();
+  const did = draftId || activeDraftId(s);
+  if (isDraftEmpty(did, s)) return false;
+  // The repository-creation request still names its placeholder folder: ask for the name.
+  const token = `\`${PROJECT_NAME_PLACEHOLDER}\``;
+  const text0 = draftView(s, did).text;
+  if (s.repo && s.repo.directoryOnly && text0.includes(token)) {
+    const name = await promptText(t('Name of the new project folder'), '', { placeholder: 'paper' });
+    if (name == null || !name.trim()) return false;
+    if (/[/\\]|^\.\.?$/.test(name.trim())) { toast(t('A folder name cannot contain slashes'), 'error'); return false; }
+    setPromptText(text0.split(token).join(`\`${name.trim()}\``), did);
+  }
+  // A draft bound by the pencil rewrites its conversation from that message.
+  const binding = draftBinding(did);
+  if (binding && !binding.rewound) {
+    if (binding.agent !== agent) { toast(t('This draft rewrites a {a} conversation. Send it from that panel, or clear the binding with ×.', { a: binding.agent === 'claude' ? 'Claude Code' : 'Codex' }), 'error', 7000); return false; }
+    return sendRewrite({ agent, tab, did, binding });
+  }
+  // /btw <question> in the Claude panel: a side question, not a message.
+  const v0 = draftView(getState(), did);
+  if (agent === 'claude' && /^\/btw\s+\S/.test(v0.text.trim()) && !v0.notes.length && !v0.images.length) {
+    const sid = currentConversation(agent, tab);
+    if (!sid) { toast(t('/btw asks about a started conversation.'), 'error'); return false; }
+    askSideQuestion(agent, sid, v0.text.trim().replace(/^\/btw\s+/, ''), { draftId: did });
+    return true;
+  }
+  const preview = draftMessagePreview(did);
+  // The conversation active at send time.
+  const convKey = CONV_KEY;
+  const sessionId = currentConversation(agent, tab);
+  const key = chatKey(agent, sessionId);
+  const cur = getState().chats[key];
+  const notes = draftView(getState(), did).notes;
+  const item = {
+    id: newId('q'), draftId: did, text: preview.text, images: preview.images, convKey, status: 'queued', at: new Date().toISOString(),
+    paper: tab && tab.type === 'paper' ? tab.root : null,
+    locations: notes.map((n) => formatNoteLocation(n)),
+  };
+  const pos = takeOutDraft(did);
+  setState({ popupNoteId: null, activeNoteId: null, elementSelection: null });
+  if (cur && (cur.running || (cur.queue || []).some((q) => q.status !== 'failed'))) {
+    updateIn('chats', key, (c) => ({ ...(c || {}), queue: [...((c && c.queue) || []), item] }));
+    saveWorkspaceAwait().catch(() => {});
+    if (!cur.running) drainQueue(agent, key);
+    return true;
+  }
+  const ok = await deliver(agent, key, item);
+  if (!ok && getState().repo?.path === s.repo.path) restoreDraftTab(did, pos);
+  return ok;
+}
+
+const formatNoteLocation = (n) => (n.reply ? n.reply.ref : n.source ? `${n.source.file}:${n.source.startLine}` : `${n.pdfPath}#page=${n.page}`);
+
+/** Start a turn with a saved draft (from the composer or the queue). */
+async function deliver(agent, key, item) {
+  const s = getState();
+  const sessionId = key.slice(agent.length + 1) === 'new' ? null : key.slice(agent.length + 1);
+  const clientTaskId = newId('task');
+  const settings = agentSettingsFor(agent, sessionId);
+  const userMsg = { id: newId('u'), role: 'user', text: item.text || '', images: item.images || [], pending: true, at: new Date().toISOString() };
+  updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), userMsg], running: true, suggestion: null, typedSince: true }));
+  if ((getState().suggestions || {})[key] && !getState().suggestions[key].handled) { setState((st) => ({ suggestions: { ...st.suggestions, [key]: { ...st.suggestions[key], handled: true } } })); scheduleWorkspaceSave(); }
+  taskChats.set(clientTaskId, { key, agent, tabKey: item.convKey });
+  try {
+    await saveWorkspaceAwait();
+    const pendingKey = !sessionId ? ((getState().chats[key] || {}).pendingKey || null) : null;
+    const r = item.goalObjective
+      ? await api.post('/api/agents/goal', { agent, action: 'set', objective: item.goalObjective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, paper: item.paper, settings, clientTaskId })
+      : await api.post('/api/agents/send', {
+        agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, pendingKey, paper: item.paper, draftId: item.draftId, settings, clientTaskId,
+      });
+    // The agent took the message: the draft and its attachments are released.
+    if (item.draftId) releaseDraft(item.draftId);
+    if (getState().repo?.path !== s.repo.path || getState().repo?.directoryOnly !== s.repo.directoryOnly) { taskChats.delete(clientTaskId); return true; }
+    const info = taskChats.get(clientTaskId);
+    taskChats.delete(clientTaskId);
+    if (r.task) taskChats.set(r.task.id, info);
+    const details = { ...r.details, text: item.text, images: (item.images || []).map((p) => p.name), locations: item.locations || [] };
+    updateIn('chats', info.key, (c) => ({
+      ...(c || {}),
+      details: { ...((c && c.details) || {}), [item.text || '']: details },
+      messages: ((c && c.messages) || []).map((m) => (m.id === userMsg.id ? { ...m, pending: false, details } : m)),
+    }));
+    if (r.sessionId && !sessionId) {
+      // Codex returns the thread id immediately.
+      const real = chatKey(agent, r.sessionId);
+      if (info.key !== real) {
+        setState((st) => {
+          const chats = { ...st.chats };
+          chats[real] = { ...(chats[info.key] || {}) };
+          delete chats[info.key];
+          const conv = { ...st.conversations, [item.convKey]: { ...(st.conversations[item.convKey] || {}), [agent]: r.sessionId } };
+          const agentSettings = { ...st.agentSettings };
+          if (agentSettings[info.key]) { agentSettings[real] = agentSettings[info.key]; delete agentSettings[info.key]; }
+          return { chats, conversations: conv, agentSettings };
+        });
+        info.key = real;
+        scheduleWorkspaceSave();
+      }
+    }
+    return true;
+  } catch (e) {
+    taskChats.delete(clientTaskId);
+    if (getState().repo?.path !== s.repo.path || getState().repo?.directoryOnly !== s.repo.directoryOnly) return false;
+    updateIn('chats', key, (c) => ({ ...(c || {}), running: false, messages: ((c && c.messages) || []).filter((m) => m.id !== userMsg.id) }));
+    if (agent === 'codex' && sessionId && isCodexLockError(e.message)) codexLockWarning(e.message, sessionId);
+    else errorToast(e);
+    return false;
+  }
+}
+
+function patchQueued(key, id, patch) {
+  updateIn('chats', key, (c) => (c ? { ...c, queue: (c.queue || []).map((q) => (q.id === id ? { ...q, ...patch } : q)) } : c));
+}
+
+/**
+ * A queued message's ×: it leaves the queue and its draft comes back as a
+ * selected tab (the selected empty draft gives way). The running reply and
+ * the rest of the queue are unaffected. Not for a message the agent is
+ * already taking (Steer in progress).
+ */
+export function unqueueToDraft(key, id) {
+  const c = getState().chats[key];
+  const item = c && (c.queue || []).find((q) => q.id === id);
+  if (!item || item.status === 'steering') return false;
+  restoreDraftTab(item.draftId, null, { replaceEmpty: true });
+  updateIn('chats', key, (cc) => (cc ? { ...cc, queue: (cc.queue || []).filter((q) => q.id !== id) } : cc));
+  focusInput();
+  return true;
+}
+
+const draining = new Set();
+/** The reply finished: deliver the oldest queued message as the next turn, one per turn. */
+export async function drainQueue(agent, key) {
+  if (draining.has(key)) return;
+  const c = getState().chats[key];
+  if (!c || c.running || !(c.queue || []).length) return;
+  const head = c.queue[0];
+  if (head.status === 'steering' || head.status === 'failed') return;
+  draining.add(key);
+  try {
+    updateIn('chats', key, (cc) => ({ ...cc, queue: (cc.queue || []).filter((q) => q.id !== head.id) }));
+    const ok = await deliver(agent, key, head);
+    if (!ok) {
+      // Keep it at the head of the queue; Send retries it.
+      const k = chatKey(agent, currentSessionOfKey(key, agent));
+      updateIn('chats', k, (cc) => ({ ...(cc || {}), queue: [{ ...head, status: 'failed', error: t('Sending failed') }, ...(((cc || {}).queue) || [])] }));
+    }
+  } finally { draining.delete(key); }
+}
+const currentSessionOfKey = (key, agent) => { const id = key.slice(agent.length + 1); return id === 'new' ? null : id; };
+
+/** Send a queued message that failed to send, now that the conversation is idle. */
+export async function retryQueued(agent, key, id) {
+  const c = getState().chats[key];
+  if (!c || c.running) return;
+  const item = (c.queue || []).find((q) => q.id === id);
+  if (!item) return;
+  updateIn('chats', key, (cc) => ({ ...cc, queue: [{ ...item, status: 'queued', error: null }, ...(cc.queue || []).filter((q) => q.id !== id)] }));
+  drainQueue(agent, key);
+}
+
+/**
+ * Steer: deliver a queued message to the running turn now. Codex takes it
+ * through turn/steer; Claude Code confirms it by echoing it back (shown when
+ * it does). On failure the message stays queued with the reason.
+ */
+export async function steerQueued(agent, key, id) {
+  const c = getState().chats[key];
+  const item = c && (c.queue || []).find((q) => q.id === id);
+  if (!item || item.status === 'steering') return;
+  const sessionId = currentSessionOfKey(key, agent);
+  if (!sessionId) { patchQueued(key, id, { status: 'steerFailed', error: t('Steering is available once the conversation has started.') }); return; }
+  patchQueued(key, id, { status: 'steering', error: null });
+  const s = getState();
+  try {
+    await saveWorkspaceAwait();
+    await api.post('/api/agents/steer', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, draftId: item.draftId, clientId: id });
+  } catch (e) {
+    const k = chatKey(agent, sessionId);
+    const still = ((getState().chats[k] || {}).queue || []).some((q) => q.id === id);
+    if (still) patchQueued(k, id, { status: 'steerFailed', error: t('Steer failed: {e}', { e: e.message }) });
+    drainQueue(agent, k);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rewriting sent messages (pencil), Retry, Branch conversation, /btw.
+
+const nativeUserId = (agent, m) => (agent === 'codex' ? (m.turnId ? { turnId: m.turnId } : null) : (m.id && /^[0-9a-f-]{36}$/i.test(m.id) ? { messageUuid: m.id } : null));
+
+/** A sent user message with its native target id, read from native history when the live view lacks it. */
+async function nativeMessage(agent, sessionId, msg) {
+  if (nativeUserId(agent, msg)) return { msg, history: null };
+  const key = chatKey(agent, sessionId);
+  const live = ((getState().chats[key] || {}).messages || []).filter((m) => m.role === 'user' && !m.steered);
+  const idx = live.findIndex((m) => m.id === msg.id);
+  const r = await api.get('/api/agents/session', { agent, id: sessionId });
+  const users = (r.messages || []).filter((m) => m.role === 'user' && !m.steered);
+  const byText = users.filter((m) => (m.text || '') === (msg.text || ''));
+  const found = (idx >= 0 && users[idx] && (users[idx].text || '') === (msg.text || '')) ? users[idx] : byText.length ? byText[byText.length - 1] : null;
+  return { msg: found, history: r };
+}
+
+/**
+ * Pencil on a sent message: its Markdown and images become a draft (a new
+ * tab when the selected draft has content) bound to the agent, conversation
+ * and native target. The running task goes on; Send rewrites the
+ * conversation from that message.
+ */
+export async function editSentMessage({ agent, sessionId, msg }) {
+  let found;
+  try { found = await nativeMessage(agent, sessionId, msg); } catch (e) { errorToast(e); return; }
+  const m = found.msg;
+  const target = m && nativeUserId(agent, m);
+  if (!target) { toast(t('This message cannot be edited: its native id is not in the conversation history.'), 'error', 6000); return; }
+  let withinTurn = false;
+  if (agent === 'codex') {
+    const hist = found.history ? found.history.messages : (getState().chats[chatKey(agent, sessionId)] || {}).messages || [];
+    const sameTurn = hist.filter((x) => x.role === 'user' && x.turnId === m.turnId);
+    withinTurn = sameTurn.length > 1 && sameTurn[0].id !== m.id;
+  }
+  let did = activeDraftId();
+  if (!isDraftEmpty(did)) { did = newBlankDraft({ focus: false }); if (!did) return; }
+  setPromptText(m.text || '', did);
+  const files = [];
+  for (const p of (m.parts || []).filter((x) => x.type === 'image' && x.data)) {
+    const bin = Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0));
+    files.push(new File([bin], p.name || `image.${(p.mime || 'image/png').split('/')[1]}`, { type: p.mime || 'image/png' }));
+  }
+  for (const img of (m.images || []).filter((x) => x.url && !x.data)) {
+    try { const b = await (await fetch(img.url)).blob(); files.push(new File([b], img.name || 'image.png', { type: b.type || img.mime || 'image/png' })); } catch { /* unavailable */ }
+  }
+  if (files.length) await addImages({ draftId: did }, { files });
+  setDraftBinding(did, { agent, sessionId, target, withinTurn, msgId: m.id });
+  writeStore((st) => ({ ...st, active: did }));
+  setState({ activity: agent, lastAgent: agent });
+}
+
+/** The pencil binding of a draft (or null). */
+export const draftBinding = (id, s = getState()) => (storeOf(s).drafts[id] || {}).rewind || null;
+
+/** Set or clear (null) the pencil binding of a draft. */
+export function setDraftBinding(id, binding) {
+  writeStore((st) => {
+    const d = st.drafts[id];
+    if (!d) return null;
+    const { rewind, ...rest } = d;
+    return { ...st, drafts: { ...st.drafts, [id]: binding ? { ...rest, rewind: binding } : rest } };
+  });
+}
+
+/** Locally drop a message and everything after it (the native history was rewound). */
+function truncateChat(key, fromId) {
+  updateIn('chats', key, (c) => {
+    if (!c || !c.messages) return c;
+    const i = c.messages.findIndex((m) => m.id === fromId || m.turnId === fromId);
+    return i < 0 ? c : { ...c, messages: c.messages.slice(0, i) };
+  });
+}
+
+/**
+ * Send a bound draft: rewind the conversation before the target message
+ * (interrupting a running reply), then submit the revision there. A refusal
+ * keeps the draft and its binding; when the rewind succeeded but the
+ * submission failed, the binding remembers it and Send retries the
+ * submission only.
+ */
+async function sendRewrite({ agent, tab, did, binding }) {
+  const s = getState();
+  const key = chatKey(agent, binding.sessionId);
+  if (binding.rewound) return null; // ordinary send to the rewound conversation
+  if (binding.withinTurn) {
+    const ok = await confirmDialog(t('Codex rewinds whole turns'), t('This message was a follow-up inside a turn. Codex can only rewind the whole turn: sending removes that turn, including the message that started it, and every later message. Continue?'), { okLabel: t('Rewind the turn') });
+    if (!ok) return false;
+  }
+  const preview = draftMessagePreview(did);
+  const clientTaskId = newId('task');
+  const pos = takeOutDraft(did);
+  taskChats.set(clientTaskId, { key, agent, tabKey: CONV_KEY });
+  let res;
+  try {
+    await saveWorkspaceAwait();
+    res = await api.post('/api/agents/rewind-send', {
+      agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId: binding.sessionId,
+      // How many sent messages this view shows: native history must not hold later unseen ones.
+      target: { ...binding.target, seenUserCount: (((s.chats[key] || {}).messages) || []).filter((m) => m.role === 'user').length },
+      draftId: did, settings: agentSettingsFor(agent, binding.sessionId), clientTaskId,
+    });
+  } catch (e) {
+    taskChats.delete(clientTaskId);
+    const stage = (e.data && e.data.stage) || (e.status ? 'rewind' : 'unknown');
+    restoreDraftTab(did, pos);
+    if (stage === 'send') {
+      setDraftBinding(did, { ...binding, rewound: true });
+      truncateChat(key, binding.target.turnId || binding.msgId);
+      toast(t('Conversation rewound. Revision not sent.'), 'error', 8000);
+      // Claude Code records the rewind just after answering: read history a moment later.
+      setTimeout(() => loadChat(agent, binding.sessionId, { silent: true }), 1000);
+    } else if (stage === 'unknown') {
+      // The outcome is uncertain: compare with native history before anything is repeated.
+      await reconcileRewrite(agent, did, binding, preview.text);
+    } else errorToast(e);
+    return false;
+  }
+  releaseDraft(did);
+  const userMsg = { id: newId('u'), role: 'user', text: preview.text || '', images: preview.images, pending: false, at: new Date().toISOString(), details: res.details };
+  truncateChat(key, binding.target.turnId || binding.msgId);
+  updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), userMsg], running: true, suggestion: null }));
+  if (res.task) { taskChats.set(res.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
+  setState((st) => ({ conversations: { ...st.conversations, [CONV_KEY]: { ...(st.conversations[CONV_KEY] || {}), [agent]: binding.sessionId } } }));
+  return true;
+}
+
+/** After a lost connection: decide from native history whether the rewind and the submission happened. */
+async function reconcileRewrite(agent, did, binding, text) {
+  try {
+    const r = await api.get('/api/agents/session', { agent, id: binding.sessionId });
+    const msgs = r.messages || [];
+    const stillThere = msgs.some((m) => m.role === 'user' && (agent === 'codex' ? m.turnId === binding.target.turnId : m.id === binding.target.messageUuid));
+    if (stillThere) { toast(t('The connection was lost before the rewind; nothing changed. Send again to retry.'), 'error', 8000); return; }
+    const last = [...msgs].reverse().find((m) => m.role === 'user');
+    if (last && (last.text || '') === (text || '')) { releaseDraft(did); loadChat(agent, binding.sessionId); toast(t('The revision was sent.')); return; }
+    setDraftBinding(did, { ...binding, rewound: true });
+    loadChat(agent, binding.sessionId);
+    toast(t('Conversation rewound. Revision not sent.'), 'error', 8000);
+  } catch {
+    toast(t('The outcome could not be established. The draft is kept; check the conversation before sending again.'), 'error', 10000);
+  }
+}
+
+/** Retry a reply: rewind to its turn and resend the turn's original input with the chosen model and effort. */
+export async function retryReply({ agent, sessionId, msgId, settings }) {
+  const s = getState();
+  const key = chatKey(agent, sessionId);
+  const msgs = ((s.chats[key] || {}).messages) || [];
+  const i = msgs.findIndex((m) => m.id === msgId);
+  const userLive = i > 0 ? [...msgs.slice(0, i)].reverse().find((m) => m.role === 'user' && !m.steered) : null;
+  if (!userLive) { toast(t('The message of this reply is not available'), 'error'); return; }
+  let found;
+  try { found = await nativeMessage(agent, sessionId, userLive); } catch (e) { errorToast(e); return; }
+  const target = found.msg && nativeUserId(agent, found.msg);
+  if (!target) { toast(t('This reply cannot be retried: its turn has no native id.'), 'error', 6000); return; }
+  const merged = { ...agentSettingsFor(agent, sessionId), ...Object.fromEntries(Object.entries(settings).filter(([, v]) => v)) };
+  const clientTaskId = newId('task');
+  taskChats.set(clientTaskId, { key, agent, tabKey: CONV_KEY });
+  try {
+    const r = await api.post('/api/agents/rewind-send', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, target, settings: merged, clientTaskId });
+    truncateChat(key, userLive.id);
+    updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), { ...userLive, pending: false, at: new Date().toISOString() }], running: true }));
+    if (r.task) { taskChats.set(r.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
+  } catch (e) {
+    taskChats.delete(clientTaskId);
+    if (e.data && e.data.stage === 'send') { loadChat(agent, sessionId); toast(t('Conversation rewound. The reply was not regenerated: {e}', { e: e.message }), 'error', 8000); } else errorToast(e);
+  }
+}
+
+/** Branch conversation at a reply: a new conversation with the history through it; the original stays. */
+export async function branchAtReply({ agent, sessionId, msg }) {
+  const s = getState();
+  const key = chatKey(agent, sessionId);
+  const msgs = ((s.chats[key] || {}).messages) || [];
+  let at = null;
+  let hist = msgs;
+  if (agent === 'codex') {
+    let turnId = msg.turnId || (msg.items.find((it) => it.turnId) || {}).turnId;
+    if (!turnId) {
+      const r = await api.get('/api/agents/session', { agent, id: sessionId });
+      hist = r.messages || [];
+      const n = msgs.filter((m) => m.role === 'assistant').indexOf(msg);
+      const a = hist.filter((m) => m.role === 'assistant')[n];
+      turnId = a && a.turnId;
+    }
+    if (turnId) at = { turnId };
+  } else {
+    let uuid = [...msg.items].reverse().find((it) => it.uuid)?.uuid;
+    if (!uuid) {
+      const r = await api.get('/api/agents/session', { agent, id: sessionId });
+      hist = r.messages || [];
+      const n = msgs.filter((m) => m.role === 'assistant').indexOf(msg);
+      const a = hist.filter((m) => m.role === 'assistant')[n];
+      uuid = a && [...a.items].reverse().find((it) => it.uuid)?.uuid;
+    }
+    if (uuid) at = { uuid };
+  }
+  if (!at) { toast(t('This reply cannot be branched: its native id is not known.'), 'error', 6000); return; }
+  try {
+    const r = await api.post('/api/agents/branch', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, at });
+    const tab = activeTab();
+    if (r.sessionId) { selectConversation(agent, tab, r.sessionId); toast(t('Branched into a new conversation')); return; }
+    // Claude Code: the branch starts with its first message; its history shows the copy through this reply.
+    const i = msgs.indexOf(msg);
+    newConversation(agent, tab);
+    updateIn('chats', chatKey(agent, null), () => ({ messages: msgs.slice(0, i + 1).map((m) => ({ ...m, branchedFrom: sessionId })), pendingKey: r.pendingKey, branchOf: sessionId }));
+    toast(t('Branched: your next message starts the new conversation'));
+  } catch (e) { errorToast(e); }
+}
+
+/** /btw: ask Claude Code about the running conversation; the answer is shown apart and kept out of its history. */
+export async function askSideQuestion(agent, sessionId, question, { draftId = null } = {}) {
+  const key = chatKey(agent, sessionId);
+  updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'asking', at: Date.now() } }));
+  let pos = null;
+  if (draftId) pos = takeOutDraft(draftId);
+  try {
+    const r = await api.post('/api/agents/btw', { agent, sessionId, question });
+    if (draftId) releaseDraft(draftId);
+    const a = r.answer || {};
+    const text = typeof a === 'string' ? a : a.answer || a.text || a.response || a.result || JSON.stringify(a);
+    updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'answered', answer: text } }));
+  } catch (e) {
+    if (draftId) restoreDraftTab(draftId, pos);
+    updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'error', error: e.message } }));
+  }
+}
+
+export const dismissSideQuestion = (agent, sessionId) => updateIn('chats', chatKey(agent, sessionId), (c) => (c ? { ...c, btw: null } : c));
+
+export async function respondApproval(agent, sessionId, requestId, decision, answers) {
+  try { await api.post('/api/agents/approval', { agent, sessionId, requestId, decision, answers }); } catch (e) { errorToast(e); }
+}
+
+/**
+ * Stop: the whole ongoing execution, goal turns included. The server answers
+ * once the agent has stopped and will not continue by itself; the result
+ * says what happened to the goal (Codex pauses it; Claude Code keeps it set,
+ * idle until the next message).
+ */
+export async function stopAgent(agent, sessionId) {
+  const key = chatKey(agent, sessionId);
+  if ((getState().chats[key] || {}).stopping) return;
+  updateIn('chats', key, (c) => ({ ...(c || {}), stopping: true }));
+  try {
+    const r = await api.post('/api/agents/stop', { agent, sessionId });
+    const g = r.goal;
+    toast(g && g.status === 'paused' && agent === 'codex' ? t('Stopped. The goal is paused; resume it from the Goal menu.')
+      : g && g.status === 'active' && agent === 'claude' ? t('Stopped. The goal stays set; your next message continues it.')
+        : t('Stopped.'), 'info');
+  } catch (e) {
+    toast(t('Could not stop {a}: {e}', { a: agent === 'claude' ? 'Claude Code' : 'Codex', e: e.message }), 'error', 10000);
+  } finally {
+    updateIn('chats', key, (c) => ({ ...(c || {}), stopping: false }));
+  }
+}
+
+/** Read the conversation's goal from its native record. */
+export async function refreshGoal(agent, sessionId) {
+  if (!sessionId) return null;
+  try {
+    const r = await api.get('/api/agents/goal', { agent, sessionId });
+    updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), goal: r.goal || null }));
+    return r.goal;
+  } catch (e) { errorToast(e); return null; }
+}
+
+/**
+ * A native goal operation: Codex set / edit / pause / resume / clear / get;
+ * Claude Code get (/goal) and clear (/goal clear). Setting a Claude Code goal
+ * is its /goal message (setGoalMessage).
+ */
+export async function goalAction(agent, action, objective = '') {
+  const s = getState();
+  const sessionId = currentConversation(agent);
+  const tab = activeTab();
+  try {
+    const r = await api.post('/api/agents/goal', {
+      agent, action, objective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, settings: agentSettingsFor(agent, sessionId),
+      paper: tab && tab.type === 'paper' ? tab.root : null,
+    });
+    const sid = r.sessionId || sessionId;
+    if (sid && !sessionId) selectConversation(agent, tab, sid);
+    if (sid) updateIn('chats', chatKey(agent, sid), (c) => ({ ...(c || {}), goal: r.goal || null }));
+    if (action === 'clear') toast(t('Goal cleared'), 'info');
+    return r.goal;
+  } catch (e) { errorToast(e); return undefined; }
+}
+
+/** Claude Code: set or replace the goal with its /goal message (it starts working at once). */
+export async function setGoalMessage(agent, objective) {
+  const sessionId = currentConversation(agent);
+  const key = chatKey(agent, sessionId);
+  return deliver(agent, key, { text: `/goal ${objective}`, goalObjective: objective, convKey: CONV_KEY, paper: (activeTab() || {}).type === 'paper' ? activeTab().root : null });
+}

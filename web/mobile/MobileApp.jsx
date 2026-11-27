@@ -1,0 +1,294 @@
+// The signed-in workbench on small screens. Before a repository is open, a
+// full-screen, read-only repository picker (browse, preview, download, open).
+// Inside a repository, one document fills the screen (TeX → its compiled
+// PDF, Markdown and HTML → their previews, PDF and DjVu → pages) with
+// rectangle Notes that go straight to the current agent; a button on the left
+// opens the initially collapsed drawer with files, agent chat and history.
+// No source views, editor, terminal or Git controls. The browser's
+// "Request desktop site" gives the full desktop workbench (a wider viewport).
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { useStore, setState, getState } from '../store.js';
+import { t } from '../i18n.js';
+import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace } from '../actions.js';
+import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf, copyDirectLink } from '../repository-browser/core.js';
+import { FilePreview } from '../repository-browser/preview.jsx';
+import { openContextMenu, ContextMenuHost } from '../components/ContextMenu.jsx';
+import { ShareDialog, openShareDialog } from '../components/ShareDialog.jsx';
+import { AgentPanel } from '../components/AgentPanel.jsx';
+import { SettingsPanel } from '../components/Settings.jsx';
+import { TabContent } from '../components/DocumentArea.jsx';
+import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconCodex, IconClaude, IconSettings, IconHome } from '../components/icons.jsx';
+
+const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
+
+/** Track the small-screen layout (a narrow viewport; "Request desktop site" widens it). */
+export function watchMobile() {
+  if (typeof window === 'undefined' || !window.matchMedia) return;
+  const mq = window.matchMedia('(max-width: 760px)');
+  const apply = () => { if (getState().mobile !== mq.matches) setState({ mobile: mq.matches }); };
+  apply();
+  mq.addEventListener('change', apply);
+}
+
+export function MobileApp() {
+  const repo = useStore((s) => s.repo);
+  const sheet = useStore((s) => s.mobileSheet || null);
+  return (
+    <div class="mobile-app">
+      {repo ? <MobileWorkbench key={repo.path} repo={repo} /> : <MobilePicker />}
+      {sheet === 'settings' && (
+        <div class="m-sheet" role="dialog" aria-label={t('Settings')}>
+          <div class="m-bar"><button class="btn icon" aria-label={t('Close')} onClick={() => setState({ mobileSheet: null })}><IconClose size={18} /></button><b>{t('Settings')}</b></div>
+          <div class="m-sheet-body"><SettingsPanel /></div>
+        </div>
+      )}
+      <ContextMenuHost />
+      <ShareDialog />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Repository picker (read-only): browse, recent list, preview, download, open.
+
+function entryMenu(ev, entry, listing) {
+  const repoRoot = entry.isRepo ? entry.path : repoRootOf(listing);
+  const rel = repoRoot && entry.path.startsWith(`${repoRoot}/`) ? entry.path.slice(repoRoot.length + 1) : null;
+  openContextMenu(ev, [
+    entry.isRepo && { label: t('Open'), onClick: () => openRepo(entry.path) },
+    !entry.isDir && previewable(entry.name) && { label: t('Preview'), onClick: () => setState({ mobilePreview: entry.path }) },
+    !entry.isDir && { label: t('Download'), onClick: () => downloadPaths([entry.path]) },
+    entry.isRepo && { label: t('Copy direct link'), onClick: () => copyDirectLink(entry.path) },
+    !entry.isDir && rel && { label: t('Copy direct link'), onClick: () => copyDirectLink(repoRoot, rel) },
+    !entry.isDir && rel && { label: t('Share file…'), onClick: () => openShareDialog({ repo: repoRoot, path: rel, name: entry.name }) },
+  ], { label: entry.name });
+}
+
+function MobilePicker() {
+  const { listing, error, setError, load } = useDirectory();
+  const preview = useStore((s) => s.mobilePreview || null);
+  const deepLinkError = useStore((s) => s.deepLinkError);
+  const scroller = useRef();
+  useDirScroll(scroller, listing && listing.path);
+  if (!listing) return <div class="m-picker"><div class="m-bar"><b>WebAiTeX</b></div><div class="pad muted">{error || t('Loading…')}</div></div>;
+  const dirs = listing.entries.filter((e) => e.isDir);
+  const files = listing.entries.filter((e) => !e.isDir);
+  const recent = recentOf(listing);
+  return (
+    <div class="m-picker" data-browser-path={listing.path}>
+      <div class="m-bar">
+        <button class="btn icon" disabled={!listing.parent} aria-label={t('Go to the parent folder')} title={t('Go to the parent folder')} onClick={() => load(listing.parent)}><IconChevronLeft size={18} /></button>
+        <b class="m-title" title={listing.path}>{listing.path === '/' ? '/' : listing.path.split('/').pop()}</b>
+        <span class="spacer" />
+        <button class="btn icon" aria-label={t('Settings')} title={t('Settings')} onClick={() => setState({ mobileSheet: 'settings' })}><IconSettings size={18} /></button>
+      </div>
+      <nav class="m-crumbs browser-path" aria-label={t('Path')}>
+        <code class="crumbs">{crumbs(listing.path).map((c, i, all) => (
+          <span key={c.path} class="crumb-wrap">{i > 1 && <span class="crumb-sep">/</span>}<button class={`crumb ${i === all.length - 1 ? 'current' : ''}`} onClick={() => load(c.path)}>{c.name}</button></span>
+        ))}</code>
+      </nav>
+      {deepLinkError && <div class="file-banner warn deep-link-error" role="alert">{deepLinkError}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setState({ deepLinkError: null })}><IconClose size={12} /></button></div>}
+      {error && <div class="file-banner warn" role="alert">{error}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setError(null)}><IconClose size={12} /></button></div>}
+      <div class="m-list" ref={scroller}>
+        {listing.isRepo && (
+          <div class="m-here"><span class="muted small">{t('This folder is a Git repository.')}</span><button class="btn primary open-repo-btn" onClick={() => openRepo(listing.path)}>{t('Open')}</button></div>
+        )}
+        {recent.length > 0 && listing.path === listing.root && (
+          <section class="m-section m-recent">
+            <div class="section-label">{t('Recently opened Git repositories')}</div>
+            {recent.map((r) => (
+              <div key={r} class="m-row is-repo" data-repo={r}>
+                <button class="m-main" onClick={() => openRepo(r)} title={r}><IconRepo size={18} /><span class="m-name">{r.split('/').pop()}</span><span class="m-sub muted small">{r}</span></button>
+                <button class="btn icon" aria-label={t('More actions for {n}', { n: r.split('/').pop() })} onClick={(e) => entryMenu(e, { path: r, name: r.split('/').pop(), isDir: true, isRepo: true }, listing)}><IconMore size={16} /></button>
+              </div>
+            ))}
+          </section>
+        )}
+        <section class="m-section">
+          {recent.length > 0 && listing.path === listing.root && <div class="section-label">{t('Browse')}</div>}
+          {dirs.map((e) => (
+            <div key={e.path} class={`m-row ${e.isRepo ? 'is-repo' : ''}`} data-path={e.path} data-repo={e.isRepo ? e.path : undefined}>
+              <button class="m-main" onClick={() => load(e.path)}>{e.isRepo ? <IconRepo size={18} /> : <IconFolder size={18} class="folder-icon" />}<span class="m-name">{e.name}</span></button>
+              {e.isRepo && <button class="btn small primary open-repo-btn" onClick={() => openRepo(e.path)}>{t('Open')}</button>}
+              {e.isRepo && <button class="btn icon" aria-label={t('More actions for {n}', { n: e.name })} onClick={(ev) => entryMenu(ev, e, listing)}><IconMore size={16} /></button>}
+            </div>
+          ))}
+          {files.map((e) => (
+            <div key={e.path} class="m-row is-file" data-path={e.path}>
+              <button class="m-main" onClick={(ev) => (previewable(e.name) ? setState({ mobilePreview: e.path }) : entryMenu(ev, e, listing))}>
+                <IconFile size={18} /><span class="m-name">{e.name}</span><span class="m-sub muted small">{fmtSize(e.size)} · {fmtTime(e.mtime)}</span>
+              </button>
+              <button class="btn icon" data-action="download" aria-label={t('Download {n}', { n: e.name })} title={t('Download')} onClick={() => downloadPaths([e.path])}><IconDownload size={16} /></button>
+              <button class="btn icon" aria-label={t('More actions for {n}', { n: e.name })} onClick={(ev) => entryMenu(ev, e, listing)}><IconMore size={16} /></button>
+            </div>
+          ))}
+          {!dirs.length && !files.length && <div class="pad muted small">{t('This folder is empty.')}</div>}
+        </section>
+        {!listing.isRepo && (
+          <section class="m-section m-folder-chat">
+            <div class="muted small">{t('Ask an agent to work in this folder (no Git repository needed):')}</div>
+            <div class="m-agent-buttons">
+              {['codex', 'claude'].map((a) => <button key={a} class="btn" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {AGENT_NAME[a]}</button>)}
+            </div>
+          </section>
+        )}
+      </div>
+      {preview && <FilePreview path={preview} onClose={() => setState({ mobilePreview: null })} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Inside a repository: one document and the drawer.
+
+/** Mobile readers: TeX shows its PDF, Markdown and HTML their previews. */
+function readingView(tab) {
+  if (tab.type === 'paper') return tab.view === 'pdf' ? null : 'pdf';
+  if (tab.type === 'markdown' || tab.type === 'html') return tab.view === 'preview' ? null : 'preview';
+  return null;
+}
+const READABLE = /\.(tex|pdf|djvu?|md|markdown|html?|png|jpe?g|gif|svg|webp)$/i;
+
+function MobileWorkbench({ repo }) {
+  const tabs = useStore((s) => s.tabs);
+  const activeId = useStore((s) => s.activeTabId);
+  const drawer = useStore((s) => s.mobileDrawer);
+  const activity = useStore((s) => s.activity);
+  const missingFile = useStore((s) => s.missingFile);
+  const tab = tabs.find((x) => x.id === activeId) || null;
+  // The drawer starts collapsed; a folder without Git starts in its agent chat.
+  useEffect(() => {
+    setState({ mobileDrawer: false, mobilePane: repo.directoryOnly ? 'agent' : 'files', mobileFilesDir: null });
+    if (repo.directoryOnly && !['codex', 'claude'].includes(getState().activity)) setState({ activity: 'codex' });
+  }, [repo.path]);
+  useEffect(() => { const v = tab && readingView(tab); if (v) updateTab(tab.id, { view: v }); }, [tab && tab.id, tab && tab.view]);
+  const agent = ['codex', 'claude'].includes(activity) ? activity : null;
+  const open = (pane) => setState({ mobileDrawer: true, mobilePane: pane });
+  return (
+    <div class="m-workbench" data-repo={repo.path}>
+      <div class="m-bar m-topbar">
+        <button class="btn icon m-drawer-btn" data-action="open-drawer" aria-label={t('Files, chat and history')} title={t('Files, chat and history')} aria-expanded={!!drawer} onClick={() => open(getState().mobilePane)}><IconMenu size={20} /></button>
+        <b class="m-title" title={tab ? tab.path || tab.root : repo.path}>{tab ? tab.title : repo.name}</b>
+        <span class="spacer" />
+        {!repo.directoryOnly && (
+          <button class="btn icon" data-action="open-agent" aria-label={t('Open {a}', { a: AGENT_NAME[agent || getState().lastAgent || 'codex'] })} title={AGENT_NAME[agent || getState().lastAgent || 'codex']}
+            onClick={() => { const a = agent || getState().lastAgent || 'codex'; setState({ activity: a }); open('agent'); }}>
+            {(agent || getState().lastAgent) === 'claude' ? <IconClaude size={18} /> : <IconCodex size={18} />}
+          </button>
+        )}
+      </div>
+      {missingFile && <div class="file-banner warn missing-file" role="alert">{t('File not found in this repository: {p}', { p: missingFile })}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setState({ missingFile: null })}><IconClose size={12} /></button></div>}
+      <main class="m-doc">
+        {repo.directoryOnly ? <AgentPanel key={agent || 'codex'} agent={agent || 'codex'} />
+          : tab ? (readingView(tab) ? null : <TabContent key={tab.id} tab={tab} />)
+            : (
+              <div class="m-empty">
+                <p class="muted">{t('Choose a document to read.')}</p>
+                <button class="btn primary" onClick={() => open('files')}>{t('Browse files')}</button>
+              </div>
+            )}
+      </main>
+      {drawer && <MobileDrawer repo={repo} onClose={() => setState({ mobileDrawer: false })} />}
+    </div>
+  );
+}
+
+function MobileDrawer({ repo, onClose }) {
+  const pane = useStore((s) => s.mobilePane || 'files');
+  const activity = useStore((s) => s.activity);
+  const agent = ['codex', 'claude'].includes(activity) ? activity : (getState().lastAgent || 'codex');
+  const panes = [
+    !repo.directoryOnly && ['files', t('Files')],
+    ['codex', 'Codex'],
+    ['claude', 'Claude Code'],
+  ].filter(Boolean);
+  const current = pane === 'agent' ? agent : pane;
+  const pick = (p) => {
+    if (p === 'codex' || p === 'claude') setState({ activity: p, lastAgent: p, mobilePane: 'agent' });
+    else setState({ mobilePane: p });
+  };
+  useEffect(() => {
+    const key = (e) => { if (e.key === 'Escape' && !getState().dialog) onClose(); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  return (
+    <div class="m-drawer-back" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <aside class="m-drawer" role="dialog" aria-label={t('Files, chat and history')}>
+        <div class="m-bar">
+          <div class="seg m-panes" role="tablist">
+            {panes.map(([p, label]) => <button key={p} role="tab" data-pane={p} aria-selected={current === p} class={current === p ? 'on' : ''} onClick={() => pick(p)}>{label}</button>)}
+          </div>
+          <span class="spacer" />
+          <button class="btn icon" aria-label={t('Close')} data-action="close-drawer" onClick={onClose}><IconClose size={18} /></button>
+        </div>
+        <div class="m-drawer-body">
+          {current === 'files' ? <MobileFiles repo={repo} onOpened={onClose} />
+            : <AgentPanel key={current} agent={current} />}
+        </div>
+        <div class="m-drawer-foot">
+          <button class="btn small" data-action="back-to-repositories" onClick={() => { onClose(); closeRepo(); }}><IconHome size={14} /> {t('Back to repositories')}</button>
+          <span class="spacer" />
+          <button class="btn icon" aria-label={t('Settings')} title={t('Settings')} onClick={() => setState({ mobileSheet: 'settings' })}><IconSettings size={16} /></button>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/** Open documents, then the repository's folders and files (browse, open, download, links). */
+function MobileFiles({ repo, onOpened }) {
+  const tabs = useStore((s) => s.tabs);
+  const activeId = useStore((s) => s.activeTabId);
+  const start = useStore((s) => s.mobileFilesDir) || repo.path;
+  const { listing, error, load } = useDirectory({ initialPath: start, fixed: true });
+  const scroller = useRef();
+  useDirScroll(scroller, listing && listing.path);
+  useEffect(() => { if (listing) setState({ mobileFilesDir: listing.path }); }, [listing && listing.path]);
+  const relOf = (p) => (p === repo.path ? '.' : p.slice(repo.path.length + 1));
+  const openFile = async (e) => {
+    const tab = await openPath(relOf(e.path));
+    if (tab) { activateTab(tab.id); onOpened(); }
+  };
+  const menu = (ev, e) => openContextMenu(ev, [
+    READABLE.test(e.name) && { label: t('Open'), onClick: () => openFile(e) },
+    { label: t('Download'), onClick: () => downloadPaths([e.path]) },
+    { label: t('Copy direct link'), onClick: () => copyDirectLink(repo.path, relOf(e.path)) },
+    { label: t('Share file…'), onClick: () => openShareDialog({ repo: repo.path, path: relOf(e.path), name: e.name }) },
+  ], { label: e.name });
+  return (
+    <div class="m-files" ref={scroller}>
+      {tabs.length > 0 && (
+        <section class="m-section m-open-docs">
+          <div class="section-label">{t('Open documents')}</div>
+          {tabs.map((x) => (
+            <div key={x.id} class={`m-row ${x.id === activeId ? 'sel' : ''}`} data-tab-id={x.id}>
+              <button class="m-main" onClick={() => { activateTab(x.id); onOpened(); }}><IconFile size={16} /><span class="m-name">{x.title}</span></button>
+              <button class="btn icon" aria-label={t('Close {n}', { n: x.title })} onClick={() => closeTab(x.id)}><IconClose size={14} /></button>
+            </div>
+          ))}
+        </section>
+      )}
+      {!listing ? <div class="pad muted">{error || t('Loading…')}</div> : (
+        <section class="m-section">
+          <div class="m-dir-head">
+            <button class="btn icon" disabled={listing.path === repo.path} aria-label={t('Go to the parent folder')} onClick={() => load(listing.parent)}><IconChevronLeft size={16} /></button>
+            <code class="small">{listing.path === repo.path ? repo.name : `${repo.name}/${relOf(listing.path)}`}</code>
+          </div>
+          {listing.entries.filter((e) => e.isDir && e.name !== '.git' && e.name !== '.webaitex-local').map((e) => (
+            <div key={e.path} class="m-row" data-path={e.path}>
+              <button class="m-main" onClick={() => load(e.path)}><IconFolder size={16} class="folder-icon" /><span class="m-name">{e.name}</span></button>
+            </div>
+          ))}
+          {listing.entries.filter((e) => !e.isDir).map((e) => (
+            <div key={e.path} class="m-row is-file" data-path={e.path} data-rel={relOf(e.path)}>
+              <button class="m-main" onClick={(ev) => (READABLE.test(e.name) ? openFile(e) : menu(ev, e))}><IconFile size={16} /><span class="m-name">{e.name}</span><span class="m-sub muted small">{fmtSize(e.size)}</span></button>
+              <button class="btn icon" data-action="download" aria-label={t('Download {n}', { n: e.name })} onClick={() => downloadPaths([e.path])}><IconDownload size={15} /></button>
+              <button class="btn icon" aria-label={t('More actions for {n}', { n: e.name })} onClick={(ev) => menu(ev, e)}><IconMore size={15} /></button>
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,174 @@
+// The prompt draft model, shared by the browser and the server.
+//
+// A repository workspace keeps one draft store:
+//
+//   draftStore: {
+//     v: 2,
+//     order: [draftUuid, …],          the tab order of the draft strip
+//     active: draftUuid,              the selected tab
+//     drafts: { [draftUuid]: { members: [{ uuid, type }] } },
+//     elements: { [uuid]: element },
+//   }
+//
+// A draft is the unit of submission. Its members are its direct elements in
+// order: the general Prompt text ({ type: 'prompt', text }), standalone image
+// attachments ({ type: 'image', name, mime, ext }) and Notes
+// ({ type: 'note', comment, attachments: [{ uuid, type: 'image' }], … }).
+// A Note's own images are referenced from its attachment list, never from a
+// draft. Image bytes live once in .webaitex-local/attachments/<uuid>.<ext>.
+// Every identifier is a UUIDv4 internal to WebAiTeX; none is shown to the
+// user or sent to a model.
+//
+// A draft whose tab is not in `order` is in flight (being sent or queued);
+// opening the repository puts such drafts back into the strip.
+
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const isUuid = (s) => typeof s === 'string' && UUID_RE.test(s);
+
+/** A random UUIDv4 (crypto.randomUUID where available). */
+export function uuid() {
+  const c = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  const b = new Uint8Array(16);
+  if (c && c.getRandomValues) c.getRandomValues(b); else for (let i = 0; i < 16; i += 1) b[i] = Math.floor(Math.random() * 256);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+export const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp', 'image/avif': 'avif' };
+export const extForMime = (mime) => IMAGE_EXT[String(mime || '').toLowerCase()] || null;
+
+/** A store with one empty draft. */
+export function emptyStore() {
+  const id = uuid();
+  return { v: 2, order: [id], active: id, drafts: { [id]: { members: [] } }, elements: {} };
+}
+
+/**
+ * A usable store from a saved workspace value. Anything else, including the
+ * drafts of earlier versions (promptDrafts, drafts, stashes), gives a store
+ * with one empty draft.
+ */
+export function normalizeStore(v) {
+  if (!v || typeof v !== 'object' || v.v !== 2 || !v.drafts || typeof v.drafts !== 'object' || !v.elements || typeof v.elements !== 'object') return emptyStore();
+  const drafts = {};
+  for (const [id, d] of Object.entries(v.drafts)) {
+    if (!isUuid(id) || !d || !Array.isArray(d.members)) continue;
+    drafts[id] = { ...d, members: d.members.filter((m) => m && isUuid(m.uuid) && v.elements[m.uuid] && ['note', 'prompt', 'image'].includes(m.type)) };
+  }
+  const order = (Array.isArray(v.order) ? v.order : []).filter((id, i, a) => drafts[id] && a.indexOf(id) === i);
+  const store = { v: 2, order, active: v.active, drafts, elements: v.elements };
+  if (!order.length) {
+    const id = uuid();
+    store.drafts = { ...drafts, [id]: { members: [] } };
+    store.order = [id];
+  }
+  if (!store.order.includes(store.active)) store.active = store.order[0];
+  return store;
+}
+
+/**
+ * Opening the repository: drafts that were being sent or queued when the page
+ * went away come back as tabs (after the others), so nothing is lost.
+ */
+export function recoverPending(store) {
+  const pending = Object.keys(store.drafts).filter((id) => !store.order.includes(id));
+  if (!pending.length) return store;
+  const drafts = { ...store.drafts };
+  for (const id of pending) { const { queued, sending, ...rest } = drafts[id]; drafts[id] = rest; }
+  return { ...store, drafts, order: [...store.order, ...pending] };
+}
+
+/** The element uuids a store still references (members, Note attachments and captures). */
+export function referencedElements(store) {
+  const out = new Set();
+  if (!store || !store.drafts) return out;
+  for (const d of Object.values(store.drafts)) {
+    for (const m of d.members || []) {
+      out.add(m.uuid);
+      const el = store.elements[m.uuid];
+      if (el && el.type === 'note') {
+        for (const a of el.attachments || []) out.add(a.uuid);
+        if (el.capture && el.capture.uuid) out.add(el.capture.uuid);
+      }
+    }
+  }
+  return out;
+}
+
+/** Attachment files (images and captures) the store references: uuid → ext. */
+export function referencedFiles(store) {
+  const out = new Map();
+  if (!store || !store.elements) return out;
+  const refs = referencedElements(store);
+  for (const id of refs) {
+    const el = store.elements[id];
+    if (el && el.type === 'image') out.set(id, el.ext || extForMime(el.mime) || 'png');
+  }
+  for (const id of refs) {
+    const el = store.elements[id];
+    if (el && el.type === 'note' && el.capture && el.capture.uuid) out.set(el.capture.uuid, el.capture.ext || 'png');
+  }
+  return out;
+}
+
+/** Drop element records no draft references any more. */
+export function pruneElements(store) {
+  const refs = referencedElements(store);
+  const ids = Object.keys(store.elements);
+  if (ids.every((id) => refs.has(id))) return store;
+  const elements = {};
+  for (const id of ids) if (refs.has(id)) elements[id] = store.elements[id];
+  return { ...store, elements };
+}
+
+/** The general Prompt member of a draft ({ uuid, text }) or null. */
+export function promptOf(store, draftId) {
+  const d = store.drafts[draftId];
+  const m = d && d.members.find((x) => x.type === 'prompt');
+  return m ? { uuid: m.uuid, text: (store.elements[m.uuid] || {}).text || '' } : null;
+}
+
+/**
+ * A draft resolved for display and for building the message:
+ *   { id, notes: [note + { id, num, images: [image + { id }] }],
+ *     prompt: { id, text } | null, images: [image + { id }], members }
+ * Notes are numbered from 1 in member order.
+ */
+export function resolveDraft(store, draftId) {
+  const d = store && store.drafts[draftId];
+  const out = { id: draftId, notes: [], prompt: null, images: [], members: d ? d.members : [] };
+  if (!d) return out;
+  for (const m of d.members) {
+    const el = store.elements[m.uuid];
+    if (!el) continue;
+    if (m.type === 'note') {
+      const images = (el.attachments || []).map((a) => store.elements[a.uuid] && { ...store.elements[a.uuid], id: a.uuid }).filter(Boolean);
+      out.notes.push({ ...el, id: m.uuid, num: out.notes.length + 1, images });
+    } else if (m.type === 'prompt') out.prompt = { id: m.uuid, text: el.text || '' };
+    else if (m.type === 'image') out.images.push({ ...el, id: m.uuid });
+  }
+  return out;
+}
+
+/** Whitespace-only text and no Note or image (Notes' own images included). */
+export function draftIsEmpty(store, draftId) {
+  const d = store && store.drafts[draftId];
+  if (!d) return true;
+  return !d.members.some((m) => m.type !== 'prompt' || ((store.elements[m.uuid] || {}).text || '').trim());
+}
+
+/** Whether the draft holds any image (standalone, a Note's, or a Note's capture). */
+export function draftHasImage(store, draftId) {
+  const v = resolveDraft(store, draftId);
+  return v.images.length > 0 || v.notes.some((n) => n.images.length > 0 || noteUsesCapture(n));
+}
+
+/** A Note sends its region capture: chosen explicitly, or its rectangle yields no text. */
+export function noteUsesCapture(n) {
+  if (!n || !n.capture || !n.capture.uuid) return false;
+  if (n.useScreenshot) return true;
+  return n.kind === 'rect' && !!n.autoScreenshot;
+}

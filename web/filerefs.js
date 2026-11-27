@@ -1,0 +1,276 @@
+// Links to repository files in agent replies (rendered by markdown.js as
+// <a class="file-ref" data-file-ref="path[:line][#L12|#anchor]">).
+//
+// Left-click opens and focuses the destination; middle-click or Cmd/Ctrl+click
+// opens it in the background; adding Shift focuses it. TeX files show the
+// paper's PDF at the line (SyncTeX) when not already open; Markdown and HTML
+// open their preview at the line or anchor; other files open the editor at
+// the line. An open file reuses its tab and view. Back (mouse button 4) or the
+// reading-position shortcut returns to the chat message and its position.
+// Hovering shows an excerpt: the PDF region or rendered preview when possible.
+import { api } from './api.js';
+import { getState, setState } from './store.js';
+import { t } from './i18n.js';
+import { openPath, activateTab, updateTab, toast } from './actions.js';
+import { isMac, matchesKey, keyBinding } from './prefs.js';
+import { hasReturn } from './returnpos.js';
+import { renderMarkdownDocument } from './mdrender.js';
+
+/** "dir/a.tex:12", "/abs/b.md#L5-L9", "c.html#intro" → { path, line, anchor }. */
+export function parseFileRef(target) {
+  let s = String(target || '').trim();
+  try { s = decodeURI(s); } catch { /* keep */ }
+  if (!s || /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(mailto|javascript|data):/i.test(s)) return null;
+  let line = null;
+  let anchor = null;
+  const hash = s.indexOf('#');
+  if (hash >= 0) {
+    const h = s.slice(hash + 1);
+    s = s.slice(0, hash);
+    const m = /^L(\d+)(?:C\d+)?(?:-L?\d+)?$/i.exec(h);
+    if (m) line = Number(m[1]); else if (h) anchor = h;
+  }
+  const lc = /:(\d+)(?::\d+)?(?:-\d+)?$/.exec(s);
+  if (lc && !line) { line = Number(lc[1]); s = s.slice(0, lc.index); }
+  if (!s) return null;
+  return { path: s, line, anchor };
+}
+
+const normalize = (p) => {
+  const out = [];
+  for (const seg of p.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') { if (!out.length) return null; out.pop(); } else out.push(seg);
+  }
+  return out.join('/');
+};
+
+/** The repository-relative path, or null for a file outside the repository. */
+export function repoRelative(p, repoPath, cwd = repoPath) {
+  if (!repoPath) return null;
+  const root = repoPath.replace(/\/+$/, '');
+  let abs = p;
+  if (abs.startsWith('~/')) return null;
+  if (!abs.startsWith('/')) abs = `${(cwd || root).replace(/\/+$/, '')}/${abs}`;
+  const n = normalize(abs);
+  if (n == null) return null;
+  const full = `/${n}`;
+  if (full === root) return '.';
+  return full.startsWith(`${root}/`) ? full.slice(root.length + 1) : null;
+}
+
+const kindOf = (rel) => {
+  const l = rel.toLowerCase();
+  if (l.endsWith('.tex')) return 'tex';
+  if (/\.(md|markdown)$/.test(l)) return 'md';
+  if (/\.html?$/.test(l)) return 'html';
+  return 'file';
+};
+
+function existingTab(rel) {
+  const s = getState();
+  const k = kindOf(rel);
+  if (k === 'tex') return s.tabs.find((x) => x.type === 'paper' && (x.root === rel || x.texFile === rel)) || null;
+  if (k === 'md') return s.tabs.find((x) => x.type === 'markdown' && x.path === rel) || null;
+  if (k === 'html') return s.tabs.find((x) => x.type === 'html' && x.path === rel) || null;
+  return s.tabs.find((x) => (x.type === 'file' || x.type === 'pdf' || x.type === 'djvu') && x.path === rel) || null;
+}
+
+/** Remember where in the chat the link was, for Back / the reading-position shortcut. */
+/**
+ * Where the clicked reference sits in the chat, read before the file opens:
+ * opening it can switch the panel to another conversation and detach the
+ * message.
+ */
+function chatSpot(anchorEl) {
+  const list = anchorEl.closest('.chat-list, .chat-history, [data-chat-list]') || anchorEl.closest('.agent-panel')?.querySelector('.chat-scroll, .messages');
+  const msg = anchorEl.closest('.msg');
+  const all = msg && msg.parentElement ? [...msg.parentElement.querySelectorAll(':scope > .msg')] : [];
+  return { scrollTop: list ? list.scrollTop : null, msgIndex: msg ? all.indexOf(msg) : -1, agent: getState().activity };
+}
+function rememberChat(spot, tabId, fromTabId) {
+  // Conversations belong to the document tab that was active: remember it to show that conversation again.
+  setState({ chatReturn: { tabId, fromTabId, agent: spot.agent, scrollTop: spot.scrollTop, msgIndex: spot.msgIndex, at: Date.now() } });
+}
+
+export function returnToChat() {
+  const r = getState().chatReturn;
+  if (!r) return false;
+  setState({ chatReturn: null, activity: r.agent });
+  if (r.fromTabId && r.fromTabId !== getState().activeTabId && getState().tabs.some((x) => x.id === r.fromTabId)) activateTab(r.fromTabId);
+  setTimeout(() => {
+    const panel = document.querySelector('.agent-panel');
+    const msgs = panel ? panel.querySelectorAll('.msg') : [];
+    const msg = r.msgIndex >= 0 ? msgs[r.msgIndex] : null;
+    const scroller = msg && (function up(el) { for (let e = el.parentElement; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 4 && getComputedStyle(e).overflowY !== 'visible') return e; return null; }(msg));
+    if (scroller && r.scrollTop != null) scroller.scrollTop = r.scrollTop;
+    else if (msg) msg.scrollIntoView({ block: 'center' });
+    if (msg) { msg.classList.add('flash'); setTimeout(() => msg.classList.remove('flash'), 1200); }
+    const input = panel && panel.querySelector('.general-input');
+    if (input) input.focus({ preventScroll: true });
+  }, 60);
+  return true;
+}
+
+/** Open a file link. background: open without focusing it. */
+export async function openFileRef(anchorEl, { background = false } = {}) {
+  const ref = parseFileRef(anchorEl.dataset.fileRef);
+  const s = getState();
+  const fromTabId = s.activeTabId;
+  if (!ref || !s.repo) return;
+  const spot = chatSpot(anchorEl);
+  const chatCwd = anchorEl.closest('[data-chat-cwd]')?.dataset.chatCwd || s.repo.path;
+  const rel = repoRelative(ref.path, s.repo.path, chatCwd);
+  if (!rel || rel === '.') { toast(t('{p} is not a file of this repository', { p: ref.path }), 'error'); return; }
+  const kind = kindOf(rel);
+  const open = existingTab(rel);
+  let tab = null;
+  if (kind === 'tex') {
+    if (open) {
+      // Reuse its tab and view: the PDF at the line when the PDF is shown, else the source.
+      tab = open;
+      const shows = open.view === 'tex' ? 'tex' : 'pdf';
+      if (ref.line && shows === 'pdf') { const { forwardSync } = await import('./components/DocumentArea.jsx'); await forwardSync(open, rel, ref.line); }
+      if (ref.line && open.view !== 'pdf') updateTab(open.id, { texFile: rel, reveal: { file: rel, line: ref.line, at: Date.now() } });
+      if (!background) activateTab(open.id);
+    } else {
+      tab = await openPath(rel, { view: 'pdf', background });
+      if (tab && ref.line) {
+        const st = getState().paperStatus?.[tab.root];
+        if (st && st.pdf) { const { forwardSync } = await import('./components/DocumentArea.jsx'); await forwardSync(getState().tabs.find((x) => x.id === tab.id) || tab, rel, ref.line); }
+        else updateTab(tab.id, { view: 'split', texFile: rel, reveal: { file: rel, line: ref.line, at: Date.now() } });
+      }
+    }
+  } else if (kind === 'md' || kind === 'html') {
+    if (open) {
+      tab = open;
+      const patch = {};
+      if (ref.line || ref.anchor) patch.previewReveal = { line: ref.line || undefined, anchor: ref.anchor || undefined, at: Date.now() };
+      if (ref.line && open.view !== 'preview') patch.reveal = { file: rel, line: ref.line, at: Date.now() };
+      if (Object.keys(patch).length) updateTab(open.id, patch);
+      if (!background) activateTab(open.id);
+    } else {
+      tab = await openPath(rel, { view: 'preview', anchor: kind === 'html' ? ref.anchor : null, background });
+      if (tab && (ref.line || ref.anchor)) updateTab(tab.id, { previewReveal: { line: ref.line || undefined, anchor: ref.anchor || undefined, at: Date.now() } });
+    }
+  } else {
+    tab = await openPath(rel, { line: ref.line || undefined, background });
+  }
+  if (tab && !background) {
+    rememberChat(spot, tab.id, fromTabId);
+    // Focus moves to the destination (keys go to the reader, not the composer).
+    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.agent-panel')) document.activeElement.blur();
+  }
+}
+
+/** Click / middle-click handlers for a container of chat messages. */
+export function fileRefClick(e) {
+  const a = e.target.closest && e.target.closest('a.file-ref[data-file-ref]');
+  if (!a) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  const mod = isMac ? e.metaKey : e.ctrlKey;
+  const bg = e.button === 1 || mod;
+  openFileRef(a, { background: bg && !e.shiftKey });
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Hover excerpts.
+
+const HOVER_MS = 400;
+let hover = null; // { a, timer, el }
+
+function hideExcerpt() {
+  if (!hover) return;
+  clearTimeout(hover.timer);
+  if (hover.el) hover.el.remove();
+  hover = null;
+}
+
+const escHtml = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+async function excerptHtml(rel, ref) {
+  const s = getState();
+  const kind = kindOf(rel);
+  if (kind === 'tex') {
+    const r = await api.post('/api/paper/line-preview', { repo: s.repo.path, file: rel, line: ref.line || 1 });
+    if (r.pdf) {
+      const { loadDocument, renderRegion } = await import('./pdf/pdf.js');
+      const doc = await loadDocument(api.url('/api/paper/pdf', { repo: s.repo.path, root: r.root, v: r.pdf.version }));
+      const src = await renderRegion(doc, r.pdf.page, r.pdf, 2 * Math.min(2, window.devicePixelRatio || 1));
+      return `<img alt="" src="${src}" style="width:${Math.min(540, r.pdf.w * 1.3)}px">`;
+    }
+    return r.source ? `<pre>${escHtml(r.source.text)}</pre>` : null;
+  }
+  const f = await api.get('/api/repo/file', { repo: s.repo.path, path: rel });
+  const lines = String(f.text || '').split('\n');
+  let a = 0;
+  if (ref.line) a = Math.max(0, ref.line - 1);
+  else if (ref.anchor) {
+    const needle = ref.anchor.toLowerCase();
+    const k = lines.findIndex((l) => (kind === 'html' ? l.includes(`id="${ref.anchor}"`) || l.includes(`name="${ref.anchor}"`) : /^#{1,6}\s/.test(l) && l.replace(/^#+\s*/, '').toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s+/g, '-') === needle));
+    if (k >= 0) a = k;
+  }
+  const slice = lines.slice(a, a + 14).join('\n');
+  if (kind === 'md') return `<div class="md">${renderMarkdownDocument(slice)}</div>`;
+  if (kind === 'html') {
+    const tmp = new DOMParser().parseFromString(slice, 'text/html');
+    return `<div>${escHtml((tmp.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim()).replace(/\n/g, '<br>')}</div>`;
+  }
+  return `<pre>${escHtml(slice)}</pre>`;
+}
+
+function showExcerpt(a) {
+  const ref = parseFileRef(a.dataset.fileRef);
+  const s = getState();
+  if (!ref || !s.repo) return;
+  const rel = repoRelative(ref.path, s.repo.path, a.closest('[data-chat-cwd]')?.dataset.chatCwd || s.repo.path);
+  if (!rel || rel === '.') return;
+  const el = document.createElement('div');
+  el.className = 'file-ref-preview';
+  el.setAttribute('role', 'tooltip');
+  el.innerHTML = `<div class="frp-head">${escHtml(rel)}${ref.line ? `:${ref.line}` : ref.anchor ? `#${escHtml(ref.anchor)}` : ''}</div><div class="muted small">${escHtml(t('Loading…'))}</div>`;
+  document.body.appendChild(el);
+  const place = () => {
+    const r = a.getBoundingClientRect();
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let top = r.top - h - 6;
+    if (top < 4) top = r.bottom + 6;
+    el.style.left = `${Math.max(4, Math.min(window.innerWidth - w - 4, r.left))}px`;
+    el.style.top = `${Math.max(4, Math.min(window.innerHeight - h - 4, top))}px`;
+  };
+  place();
+  hover.el = el;
+  const mine = hover;
+  excerptHtml(rel, ref).then((html) => {
+    if (hover !== mine) return;
+    el.lastElementChild.outerHTML = html ? `<div class="frp-body">${html}</div>` : `<div class="muted small">${escHtml(t('No preview'))}</div>`;
+    const img = el.querySelector('img');
+    if (img) img.addEventListener('load', place);
+    place();
+  }).catch(() => { if (hover === mine && el.lastElementChild) el.lastElementChild.textContent = t('No preview'); });
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerover', (e) => {
+    const a = e.target.closest && e.target.closest('a.file-ref[data-file-ref]');
+    if (hover && hover.a === a) return;
+    if (hover && hover.el && hover.el.contains(e.target)) return;
+    hideExcerpt();
+    if (!a) return;
+    hover = { a, timer: setTimeout(() => showExcerpt(a), HOVER_MS), el: null };
+  }, true);
+  document.addEventListener('pointerdown', (e) => { if (hover && !(hover.el && hover.el.contains(e.target))) hideExcerpt(); }, true);
+  window.addEventListener('blur', hideExcerpt);
+  // Back: the mouse Back button or the reading-position shortcut while the opened tab is shown.
+  // A tab with a return position from an internal link swaps reading positions first (shortcuts.js).
+  const fresh = () => { const r = getState().chatReturn; return r && getState().activeTabId === r.tabId ? r : null; };
+  const keyFresh = () => { const r = fresh(); return r && !hasReturn(r.tabId) ? r : null; };
+  window.addEventListener('mouseup', (e) => { if (e.button === 3 && fresh()) { e.preventDefault(); returnToChat(); } }, true);
+  window.addEventListener('keydown', (e) => {
+    if (!keyFresh()) return;
+    if (matchesKey(e, keyBinding('returnSwap')) || (e.altKey && e.key === 'ArrowLeft' && !e.metaKey && !e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); returnToChat(); }
+  }, true);
+}

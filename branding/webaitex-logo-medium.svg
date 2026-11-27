@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 589 146" width="589" height="146" role="img" aria-label="WebAiTeX"><style>@media (prefers-color-scheme: dark){.ink{stroke:#f3f4f6}}</style>
+<g transform="translate(12 12) scale(0.95)"><defs>
+    <linearGradient id="Mmbg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2563eb"/><stop offset=".55" stop-color="#7c3aed"/><stop offset="1" stop-color="#db2777"/>
+    </linearGradient>
+    <radialGradient id="Mmhl" cx="24" cy="12" r="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".32"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="Mmsp" x1="80" y1="14" x2="116" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fde68a"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#Mmbg)"/>
+  <rect width="128" height="128" rx="28" fill="url(#Mmhl)"/>
+  <path d="M18 92C18 112 41 114 45 94L55 36C59 15 80 15 80 31" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M102 26Q104.56 39.44 118 42Q104.56 44.56 102 58Q99.44 44.56 86 42Q99.44 39.44 102 26Z" fill="url(#Mmsp)"/>
+  <path d="M108 65.5Q109.3 70.7 114.5 72Q109.3 73.3 108 78.5Q106.7 73.3 101.5 72Q106.7 70.7 108 65.5Z" fill="#fff" opacity=".85"/>
+  <rect x="62" y="97" width="26" height="9" rx="4.5" fill="#fff" opacity=".8"/></g>
+<defs><linearGradient id="Mai" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563eb"/><stop offset=".55" stop-color="#7c3aed"/><stop offset="1" stop-color="#db2777"/></linearGradient></defs>
+  <g fill="none" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <path class="ink" d="M162.92 40.8L177.92 100.8L193.92 57.6L209.92 100.8L224.92 40.8M241.91999999999996 78.8L275.91999999999996 78.8A17 17 0 1 0 271.94 89.73M292.91999999999996 36.8L292.91999999999996 100.8M292.91999999999996 78.8A17 17 0 1 1 326.91999999999996 78.8A17 17 0 1 1 292.91999999999996 78.8M445.91999999999996 40.8L497.91999999999996 40.8M471.91999999999996 40.8L471.91999999999996 100.8M521.92 62.8L487.91999999999996 62.8L487.91999999999996 122.8L521.92 122.8M487.91999999999996 92.8L514.92 92.8M523.92 40.8L571.92 100.8M571.92 40.8L523.92 100.8" stroke="#111827"/>
+    <path d="M351.91999999999996 100.8L378.91999999999996 40.8L405.91999999999996 100.8M362.91999999999996 80.8L394.91999999999996 80.8M420.91999999999996 56.8L420.91999999999996 100.8" stroke="url(#Mai)"/>
+  </g>
+  <path d="M420.91999999999996 32.3Q422.81999999999994 39.9 430.41999999999996 41.8Q422.81999999999994 43.699999999999996 420.91999999999996 51.3Q419.02 43.699999999999996 411.41999999999996 41.8Q419.02 39.9 420.91999999999996 32.3Z" fill="#db2777"/>
+</svg>

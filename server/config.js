@@ -1,0 +1,155 @@
+import { activityIds } from '../shared/activity.js';
+// Global application configuration (recent repositories, language, server
+// options and other global preferences). Workspace layout is stored per
+// repository in .webaitex-local/workspace.json instead.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const CONFIG_DIR = process.env.WEBAITEX_CONFIG_DIR
+  || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'webaitex');
+
+const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
+
+export const READER_DEFAULTS = {
+  pdfZoom: 'fit-width', // 'fit-width' | 'fit-page'
+  showLineNumbers: true,
+  wordWrap: true,
+  showStatusBar: true,
+  syncScroll: false,
+  mdZoom: 1,
+  showPdfNav: true,
+};
+export const EDITOR_DEFAULTS = { fontSize: 14, tabWidth: 4, indentWithTabs: false };
+
+// The machine-wide template for new repositories' .gitignore.
+export const GITIGNORE_TEMPLATE = ['.DS_Store', '*.aux', '*.log', '*.fls', '*.fdb_latexmk', '*.synctex.gz', '*.out', '*.toc', '*.bbl', '*.blg', '*.nav', '*.snm', '*.vrb', '*.pdf', '*.xdv', '_build/', '.webaitex-local/', ''].join('\n');
+
+// The starter .latexmkrc for new repositories (editable in Settings).
+export const LATEXMKRC_TEMPLATE = [
+  "$pdf_mode = 1;  # Keep 1 for pdfLaTeX, or change to 5 for XeLaTeX.",
+  "$out_dir = '_build';",
+  '',
+  "set_tex_cmds('-synctex=1 -interaction=nonstopmode -file-line-error %O %S');",
+  '',
+].join('\n');
+
+export const DEFAULTS = {
+  host: '127.0.0.1',
+  port: 9328,
+  // 'auto' sets Secure on cookies when the request arrived over HTTPS
+  // (directly or via a reverse proxy that sends X-Forwarded-Proto: https).
+  cookieSecure: 'auto',
+  trustProxy: true,
+  // Peers whose X-Forwarded-* headers are believed (the reverse proxy).
+  trustedProxies: ['127.0.0.1', '::1'],
+  tlsCert: '',
+  tlsKey: '',
+  sessionDays: 180,
+  language: 'en',
+  fileBrowserRoot: '', // empty = service user's home directory
+  recentRepositories: [],
+  autoBuild: true,
+  reviewMode: 'direct', // 'direct' | 'review'
+  texmfHome: '', // optional TEXMFHOME override for builds (personal texmf tree)
+  bibInputs: '', // optional extra BIBINPUTS directories (e.g. Zotero export)
+  latexmkPath: 'latexmk',
+  synctexPath: 'synctex',
+  claudePath: 'claude',
+  codexPath: 'codex',
+  sandbox: 'auto', // 'auto' | 'bwrap' | 'off'
+  theme: 'light',
+  activityIcons: activityIds,
+  swapPanels: false,
+  swapSplit: false,
+  // Model, effort and speed for new agent conversations; null = the CLI's own default.
+  agentDefaults: { codex: { model: null, effort: null, speed: null }, claude: { model: null, effort: null, speed: null } },
+  // Next-message suggestions after each assistant turn, per agent.
+  predictNext: { codex: true, claude: true },
+  // Defaults for newly opened views (each view's … menu can override them).
+  readerDefaults: { ...READER_DEFAULTS },
+  // Source editors (TeX and Markdown).
+  editorDefaults: { ...EDITOR_DEFAULTS },
+  // New Git repositories: .gitignore and the optional .latexmkrc.
+  gitignoreTemplate: GITIGNORE_TEMPLATE,
+  latexmkrcTemplate: LATEXMKRC_TEMPLATE,
+  // New TeX files (New File / New TeX File) and new Markdown files.
+  newTexDefaults: { encoding: 'UTF-8', engine: 'project' },
+  mdEncoding: 'UTF-8',
+  // Note mouse shortcuts and keyboard shortcuts (null = installation default).
+  gestures: { enabled: true, bindings: {} },
+  keyBindings: {},
+  // Horizontal tab switching on the document and draft tab strips: reverse the
+  // direction of trackpad swipes (on by default) or of a mouse wheel (off).
+  reverseTrackpadTabs: true,
+  reverseWheelTabs: false,
+  // The emoji at the upper right of your chat messages (one emoji, pasted in Settings → UI).
+  userEmoji: '✍🏻',
+  // Version of the saved configuration layout (see loadConfig).
+  configVersion: 2,
+};
+
+let cache = null;
+
+export function ensureConfigDir() {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+}
+
+export function loadConfig() {
+  if (cache) return cache;
+  ensureConfigDir();
+  let data = {};
+  try { data = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* defaults */ }
+  cache = { ...DEFAULTS, ...data };
+  // Nested preference groups gain new keys over time.
+  cache.readerDefaults = { ...READER_DEFAULTS, ...(data.readerDefaults || {}) };
+  cache.editorDefaults = { ...EDITOR_DEFAULTS, ...(data.editorDefaults || {}) };
+  cache.predictNext = { ...DEFAULTS.predictNext, ...(data.predictNext || {}) };
+  cache.newTexDefaults = { ...DEFAULTS.newTexDefaults, ...(data.newTexDefaults || {}) };
+  cache.gestures = { enabled: true, bindings: {}, ...(data.gestures || {}) };
+  // Version 1 saved every default with the first change, so a 30-day session
+  // lifetime there is the old default, not a choice: it becomes the new 180.
+  if (!(data.configVersion >= 2)) {
+    if (data.sessionDays === 30) cache.sessionDays = DEFAULTS.sessionDays;
+    cache.configVersion = 2;
+  }
+  return cache;
+}
+
+/** The configuration file as saved on disk, without this process's cache. */
+export function readSavedConfig() {
+  let data = {};
+  try { data = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* defaults */ }
+  return { ...DEFAULTS, ...data };
+}
+
+export const CONFIG_PATH = CONFIG_FILE;
+
+export function saveConfig(patch) {
+  const cur = loadConfig();
+  Object.assign(cur, patch);
+  ensureConfigDir();
+  const tmp = `${CONFIG_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(cur, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, CONFIG_FILE);
+  return cur;
+}
+
+export function fileBrowserRoot() {
+  const c = loadConfig();
+  return c.fileBrowserRoot || os.homedir();
+}
+
+export function addRecentRepository(repo) {
+  const c = loadConfig();
+  // Drop repositories that have since been deleted.
+  const list = [repo, ...c.recentRepositories.filter((r) => r !== repo && fs.existsSync(r))].slice(0, 20);
+  saveConfig({ recentRepositories: list });
+}
+
+export function writeJsonAtomic(file, value, mode = 0o600) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), { mode });
+  fs.renameSync(tmp, file);
+}

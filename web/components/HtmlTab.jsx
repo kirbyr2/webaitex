@@ -1,0 +1,705 @@
+// Static HTML files: Source, Preview and Split in one tab.
+//
+// The preview is the browser's own rendering of the file in a sandboxed frame
+// (no scripts; same origin so the reader can read selections and positions).
+// Every start tag carries its source line (data-wl), which Notes, navigation
+// in both directions and Find use. Relative images, styles and pages load
+// through signed /r/ links bound to this session and repository; "Open HTML
+// in browser" opens the same link in a new tab, sandboxed away from the
+// workbench.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { api } from '../api.js';
+import { loadText } from '../doccache.js';
+import { useStore, setState, getState } from '../store.js';
+import { t } from '../i18n.js';
+import { updateTab, sendDraft, targetAgent, openPath, openIndependentPreview, updateNote, toast, getDraft } from '../actions.js';
+import { editorApis, previewApis } from '../panes.js';
+import { previewDocument } from '../../shared/htmlannotate.js';
+import { rectangleHandle, dragRectangle } from '../pdf/rectangle.js';
+import { usePreviewGestures, caretAt, selectFromLink } from '../gestures.js';
+import { quoteInRect } from '../rectquote.js';
+import { noteColor } from '../pdf/PdfViewer.jsx';
+import { createSourceNote, locateNote } from '../notes.js';
+import { TextFilePane } from './TextFilePane.jsx';
+import { NoteEditor } from './NoteEditor.jsx';
+import { Toolbar, SplitBody } from './DocToolbar.jsx';
+import { DocFind } from './DocFind.jsx';
+import { lastZone } from '../focuszone.js';
+import { openContextMenu } from './ContextMenu.jsx';
+import { keyBinding, matchesKey, isMac, keyLabel } from '../prefs.js';
+import { forwardFrameKey } from '../shortcuts.js';
+import { toggleElementSelection } from '../drafts.js';
+import { pressElement } from '../draftdrag.js';
+import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
+import { ReturnControl } from './ReturnControl.jsx';
+import { IconReturn } from './icons.jsx';
+
+const PREVIEW_STYLE = `
+html { overflow-y: hidden !important; }
+::highlight(doc-find) { background-color: rgba(255, 213, 79, .55); }
+::highlight(doc-find-current) { background-color: rgba(255, 140, 0, .75); }
+::highlight(html-note) { background-color: rgba(26, 95, 240, .22); }
+a { -webkit-user-drag: none; }
+[data-webaitex-anchor-preview] { position: absolute; z-index: 2147483647; max-width: 460px; max-height: 260px; overflow: hidden; background: #fff; color: #111; border: 1px solid #c8ccd4; border-radius: 8px; box-shadow: 0 8px 28px rgba(15,23,42,.22); padding: 10px 12px; font-size: 0.9em; pointer-events: none; }
+`;
+
+// Resource bases per repository (signed, renewed before they expire).
+const bases = new Map(); // repo -> { base, until }
+async function resourceBase(repo) {
+  const c = bases.get(repo);
+  if (c && Date.now() < c.until) return c.base;
+  const r = await api.post('/api/html/token', { repo });
+  bases.set(repo, { base: r.base, until: Date.now() + Math.max(60_000, r.ttlMs - 3600_000) });
+  return r.base;
+}
+const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
+const dirOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '');
+
+/** Open the file as a standalone page (relative resources resolved, scripts sandboxed). */
+export async function openHtmlInBrowser(path) {
+  const repo = getState().repo;
+  try { window.open(`${await resourceBase(repo.path)}${encPath(path)}`, '_blank', 'noopener'); }
+  catch (e) { toast(e.message, 'error'); }
+}
+
+function nodePath(root, node) {
+  const path = [];
+  while (node && node !== root) {
+    const parent = node.parentNode;
+    if (!parent) return null;
+    path.unshift(Array.prototype.indexOf.call(parent.childNodes, node));
+    node = parent;
+  }
+  return node === root ? path : null;
+}
+function resolvePath(root, path) {
+  let node = root;
+  for (const i of path || []) { node = node?.childNodes[i]; if (!node) return null; }
+  return node;
+}
+const lineOf = (node) => {
+  const el = node && (node.nodeType === 1 ? node : node.parentElement);
+  const w = el && el.closest('[data-wl]');
+  return w ? Number(w.getAttribute('data-wl')) : null;
+};
+/**
+ * The source line of one character of the rendered page: the end line of the
+ * nearest preceding start tag plus the line breaks of the text and comments
+ * between that tag and the character (text nodes keep the source's breaks).
+ */
+export function charLine(node, offset = 0) {
+  if (!node) return null;
+  if (node.nodeType !== 3) return lineOf(node);
+  const doc = node.ownerDocument;
+  const count = (x) => { let k = 0; for (let i = 0; i < x.length; i += 1) if (x.charCodeAt(i) === 10) k += 1; return k; };
+  let nl = count(node.nodeValue.slice(0, offset));
+  const w = doc.createTreeWalker(doc.documentElement, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT);
+  w.currentNode = node;
+  for (let p = w.previousNode(); p; p = w.previousNode()) {
+    if (p.nodeType === 1) {
+      if (!p.hasAttribute('data-wl')) continue; // implied by the parser (tbody, body, …)
+      return Number(p.getAttribute('data-wle') || p.getAttribute('data-wl')) + nl;
+    }
+    nl += p.nodeType === 8 ? count(p.data) : count(p.nodeValue);
+  }
+  return lineOf(node);
+}
+const isSkipped = (el) => !!(el && el.closest && el.closest('[data-webaitex-anchor-preview], head, script, style, noscript, template'));
+
+/** The first selected non-whitespace character of a range: its text node and offset. */
+function firstInkOf(range) {
+  const doc = range.startContainer.ownerDocument;
+  const root = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentNode;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!range.intersectsNode(n) || isSkipped(n.parentElement)) continue;
+    const from = n === range.startContainer ? range.startOffset : 0;
+    const to = n === range.endContainer ? range.endOffset : n.nodeValue.length;
+    for (let i = from; i < to; i += 1) if (!/\s/.test(n.nodeValue[i])) return { node: n, offset: i };
+  }
+  return null;
+}
+
+/** Text characters inside a rectangle of the frame (see rectquote.js). */
+export const charactersInRect = (doc, rect) => quoteInRect(doc.body, rect, isSkipped);
+
+export function HtmlPreview({ tab, text }) {
+  const repo = useStore((s) => s.repo);
+  const notes = useStore((s) => getDraft(s).notes) || [];
+  const activeId = useStore((s) => s.activeNoteId);
+  const popupId = useStore((s) => s.popupNoteId);
+  const scrollRef = useRef();
+  const frameRef = useRef();
+  const [base, setBase] = useState(null);
+  const [height, setHeight] = useState(400);
+  const [loaded, setLoaded] = useState(0);
+  const [drag, setDrag] = useState(null);
+  const [geom, setGeom] = useState(null);
+  const [flash, setFlash] = useState(null);
+  const [returnTo, setReturnTo] = useState(null); // the one return position of this tab
+  const start = useRef(null);
+  const zoom = tab.mdZoom || 1;
+  const tool = tab.tool || 'normal';
+  const numbered = notes.map((n, i) => ({ ...n, num: i + 1 }));
+  const active = numbered.find((n) => n.id === activeId && n.origin === 'source' && n.source?.file === tab.path) || null;
+
+  useEffect(() => { (tab.source ? tab.source.base() : resourceBase(repo.path)).then(setBase).catch((e) => toast(e.message, 'error')); }, [tab.source ? tab.path : repo.path]);
+  // Refresh after edits (debounced while typing); the reading position is kept.
+  const [shownText, setShownText] = useState(text);
+  useEffect(() => { const id = setTimeout(() => setShownText(text), shownText == null ? 0 : 350); return () => clearTimeout(id); }, [text]);
+  // An absolute <base>: Chrome's preload scanner resolves a srcdoc frame's
+  // relative URLs against the parent page unless the base is absolute, which
+  // costs a failed request per stylesheet and image.
+  const srcdoc = useMemo(() => (base && shownText != null ? previewDocument(shownText, { base: new URL(`${base}${encPath(dirOf(tab.path))}`, location.href).href, style: PREVIEW_STYLE }) : null), [base, shownText, tab.path]);
+  const keepTop = useRef(null);
+  useLayoutEffect(() => { if (scrollRef.current) keepTop.current = scrollRef.current.scrollTop; }, [srcdoc]);
+
+  const doc = () => frameRef.current && frameRef.current.contentDocument;
+  const frameRect = () => frameRef.current.getBoundingClientRect();
+  // Reading position: the paragraph at the top of the viewport (see readpos.js).
+  const posTimer = useRef(null);
+  const restore = useRef({ done: false, user: false });
+  const blockTop = (el) => { const s = scrollRef.current; return frameRect().top - s.getBoundingClientRect().top + s.scrollTop + el.getBoundingClientRect().top * zoom; };
+  const savePosition = () => {
+    clearTimeout(posTimer.current);
+    posTimer.current = setTimeout(() => {
+      posTimer.current = null;
+      const d = doc();
+      if (!scrollRef.current || !d || !d.body || tab.readOnly) return;
+      const pos = captureBlock(d.body, scrollRef.current.scrollTop, blockTop, zoom);
+      const live = getState().tabs.find((x) => x.id === tab.id);
+      if (pos && live && JSON.stringify(live.readPos) !== JSON.stringify(pos)) updateTab(tab.id, { readPos: pos });
+    }, 150);
+  };
+  // Closing the tab saves a pending position at once.
+  useEffect(() => {
+    const flush = (e) => {
+      if ((e.detail != null && e.detail !== tab.id) || !posTimer.current) return;
+      clearTimeout(posTimer.current);
+      posTimer.current = null;
+      const d = doc();
+      if (!scrollRef.current || !d || !d.body || tab.readOnly) return;
+      const pos = captureBlock(d.body, scrollRef.current.scrollTop, blockTop, zoom);
+      if (pos) updateTab(tab.id, { readPos: pos });
+    };
+    window.addEventListener('webaitex:flush-position', flush);
+    return () => window.removeEventListener('webaitex:flush-position', flush);
+  });
+  const [topAt, setTopAt] = useState(null); // Back to top after a restored position
+  const programmaticAt = useRef(0);
+  const applySaved = () => {
+    const d = doc();
+    if (!scrollRef.current || !d || !d.body || restore.current.user || !tab.readPos) return;
+    const top = blockScrollTop(d.body, tab.readPos, blockTop, zoom);
+    if (top == null) return;
+    programmaticAt.current = performance.now() + 250;
+    scrollRef.current.scrollTop = top;
+  };
+  const toContent = (clientX, clientY) => { const r = frameRect(); return { x: (clientX - r.left) / zoom, y: (clientY - r.top) / zoom }; };
+  // Frame client coordinates → content coordinates (the frame is as tall as its content).
+  const frameContent = (x, y) => { const d = doc(); const se = d && d.scrollingElement; return { x: x + (se ? se.scrollLeft : 0), y: y + (se ? se.scrollTop : 0) }; };
+  const contentSize = () => { const d = doc(); return { w: d ? d.documentElement.scrollWidth : 800, h: height }; };
+  const scrollToY = (y, center = true) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    restore.current.user = true;
+    el.scrollTop = Math.max(0, y * zoom - (center ? el.clientHeight / 2 : 24));
+  };
+  const elementForLine = (line) => {
+    const d = doc();
+    if (!d) return null;
+    let best = null; let bestLine = -1;
+    for (const el of d.body ? d.body.querySelectorAll('[data-wl]') : []) {
+      const l = Number(el.getAttribute('data-wl'));
+      if (l <= line && l > bestLine && el.getClientRects().length) { best = el; bestLine = l; }
+    }
+    return best;
+  };
+  const revealSource = (line) => updateTab(tab.id, { view: tab.view === 'preview' ? 'split' : tab.view, reveal: { file: tab.path, line, at: Date.now() } });
+
+  // Jump within the page; the position left is the return position.
+  const jumpTo = (el) => {
+    const s = scrollRef.current;
+    setReturnTo(s.scrollTop);
+    const b = el.getBoundingClientRect();
+    scrollToY(b.top, false);
+    setFlash({ y: b.top, h: Math.max(18, b.height), at: Date.now() });
+    setTimeout(() => setFlash(null), 1400);
+  };
+  const swapReturn = () => {
+    if (returnTo == null) return;
+    const s = scrollRef.current;
+    const cur = s.scrollTop;
+    s.scrollTop = returnTo;
+    setReturnTo(cur);
+  };
+  const anchorTarget = (id) => {
+    const d = doc();
+    if (!d || !id) return null;
+    return d.getElementById(id) || d.getElementsByName(id)[0] || null;
+  };
+
+  const api0 = {
+    findRoot: () => doc() && doc().body,
+    findWin: () => frameRef.current && frameRef.current.contentWindow,
+    revealRange: (range) => {
+      const b = range.getBoundingClientRect();
+      const s = scrollRef.current;
+      const top = b.top * zoom; const bottom = b.bottom * zoom;
+      if (top < s.scrollTop + 20 || bottom > s.scrollTop + s.clientHeight - 20) s.scrollTop = Math.max(0, top - s.clientHeight / 2);
+    },
+    scrollToLine(line, { flash: doFlash = true } = {}) {
+      const el = elementForLine(line);
+      if (!el) return;
+      const b = el.getBoundingClientRect();
+      scrollToY(b.top + Math.min(b.height, 40) / 2);
+      if (doFlash) { setFlash({ y: b.top, h: Math.max(16, b.height), at: Date.now() }); setTimeout(() => setFlash(null), 1600); }
+    },
+    selectionLine() {
+      const d = doc();
+      const sel = d && d.getSelection();
+      if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+      const n = firstInkOf(sel.getRangeAt(0));
+      return n ? charLine(n.node, n.offset) : lineOf(sel.anchorNode);
+    },
+    centerLine() {
+      const d = doc();
+      const s = scrollRef.current;
+      if (!d || !s) return null;
+      const y = (s.scrollTop + s.clientHeight / 2) / zoom;
+      const el = d.elementFromPoint(Math.min(40, d.documentElement.clientWidth / 2), y);
+      return el ? lineOf(el) : null;
+    },
+    swapReturn,
+    anchor(id) { const el = anchorTarget(id); if (el) jumpTo(el); return !!el; },
+  };
+  useEffect(() => { previewApis.set(tab.id, { current: api0 }); return () => previewApis.delete(tab.id); });
+
+  // Source → preview reveal requests and anchors from other tabs.
+  useEffect(() => {
+    const req = tab.previewReveal;
+    if (!req || !loaded) return undefined;
+    if (req.noteId) return undefined; // handled with the Note's geometry below
+    const id = setTimeout(() => { if (req.anchor) api0.anchor(req.anchor); else if (req.line) api0.scrollToLine(req.line, { flash: req.flash !== false }); }, 40);
+    return () => clearTimeout(id);
+  }, [tab.previewReveal && tab.previewReveal.at, loaded]);
+  // A Note located from its card: scroll to its annotation once its geometry is known.
+  useEffect(() => {
+    const req = tab.previewReveal;
+    if (!req || !req.noteId || !geom || !active || active.id !== req.noteId) return undefined;
+    const id = setTimeout(() => scrollToY(geom.y + geom.h / 2), 50);
+    return () => clearTimeout(id);
+  }, [tab.previewReveal && tab.previewReveal.at, geom && geom.y, active && active.id]);
+
+  const create = (info, existingId) => {
+    if (tab.readOnly) return null;
+    if (existingId) {
+      updateNote(existingId, { kind: info.kind, quote: info.quote, source: { file: tab.path, startLine: info.line, endLine: info.line }, preview: info.preview });
+      setState({ activeNoteId: existingId, popupNoteId: existingId });
+      return;
+    }
+    const id = createSourceNote(tab, tab.path, { kind: info.kind, quote: info.quote, startLine: info.line, endLine: info.line }, true);
+    updateNote(id, { pane: 'preview', preview: info.preview });
+  };
+
+  /** A Note for the selection in the frame; false when there is none. */
+  const textNote = () => {
+    const d = doc();
+    const sel = d && d.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
+    const r = sel.getRangeAt(0);
+    let quote = sel.toString().replace(/[ \t]+\n/g, '\n').trim();
+    let line = null;
+    const ink = firstInkOf(r);
+    if (ink) line = charLine(ink.node, ink.offset);
+    if (!quote) {
+      // An image-only selection: the image's line.
+      const img = [...d.images].find((im) => r.intersectsNode(im));
+      if (!img) return false;
+      quote = `[image: ${img.getAttribute('alt') || img.getAttribute('src') || ''}]`;
+      line = lineOf(img);
+    }
+    if (!line) line = lineOf(r.startContainer) || 1;
+    const saved = { start: { path: nodePath(d, r.startContainer), offset: r.startOffset }, end: { path: nodePath(d, r.endContainer), offset: r.endOffset } };
+    sel.removeAllRanges();
+    create({ kind: 'text', quote, line, preview: { sel: saved } });
+    return true;
+  };
+
+  /** A rectangle Note: only the characters inside the box (re-evaluated after a move, resize or zoom). */
+  const rectNote = (rect, existingId) => {
+    const d = doc();
+    if (!d) return;
+    const { text: quote0, first } = charactersInRect(d, rect);
+    let quote = quote0;
+    let line = first ? charLine(first.node, first.offset) : null;
+    if (!quote) {
+      const img = [...d.images].find((im) => { const b = im.getBoundingClientRect(); return b.right > rect.x && b.left < rect.x + rect.w && b.bottom > rect.y && b.top < rect.y + rect.h; });
+      if (!img && !existingId) return;
+      if (img) { quote = `[image: ${img.getAttribute('alt') || img.getAttribute('src') || ''}]`; line = lineOf(img); }
+    }
+    if (!line) { const el = d.elementFromPoint(rect.x + 2, rect.y + 2); line = (el && lineOf(el)) || 1; }
+    create({ kind: 'rect', quote, line, preview: { rect } }, existingId);
+  };
+
+  /** An insertion Note at a point of the frame (a Create Note click outside a selection). */
+  const pointNote = (x, y) => {
+    const d = doc();
+    if (!d) return;
+    const c = caretAt(d.body || d.documentElement, x, y);
+    if (!c) return;
+    const text = c.node.nodeValue || '';
+    const a = Math.max(0, c.offset - 30);
+    const quote = `${text.slice(a, c.offset)}▏${text.slice(c.offset, c.offset + 30)}`.replace(/\s+/g, ' ').trim();
+    const line = charLine(c.node, c.offset) || 1;
+    const at = { path: nodePath(d, c.node), offset: c.offset };
+    create({ kind: 'point', quote, line, preview: { sel: { start: at, end: at } } });
+  };
+
+  // Pointer-mode gestures in the frame: the same bindings, enabled state,
+  // threshold and click-versus-drag rules as the PDF (see gestures.js).
+  const frameRoot = useRef(null);
+  usePreviewGestures(frameRoot, {
+    active: () => getToolRef.current() === 'normal' && !tab.readOnly,
+    textCommit: () => { textNote(); },
+    rectUpdate: (g, x, y) => setDrag(dragRectangle(frameContent(g.x0, g.y0), frameContent(x, y), contentSize())),
+    rectCommit: (g, x, y) => {
+      setDrag(null);
+      const rect = dragRectangle(frameContent(g.x0, g.y0), frameContent(x, y), contentSize());
+      if (rect.w >= 2 && rect.h >= 2) rectNote(rect);
+    },
+    cancel: () => setDrag(null),
+    note: (e, { inSelection }) => {
+      // A middle click on a link follows it (ordinary click behaviour).
+      if (e.button === 1 && e.target.closest && e.target.closest('a[href]')) return;
+      if (inSelection && textNote()) return;
+      pointNote(e.clientX, e.clientY);
+    },
+  });
+
+  // Geometry of the active Note.
+  useLayoutEffect(() => {
+    const d = doc();
+    const reg = frameRef.current && frameRef.current.contentWindow && frameRef.current.contentWindow.CSS && frameRef.current.contentWindow.CSS.highlights;
+    if (!active || !d) { setGeom(null); if (reg) reg.delete('html-note'); return; }
+    const p = active.preview;
+    let box = null;
+    if (p && p.sel) {
+      const a = resolvePath(d, p.sel.start.path);
+      const b = resolvePath(d, p.sel.end.path);
+      if (a && b) {
+        try {
+          const r = d.createRange();
+          r.setStart(a, Math.min(p.sel.start.offset, a.length ?? a.childNodes.length));
+          r.setEnd(b, Math.min(p.sel.end.offset, b.length ?? b.childNodes.length));
+          if (reg) reg.set('html-note', new frameRef.current.contentWindow.Highlight(r));
+          const bb = r.getBoundingClientRect();
+          box = { x: bb.left, y: bb.top, w: bb.width, h: bb.height };
+        } catch { /* stale */ }
+      }
+    } else if (reg) reg.delete('html-note');
+    if (p && p.rect) box = p.rect;
+    if (!box && active.source) {
+      const el = elementForLine(active.source.startLine);
+      if (el) { const bb = el.getBoundingClientRect(); box = { x: 0, y: bb.top - 2, w: d.documentElement.scrollWidth, h: bb.height + 4, lines: true }; }
+    }
+    setGeom(box);
+  }, [active && active.id, active && JSON.stringify(active.preview), active && active.source && active.source.startLine, loaded, zoom]);
+
+  // The frame: size, events (links, Notes, keys), the zone for Find.
+  const onLoad = () => {
+    const f = frameRef.current;
+    const d = f && f.contentDocument;
+    if (!d) return;
+    frameRoot.current = d.documentElement;
+    const fit = () => { const h = Math.max(d.documentElement.scrollHeight, d.body ? d.body.scrollHeight : 0, 200); setHeight(h); };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(d.documentElement);
+    if (d.body) ro.observe(d.body);
+    for (const img of d.images) img.addEventListener('load', fit);
+    if (keepTop.current != null && scrollRef.current) { const top = keepTop.current; requestAnimationFrame(() => { scrollRef.current.scrollTop = top; }); }
+    // First load: the saved reading position, after layout (and again as images load).
+    if (!restore.current.done) {
+      restore.current.done = true;
+      if (!tab.readPos || explicitNavigation(tab)) { restore.current.user = true; backToTopOffered.add(tab.id); }
+      else {
+        const again = () => requestAnimationFrame(() => requestAnimationFrame(applySaved));
+        again();
+        // Back to top, once per tab, when the restored position lies away from the top.
+        if (!backToTopOffered.has(tab.id) && !tab.guest) {
+          backToTopOffered.add(tab.id);
+          setTimeout(() => { if (scrollRef.current && scrollRef.current.scrollTop > 40) setTopAt(Date.now()); }, 120);
+        }
+        for (const img of d.images) img.addEventListener('load', again);
+        setTimeout(() => { restore.current.user = true; }, 4000);
+      }
+    }
+    let down = null;
+    let hoverTimer = null;
+    let preview = null;
+    const hidePreview = () => { clearTimeout(hoverTimer); if (preview) { preview.remove(); preview = null; } };
+    // Every press is remembered (also after its release) with the link it started on and
+    // whether it crossed the drag threshold: a drag never follows a link.
+    let press = null;
+    d.addEventListener('pointerdown', (e) => {
+      window.dispatchEvent(new CustomEvent('webaitex:zone', { detail: { kind: 'doc', pane: 'preview', tabId: tab.id } }));
+      down = { x: e.clientX, y: e.clientY, button: e.button };
+      press = { x: e.clientX, y: e.clientY, link: e.altKey ? null : (e.target.closest && e.target.closest('a[href]')) || null, dragged: false };
+      const onLink = e.target.closest && e.target.closest('a[href]');
+      const tl = getToolRef.current();
+      if (onLink && e.button === 0 && !e.shiftKey && !(e.metaKey || e.ctrlKey) && (tl === 'normal' || tl === 'text') && d.body) selectFromLink(d.body, e);
+      hidePreview();
+      if (getState().popupNoteId) setState({ popupNoteId: null });
+    }, true);
+    d.addEventListener('pointermove', (e) => { if (press && e.buttons && !press.dragged && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) { press.dragged = true; hidePreview(); } }, true);
+    const moved = (e) => (press ? press.dragged || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4 : false);
+    // Plain click: follow here (an anchor of this page) or open the project document's tab.
+    // newTab (middle-click, Cmd/Ctrl+click; Shift for the foreground): an independent preview.
+    const follow = (a, { newTab = false, background = false } = {}) => {
+      const href = a.getAttribute('href') || '';
+      let u;
+      try { u = new URL(href, `http://repo.invalid/${encPath(tab.path)}`); } catch { return; }
+      if (u.host !== 'repo.invalid') { window.open(a.href, '_blank', 'noopener,noreferrer'); return; }
+      const rel = href.startsWith('#') ? tab.path : decodeURIComponent(u.pathname.slice(1));
+      const anchor = u.hash ? decodeURIComponent(u.hash.slice(1)) : null;
+      if (rel === tab.path && !newTab) { if (anchor) { const el = anchorTarget(anchor); if (el) jumpTo(el); } return; }
+      if (tab.readOnly) { if (tab.guest && tab.onDenied && rel !== tab.path) tab.onDenied(rel); return; } // a single shared or previewed page
+      if (newTab) openIndependentPreview(rel, { anchor, background });
+      else openPath(rel, { anchor });
+    };
+    d.addEventListener('click', (e) => {
+      const a = (e.target.closest && e.target.closest('a[href]')) || (press && press.link);
+      const mod = isMac ? e.metaKey : e.ctrlKey;
+      if (a && !e.altKey) {
+        e.preventDefault();
+        if (moved(e)) return; // a drag across a link selects text or draws instead
+        follow(a, { newTab: mod || e.shiftKey, background: mod && !e.shiftKey });
+        return;
+      }
+      // Option / Alt ignores links: no navigation and no browser download; the off-link action applies.
+      if (a) e.preventDefault();
+      if (mod && !moved(e)) { const l = lineOf(e.target); if (l) revealSource(l); }
+    }, true);
+    d.addEventListener('auxclick', (e) => {
+      if (e.button !== 1 || e.altKey) return;
+      const a = (press && press.link) || (e.target.closest && e.target.closest('a[href]'));
+      if (!a) return;
+      e.preventDefault();
+      if (moved(e)) return; // a middle drag across a link selects or draws instead
+      follow(a, { newTab: true, background: !e.shiftKey });
+    }, true);
+    d.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest && e.target.closest('a[href]')) e.preventDefault(); }, true);
+    d.addEventListener('pointerup', (e) => {
+      if (e.button === 0 && getToolRef.current() === 'normal') window.dispatchEvent(new CustomEvent('webaitex:preview-action', { detail: tab.id }));
+      if (getToolRef.current() !== 'text' || !moved(e)) { down = null; return; }
+      down = null;
+      setTimeout(() => textNote(), 0);
+    }, true);
+    d.addEventListener('contextmenu', (e) => {
+      const sel = d.getSelection();
+      if (!sel || sel.isCollapsed) return;
+      e.preventDefault();
+      const r = f.getBoundingClientRect();
+      openContextMenu({ x: r.left + e.clientX * zoomRef.current, y: r.top + e.clientY * zoomRef.current }, [
+        { label: t('Create Note'), onClick: () => textNote() },
+        { label: t('Show source'), onClick: () => { const l = api0.selectionLine(); if (l) revealSource(l); } },
+      ]);
+    });
+    // Same-page anchors preview on hover.
+    d.addEventListener('mouseover', (e) => {
+      const a = e.target.closest && e.target.closest('a[href^="#"]');
+      if (!a || e.altKey || e.buttons) return;
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => {
+        const el = anchorTarget(decodeURIComponent(a.getAttribute('href').slice(1)));
+        if (!el) return;
+        hidePreview();
+        preview = d.createElement('div');
+        preview.setAttribute('data-webaitex-anchor-preview', '');
+        preview.setAttribute('aria-hidden', 'true');
+        let node = el;
+        let size = 0;
+        for (let k = 0; node && k < 6 && size < 700; k += 1) { const c = node.cloneNode(true); c.removeAttribute && c.removeAttribute('id'); preview.appendChild(c); size += (node.textContent || '').length; node = node.nextElementSibling; }
+        const b = a.getBoundingClientRect();
+        preview.style.left = `${Math.max(4, Math.min(b.left, d.documentElement.clientWidth - 470))}px`;
+        preview.style.top = `${b.bottom + 6}px`;
+        d.body.appendChild(preview);
+      }, 350);
+    });
+    d.addEventListener('mouseout', (e) => { if (e.target.closest && e.target.closest('a[href^="#"]')) hidePreview(); });
+    // Keys inside the frame: Find, the return swap and the sync shortcut.
+    d.addEventListener('keydown', (e) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && !e.altKey && !e.shiftKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); window.dispatchEvent(new CustomEvent('webaitex:find', { detail: tab.id })); return; }
+      if (matchesKey(e, keyBinding('returnSwap'))) { e.preventDefault(); swapReturn(); return; }
+      if (matchesKey(e, keyBinding('sync'))) { e.preventDefault(); const l = api0.selectionLine() || api0.centerLine(); if (l) revealSource(l); return; }
+      forwardFrameKey(e);
+    });
+    setLoaded((x) => x + 1);
+  };
+  const getToolRef = useRef(() => tool);
+  getToolRef.current = () => tool;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
+  // The return shortcut after a click in this preview (outside the frame).
+  useEffect(() => {
+    const onKey = (e) => {
+      const z = lastZone();
+      if (z.kind !== 'doc' || z.tabId !== tab.id || z.pane !== 'preview') return;
+      if (matchesKey(e, keyBinding('returnSwap'))) { e.preventDefault(); swapReturn(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // Rectangle tool: a capture layer over the frame.
+  const onPointerDown = (e) => {
+    if (e.button !== 0 || tool !== 'rect' || e.target.closest('.note-popup, .md-marker, .pdf-return')) return;
+    const pt = toContent(e.clientX, e.clientY);
+    const r = active && active.preview && active.preview.rect;
+    const handle = r ? rectangleHandle(r, pt, 5 / zoom) : null;
+    start.current = { x: e.clientX, y: e.clientY, pt, pointer: e.pointerId, hit: handle ? { note: active, handle } : null };
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e) => {
+    const s0 = start.current;
+    const pt = toContent(e.clientX, e.clientY);
+    if (s0 && s0.pointer === e.pointerId) { setDrag(dragRectangle(s0.pt, pt, contentSize(), s0.hit?.note.preview.rect, s0.hit?.handle)); return; }
+    const r = active && active.preview && active.preview.rect;
+    const handle = r ? rectangleHandle(r, pt, 5 / zoom) : null;
+    e.currentTarget.style.cursor = handle ? (handle === 'move' ? 'move' : `${handle}-resize`) : 'crosshair';
+  };
+  const onPointerUp = (e) => {
+    const s0 = start.current;
+    if (!s0 || s0.pointer !== e.pointerId) return;
+    start.current = null;
+    setDrag(null);
+    const movedBy = Math.hypot(e.clientX - s0.x, e.clientY - s0.y) > 4;
+    if (!movedBy) { if (s0.hit) setState({ activeNoteId: s0.hit.note.id, popupNoteId: s0.hit.note.id }); return; }
+    const rect = dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit?.note.preview.rect, s0.hit?.handle);
+    if (!s0.hit && (rect.w < 2 || rect.h < 2)) return;
+    rectNote(rect, s0.hit?.note.id);
+  };
+
+  const shown = active && geom;
+  const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
+  return (
+    <div class={`md-preview html-preview tool-${tool}`} data-find-pane="preview">
+      <div class="md-scroll html-scroll" ref={scrollRef} tabIndex={0} onScroll={() => { if (performance.now() > programmaticAt.current) restore.current.user = true; savePosition(); }}>
+        <div class="html-page" style={{ height: `${height * zoom}px` }}>
+          {srcdoc && <iframe ref={frameRef} class="html-frame" title={tab.title} sandbox="allow-same-origin" srcdoc={srcdoc} onLoad={onLoad}
+            style={{ width: `${100 / zoom}%`, height: `${height}px`, transform: `scale(${zoom})` }} />}
+          {!srcdoc && <div class="pane-message">{t('Loading…')}</div>}
+          {tool === 'rect' && <div class="html-capture" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
+            onPointerCancel={() => { start.current = null; setDrag(null); }} />}
+          <div class="md-overlay html-overlay">
+            {flash && <div class="md-flash" style={{ top: `${flash.y * zoom}px`, height: `${flash.h * zoom}px` }} />}
+            {shown && geom.lines && <div class="md-note-lines" style={{ top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num) }} />}
+            {shown && active.preview?.rect && <div class="md-note-rect" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, width: `${geom.w * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num), background: `${noteColor(active.num)}22` }} />}
+            {shown && <button class="md-marker" data-note-id={active.id} style={{ top: `${geom.y * zoom}px`, background: noteColor(active.num) }}
+              onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) { e.stopPropagation(); pressElement(e, active.id); } }}
+              onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { toggleElementSelection(active.id, { enter: true }); return; } setState({ popupNoteId: active.id }); }}>{active.num}</button>}
+            {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}
+            {shown && popupId === active.id && (active.pane === 'preview' || tab.view === 'preview') && (
+              <div class="note-popup md-popup" style={{ top: `${(geom.y + geom.h) * zoom + 8}px` }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+                <NoteEditor note={active} mode="popup" total={numbered.length} onSend={onSend} onLocate={(n, o) => locateNote(n, o)} />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      {topAt && returnTo == null && <div class="return-corner"><ReturnControl key={topAt} kind="top" onReturn={() => { restore.current.user = true; programmaticAt.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onExpire={() => setTopAt(null)} /></div>}
+      {returnTo != null && (
+        <button class="pdf-return html-return" title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} aria-label={t('Return to the previous reading position')} onClick={swapReturn}>
+          <IconReturn size={14} /> {t('Return')}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function HtmlSource({ tab, onText }) {
+  const notes = useStore((s) => getDraft(s).notes);
+  const popupId = useStore((s) => s.popupNoteId);
+  const activeId = useStore((s) => s.activeNoteId);
+  const current = notes?.find((n) => n.id === activeId && n.origin === 'source' && n.source.file === tab.path);
+  const apiRef = useRef(null);
+  useEffect(() => { editorApis.set(tab.id, apiRef); return () => { if (editorApis.get(tab.id) === apiRef) editorApis.delete(tab.id); }; }, [tab.id]);
+  const noteMode = tab.sourceTool === 'note';
+  return (
+    <div class="tex-pane md-source html-source" data-tab={tab.id} data-find-pane="source">
+      <TextFilePane key={tab.path} path={tab.path} sourceTools={tab} sourceAnchor={current?.source}
+        onSourceNote={noteMode ? (info, writable) => createSourceNote(tab, tab.path, info, writable) : null}
+        onGestureNote={!noteMode ? (info, writable) => createSourceNote(tab, tab.path, info, writable) : null}
+        onFontSize={(texFontSize) => updateTab(tab.id, { texFontSize })} apiRef={apiRef}
+        reveal={tab.reveal && tab.reveal.file === tab.path ? tab.reveal : null} onText={onText} />
+      {current && popupId === current.id && current.pane !== 'preview' && tab.view !== 'preview' && <div class="source-note-editor">
+        <NoteEditor note={{ ...current, num: notes.indexOf(current) + 1 }} mode="popup" total={notes.length}
+          onLocate={(n, opts) => locateNote(n, opts)}
+          onSend={(a) => sendDraft({ agent: a || targetAgent(), tab })} />
+      </div>}
+    </div>
+  );
+}
+
+export function HtmlTab({ tab }) {
+  const repo = useStore((s) => s.repo);
+  const fsChange = useStore((s) => s.fsChange);
+  const [text, setText] = useState(null);
+  const [error, setError] = useState(null);
+  const view = tab.view || 'split';
+  const showSource = view !== 'preview';
+  const showPreview = view !== 'source';
+  // From the memory cache while the file is unchanged (a tab shown again loads nothing).
+  const load = () => loadText(repo.path, tab.path).then((r) => { setText(r.text); setError(null); }).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, [tab.path]);
+  useEffect(() => { if (!showSource && fsChange && fsChange.paths.includes(tab.path)) load(); }, [fsChange]);
+  // An anchor requested when the tab was opened from a link.
+  useEffect(() => { if (tab.openAnchor) updateTab(tab.id, { previewReveal: { anchor: tab.openAnchor, at: Date.now() }, openAnchor: null }); }, [tab.openAnchor]);
+
+  const [find, setFind] = useState(null);
+  const findPane = () => {
+    if (!showPreview) return 'source';
+    if (!showSource) return 'preview';
+    const z = lastZone();
+    if (z.kind === 'doc' && (z.tabId === tab.id || !z.tabId) && (z.pane === 'source' || z.pane === 'preview')) return z.pane;
+    return 'preview';
+  };
+  const openFind = () => setFind({ at: Date.now(), pane: findPane() });
+  useEffect(() => {
+    const h = (e) => { if (e.detail === tab.id) openFind(); };
+    window.addEventListener('webaitex:find', h);
+    return () => window.removeEventListener('webaitex:find', h);
+  });
+
+  return (
+    <div class="paper-tab md-tab html-tab" data-tab-pane={tab.id}>
+      <Toolbar tab={tab} kind="html" pageInfo={{}} onFind={openFind} />
+      {find && <DocFind pane={find.pane} focusAt={find.at} version={text} onClose={() => setFind(null)}
+        source={{ editor: () => editorApis.get(tab.id)?.current?.editor?.() }}
+        preview={{ root: () => previewApis.get(tab.id)?.current?.findRoot(), win: () => previewApis.get(tab.id)?.current?.findWin(), reveal: (r) => previewApis.get(tab.id)?.current?.revealRange(r) }} />}
+      <SplitBody tab={tab} showSource={showSource} showRendered={showPreview}
+        source={<HtmlSource tab={tab} onText={setText} />}
+        rendered={text == null ? <div class={`pane-message ${error ? 'error' : ''}`}>{error || t('Loading…')}</div> : <HtmlPreview tab={tab} text={text} />} />
+    </div>
+  );
+}
+
+/** The sync shortcut in an HTML tab: source → preview, or preview → source. */
+export function syncHtml(tab) {
+  const el = document.activeElement;
+  const ed = editorApis.get(tab.id)?.current?.editor?.();
+  const pv = previewApis.get(tab.id)?.current;
+  if (el && el.closest && el.closest('.html-source') && ed) {
+    const cur = ed.cursor();
+    if (!cur) return;
+    if (tab.view === 'source') { updateTab(tab.id, { view: 'split', previewReveal: { line: cur.line, at: Date.now() } }); return; }
+    pv && pv.scrollToLine(cur.line);
+    return;
+  }
+  const line = pv && (pv.selectionLine() || pv.centerLine());
+  if (line) updateTab(tab.id, { view: tab.view === 'preview' ? 'split' : tab.view, reveal: { file: tab.path, line, at: Date.now() } });
+}

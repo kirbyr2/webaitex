@@ -1,0 +1,196 @@
+// Prompt drafts on the server: where a workspace's draft store and its image
+// attachments live, attachment upload and copy, garbage collection, and the
+// message of a draft at send time.
+//
+// A repository keeps them in <repo>/.webaitex-local (workspace.json and
+// attachments/<uuid>.<ext>). A folder opened without a Git repository (a
+// directory workspace) keeps them under the configuration directory,
+// folders/<hash of its path>/, with the same layout.
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { CONFIG_DIR, writeJsonAtomic } from './config.js';
+import { HttpError, LOCAL_DIR, ensureLocalDir, repoPath, agentDirectory } from './files.js';
+import { isUuid, extForMime, normalizeStore, recoverPending, pruneElements, referencedFiles, resolveDraft } from '../shared/draftmodel.js';
+import { buildMessage } from '../shared/message.js';
+
+const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
+// An upload is saved before the workspace that references it: keep young
+// unreferenced files for a while.
+const GRACE_MS = 10 * 60_000;
+
+/** The local state directory of a workspace (created on demand). */
+export function localDir(dir, directoryOnly) {
+  if (!directoryOnly) { ensureLocalDir(dir); return path.join(dir, LOCAL_DIR); }
+  const h = crypto.createHash('sha256').update(dir).digest('hex').slice(0, 24);
+  const d = path.join(CONFIG_DIR, 'folders', h);
+  fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+  return d;
+}
+
+const wsFile = (local) => path.join(local, 'workspace.json');
+const attachDir = (local) => path.join(local, 'attachments');
+
+/** The saved workspace (null when missing; 'unreadable' when it cannot be parsed). */
+export function readWorkspace(local) {
+  let raw;
+  try { raw = fs.readFileSync(wsFile(local), 'utf8'); } catch { return null; }
+  try { const v = JSON.parse(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v : 'unreadable'; } catch { return 'unreadable'; }
+}
+
+export function writeWorkspace(local, ws) { writeJsonAtomic(wsFile(local), ws, 0o644); }
+
+const LEGACY_KEYS = ['promptDrafts', 'drafts', 'stashes', 'sentDrafts'];
+
+/**
+ * Opening a workspace: drafts left in flight come back as tabs, then element
+ * records and attachment files nothing references are removed. Drafts of
+ * earlier versions are dropped (the workspace starts with one empty draft).
+ * An unreadable workspace is left alone and nothing is cleaned up.
+ */
+export function openWorkspace(local) {
+  const ws = readWorkspace(local);
+  if (ws === 'unreadable') return { workspace: null, cleaned: false };
+  const cur = ws || {};
+  const store = pruneElements(recoverPending(normalizeStore(cur.draftStore)));
+  const next = { ...cur, draftStore: store };
+  for (const k of LEGACY_KEYS) delete next[k];
+  if (JSON.stringify(next) !== JSON.stringify(cur)) writeWorkspace(local, next);
+  gcAttachments(local, store);
+  return { workspace: next, cleaned: true };
+}
+
+// Attachments an operation is still reading (a send between resolution and
+// the agent's acknowledgement), by local directory.
+const inflight = new Map();
+function hold(local, ids) {
+  const set = inflight.get(local) || new Map();
+  inflight.set(local, set);
+  for (const id of ids) set.set(id, (set.get(id) || 0) + 1);
+  return () => { for (const id of ids) { const n = (set.get(id) || 1) - 1; if (n > 0) set.set(id, n); else set.delete(id); } };
+}
+
+/** Delete attachment files that no draft, queued draft or running operation references. */
+export function gcAttachments(local, store) {
+  const dir = attachDir(local);
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return 0; }
+  const keep = referencedFiles(store);
+  const busy = inflight.get(local) || new Map();
+  const now = Date.now();
+  let removed = 0;
+  for (const name of names) {
+    const id = name.replace(/\.[^.]+$/, '');
+    if (keep.has(id) || busy.has(id)) continue;
+    const f = path.join(dir, name);
+    try {
+      const st = fs.statSync(f);
+      if (now - st.mtimeMs < GRACE_MS) continue;
+      fs.unlinkSync(f);
+      removed += 1;
+    } catch { /* gone */ }
+  }
+  return removed;
+}
+
+/** After a workspace save: remove what the saved drafts no longer reference. */
+export function afterSave(local, ws) {
+  if (!ws || typeof ws !== 'object' || !ws.draftStore) return;
+  try { gcAttachments(local, normalizeStore(ws.draftStore)); } catch { /* best effort */ }
+}
+
+function attachmentFile(local, id, ext) {
+  if (!isUuid(id)) throw new HttpError(400, 'Invalid attachment id');
+  if (!/^[a-z0-9]{1,5}$/.test(ext || '')) throw new HttpError(400, 'Invalid attachment type');
+  return path.join(attachDir(local), `${id}.${ext}`);
+}
+
+/** Save an uploaded image (the request body) as attachment `id`. */
+export async function saveAttachment(local, id, mime, req) {
+  const ext = extForMime(mime);
+  if (!ext) { req.resume(); throw new HttpError(415, 'Only images can be attached'); }
+  const file = attachmentFile(local, id, ext);
+  fs.mkdirSync(attachDir(local), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  let size = 0;
+  await new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(tmp, { mode: 0o644 });
+    req.on('data', (c) => { size += c.length; if (size > MAX_IMAGE_BYTES) { req.destroy(); out.destroy(); reject(new HttpError(413, 'The image is too large')); } });
+    req.pipe(out);
+    out.on('finish', resolve);
+    out.on('error', reject);
+    req.on('error', reject);
+  }).catch(async (e) => { await fsp.rm(tmp, { force: true }); throw e; });
+  await fsp.rename(tmp, file);
+  return { id, ext, mime, size };
+}
+
+const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif' };
+
+/**
+ * Copy an image file of the repository (dropped from the file browser) into
+ * the attachments: later edits, moves or deletion of the original leave the
+ * attachment as it was.
+ */
+export async function copyRepoImage(local, repo, rel, id) {
+  const abs = repoPath(repo, rel);
+  const ext0 = path.extname(abs).slice(1).toLowerCase();
+  const mime = MIME_BY_EXT[ext0];
+  if (!mime) throw new HttpError(415, 'Only images can be attached');
+  const st = await fsp.stat(abs).catch(() => null);
+  if (!st || !st.isFile()) throw new HttpError(404, 'File not found');
+  if (st.size > MAX_IMAGE_BYTES) throw new HttpError(413, 'The image is too large');
+  const ext = extForMime(mime);
+  const file = attachmentFile(local, id, ext);
+  fs.mkdirSync(attachDir(local), { recursive: true });
+  await fsp.copyFile(abs, file);
+  return { id, ext, mime, name: path.basename(abs), size: st.size };
+}
+
+/** The file of an attachment, for thumbnails and previews. */
+export function attachmentPath(local, id) {
+  if (!isUuid(id)) throw new HttpError(400, 'Invalid attachment id');
+  let names = [];
+  try { names = fs.readdirSync(attachDir(local)); } catch { /* none */ }
+  const name = names.find((n) => n.startsWith(`${id}.`) && !n.endsWith('.tmp'));
+  if (!name) throw new HttpError(404, 'The attachment is no longer available');
+  return path.join(attachDir(local), name);
+}
+
+/**
+ * The message of a saved draft, frozen at this moment: its Markdown body and
+ * its images read from the attachment originals and encoded in memory.
+ * Returns { parts, text, imageCount, release } — call release() once the
+ * agent has acknowledged (or refused) the submission.
+ */
+export async function draftMessage(dir, directoryOnly, draftId) {
+  if (!isUuid(draftId)) throw new HttpError(400, 'Unknown draft');
+  const local = localDir(dir, directoryOnly);
+  const ws = readWorkspace(local);
+  if (!ws || ws === 'unreadable' || !ws.draftStore) throw new HttpError(409, 'The draft is not saved yet. Try again.');
+  const store = normalizeStore(ws.draftStore);
+  if (!store.drafts[draftId]) throw new HttpError(409, 'This draft no longer exists; it may have been sent already.');
+  const view = resolveDraft(store, draftId);
+  const msg = buildMessage(view);
+  const ids = msg.images.map((img) => img.id);
+  const release = hold(local, ids);
+  try {
+    const parts = [];
+    if (msg.text != null) parts.push({ type: 'text', text: msg.text });
+    for (const img of msg.images) {
+      let file;
+      try { file = attachmentPath(local, img.id); } catch { throw new HttpError(409, `An image of this draft is missing (${img.name || img.id}).`); }
+      const data = (await fsp.readFile(file)).toString('base64');
+      parts.push({ type: 'image', mime: img.mime || MIME_BY_EXT[path.extname(file).slice(1)] || 'image/png', name: img.name || path.basename(file), data });
+    }
+    if (!parts.length) throw new HttpError(400, 'The draft is empty');
+    return { parts, text: msg.text, imageCount: msg.images.length, release };
+  } catch (e) { release(); throw e; }
+}
+
+/** Resolve the workspace directory of a request body ({ repo, directoryOnly }). */
+export function workspaceDir(body) {
+  const directoryOnly = body.directoryOnly === true || body.directoryOnly === 'true';
+  return { dir: agentDirectory(body.repo, directoryOnly), directoryOnly };
+}

@@ -1,0 +1,220 @@
+// Global preferences shared by the views: reader and editor defaults, Note
+// mouse gestures, keyboard shortcuts, platform key names and the combined
+// left/right-click tooltips.
+import { getState } from './store.js';
+import { t } from './i18n.js';
+
+export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+
+export const READER_DEFAULTS = { pdfZoom: 'fit-width', showLineNumbers: true, wordWrap: true, showStatusBar: true, syncScroll: false, mdZoom: 1, showPdfNav: true };
+export const EDITOR_DEFAULTS = { fontSize: 14, tabWidth: 4, indentWithTabs: false };
+
+export function readerDefaults(s = getState()) { return { ...READER_DEFAULTS, ...((s.settings || {}).readerDefaults || {}) }; }
+export function editorDefaults(s = getState()) { return { ...EDITOR_DEFAULTS, ...((s.settings || {}).editorDefaults || {}) }; }
+
+/** The per-view settings a newly opened view starts with. */
+export function newViewPrefs(kind, s = getState()) {
+  const r = readerDefaults(s);
+  const e = editorDefaults(s);
+  const p = { showLineNumbers: r.showLineNumbers, wordWrap: r.wordWrap, showStatusBar: r.showStatusBar, texFontSize: e.fontSize };
+  if (kind === 'paper' || kind === 'pdf') Object.assign(p, { zoom: r.pdfZoom, showPdfNav: r.showPdfNav });
+  if (kind === 'paper' || kind === 'markdown') p.syncScroll = r.syncScroll;
+  if (kind === 'markdown') p.mdZoom = r.mdZoom;
+  return p;
+}
+
+/** A view's value, falling back to the reader default for views opened before the setting existed. */
+export function viewPref(tab, key, s = getState()) {
+  return tab && tab[key] !== undefined && tab[key] !== null ? tab[key] : readerDefaults(s)[key];
+}
+
+// ---------------------------------------------------------------------------
+// Note gestures. A binding is { mouse, key } (drag actions) or
+// { mouse, shiftClick } (click actions): mouse is a button gesture
+// ('middle-drag', 'right-drag', 'right-click', 'middle-click',
+// 'right-middle-click') or null, key a modifier held with a left drag
+// ('Shift', 'Space', 'Alt') or null; shiftClick is the optional Shift +
+// left-click shortcut of a click action. Every click action creates the Note
+// directly (there is no Note menu); a double-click always selects a word, and
+// a dblClick flag saved by older versions is ignored.
+
+export const GESTURE_ACTIONS = {
+  preview: [
+    { id: 'previewText', label: 'Text Note', help: 'Highlight the text you drag across and open its Note on release, like Text Note mode.', def: { mouse: 'middle-drag', key: 'Shift' }, drag: true },
+    { id: 'previewRect', label: 'Rectangle Note', help: 'Draw a rectangle while you drag and open its Note on release, like Rectangle Note mode.', def: { mouse: 'right-drag', key: 'Space' }, drag: true },
+    // The id is kept so saved bindings carry over. previewMenu and sourceClick share
+    // the Insert Note label but keep separate bindings.
+    { id: 'previewMenu', label: 'Insert Note', help: 'Click inside selected text to quote it in a Note, or elsewhere to open an insertion Note at that point. The Note opens at once with its prompt focused.', def: { mouse: 'right-middle-click', key: null, shiftClick: true }, drag: false },
+  ],
+  source: [
+    { id: 'sourceClick', label: 'Insert Note', help: 'Click inside selected text to quote it in a Note, or elsewhere to open an insertion Note at that line and column.', def: { mouse: 'middle-click', key: null, shiftClick: true }, drag: false },
+    { id: 'sourceDrag', label: 'Note for a dragged range', help: 'Hold the wheel button, drag across source text, and release to open one Note quoting that range.', def: { mouse: 'middle-drag', key: 'Shift' }, drag: true },
+  ],
+};
+
+/** Mouse choices per context: the source editor leaves the right button to the browser. */
+export const MOUSE_CHOICES = {
+  preview: { drag: ['middle-drag', 'right-drag'], click: ['right-click', 'middle-click', 'right-middle-click'] },
+  source: { drag: ['middle-drag'], click: ['middle-click'] },
+};
+export const KEY_CHOICES = ['Shift', 'Space', 'Alt'];
+
+export function gesturesEnabled(s = getState()) { return ((s.settings || {}).gestures || {}).enabled !== false; }
+
+// Saved source bindings from before the right button was released to the browser.
+const SOURCE_MOUSE_MAP = { 'right-click': 'middle-click', 'right-drag': 'middle-drag', 'right-middle-click': 'middle-click' };
+
+/** The active binding of every action in a context ('preview' | 'source'). */
+export function gestureBindings(context, s = getState()) {
+  const saved = ((s.settings || {}).gestures || {}).bindings || {};
+  const out = {};
+  for (const a of GESTURE_ACTIONS[context]) {
+    const b = { ...a.def, ...(saved[a.id] || {}) };
+    if (context === 'source' && b.mouse && SOURCE_MOUSE_MAP[b.mouse]) b.mouse = SOURCE_MOUSE_MAP[b.mouse];
+    if (b.mouse && !MOUSE_CHOICES[context][a.drag ? 'drag' : 'click'].includes(b.mouse)) b.mouse = a.def.mouse;
+    if (!a.drag) b.shiftClick = b.shiftClick !== undefined ? !!b.shiftClick : !!a.def.shiftClick;
+    delete b.dblClick; // older versions: double-click Notes no longer exist
+    out[a.id] = b;
+  }
+  return out;
+}
+
+/** Bindings used twice within one context: [{ value, actions }]. */
+export function gestureConflicts(context, bindings) {
+  const uses = new Map();
+  for (const a of GESTURE_ACTIONS[context]) {
+    const b = bindings[a.id] || {};
+    for (const v of [b.mouse, b.key && `${b.key}+left-drag`]) {
+      if (!v) continue;
+      if (!uses.has(v)) uses.set(v, []);
+      uses.get(v).push(a.id);
+    }
+  }
+  return [...uses.entries()].filter(([, ids]) => ids.length > 1).map(([value, actions]) => ({ value, actions }));
+}
+
+const BUTTON_NAMES = {
+  'middle-drag': 'Middle-button drag', 'right-drag': 'Right-button drag', 'right-click': 'Right-click', 'middle-click': 'Middle-click',
+  'right-middle-click': 'Right and middle click',
+};
+export const mouseName = (m) => (m ? t(BUTTON_NAMES[m] || m) : t('None'));
+export const keyName = (k) => (k ? t('Hold {k} and left-drag', { k: k === 'Alt' && isMac ? 'Option' : t(k) }) : t('None'));
+
+// ---------------------------------------------------------------------------
+// Keyboard shortcuts. A key string is like 'Mod+Ctrl+J' (Mod = Cmd on macOS,
+// Ctrl elsewhere; Ctrl is the Control key on macOS only). macOS defaults use
+// Cmd+Control (Cmd+Option+letter is often taken by Chrome and macOS, e.g.
+// Cmd+Option+C opens Inspect); Windows / Linux defaults are unchanged.
+
+export const KEY_ACTIONS = [
+  { id: 'sync', label: 'Jump between source and preview', where: 'TeX, PDF and Markdown views', def: isMac ? 'Mod+Ctrl+J' : 'Mod+Alt+J', editable: true },
+  { id: 'returnSwap', label: 'Swap with the return position', where: 'Chat history, PDF, Markdown, HTML and DjVu readers', def: isMac ? 'Mod+Ctrl+Z' : 'Alt+Shift+Z', editable: true },
+  { id: 'prevTab', label: 'Previous tab', where: 'Document tabs, or draft tabs while the agent panel has focus', def: isMac ? 'Mod+Ctrl+A' : 'Alt+Shift+A', editable: true },
+  { id: 'nextTab', label: 'Next tab', where: 'Document tabs, or draft tabs while the agent panel has focus', def: isMac ? 'Mod+Ctrl+S' : 'Alt+Shift+S', editable: true },
+  { id: 'viewSource', label: 'Show source', where: 'TeX, Markdown and HTML tabs', def: isMac ? 'Mod+Ctrl+X' : 'Alt+Shift+X', editable: true },
+  { id: 'viewPreview', label: 'Show preview', where: 'TeX (PDF), Markdown and HTML tabs', def: isMac ? 'Mod+Ctrl+C' : 'Alt+Shift+C', editable: true },
+  { id: 'viewSplit', label: 'Show split view', where: 'TeX, Markdown and HTML tabs', def: isMac ? 'Mod+Ctrl+V' : 'Alt+Shift+V', editable: true },
+  { id: 'toggleSidebar', label: 'Pin or auto-hide the sidebar', where: 'Repository home screen and workbench', def: 'Mod+B', editable: true },
+  { id: 'docFullscreen', label: 'Toggle document full screen', where: 'Document workspace', def: isMac ? 'Mod+Ctrl+E' : 'Alt+Shift+E', editable: true },
+  { id: 'focusMode', label: 'Toggle Focus mode', where: 'Document workspace', def: isMac ? 'Mod+Ctrl+R' : 'Alt+Shift+R', editable: true },
+];
+export const KEY_REFERENCE = [
+  { label: 'Find', keys: 'Mod+F', where: 'The last clicked view: PDF, TeX, Markdown, HTML, DjVu or the chat history' },
+  { label: 'Save the focused source editor', keys: 'Mod+S', where: 'TeX and Markdown source' },
+  { label: 'Undo', keys: 'Mod+Z', where: 'The focused document: source, preview, PDF or split view' },
+  { label: 'Redo', keys: 'Mod+Shift+Z', where: 'The focused document: source, preview, PDF or split view' },
+  { label: 'Dismiss a Note popup', keys: 'Escape', where: 'Note popups' },
+  { label: 'Inverse SyncTeX: show the source of a point', keys: 'Mod+Click', where: 'Compiled PDF' },
+];
+
+export function keyBinding(id, s = getState()) {
+  const saved = ((s.settings || {}).keyBindings || {})[id];
+  return saved || KEY_ACTIONS.find((a) => a.id === id).def;
+}
+
+/** Human-readable keys for this platform: ⌘⌃J on macOS, Ctrl+Alt+J elsewhere. */
+export function keyLabel(keys, mac = isMac) {
+  if (!keys) return t('None');
+  const parts = keys.split('+');
+  if (mac) {
+    const sym = { Mod: '⌘', Meta: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Escape: 'Esc' };
+    return parts.map((p) => sym[p] || (p === 'Click' ? t('click') : p)).join(parts.includes('Click') ? '' : '');
+  }
+  const name = { Mod: 'Ctrl', Meta: 'Win', Escape: 'Esc' };
+  return parts.map((p) => name[p] || (p === 'Click' ? t('click') : p)).join('+');
+}
+
+/** Whether a keydown event matches a key string. */
+export function matchesKey(e, keys) {
+  if (!keys) return false;
+  const parts = keys.split('+');
+  const key = parts[parts.length - 1];
+  const want = new Set(parts.slice(0, -1));
+  const mod = isMac ? e.metaKey : e.ctrlKey;
+  if (want.has('Mod') !== mod) return false;
+  if (want.has('Alt') !== e.altKey || want.has('Shift') !== e.shiftKey) return false;
+  if (isMac && want.has('Ctrl') !== e.ctrlKey) return false;
+  if (key.length === 1) return e.code === `Key${key.toUpperCase()}` || e.code === `Digit${key}` || e.key.toUpperCase() === key.toUpperCase();
+  return e.key === key;
+}
+
+/** A key string from a keydown event (for rebinding), or null for a lone modifier. */
+export function keyFromEvent(e) {
+  if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return null;
+  const parts = [];
+  if (isMac ? e.metaKey : e.ctrlKey) parts.push('Mod');
+  if (isMac && e.ctrlKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  if (!parts.length) return null; // a shortcut needs a modifier
+  const k = /^Key([A-Z])$/.exec(e.code) ? e.code.slice(3) : /^Digit(\d)$/.exec(e.code) ? e.code.slice(5) : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  parts.push(k);
+  return parts.join('+');
+}
+
+/** Shortcuts that are taken in the same context (the reference keys and other actions). */
+export function keyConflict(id, keys, s = getState()) {
+  if (!keys) return null;
+  const ref = KEY_REFERENCE.find((r) => r.keys === keys);
+  if (ref) return t(ref.label);
+  const other = KEY_ACTIONS.find((a) => a.id !== id && keyBinding(a.id, s) === keys);
+  return other ? t(other.label) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Tooltips for controls with a custom right-click action.
+
+export function clickTip(left, right) {
+  return `${t('Left-click: {a}', { a: left })}\n${t('Right-click: {a}', { a: right })}`;
+}
+
+/** The Pointer / Normal editing tooltips, from the active bindings. */
+export function gestureSummary(context, s = getState()) {
+  if (!gesturesEnabled(s)) return null;
+  const b = gestureBindings(context, s);
+  const parts = [];
+  for (const a of GESTURE_ACTIONS[context]) {
+    const x = b[a.id];
+    if (a.drag) {
+      const ways = [x.mouse && mouseName(x.mouse), x.key && t('{k}+drag', { k: x.key === 'Alt' && isMac ? 'Option' : t(x.key) })].filter(Boolean);
+      if (ways.length) parts.push(`${ways.join(t(' or '))}: ${t(a.label)}`);
+      continue;
+    }
+    // Click actions create the Note directly.
+    const direct = [x.mouse && mouseName(x.mouse), x.shiftClick && t('Shift + left-click')].filter(Boolean);
+    if (direct.length) parts.push(`${direct.join(t(' or '))}: ${t('Note at the click: quotes selected text inside it, or inserts a Note at that point')}`);
+  }
+  return parts;
+}
+
+export function pointerTooltip(s = getState()) {
+  const parts = gestureSummary('preview', s);
+  const base = t('Pointer: left-click and drag to read, follow links and select text');
+  return parts ? `${base}\n${parts.join('\n')}` : base;
+}
+
+export function editingTooltip(s = getState()) {
+  if (!gesturesEnabled(s)) return t('Normal editing: click to place the cursor, drag to select');
+  const parts = gestureSummary('source', s);
+  return `${t('Left-click to edit.')}\n${parts.join('\n')}`;
+}

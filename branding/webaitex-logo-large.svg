@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 659 208" width="659" height="208" role="img" aria-label="WebAiTeX"><style>@media (prefers-color-scheme: dark){.ink{stroke:#f3f4f6}}</style>
+<g transform="translate(24 24) scale(1.25)"><defs>
+    <linearGradient id="Lmbg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2563eb"/><stop offset=".55" stop-color="#7c3aed"/><stop offset="1" stop-color="#db2777"/>
+    </linearGradient>
+    <radialGradient id="Lmhl" cx="24" cy="12" r="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".32"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="Lmsp" x1="80" y1="14" x2="116" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fde68a"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#Lmbg)"/>
+  <rect width="128" height="128" rx="28" fill="url(#Lmhl)"/>
+  <path d="M18 92C18 112 41 114 45 94L55 36C59 15 80 15 80 31" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M102 26Q104.56 39.44 118 42Q104.56 44.56 102 58Q99.44 44.56 86 42Q99.44 39.44 102 26Z" fill="url(#Lmsp)"/>
+  <path d="M108 65.5Q109.3 70.7 114.5 72Q109.3 73.3 108 78.5Q106.7 73.3 101.5 72Q106.7 70.7 108 65.5Z" fill="#fff" opacity=".85"/>
+  <rect x="62" y="97" width="26" height="9" rx="4.5" fill="#fff" opacity=".8"/></g>
+<defs><linearGradient id="Lai" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563eb"/><stop offset=".55" stop-color="#7c3aed"/><stop offset="1" stop-color="#db2777"/></linearGradient></defs>
+  <g fill="none" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <path class="ink" d="M221 72L236 132L252 88.80000000000001L268 132L283 72M300 110L334 110A17 17 0 1 0 330.02 120.93M351 68L351 132M351 110A17 17 0 1 1 385 110A17 17 0 1 1 351 110M504 72L556 72M530 72L530 132M580 94L546 94L546 154L580 154M546 124L573 124M582 72L630 132M630 72L582 132" stroke="#111827"/>
+    <path d="M410 132L437 72L464 132M421 112L453 112M479 88L479 132" stroke="url(#Lai)"/>
+  </g>
+  <path d="M479 63.5Q480.9 71.1 488.5 73Q480.9 74.9 479 82.5Q477.1 74.9 469.5 73Q477.1 71.1 479 63.5Z" fill="#db2777"/>
+</svg>

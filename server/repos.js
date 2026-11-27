@@ -1,0 +1,174 @@
+// Per-repository runtime state: papers and their builds, the file watcher,
+// review rounds and connected browser tabs.
+import fs from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { Paper } from './papers.js';
+import { ReviewManager } from './review.js';
+import { LOCAL_DIR, ensureLocalDir, relPath, writeText, HttpError } from './files.js';
+import { loadConfig, writeJsonAtomic } from './config.js';
+import { indexChanged } from './fileindex.js';
+
+const contexts = new Map();
+
+export class RepoContext extends EventEmitter {
+  constructor(repo) {
+    super();
+    this.repo = repo;
+    this.papers = new Map();
+    this.paperInits = new Map();
+    const localDir = ensureLocalDir(repo);
+    this.settingsFile = path.join(localDir, 'settings.json');
+    const defaults = loadConfig();
+    let saved = {};
+    try { saved = JSON.parse(fs.readFileSync(this.settingsFile, 'utf8')); }
+    catch (err) { if (err.code !== 'ENOENT') throw err; }
+    this.settings = { autoBuild: defaults.autoBuild, reviewMode: defaults.reviewMode, ...saved };
+    if (!Object.hasOwn(saved, 'autoBuild') || !Object.hasOwn(saved, 'reviewMode')) {
+      writeJsonAtomic(this.settingsFile, this.settings);
+    }
+    this.review = new ReviewManager(this);
+    this.review.on('round', (ev) => this.emit('broadcast', { type: 'review', ...ev }));
+    this.startWatcher();
+  }
+
+  // One non-recursive watch per directory. Directory watches report changes
+  // to every entry, including files replaced by an atomic rename (editors and
+  // agents commonly write that way), which per-file inode watches would miss.
+  startWatcher() {
+    const pendingFs = new Set();
+    let timer = null;
+    this.dirWatchers = new Map();
+    const onEvent = (dirRel, filename) => {
+      if (!filename) return;
+      const f = dirRel ? path.join(dirRel, String(filename)) : String(filename);
+      if (f === '.git' || f.startsWith(`.git${path.sep}`)) {
+        if (/(HEAD|index|refs)/.test(f)) this.scheduleGitEvent();
+        return;
+      }
+      if (f === LOCAL_DIR || f.startsWith(`${LOCAL_DIR}${path.sep}`)) return;
+      const abs = path.join(this.repo, f);
+      for (const [root, p] of this.papers) {
+        // A paper whose main file was deleted (or its folder removed) is
+        // forgotten rather than rebuilt; opening it again starts afresh.
+        if (!fs.existsSync(p.mainAbs)) {
+          p.dispose();
+          this.papers.delete(root);
+          this.paperInits.delete(root);
+          continue;
+        }
+        if (p.isRelevantChange(abs)) p.sourceChanged(abs);
+      }
+      // A new directory needs its own watch.
+      try { if (!this.dirWatchers.has(f) && fs.lstatSync(abs).isDirectory()) this.watchTree(f); } catch { /* gone */ }
+      pendingFs.add(f.split(path.sep).join('/'));
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const paths = [...pendingFs];
+        pendingFs.clear();
+        indexChanged(this.repo, paths);
+        this.emit('broadcast', { type: 'fs', paths });
+        this.scheduleGitEvent();
+      }, 250);
+    };
+    this.onFsEvent = onEvent;
+    this.watchTree('');
+    // Git: only the files that signal commits, staging and branch changes.
+    for (const d of ['.git', path.join('.git', 'refs', 'heads')]) this.watchDir(d);
+  }
+
+  watchDir(rel) {
+    if (this.dirWatchers.has(rel) || this.dirWatchers.size >= 20000) return;
+    try {
+      const w = fs.watch(path.join(this.repo, rel), { persistent: false }, (event, filename) => {
+        if (event === 'rename' && !filename) return;
+        this.onFsEvent(rel, filename);
+        // Drop watches of directories that disappeared.
+        if (!fs.existsSync(path.join(this.repo, rel))) { try { w.close(); } catch { /* closed */ } this.dirWatchers.delete(rel); }
+      });
+      w.on('error', () => { try { w.close(); } catch { /* closed */ } this.dirWatchers.delete(rel); });
+      this.dirWatchers.set(rel, w);
+    } catch (e) {
+      if (!rel) this.watchError = e.message;
+    }
+  }
+
+  watchTree(rel) {
+    this.watchDir(rel);
+    let entries = [];
+    try { entries = fs.readdirSync(path.join(this.repo, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue; // symlinked directories are not followed
+      if (!rel && (e.name === '.git' || e.name === LOCAL_DIR)) continue;
+      if (e.name === 'node_modules') continue;
+      this.watchTree(rel ? path.join(rel, e.name) : e.name);
+    }
+  }
+
+  scheduleGitEvent() {
+    clearTimeout(this.gitTimer);
+    this.gitTimer = setTimeout(() => this.emit('broadcast', { type: 'git' }), 400);
+  }
+
+  async getPaper(root) {
+    if (this.papers.has(root)) {
+      await this.paperInits.get(root);
+      return this.papers.get(root);
+    }
+    const p = new Paper(this.repo, root, this.settings);
+    this.papers.set(root, p);
+    const init = p.init().catch(() => {});
+    this.paperInits.set(root, init);
+    p.on('state', () => this.emit('broadcast', { type: 'paper', root, status: p.status() }));
+    p.on('built', (res) => this.emit('broadcast', { type: 'built', root, status: p.status(), ok: res.ok, diagnostics: res.diagnostics }));
+    p.on('output', (chunk) => this.emit('broadcast', { type: 'build-output', root, chunk }));
+    await init;
+    return p;
+  }
+
+  updateSettings(patch) {
+    if ('autoBuild' in patch && typeof patch.autoBuild !== 'boolean') throw new HttpError(400, 'Invalid build mode');
+    if ('reviewMode' in patch && !['direct', 'review'].includes(patch.reviewMode)) throw new HttpError(400, 'Invalid review mode');
+    const next = { ...this.settings };
+    for (const key of ['autoBuild', 'reviewMode']) if (key in patch) next[key] = patch[key];
+    writeJsonAtomic(this.settingsFile, next);
+    Object.assign(this.settings, next);
+    if ('autoBuild' in patch) {
+      for (const p of this.papers.values()) {
+        if (!next.autoBuild) clearTimeout(p.timer);
+        else if (p.pending) p.scheduleBuild(100);
+      }
+    }
+    this.emit('broadcast', { type: 'repo-settings', repo: this.repo, settings: next });
+    return next;
+  }
+
+  workspaceFile() { return path.join(this.repo, LOCAL_DIR, 'workspace.json'); }
+
+  loadWorkspace() {
+    try { return JSON.parse(fs.readFileSync(this.workspaceFile(), 'utf8')); } catch { return null; }
+  }
+
+  saveWorkspace(ws) {
+    ensureLocalDir(this.repo);
+    writeJsonAtomic(this.workspaceFile(), ws, 0o644);
+  }
+
+  rel(abs) { return relPath(this.repo, abs); }
+
+  async writeFile(abs, text, opts) { return writeText(this.repo, abs, text, opts); }
+
+  dispose() {
+    for (const w of (this.dirWatchers || new Map()).values()) { try { w.close(); } catch { /* closed */ } }
+    this.dirWatchers = new Map();
+    for (const p of this.papers.values()) p.dispose();
+  }
+}
+
+export function getRepoContext(repo) {
+  let c = contexts.get(repo);
+  if (!c) { c = new RepoContext(repo); contexts.set(repo, c); }
+  return c;
+}
+
+export function allContexts() { return [...contexts.values()]; }

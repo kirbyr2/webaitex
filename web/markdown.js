@@ -1,0 +1,128 @@
+// Minimal, safe Markdown to HTML for assistant messages, with TeX math
+// ($…$, \\(…\\), $$…$$, \\[…\\]) typeset by KaTeX. Code stays literal.
+// Pipe tables use the Markdown preview's recognition (mdrender.js); labeled
+// links to files (relative or absolute paths, :line, #L12, #anchor) and bare
+// paths of the repository become workbench links handled by filerefs.js.
+import { replaceMath, displayBlock } from './math.js';
+import { tableAt } from './mdrender.js';
+
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// A file path: absolute or relative, with an extension and an optional
+// :line[:col][-end] or #L12[C3][-L20] suffix.
+const PATH = String.raw`(?:\.{1,2}\/|\/)?(?:[\w.@+~-]+\/)*[\w@+~-][\w.@+~-]*\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?::\d+)?(?:-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+)?)?`;
+const PATH_ONLY = new RegExp(`^${PATH}$`);
+const BARE_PATH = new RegExp(`(^|[\\s(\\[{"'“‘,;])(${PATH})(?=$|[\\s)\\]}"'”’,;:!?]|\\.(?:\\s|$))`, 'g');
+let roots = []; // the repository and the chat's folder while a reply renders
+
+/**
+ * Whether a bare path is a reference worth linking: an absolute path inside
+ * the repository (or the chat's folder), or a relative path with a folder or a
+ * line number. Labeled links are always links (an unresolvable one says so on click).
+ */
+function linkablePath(p) {
+  const file = p.replace(/(?::\d+(?::\d+)?(?:-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+)?)$/, '');
+  if (file.startsWith('/')) return roots.some((r) => r && file.startsWith(`${r.replace(/\/$/, '')}/`));
+  return file.includes('/') || file !== p;
+}
+
+function inline(src) {
+  const tokens = [];
+  const hold = (html) => { tokens.push(html); return `\u0000${tokens.length - 1}\u0000`; };
+  const fileLink = (target, labelHtml) => hold(`<a href="#" class="file-ref" data-file-ref="${target}">${labelHtml}</a>`);
+  // A code span holding just a path links the path (keeping the code style).
+  let s = String(src).replace(/`([^`\n]+)`/g, (_, c) => (PATH_ONLY.test(c.trim()) && linkablePath(c.trim()) ? fileLink(esc(c.trim()), `<code>${esc(c)}</code>`) : hold(`<code>${esc(c)}</code>`)));
+  s = replaceMath(s, hold);
+  let out = esc(s);
+  out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>');
+  // A Markdown image in a reply is not displayed: it becomes a link to the image (a file link inside the project).
+  out = out.replace(/!\[([^\]\n]*)\]\((?:&lt;)?([^)\s]+?)(?:&gt;)?\)/g, (m, alt, target) => {
+    if (/^https?:\/\//i.test(target)) return hold(`<a href="${target}" target="_blank" rel="noopener noreferrer">${alt || target}</a>`);
+    if (/^(?:javascript|data|mailto):/i.test(target)) return m;
+    return fileLink(target, alt || target);
+  });
+  out = out.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`));
+  // A file of the repository: [label](path), [label](/abs/path:12), [label](path#L12), [label](doc.md#anchor).
+  out = out.replace(/\[([^\]\n]+)\]\((?:&lt;)?((?!https?:|mailto:|javascript:|data:|#)[^)\s]+?)(?:&gt;)?\)/g, (_, label, target) => fileLink(target, label));
+  // Bare paths in the text: /abs/repo/file.md:12, dir/file.tex, main.tex:40.
+  out = out.replace(BARE_PATH, (m, pre, p) => (linkablePath(p) ? `${pre}${fileLink(p, p)}` : m));
+  out = out.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[Number(i)]);
+  return out;
+}
+
+const COPY_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+const WRAP_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h15a3 3 0 0 1 0 6h-4"/><path d="m16 16-2 2 2 2"/><path d="M3 18h7"/></svg>';
+
+/** The text a code block's copy button copies: its body, without fences or language tag. */
+export function codeBlockText(pre) {
+  const code = pre && pre.querySelector('code');
+  return code ? code.textContent : '';
+}
+
+/** opts.roots: folders whose absolute paths are linked (the repository, the chat's working folder). */
+export function renderMarkdown(src, opts = {}) {
+  roots = opts.roots || [];
+  const lines = String(src || '').replace(/\r\n/g, '\n').split('\n');
+  const html = [];
+  let i = 0;
+  let para = [];
+  const flush = () => { if (para.length) { html.push(`<p>${para.map(inline).join('<br>')}</p>`); para = []; } };
+  while (i < lines.length) {
+    const l = lines[i];
+    // A fence of three or more backticks or tildes (indented up to three
+    // spaces); it closes with the same character, at least as long.
+    const fence = /^( {0,3})(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/.exec(l);
+    if (fence) {
+      flush();
+      const indent = fence[1].length;
+      const close = new RegExp(`^ {0,3}${fence[2][0] === '`' ? '`' : '~'}{${fence[2].length},}\\s*$`);
+      const buf = [];
+      i += 1;
+      while (i < lines.length && !close.test(lines[i])) { buf.push(indent ? lines[i].replace(new RegExp(`^ {0,${indent}}`), '') : lines[i]); i += 1; }
+      i += 1;
+      const lang = fence[3] ? `<span class="code-lang">${esc(fence[3])}</span>` : '';
+      html.push(`<pre class="code-block">${lang}<span class="code-corner" data-ui><button type="button" class="code-wrap" data-wrap-code aria-pressed="true" title="Wrap long lines" aria-label="Wrap long lines">${WRAP_SVG}</button><button type="button" class="code-copy" data-copy-code title="Copy code" aria-label="Copy code">${COPY_SVG}</button></span><code${fence[3] ? ` data-lang="${esc(fence[3])}"` : ''}>${esc(buf.join('\n'))}</code></pre>`);
+      continue;
+    }
+    const dm = displayBlock(lines, i);
+    if (dm) { flush(); html.push(dm.html); i = dm.next; continue; }
+    // A table renders once its header and complete delimiter row are there (also while streaming).
+    const tbl = tableAt(lines, i, { strict: true });
+    if (tbl) {
+      flush();
+      const cell = (tag, c, k) => `<${tag}${tbl.align[k] ? ` style="text-align:${tbl.align[k]}"` : ''}>${inline(c)}</${tag}>`;
+      html.push(`<div class="chat-table" data-md="${esc(lines.slice(i, tbl.next).join('\n'))}"><table><thead><tr>${tbl.head.map((c, k) => cell('th', c, k)).join('')}</tr></thead><tbody>${tbl.rows.map((r) => `<tr>${tbl.head.map((_, k) => cell('td', r.cells[k] || '', k)).join('')}</tr>`).join('')}</tbody></table></div>`);
+      i = tbl.next;
+      continue;
+    }
+    const h = /^(#{1,4})\s+(.*)$/.exec(l);
+    if (h) { flush(); html.push(`<h${h[1].length + 2}>${inline(h[2])}</h${h[1].length + 2}>`); i += 1; continue; }
+    if (/^\s*([-*+]|\d+\.)\s+/.test(l)) {
+      flush();
+      const ordered = /^\s*\d+\./.test(l);
+      const items = [];
+      while (i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i])) {
+        let item = lines[i].replace(/^\s*([-*+]|\d+\.)\s+/, '');
+        i += 1;
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+\.)\s+/.test(lines[i])) { item += ` ${lines[i].trim()}`; i += 1; }
+        items.push(`<li>${inline(item)}</li>`);
+      }
+      html.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    if (/^>\s?/.test(l)) {
+      flush();
+      const buf = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^>\s?/, '')); i += 1; }
+      html.push(`<blockquote>${buf.map(inline).join('<br>')}</blockquote>`);
+      continue;
+    }
+    if (/^\s*$/.test(l)) { flush(); i += 1; continue; }
+    if (/^(-{3,}|\*{3,})\s*$/.test(l)) { flush(); html.push('<hr>'); i += 1; continue; }
+    para.push(l);
+    i += 1;
+  }
+  flush();
+  return html.join('');
+}

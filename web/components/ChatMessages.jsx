@@ -1,0 +1,322 @@
+// Messages of an agent conversation: user messages (Markdown from native
+// history, images, hover actions: Edit message, Copy message, Message
+// details) and replies (Markdown with annotation targets, copy buttons on
+// tables and formulas, wrap toggles on code, Copy, Retry and Branch).
+import { useState } from 'preact/hooks';
+import { getState, setState, useStore } from '../store.js';
+import { api } from '../api.js';
+import { t } from '../i18n.js';
+import { copyText, editSentMessage, retryReply, branchAtReply } from '../actions.js';
+import { copyMathSource } from '../math.js';
+import { redact } from '../../shared/message.js';
+import { openLightbox } from './Chrome.jsx';
+import { renderMarkdown, codeBlockText } from '../markdown.js';
+import { fileRefClick } from '../filerefs.js';
+import { replyBase } from '../replynotes.jsx';
+import { effortLabel } from './AgentPanel.jsx';
+import { IconCopy, IconInfo, IconImage, IconEdit, IconRefresh, IconCodex, IconClaude } from './icons.jsx';
+import { DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
+
+// Tiny identity marks: the user's emoji (upper right of their messages) and
+// the model's logo (upper left of replies), the agent's logo when the model
+// has none. Marks of model families (transparent PNG, built by
+// branding/build-model-icons.cjs); the OpenAI mark has a variant for dark themes.
+const MODEL_MARKS = [[/claude|opus|sonnet|haiku|fable/i, 'claude', false], [/gpt|codex|openai|^o\d/i, 'openai', true]];
+function ReplyMark({ agent, model }) {
+  const [failed, setFailed] = useState(false);
+  const hit = model && !failed ? MODEL_MARKS.find(([re]) => re.test(model)) : null;
+  const title = model || (agent === 'claude' ? 'Claude Code' : 'Codex');
+  if (hit) {
+    return (
+      <span class="reply-mark" title={title} aria-hidden="true">
+        <img class={hit[2] ? 'mark-light' : ''} src={`/model-icons/${hit[1]}.png`} alt="" onError={() => setFailed(true)} />
+        {hit[2] && <img class="mark-dark" src={`/model-icons/${hit[1]}-dark.png`} alt="" />}
+      </span>
+    );
+  }
+  return <span class={`reply-mark agent-${agent}`} title={title} aria-hidden="true">{agent === 'claude' ? <IconClaude size={11} /> : <IconCodex size={11} />}</span>;
+}
+function UserMark() {
+  const emoji = useStore((s) => (s.settings && s.settings.userEmoji) || DEFAULT_USER_EMOJI);
+  return <span class="user-mark" aria-hidden="true">{emoji}</span>;
+}
+
+const AGENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
+const imageSrc = (im) => (im.url ? im.url : im.data ? `data:${im.mime || 'image/png'};base64,${im.data}` : null);
+
+/** The images of a user message: live (attachment URLs) or from native history (inline data). */
+export function messageImages(msg) {
+  if (msg.images && msg.images.length) return msg.images;
+  return (msg.parts || []).filter((p) => p.type === 'image');
+}
+
+/**
+ * A user message as Markdown with its images below (an image-only message
+ * shows just the images, with no text container).
+ */
+export function UserMessageBody({ text, images }) {
+  const gallery = images.map((im) => ({ src: imageSrc(im), name: im.name })).filter((x) => x.src);
+  return (
+    <>
+      {(text || '').trim() && <div class="md user-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(text, { roots: [getState().repo && getState().repo.path] }) }} />}
+      {images.length > 0 && (
+        <div class="msg-images">
+          {images.map((im, i) => {
+            const src = imageSrc(im);
+            return src ? <img key={i} src={src} alt={im.name || ''} onClick={() => openLightbox(gallery, gallery.findIndex((g) => g.src === src))} /> : <span key={i} class="attach-chip">{im.name || im.path || t('image')}</span>;
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function UserMessage({ msg, agent, sessionId }) {
+  const [showDetails, setShowDetails] = useState(false);
+  const images = messageImages(msg);
+  const copy = () => copyText(msg.text || '');
+  return (
+    <div class={`msg user ${msg.pending ? 'pending' : ''} ${images.length && !(msg.text || '').trim() ? 'image-only' : ''}`} data-msg-id={msg.id}>
+      <UserMark />
+      <UserMessageBody text={msg.text} images={images} />
+      <div class="msg-actions" data-ui>
+        {sessionId && !msg.pending && (
+          <button class="btn icon tiny" data-action="edit-message" title={t('Edit message')} aria-label={t('Edit message')}
+            onClick={() => editSentMessage({ agent, sessionId, msg })}><IconEdit size={14} /></button>
+        )}
+        <button class="btn icon tiny" data-action="copy-message" title={t('Copy message')} aria-label={t('Copy message')} onClick={copy}><IconCopy size={14} /></button>
+        <button class={`btn icon tiny ${showDetails ? 'on' : ''}`} data-action="message-details" title={t('Message details')} aria-label={t('Message details')} aria-pressed={showDetails} onClick={() => setShowDetails((x) => !x)}><IconInfo size={14} /></button>
+      </div>
+      {showDetails && (
+        <pre class="msg-details">{redact({
+          agent: AGENT_NAMES[agent],
+          text: msg.text,
+          images: images.map((im) => `${im.name || im.path || 'image'} (${im.mime || 'image'})`),
+          parameters: msg.details ? { ...msg.details, text: undefined, images: undefined, locations: undefined } : (msg.params || {}),
+          submittedAt: msg.at,
+        })}</pre>
+      )}
+    </div>
+  );
+}
+
+function ToolItem({ item }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div class={`tool-item ${item.status || ''}`}>
+      <button class="tool-head" onClick={() => setOpen((x) => !x)}>
+        <span class={`tool-dot ${item.status || ''}`} />
+        <span class="tool-title">{item.title}</span>
+      </button>
+      {open && (
+        <div class="tool-body">
+          {item.detail && <pre>{item.detail}</pre>}
+          {item.output && <pre class="out">{item.output}</pre>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** An image the agent output as native image content: inline data, or a file it generated on the VPS. */
+function AgentImage({ agent, sessionId, cwd, item }) {
+  const [failed, setFailed] = useState(false);
+  const src = item.data ? imageSrc(item) : (item.path && !item.unavailable ? api.url('/api/agents/image', { agent, sessionId, cwd, path: item.path }) : null);
+  const name = item.path ? item.path.split('/').pop() : 'image.png';
+  const download = item.data ? src : (src ? `${src}&download=1` : null);
+  if (!src || failed) {
+    return <div class="agent-image unavailable"><IconImage size={15} /> {t('Image preview unavailable')}{item.path ? <code>{item.path}</code> : null}</div>;
+  }
+  return (
+    <figure class="agent-image">
+      <img src={src} alt={name} loading="lazy" onError={() => setFailed(true)} onClick={() => openLightbox([{ src, name, download }])} title={t('Click to enlarge')} />
+      <figcaption>
+        <span class="ellipsis">{item.path || name}</span>
+        <a class="btn tiny" href={download} download={name}>{t('Download')}</a>
+      </figcaption>
+    </figure>
+  );
+}
+
+/** Tool cards are shown only while their tool runs (Codex and Claude Code alike). */
+const visibleItem = (it) => it.kind !== 'tool' || it.status === 'running';
+
+/** Clicks on the controls inside rendered Markdown: code copy and wrap, table and formula copy. */
+function markdownControls(e) {
+  const btn = e.target.closest && e.target.closest('[data-copy-code], [data-wrap-code], [data-copy-md]');
+  if (!btn) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  if (btn.hasAttribute('data-wrap-code')) {
+    const pre = btn.closest('pre');
+    const off = pre.classList.toggle('nowrap');
+    btn.setAttribute('aria-pressed', off ? 'false' : 'true');
+    return true;
+  }
+  if (btn.hasAttribute('data-copy-code')) copyText(codeBlockText(btn.closest('pre')), t('Code copied'));
+  else copyText(btn.dataset.copyMd || '', t('Copied'));
+  btn.classList.add('copied');
+  setTimeout(() => btn.classList.remove('copied'), 1200);
+  return true;
+}
+
+/** Tooltips of the Markdown controls (translated on first hover). */
+function titleControls(e) {
+  const btn = e.target.closest && e.target.closest('[data-copy-code], [data-wrap-code]');
+  if (btn && !btn.dataset.titled) {
+    btn.dataset.titled = '1';
+    const label = btn.hasAttribute('data-wrap-code') ? t('Wrap long lines') : t('Copy code');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  }
+}
+
+// One floating copy button for the table under the pointer (formulas get none:
+// copying a selection that includes them copies their TeX source).
+let floatBtn = null;
+function hoverCopy(e) {
+  const host = e.target.closest && e.target.closest('.chat-table[data-md]');
+  if (!host) return;
+  if (!floatBtn) {
+    floatBtn = document.createElement('button');
+    floatBtn.type = 'button';
+    floatBtn.className = 'md-copy-float';
+    floatBtn.setAttribute('data-ui', '');
+    floatBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+    floatBtn.addEventListener('mousedown', (ev) => ev.preventDefault());
+    floatBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const h = floatBtn.__host;
+      if (!h) return;
+      copyText(h.getAttribute('data-md'), t('Table copied'));
+    });
+    floatBtn.addEventListener('mouseleave', (ev) => { if (!floatBtn.__host || !floatBtn.__host.contains(ev.relatedTarget)) hideCopy(); });
+    document.body.appendChild(floatBtn);
+  }
+  floatBtn.title = t('Copy table as Markdown');
+  floatBtn.setAttribute('aria-label', floatBtn.title);
+  floatBtn.__host = host;
+  const r = host.getBoundingClientRect();
+  floatBtn.style.left = `${Math.min(window.innerWidth - 26, r.right - 22)}px`;
+  floatBtn.style.top = `${Math.max(0, r.top + 2)}px`;
+  floatBtn.hidden = false;
+  watchCopy(true);
+}
+function hideCopy() { if (floatBtn) { floatBtn.hidden = true; floatBtn.__host = null; } watchCopy(false); }
+/**
+ * While the button shows, it hides as soon as the pointer is over anything but
+ * its table or itself, or the view changes under a still pointer (a panel or
+ * view switch by keyboard, scrolling, the window losing focus): the table may
+ * be gone or hidden without any mouseleave.
+ */
+const copyGuards = [
+  ['pointermove', (e) => { const h = floatBtn && floatBtn.__host; if (!h || !h.isConnected || !h.getClientRects().length || !(e.target === floatBtn || h.contains(e.target))) hideCopy(); }],
+  ['pointerdown', (e) => { if (e.target !== floatBtn) hideCopy(); }],
+  ['keydown', () => hideCopy()],
+  ['scroll', () => hideCopy()],
+  ['wheel', () => hideCopy()],
+  ['blur', () => hideCopy()],
+];
+let copyWatched = false;
+function watchCopy(on) {
+  if (on === copyWatched) return;
+  copyWatched = on;
+  for (const [type, f] of copyGuards) (on ? window.addEventListener : window.removeEventListener).call(window, type, f, true);
+}
+
+export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, running = false, model = null }) {
+  if (!msg.live && !msg.items.some(visibleItem)) return null;
+  const original = msg.items.filter((it) => it.kind === 'assistant').map((it) => it.text).join('\n\n');
+  const mdOpts = { roots: [getState().repo && getState().repo.path, cwd] };
+  const done = !msg.live && !msg.items.some((it) => it.streaming);
+  return (
+    <div class="msg assistant" data-chat-cwd={cwd || undefined} data-msg-id={msg.id} onCopy={copyMathSource}
+      onClick={(e) => { if (!fileRefClick(e)) markdownControls(e); }}
+      onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
+      onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref')) e.preventDefault(); }}
+      onMouseOver={(e) => { titleControls(e); hoverCopy(e); }}
+      onMouseMove={(e) => { if (!floatBtn || floatBtn.hidden) hoverCopy(e); /* back after a key or scroll hid it, pointer still on the table */ }}>
+      <ReplyMark agent={agent} model={msg.model || model} />
+      {msg.items.map((it, i) => {
+        if (it.kind === 'assistant') {
+          const base = it.streaming ? null : replyBase(agent, sessionId, { ...it, turnId: it.turnId || msg.turnId });
+          return (
+            <div key={it.id || i} data-item-id={it.id || undefined}>
+              <div class={`md ${it.streaming ? 'streaming' : ''}`} data-reply-ref={base || undefined} dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text, mdOpts) }} />
+            </div>
+          );
+        }
+        if (it.kind === 'image') return <AgentImage key={it.id || i} agent={agent} sessionId={sessionId} cwd={cwd} item={it} />;
+        if (!visibleItem(it)) return null;
+        if (it.kind === 'tool') return <ToolItem key={it.id || i} item={it} />;
+        if (it.kind === 'reasoning') return <details key={it.id || i} class="reasoning"><summary>{t('Reasoning')}</summary><div class="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} /></details>;
+        if (it.kind === 'plan') return <div key={it.id || i} class="plan md" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text, mdOpts) }} />;
+        if (it.kind === 'error') return <div key={it.id || i} class="msg-error">{it.text}</div>;
+        if (it.kind === 'note') return <div key={it.id || i} class="msg-note-line">{it.text}</div>;
+        return null;
+      })}
+      {done && original && (
+        <div class="msg-tools reply-tools" data-ui>
+          <button class="btn icon tiny" data-action="copy-reply" title={t('Copy original text')} aria-label={t('Copy original text')} onClick={() => copyText(original)}><IconCopy size={14} /></button>
+          {sessionId && <button class="btn icon tiny" data-action="retry" title={t('Retry')} aria-label={t('Retry')} onClick={() => setState({ retryDialog: { agent, sessionId, msgId: msg.id, later } })}><IconRefresh size={14} /></button>}
+          {sessionId && <button class="btn icon tiny" data-action="branch" title={t('Branch conversation')} aria-label={t('Branch conversation')} disabled={running && agent === 'codex'} onClick={() => branchAtReply({ agent, sessionId, msg })}><IconBranch /></button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const IconBranch = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="8" r="2" /><path d="M6 7v10" /><path d="M18 10c0 4-6 3-11.5 7.5" />
+  </svg>
+);
+
+/**
+ * Retry: choose the model and effort (the original reply's are selected),
+ * then Regenerate rewinds to that turn and resends its original input.
+ */
+export function RetryDialog() {
+  const d = useStore((s) => s.retryDialog);
+  const caps = useStore((s) => s.caps);
+  const chat = useStore((s) => (d ? (s.chats || {})[`${d.agent}:${d.sessionId}`] : null));
+  const msgs = (chat && chat.messages) || [];
+  const i = d ? msgs.findIndex((m) => m.id === d.msgId) : -1;
+  const user = i > 0 ? [...msgs.slice(0, i)].reverse().find((m) => m.role === 'user') : null;
+  const orig = (user && user.params) || {};
+  const models = ((caps || {})[d ? d.agent : 'codex'] || {}).models || [];
+  const [model, setModel] = useState(null);
+  const [effort, setEffort] = useState(null);
+  if (!d) return null;
+  const m = model ?? (orig.model || '');
+  const entry = models.find((x) => x.id === m || x.model === m) || null;
+  const efforts = (entry && (entry.efforts || entry.supportedReasoningEfforts || []).map((x) => (typeof x === 'string' ? x : x.reasoningEffort || x.effort || x.id)).filter(Boolean)) || [];
+  const eff = effort ?? (orig.effort && (!efforts.length || efforts.includes(orig.effort)) ? orig.effort : '');
+  const later = i >= 0 && msgs.slice(i + 1).some((x) => x.role === 'user' || x.role === 'assistant');
+  const close = () => { setModel(null); setEffort(null); setState({ retryDialog: null }); };
+  return (
+    <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+      <div class="modal retry-dialog" role="dialog" aria-label={t('Retry')}>
+        <div class="modal-title">{t('Retry')}</div>
+        <label class="field">{t('Model')}
+          <select value={m} onChange={(e) => { setModel(e.currentTarget.value); setEffort(null); }}>
+            {!models.some((x) => x.id === m || x.model === m) && <option value={m}>{m || t('Native default')}</option>}
+            {models.map((x) => <option key={x.id} value={x.id}>{x.displayName || x.name || x.id}</option>)}
+          </select>
+        </label>
+        <label class="field">{t('Effort')}
+          <select value={eff} onChange={(e) => setEffort(e.currentTarget.value)}>
+            <option value="">{t('Default effort')}</option>
+            {efforts.map((x) => <option key={x} value={x}>{effortLabel(x)}</option>)}
+          </select>
+        </label>
+        {later && <div class="file-banner warn small" role="alert">{t('Retrying will replace this reply and delete all later messages')}</div>}
+        <div class="modal-actions">
+          <span class="spacer" />
+          <button class="btn" onClick={close}>{t('Cancel')}</button>
+          <button class="btn primary" data-action="regenerate" onClick={() => { const x = d; close(); retryReply({ agent: x.agent, sessionId: x.sessionId, msgId: x.msgId, settings: { model: m || null, effort: eff || null } }); }}>{t('Regenerate')}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
