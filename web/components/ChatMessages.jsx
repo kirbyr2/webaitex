@@ -174,7 +174,11 @@ function titleControls(e) {
 // One floating copy button for the table under the pointer (formulas get none:
 // copying a selection that includes them copies their TeX source).
 let floatBtn = null;
+// Set by scrolling: content moving under a still pointer (which browsers report
+// as mouseover) does not bring the button back; only a real pointer move does.
+let copyQuiet = false;
 function hoverCopy(e) {
+  if (copyQuiet) return;
   const host = e.target.closest && e.target.closest('.chat-table[data-md]');
   if (!host) return;
   if (!floatBtn) {
@@ -193,28 +197,56 @@ function hoverCopy(e) {
     floatBtn.addEventListener('mouseleave', (ev) => { if (!floatBtn.__host || !floatBtn.__host.contains(ev.relatedTarget)) hideCopy(); });
     document.body.appendChild(floatBtn);
   }
+  // Only over the part of the table itself (not its full-width wrapper) that
+  // is on screen: when its top has scrolled away the button sits at the top of
+  // the visible part, never above the chat (over the toolbar); a sliver too
+  // small to hold it shows none.
+  const vis = visibleRect(host.querySelector('table') || host);
+  if (!vis || vis.bottom - vis.top < 28 || vis.right - vis.left < 28 || !inside(vis, e.clientX, e.clientY)) { hideCopy(); return; }
   floatBtn.title = t('Copy table as Markdown');
   floatBtn.setAttribute('aria-label', floatBtn.title);
   floatBtn.__host = host;
-  const r = host.getBoundingClientRect();
-  floatBtn.style.left = `${Math.min(window.innerWidth - 26, r.right - 22)}px`;
-  floatBtn.style.top = `${Math.max(0, r.top + 2)}px`;
+  floatBtn.__vis = vis;
+  floatBtn.style.left = `${vis.right - 24}px`;
+  floatBtn.style.top = `${vis.top + 2}px`;
   floatBtn.hidden = false;
   watchCopy(true);
 }
-function hideCopy() { if (floatBtn) { floatBtn.hidden = true; floatBtn.__host = null; } watchCopy(false); }
+/** The part of el inside the window and every clipping (scrolling) ancestor, or null. */
+function visibleRect(el) {
+  if (!el.isConnected || !el.getClientRects().length) return null;
+  const r = el.getBoundingClientRect();
+  let v = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  const clip = (b) => { v = { left: Math.max(v.left, b.left), top: Math.max(v.top, b.top), right: Math.min(v.right, b.right), bottom: Math.min(v.bottom, b.bottom) }; };
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const s = getComputedStyle(p);
+    if (s.overflowX !== 'visible' || s.overflowY !== 'visible') clip(p.getBoundingClientRect());
+  }
+  clip({ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
+  return v.right > v.left && v.bottom > v.top ? v : null;
+}
+const inside = (v, x, y) => x >= v.left && x <= v.right && y >= v.top && y <= v.bottom;
+function hideCopy() { if (floatBtn) { floatBtn.hidden = true; floatBtn.__host = null; floatBtn.__vis = null; } watchCopy(false); }
 /**
- * While the button shows, it hides as soon as the pointer is over anything but
- * its table or itself, or the view changes under a still pointer (a panel or
- * view switch by keyboard, scrolling, the window losing focus): the table may
- * be gone or hidden without any mouseleave.
+ * While the button shows, it hides as soon as the pointer is anywhere but over
+ * the visible part of its table or the button itself (checked by position, so
+ * overlays and tooltips cannot keep it alive), when the pointer leaves the
+ * window, or when the view changes under a still pointer (a key, scrolling,
+ * resizing, the window losing focus): the table may be gone or have moved.
+ * Scrolling hides it for good until the pointer moves again.
  */
 const copyGuards = [
-  ['pointermove', (e) => { const h = floatBtn && floatBtn.__host; if (!h || !h.isConnected || !h.getClientRects().length || !(e.target === floatBtn || h.contains(e.target))) hideCopy(); }],
+  ['pointermove', (e) => {
+    const h = floatBtn && floatBtn.__host;
+    if (!h || !h.isConnected || !h.getClientRects().length) { hideCopy(); return; }
+    if (e.target !== floatBtn && !(floatBtn.__vis && inside(floatBtn.__vis, e.clientX, e.clientY) && h.contains(e.target))) hideCopy();
+  }],
   ['pointerdown', (e) => { if (e.target !== floatBtn) hideCopy(); }],
+  ['pointerout', (e) => { if (!e.relatedTarget) hideCopy(); }], // left the window
   ['keydown', () => hideCopy()],
-  ['scroll', () => hideCopy()],
-  ['wheel', () => hideCopy()],
+  ['scroll', () => { copyQuiet = true; hideCopy(); }],
+  ['wheel', () => { copyQuiet = true; hideCopy(); }],
+  ['resize', () => hideCopy()],
   ['blur', () => hideCopy()],
 ];
 let copyWatched = false;
@@ -235,7 +267,11 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
       onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref')) e.preventDefault(); }}
       onMouseOver={(e) => { titleControls(e); hoverCopy(e); }}
-      onMouseMove={(e) => { if (!floatBtn || floatBtn.hidden) hoverCopy(e); /* back after a key or scroll hid it, pointer still on the table */ }}>
+      onWheel={() => { copyQuiet = true; hideCopy(); }}
+      onMouseMove={(e) => {
+        if (e.movementX || e.movementY) copyQuiet = false; // a real move, not content scrolling under the pointer
+        if (!floatBtn || floatBtn.hidden) hoverCopy(e); /* back after a key or scroll hid it, pointer still on the table */
+      }}>
       <ReplyMark agent={agent} model={msg.model || model} />
       {msg.items.map((it, i) => {
         if (it.kind === 'assistant') {
