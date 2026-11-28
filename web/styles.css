@@ -1634,9 +1634,10 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .msg.assistant > .reply-mark { position: absolute; top: 3px; left: 3px; width: 11px; height: 11px; display: inline-flex; pointer-events: none; user-select: none; opacity: .9; }
 .msg.assistant > .reply-mark img { width: 11px; height: 11px; display: block; }
 .msg.assistant > .reply-mark.agent-codex { color: var(--text); }
-.reply-mark .mark-dark { display: none; }
-:root[data-theme="dark"] .reply-mark .mark-light { display: none; }
-:root[data-theme="dark"] .reply-mark .mark-dark { display: block; }
+/* Theme variants must out-rank the `display: block` above, or both marks show side by side. */
+.msg.assistant > .reply-mark img.mark-dark { display: none; }
+:root[data-theme="dark"] .msg.assistant > .reply-mark img.mark-light { display: none; }
+:root[data-theme="dark"] .msg.assistant > .reply-mark img.mark-dark { display: block; }
 .emoji-setting { display: flex; flex-direction: column; gap: 4px; }
 .emoji-setting .emoji-row { display: flex; align-items: center; gap: 8px; }
 .emoji-setting .emoji-input { width: 3.2em; font-size: 18px; text-align: center; padding: 2px 4px; caret-color: transparent; }
