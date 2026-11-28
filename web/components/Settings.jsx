@@ -7,7 +7,7 @@ import { clearDirectoryCache } from '../repository-browser/core.js';
 import { useStore, setState, getState } from '../store.js';
 import { t, LANGUAGES } from '../i18n.js';
 import { shareUrl } from './ShareDialog.jsx';
-import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, resetWorkspace, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings } from '../actions.js';
+import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, resetWorkspace, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools } from '../actions.js';
 import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaude, IconTerminal, IconCopy } from './icons.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
 import {
@@ -536,6 +536,31 @@ function AgentPage({ agent }) {
 // ---------------------------------------------------------------------------
 // LaTeX
 
+const TEX_TOOL_NAMES = ['latexmk', 'synctex', 'pdflatex', 'xelatex', 'lualatex'];
+
+/** Where the TeX programs are found (the TeX bin directory first, then the service's PATH). */
+function TexEnvironment({ settings, tools }) {
+  const missing = !tools.latexmk || !tools.synctex;
+  return (
+    <section id="tex-environment">
+      <h4>{t('LaTeX environment')}</h4>
+      <TextSetting k="texBinDir" settings={settings} label={t('TeX bin directory')} placeholder={t('use the system PATH')}
+        help={t('The folder that holds latexmk, synctex and pdflatex, e.g. /usr/local/texlive/2026/bin/x86_64-linux or ~/.TinyTeX/bin/x86_64-linux. Builds, PDF ↔ source jumps and formula previews look for their programs here first.')} />
+      <ul class="tex-tools">
+        {TEX_TOOL_NAMES.map((n) => (
+          <li key={n} class={tools[n] ? 'found' : 'missing'}>
+            <span class="tex-tool-mark" aria-hidden="true">{tools[n] ? '✓' : '✗'}</span>
+            <code>{n}</code>
+            <span class="tex-tool-path">{tools[n] || t('not found')}</span>
+          </li>
+        ))}
+      </ul>
+      {missing && <p class="tex-tools-warn small">{t('latexmk and synctex are needed to build papers and to jump between the PDF and the source. Install TeX Live or TinyTeX, then enter its bin directory above.')}</p>}
+      <button class="btn small" onClick={refreshTexTools}>{t('Check again')}</button>
+    </section>
+  );
+}
+
 function LatexPage() {
   const settings = useStore((s) => s.settings || {});
   const info = useStore((s) => s.serverInfo || {});
@@ -545,6 +570,7 @@ function LatexPage() {
   const nt = { encoding: 'UTF-8', engine: 'project', ...(settings.newTexDefaults || {}) };
   return (
     <>
+      <TexEnvironment settings={settings} tools={info.texTools || {}} />
       <section id="repo-defaults">
         <h4>{t('Defaults for new repositories')}</h4>
         <p class="muted small">{t('A repository takes these values the first time it is opened. Change the current repository from the PDF toolbar’s … menu.')}</p>

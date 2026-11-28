@@ -1340,4 +1340,10 @@ export default {
   "Goal mode · {s}": "目标模式 · {s}",
   "No goal. Check Goal to set one.": "没有目标。勾选“目标”即可设置。",
   "{a} stops pursuing “{c}” and the conversation has no goal afterwards. The conversation and its files are not changed.": "{a} 将不再追求“{c}”,此后对话没有目标。对话及其文件不会改变。",
+  "LaTeX environment": "LaTeX 环境",
+  "TeX bin directory": "TeX bin 目录",
+  "use the system PATH": "沿用系统 PATH",
+  "not found": "未找到",
+  "The folder that holds latexmk, synctex and pdflatex, e.g. /usr/local/texlive/2026/bin/x86_64-linux or ~/.TinyTeX/bin/x86_64-linux. Builds, PDF ↔ source jumps and formula previews look for their programs here first.": "存放 latexmk、synctex、pdflatex 的文件夹，例如 /usr/local/texlive/2026/bin/x86_64-linux 或 ~/.TinyTeX/bin/x86_64-linux。论文编译、PDF 与源码互相跳转和公式预览都会先在这里找程序。",
+  "latexmk and synctex are needed to build papers and to jump between the PDF and the source. Install TeX Live or TinyTeX, then enter its bin directory above.": "编译论文和在 PDF 与源码之间跳转需要 latexmk 和 synctex。请安装 TeX Live 或 TinyTeX，然后在上面填写它的 bin 目录。",
 };

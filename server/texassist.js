@@ -12,11 +12,12 @@ import { HttpError, relPath, repoPath } from './files.js';
 import { paperSourceFiles, toRepoRelOrAbs } from './papers.js';
 import { extractLabels, extractBibResources, parseBib, graphicsPaths, stripTexComments } from '../shared/texrefs.js';
 import { directiveProgram } from './encoding.js';
+import { texEnv } from './texenv.js';
 
 function buildEnv(paper) {
   if (paper && paper.buildEnv) return paper.buildEnv();
   const cfg = loadConfig();
-  const env = { ...process.env };
+  const env = texEnv(process.env, cfg);
   if (cfg.texmfHome) env.TEXMFHOME = cfg.texmfHome;
   if (cfg.bibInputs) env.BIBINPUTS = `${cfg.bibInputs}${path.delimiter}${env.BIBINPUTS || ''}`;
   return env;

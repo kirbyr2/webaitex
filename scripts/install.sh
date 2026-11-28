@@ -28,11 +28,15 @@ missing=0
 need node "Node.js 20 or newer"
 need npm "npm"
 need git "Git"
-need latexmk "TeX Live / TinyTeX with latexmk"
-need synctex "SyncTeX command-line tool (part of TeX Live)"
 [ "$missing" = 0 ] || exit 1
 node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' || { echo "Node.js 20 or newer is required" >&2; exit 1; }
 for opt in claude codex bwrap; do command -v "$opt" >/dev/null 2>&1 || echo "note: $opt not found (optional)"; done
+
+# A TeX distribution is needed to build papers but not to install: without
+# one on PATH, the installation goes on and the TeX bin directory can be set
+# later in WebAiTeX (Settings → LaTeX → LaTeX environment).
+tex_missing=""
+for tool in latexmk synctex; do command -v "$tool" >/dev/null 2>&1 || tex_missing="$tex_missing $tool"; done
 
 cd "$here"
 echo "Installing dependencies…"
@@ -78,3 +82,10 @@ fi
 
 echo
 echo "Done. Open WebAiTeX and copy its sign-in command to your SSH terminal."
+if [ -n "$tex_missing" ]; then
+  echo
+  echo "note: no LaTeX environment found on PATH (missing:$tex_missing)."
+  echo "      WebAiTeX is installed, but papers will not build until it finds TeX Live or TinyTeX."
+  echo "      After signing in, open Settings → LaTeX → LaTeX environment and enter the TeX bin directory,"
+  echo "      e.g. /usr/local/texlive/2026/bin/x86_64-linux or ~/.TinyTeX/bin/x86_64-linux."
+fi

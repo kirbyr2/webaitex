@@ -89,7 +89,7 @@ The [mouse, trackpad and keyboard guide](docs/tutorial/en.md) describes every ge
 
 - Linux with an ordinary (non-root) user account.
 - Node.js 20 or newer, npm and Git.
-- TeX Live or TinyTeX with `latexmk` and `synctex`.
+- TeX Live or TinyTeX with `latexmk` and `synctex`. The installer does not require them: if they are not on `PATH`, it finishes with a note, and you can set the TeX bin directory later in **Settings → LaTeX → LaTeX environment**.
 - Optional:
   - The agents: [Codex CLI](https://github.com/openai/codex) and/or [Claude Code](https://docs.anthropic.com/en/docs/claude-code).
   - `bubblewrap` (`bwrap`), which confines Claude Code's writes to the repository.
@@ -112,7 +112,7 @@ The installer:
 3. Links the `webaitex` command into `~/.local/bin`. Set `WEBAITEX_BIN_DIR` to choose another directory.
 4. With `--service`, writes, enables and starts the systemd **user** unit `~/.config/systemd/user/webaitex.service` (with `NoNewPrivileges=yes`).
 
-The unit copies your shell's `PATH`, so it finds `latexmk`, `claude` and `codex` the same way your shell does. Run the installer again after installing a new CLI somewhere else.
+The unit copies your shell's `PATH`, so it finds `latexmk`, `claude` and `codex` the same way your shell does. Run the installer again after installing a new CLI somewhere else. For TeX alone, setting the TeX bin directory in **Settings → LaTeX → LaTeX environment** is enough.
 
 A user service stops when you log out. To keep it running:
 
@@ -249,6 +249,7 @@ Edit the file by hand only while the server is stopped, because the server keeps
 | `reviewMode` | `direct` | Default for newly opened repositories: `direct` or `review`. |
 | `texmfHome` | — | A personal texmf tree for builds (`TEXMFHOME`), for example with your own packages and a shared `.bib` file. |
 | `bibInputs` | — | Extra BibTeX search directories (`BIBINPUTS`). |
+| `texBinDir` | — | A TeX bin directory put first on `PATH` for builds, SyncTeX, formula previews and `kpsewhich` (Settings → LaTeX → LaTeX environment). Empty uses the service's `PATH`. |
 | `fileBrowserRoot` | home directory | Where the repository browser starts. |
 | `agentDefaults` | CLI defaults | `{ model, effort, speed }` per agent for new conversations. |
 | `predictNext` | on for both | Suggested next messages, per agent. |

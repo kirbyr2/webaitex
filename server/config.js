@@ -53,6 +53,7 @@ export const DEFAULTS = {
   reviewMode: 'direct', // 'direct' | 'review'
   texmfHome: '', // optional TEXMFHOME override for builds (personal texmf tree)
   bibInputs: '', // optional extra BIBINPUTS directories (e.g. Zotero export)
+  texBinDir: '', // optional TeX bin directory put first on PATH for latexmk, synctex and the engines (server/texenv.js)
   latexmkPath: 'latexmk',
   synctexPath: 'synctex',
   claudePath: 'claude',

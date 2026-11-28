@@ -1340,4 +1340,10 @@ export default {
   "Goal mode · {s}": "ゴールモード · {s}",
   "No goal. Check Goal to set one.": "ゴールはありません。「ゴール」にチェックすると設定できます。",
   "{a} stops pursuing “{c}” and the conversation has no goal afterwards. The conversation and its files are not changed.": "{a} は「{c}」の追求をやめ、この会話にはゴールがなくなります。会話とファイルは変更されません。",
+  "LaTeX environment": "LaTeX 環境",
+  "TeX bin directory": "TeX の bin ディレクトリ",
+  "use the system PATH": "システムの PATH を使用",
+  "not found": "見つかりません",
+  "The folder that holds latexmk, synctex and pdflatex, e.g. /usr/local/texlive/2026/bin/x86_64-linux or ~/.TinyTeX/bin/x86_64-linux. Builds, PDF ↔ source jumps and formula previews look for their programs here first.": "latexmk、synctex、pdflatex があるフォルダ。例：/usr/local/texlive/2026/bin/x86_64-linux や ~/.TinyTeX/bin/x86_64-linux。ビルド、PDF とソースの相互ジャンプ、数式プレビューはまずここでプログラムを探します。",
+  "latexmk and synctex are needed to build papers and to jump between the PDF and the source. Install TeX Live or TinyTeX, then enter its bin directory above.": "論文のビルドと PDF・ソース間のジャンプには latexmk と synctex が必要です。TeX Live または TinyTeX をインストールし、その bin ディレクトリを上に入力してください。",
 };

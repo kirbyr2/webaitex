@@ -120,7 +120,7 @@ export async function openFromUrl() {
 export async function loadSettings() {
   const r = await api.get('/api/settings');
   // The interface language is per browser: a saved choice, else the device preferences.
-  setState({ settings: { ...r.settings, language: browserLanguage() }, serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {} } });
+  setState({ settings: { ...r.settings, language: browserLanguage() }, serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
 }
 
 /** Download a URL with the browser's normal download flow (its save location preferences apply). */
@@ -148,7 +148,15 @@ export async function saveSettings(patch) {
   if (patch.language) { saveLanguage(patch.language); setState((s) => ({ settings: { ...s.settings, language: patch.language } })); }
   try {
     const r = await api.put('/api/settings', patch);
-    setState({ settings: r.settings });
+    setState((s) => ({ settings: r.settings, ...(r.texTools ? { serverInfo: { ...s.serverInfo, texTools: r.texTools } } : {}) }));
+  } catch (e) { errorToast(e); }
+}
+
+/** Settings → LaTeX: look up the TeX programs again (after installing TeX or changing PATH). */
+export async function refreshTexTools() {
+  try {
+    const r = await api.get('/api/settings');
+    setState((s) => ({ serverInfo: { ...s.serverInfo, texTools: r.texTools || {} } }));
   } catch (e) { errorToast(e); }
 }
 

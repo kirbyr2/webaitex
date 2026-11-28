@@ -1340,4 +1340,10 @@ export default {
   "Goal mode · {s}": "Zielmodus · {s}",
   "No goal. Check Goal to set one.": "Kein Ziel. Aktivieren Sie „Ziel“, um eines zu setzen.",
   "{a} stops pursuing “{c}” and the conversation has no goal afterwards. The conversation and its files are not changed.": "{a} verfolgt „{c}“ nicht mehr, und die Unterhaltung hat danach kein Ziel. Die Unterhaltung und ihre Dateien bleiben unverändert.",
+  "LaTeX environment": "LaTeX-Umgebung",
+  "TeX bin directory": "TeX-bin-Verzeichnis",
+  "use the system PATH": "System-PATH verwenden",
+  "not found": "nicht gefunden",
+  "The folder that holds latexmk, synctex and pdflatex, e.g. /usr/local/texlive/2026/bin/x86_64-linux or ~/.TinyTeX/bin/x86_64-linux. Builds, PDF ↔ source jumps and formula previews look for their programs here first.": "Der Ordner mit latexmk, synctex und pdflatex, z. B. /usr/local/texlive/2026/bin/x86_64-linux oder ~/.TinyTeX/bin/x86_64-linux. Builds, Sprünge zwischen PDF und Quelle sowie Formelvorschauen suchen ihre Programme zuerst hier.",
+  "latexmk and synctex are needed to build papers and to jump between the PDF and the source. Install TeX Live or TinyTeX, then enter its bin directory above.": "latexmk und synctex werden zum Erstellen von Papers und für Sprünge zwischen PDF und Quelle benötigt. Installieren Sie TeX Live oder TinyTeX und geben Sie oben dessen bin-Verzeichnis ein.",
 };

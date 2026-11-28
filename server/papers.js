@@ -10,6 +10,7 @@ import { loadConfig } from './config.js';
 import { relPath, repoPath, HttpError, LOCAL_DIR } from './files.js';
 import { repoFiles } from './fileindex.js';
 import { directiveProgram } from './encoding.js';
+import { texEnv } from './texenv.js';
 
 // latexmk options for an engine named by a `% !TeX program` directive on the root.
 const ENGINE_FLAGS = { pdflatex: '-pdf', xelatex: '-pdfxe', lualatex: '-pdflua' };
@@ -161,11 +162,13 @@ function parseBlg(blg) {
 // The TeX installation root (e.g. ~/.TinyTeX or /usr/local/texlive/2026):
 // files below it, such as texmf.cnf, are not part of a paper's sources.
 let texRoot = null;
+/** Forget the TeX installation root (the TeX bin directory setting changed). */
+export function resetTexInstallRoot() { texRoot = null; }
 function texInstallRoot() {
   if (texRoot !== null) return texRoot;
   texRoot = '';
   try {
-    const out = execFileSync('kpsewhich', ['-var-value=SELFAUTOPARENT'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const out = execFileSync('kpsewhich', ['-var-value=SELFAUTOPARENT'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], env: texEnv() }).trim();
     if (out && path.isAbsolute(out)) texRoot = out.replace(/\/+$/, '');
   } catch { /* not found */ }
   return texRoot;
@@ -221,7 +224,7 @@ function run(cmd, args, opts = {}) {
 export async function synctexForward(pdf, synctexDir, texAbs, line, column = 0) {
   const args = ['view', '-i', `${line}:${column}:${texAbs}`, '-o', pdf];
   if (synctexDir) args.push('-d', synctexDir);
-  const r = await run(loadConfig().synctexPath, args);
+  const r = await run(loadConfig().synctexPath, args, { env: texEnv() });
   const results = [];
   let cur = null;
   for (const l of r.stdout.split('\n')) {
@@ -239,7 +242,7 @@ export async function synctexForward(pdf, synctexDir, texAbs, line, column = 0) 
 export async function synctexReverse(pdf, synctexDir, page, x, y) {
   const args = ['edit', '-o', `${page}:${x}:${y}:${pdf}`];
   if (synctexDir) args.push('-d', synctexDir);
-  const r = await run(loadConfig().synctexPath, args);
+  const r = await run(loadConfig().synctexPath, args, { env: texEnv() });
   const res = {};
   for (const l of r.stdout.split('\n')) {
     const m = /^(\w+):(.*)$/.exec(l.trim());
@@ -282,7 +285,7 @@ export class Paper extends EventEmitter {
 
   buildEnv() {
     const cfg = loadConfig();
-    const env = { ...process.env };
+    const env = texEnv(process.env, cfg);
     if (cfg.texmfHome) env.TEXMFHOME = cfg.texmfHome;
     if (cfg.bibInputs) env.BIBINPUTS = `${cfg.bibInputs}${path.delimiter}${env.BIBINPUTS || ''}`;
     return env;
@@ -291,7 +294,7 @@ export class Paper extends EventEmitter {
   /** Settings that change the build output without a source change. */
   envKey() {
     const cfg = loadConfig();
-    return JSON.stringify([cfg.texmfHome || '', cfg.bibInputs || '', cfg.latexmkPath || '']);
+    return JSON.stringify([cfg.texmfHome || '', cfg.bibInputs || '', cfg.latexmkPath || '', ...(cfg.texBinDir ? [cfg.texBinDir] : [])]);
   }
 
   envFile() { return path.join(this.repo, LOCAL_DIR, 'build-env.json'); }

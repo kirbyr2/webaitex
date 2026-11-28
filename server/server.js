@@ -15,7 +15,8 @@ import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, CONFIG_DI
 import { isSingleEmoji } from '../shared/emoji.js';
 import * as files from './files.js';
 import { HttpError, assertRepo, repoPath, relPath, canWrite, LOCAL_DIR } from './files.js';
-import { findRoot, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs } from './papers.js';
+import { findRoot, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs, resetTexInstallRoot } from './papers.js';
+import { texStatus, checkTexBinDir } from './texenv.js';
 import { getRepoContext, allContexts } from './repos.js';
 import * as git from './git.js';
 import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './search.js';
@@ -167,7 +168,7 @@ function settingsView() {
   return out;
 }
 
-const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSplit', 'language', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'texmfHome', 'bibInputs', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
+const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSplit', 'language', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
   'predictNext', 'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings',
   'reverseTrackpadTabs', 'reverseWheelTabs', 'userEmoji']);
 
@@ -358,7 +359,7 @@ route('POST', '/api/logout', async ({ req, res, session }) => {
   return { ok: true };
 });
 
-route('GET', '/api/settings', async () => ({ settings: settingsView(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, home: process.env.HOME, encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
+route('GET', '/api/settings', async () => ({ settings: settingsView(), texTools: texStatus(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, home: process.env.HOME, encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
 route('PUT', '/api/settings', async ({ body }) => {
   const patch = {};
   for (const [k, v] of Object.entries(body || {})) if (EDITABLE_SETTINGS.has(k)) patch[k] = v;
@@ -383,15 +384,19 @@ route('PUT', '/api/settings', async ({ body }) => {
   if ('host' in patch) patch.host = patch.host.trim();
   if ('port' in patch && !(Number.isInteger(Number(patch.port)) && Number(patch.port) >= 1 && Number(patch.port) <= 65535)) throw new HttpError(400, 'Invalid port');
   if ('port' in patch) patch.port = Number(patch.port);
+  if ('texBinDir' in patch) {
+    try { patch.texBinDir = checkTexBinDir(patch.texBinDir); } catch (e) { throw new HttpError(400, e.message); }
+  }
   const prev = { ...loadConfig() };
   saveConfig(patch);
   broadcastAll({ type: 'settings', settings: settingsView() });
   // A different TeX environment can change the output without any source
   // change: mark open papers stale and force latexmk to rerun.
-  if (['texmfHome', 'bibInputs', 'latexmkPath'].some((k) => k in patch && patch[k] !== prev[k])) {
+  if ('texBinDir' in patch && patch.texBinDir !== prev.texBinDir) resetTexInstallRoot();
+  if (['texmfHome', 'bibInputs', 'latexmkPath', 'texBinDir'].some((k) => k in patch && patch[k] !== prev[k])) {
     for (const ctx of allContexts()) for (const p of ctx.papers.values()) if (fs.existsSync(p.mainAbs)) { p.forceNext = true; p.sourceChanged(p.mainAbs); }
   }
-  return { settings: settingsView() };
+  return { settings: settingsView(), texTools: texStatus() };
 });
 
 /**
