@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import * as auth from './auth.js';
+import * as passkeys from './passkeys.js';
 import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
 import { isSingleEmoji } from '../shared/emoji.js';
 import * as files from './files.js';
@@ -48,7 +49,8 @@ const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf
 let MODE = 'auth';
 const LOCAL = () => MODE === 'local';
 // Routes of the sign-in flow, which local mode does not have.
-const SIGN_IN_ROUTES = new Set(['/api/login/request', '/api/login/status', '/api/login', '/api/session/verify/start', '/api/session/verify', '/api/logout']);
+const SIGN_IN_ROUTES = new Set(['/api/login/request', '/api/login/status', '/api/login', '/api/session/verify/start', '/api/session/verify', '/api/logout',
+  '/api/passkey/status', '/api/passkey/login/options', '/api/passkey/login']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -361,6 +363,134 @@ route('POST', '/api/login', async ({ req, res, body }) => {
   loginEvent(r.session, req, 'SSH approval');
   return { ok: true, sessionId: r.session.id };
 }, { public: true });
+
+// ---------------------------------------------------------------------------
+// Passkeys (WebAuthn). Sign-in issues an ordinary session (same cookie and
+// lifecycle as the one-time code); adding a passkey needs a signed-in session
+// that was authorized in the last few minutes (its sign-in, a terminal
+// approval or an existing passkey). Local mode has no sign-in and no passkeys.
+
+/** The page's origin as the browser reports it (WebAuthn also checks it inside the signed data). */
+const pageOrigin = (req) => String(req.headers.origin || '');
+const AUTHORIZE_COOKIE = 'webaitex_authorize_request';
+function noLocalPasskeys() { if (LOCAL()) throw new HttpError(400, 'WebAiTeX runs in local mode, without sign-in.'); }
+
+route('GET', '/api/passkey/status', async ({ url }) => ({ available: passkeys.originAllowed(q(url, 'origin')) }), { public: true });
+
+route('POST', '/api/passkey/login/options', async ({ req }) => {
+  if (auth.rateLimited(clientIp(req), 'start')) throw new HttpError(429, 'Too many sign-in requests. Try again in a minute.');
+  return passkeys.authenticationOptions({ origin: pageOrigin(req) });
+}, { public: true });
+
+route('POST', '/api/passkey/login', async ({ req, res, body }) => {
+  const ip = clientIp(req);
+  if (auth.rateLimited(ip, 'redeem')) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
+  const cred = await passkeys.verifyAuthentication({ origin: pageOrigin(req), challengeId: body?.challengeId, response: body?.response });
+  const r = auth.issueSession({ ip, userAgent: req.headers['user-agent'], browserIp: reportedIp(body) }, 'Passkey', { passkeyId: cred.id });
+  r.session.activity[0] = { ...r.session.activity[0], what: `Signed in with passkey “${cred.name}”` };
+  // A passkey sign-in in a browser away for more than 30 days replaces its old session.
+  const stale = auth.lookupAny(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
+  if (stale && stale.id !== r.session.id) auth.revoke([stale.id], 'replaced');
+  setSessionCookie(req, res, r.token, r.session);
+  loginEvent(r.session, req, 'Passkey');
+  return { ok: true, sessionId: r.session.id };
+}, { public: true });
+
+function passkeyView(req, session) {
+  const cfg = passkeys.rpConfig();
+  const sessions = auth.listSessions();
+  return {
+    config: cfg || { rpId: '', origins: [] },
+    configured: !!cfg,
+    available: passkeys.originAllowed(pageOrigin(req) || null),
+    authorizedUntil: auth.authorizedRecently(session) ? session.authorizedAt + auth.AUTHORIZE_TTL_MS : null,
+    passkeys: passkeys.list().map((p) => ({ ...p, sessions: sessions.filter((x) => x.passkeyId === p.id).length })),
+  };
+}
+
+// The management page sends its origin as a query parameter (a GET carries no Origin header).
+route('GET', '/api/passkeys', async ({ req, session, url }) => {
+  noLocalPasskeys();
+  const v = passkeyView(req, session);
+  v.available = passkeys.originAllowed(q(url, 'origin'));
+  return v;
+});
+
+route('PUT', '/api/passkeys/config', async ({ req, body, session }) => {
+  noLocalPasskeys();
+  try { passkeys.saveRpConfig(body && (body.rpId || (body.origins && body.origins.length)) ? { rpId: body.rpId, origins: body.origins } : null); }
+  catch (e) { throw new HttpError(400, e.message); }
+  return passkeyView(req, session);
+});
+
+// Fresh authorization in the terminal: `webaitex login <code>` approves adding a passkey for this session.
+route('POST', '/api/passkeys/authorize/request', async ({ req, res, body, session }) => {
+  noLocalPasskeys();
+  if (auth.rateLimited(clientIp(req), 'start')) throw new HttpError(429, 'Too many requests. Try again in a minute.');
+  const previous = auth.parseCookies(req.headers.cookie)[AUTHORIZE_COOKIE];
+  const r = auth.startLogin({ ip: clientIp(req), userAgent: req.headers['user-agent'], browserIp: reportedIp(body), purpose: 'passkey', sessionId: session.id }, previous);
+  res.setHeader('Set-Cookie', auth.sessionCookie(r.binding, { name: AUTHORIZE_COOKIE, secure: secureCookie(req), maxAgeSec: auth.REQUEST_TTL_MS / 1000 }));
+  return { requestId: r.id, expiresAt: r.expiresAt };
+});
+route('GET', '/api/passkeys/authorize/status', async ({ req, url }) => {
+  noLocalPasskeys();
+  return { state: auth.loginState(q(url, 'requestId'), auth.parseCookies(req.headers.cookie)[AUTHORIZE_COOKIE]) };
+});
+route('POST', '/api/passkeys/authorize', async ({ req, res, body, session }) => {
+  noLocalPasskeys();
+  if (auth.rateLimited(clientIp(req), 'redeem')) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
+  const ok = auth.redeemAuthorization(body?.requestId, body?.code, auth.parseCookies(req.headers.cookie)[AUTHORIZE_COOKIE], session);
+  if (!ok) throw new HttpError(400, 'Invalid or expired response code for this browser.');
+  res.setHeader('Set-Cookie', auth.sessionCookie('', { name: AUTHORIZE_COOKIE, secure: secureCookie(req), maxAgeSec: 0 }));
+  auth.touch(session, clientIp(req), 'Authorized adding a passkey (SSH approval)');
+  return passkeyView(req, session);
+});
+// Fresh authorization with a passkey already registered.
+route('POST', '/api/passkeys/authorize/options', async ({ req, session }) => {
+  noLocalPasskeys();
+  if (auth.rateLimited(clientIp(req), 'start')) throw new HttpError(429, 'Too many requests. Try again in a minute.');
+  return passkeys.authenticationOptions({ origin: pageOrigin(req), kind: 'authorize', sessionId: session.id });
+});
+route('POST', '/api/passkeys/authorize/passkey', async ({ req, body, session }) => {
+  noLocalPasskeys();
+  if (auth.rateLimited(clientIp(req), 'redeem')) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
+  const cred = await passkeys.verifyAuthentication({ origin: pageOrigin(req), challengeId: body?.challengeId, response: body?.response, kind: 'authorize', sessionId: session.id });
+  auth.authorize(session);
+  auth.touch(session, clientIp(req), `Authorized adding a passkey (passkey “${cred.name}”)`);
+  return passkeyView(req, session);
+});
+
+function requireAuthorized(session) {
+  if (!auth.authorizedRecently(session)) throw new HttpError(403, 'Adding a passkey needs a fresh authorization. Approve it in the terminal or with an existing passkey.', { authorize: true });
+}
+route('POST', '/api/passkeys/register/options', async ({ req, session }) => {
+  noLocalPasskeys();
+  requireAuthorized(session);
+  return passkeys.registrationOptions({ origin: pageOrigin(req), sessionId: session.id });
+});
+route('POST', '/api/passkeys/register', async ({ req, body, session }) => {
+  noLocalPasskeys();
+  requireAuthorized(session);
+  const p = await passkeys.verifyRegistration({
+    origin: pageOrigin(req), sessionId: session.id, challengeId: body?.challengeId, response: body?.response, name: body?.name, userAgent: req.headers['user-agent'],
+  });
+  auth.consumeAuthorization(session);
+  auth.touch(session, clientIp(req), `Added passkey “${p.name}”`);
+  return { added: p, ...passkeyView(req, session) };
+});
+route('POST', '/api/passkeys/rename', async ({ req, body, session }) => {
+  noLocalPasskeys();
+  if (!passkeys.rename(String(body?.id || ''), body?.name)) throw new HttpError(404, 'Passkey not found');
+  return passkeyView(req, session);
+});
+route('POST', '/api/passkeys/revoke', async ({ req, body, session }) => {
+  noLocalPasskeys();
+  const ids = Array.isArray(body?.ids) ? body.ids.map(String) : [];
+  const removed = passkeys.remove(ids);
+  // Sessions signed in with a removed passkey end too (possibly this one).
+  const sessions = auth.revokeByPasskey(removed);
+  return { removed, sessions, ...passkeyView(req, session) };
+});
 
 route('POST', '/api/logout', async ({ req, res, session }) => {
   auth.revoke([session.id], 'logout');
@@ -1398,6 +1528,11 @@ function startControlSocket() {
       if (cmd.op === 'list') result = { sessions: auth.listSessions() };
       else if (cmd.op === 'status') result = statusReport();
       else if (cmd.op === 'revoke') result = { removed: cmd.all ? auth.revokeAll() : auth.revoke(cmd.ids || []) };
+      else if (cmd.op === 'passkeys') result = { passkeys: passkeys.list(), config: passkeys.rpConfig() };
+      else if (cmd.op === 'passkeys-revoke') {
+        const removed = passkeys.remove(cmd.all ? passkeys.list().map((p) => p.id) : cmd.ids || []);
+        result = { removed, sessions: auth.revokeByPasskey(removed) };
+      }
       else result = { error: 'unknown op' };
       c.end(`${JSON.stringify(result)}\n`);
     });

@@ -1504,6 +1504,17 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .m-toolbar .tb-btn { min-width: 38px; min-height: 38px; }
 .m-toolbar .pager .page-input { width: 36px; }
 .m-toolbar .m-rect.active { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+/* Find on phones: one row, 16px text (no zoom on focus in iOS Safari), 40px touch targets. */
+.mobile-app .findbar, .mobile-app .doc-find { padding: 4px 6px; }
+.mobile-app .find-row, .mobile-app .doc-find { flex-wrap: nowrap; gap: 2px; }
+.mobile-app .find-input, .mobile-app .doc-find input { flex: 1; min-width: 0; width: auto; font-size: 16px; padding: 7px 10px; }
+.mobile-app .find-count, .mobile-app .doc-find .find-count { min-width: 0; padding: 0 4px; white-space: nowrap; font-size: 13px; }
+.mobile-app .findbar .btn.icon, .mobile-app .doc-find .btn.icon { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+.mobile-app .doc-find-pane { display: none; }
+.mobile-app .doc-find .btn.icon svg { width: 18px; height: 18px; }
+.mobile-app .find-input::-webkit-search-cancel-button { display: none; }
+/* A narrow toolbar drops the page total before anything else. */
+@media (max-width: 380px) { .m-toolbar .page-total { display: none; } .m-toolbar { gap: 2px; } }
 /* Drawing a rectangle must not pan the page. */
 .mobile-app .tool-rect .pdf-scroll, .mobile-app .md-preview.tool-rect, .mobile-app .html-capture { touch-action: none; }
 .mobile-app .note-popup { max-width: calc(100vw - 24px); }
@@ -1688,3 +1699,14 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 @keyframes cmp-flash { from { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 999px var(--accent-soft); } to { box-shadow: none; } }
 .compare-unavailable { max-width: 640px; }
 @media (max-width: 700px) { .cmp-row { grid-template-columns: 2.5em minmax(0, 1fr) 2.5em minmax(0, 1fr); } .compare-badge { display: none; } }
+
+/* Passkeys */
+.passkey-signin { display: flex; flex-direction: column; gap: 10px; }
+.passkey-config, .passkey-authorize, .passkey-add { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.passkey-config textarea { font-family: var(--mono); font-size: 12.5px; resize: vertical; }
+.passkey-config code { font-size: 12px; }
+.passkey-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.passkey-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.passkey-info { flex: 1; min-width: 0; }
+.passkey-info b { margin-right: 6px; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .passkey-row { flex-wrap: wrap; } .passkey-info { flex-basis: 100%; } }

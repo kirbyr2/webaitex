@@ -15,6 +15,7 @@ import {
   mouseName, KEY_ACTIONS, KEY_REFERENCE, keyBinding, keyLabel, keyFromEvent, keyConflict, isMac,
 } from '../prefs.js';
 import { NotificationSettings } from './Notifications.jsx';
+import { PasskeySettings } from './Passkeys.jsx';
 import { isSingleEmoji, DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
 
 const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
@@ -704,10 +705,11 @@ function SignInPage() {
     <>
       <section>
         <h4>{t('Browser sign-in')}</h4>
-        <p class="muted small">{t('A browser signs in with a one-time code from webaitex login <id> on the VPS.')}</p>
+        <p class="muted small">{t('A browser signs in with a one-time code from webaitex login <id> on the VPS, or with a passkey registered below.')}</p>
         <TextSetting k="sessionDays" type="number" min={1} max={3650} settings={settings} label={t('Session lifetime (days)')}
           help={t('Opening the workbench renews the session and its cookie. A browser whose last visit is more than 30 days ago verifies again (code or SSH).')} />
       </section>
+      <PasskeySettings />
       <section id="sessions">
         <h4>{t('Signed-in devices')}</h4>
         <div class="sessions-table">
@@ -716,6 +718,7 @@ function SignInPage() {
               <input type="radio" name="sess" checked={selected === s.id} onChange={() => setSelected(s.id)} />
               <div>
                 <div><b>{s.userAgent ? s.userAgent.replace(/^Mozilla\/5\.0 /, '').slice(0, 70) : t('Unknown device')}</b>{s.id === sessions.current && <span class="status-pill accepted">{t('This device')}</span>}</div>
+                {s.loginMethod && <div class="muted small" data-login-method>{t('Signed in with: {m}', { m: t(s.loginMethod) })}</div>}
                 <div class="muted small">{t('Last visit {d}', { d: fmt(s.lastVisit || s.lastSeen) })} · {t('last active {d}', { d: fmt(s.lastSeen) })} · {t('expires {d}', { d: fmt(s.expiresAt) })}</div>
                 <div class="muted small session-ips">
                   <span data-ip="first">{t('First source IP')}: <b>{s.browserIp || t('Unavailable')}</b></span>

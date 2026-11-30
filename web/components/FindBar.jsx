@@ -13,7 +13,9 @@ export function FindBar({ tab, hasSource, viewerApi, onTexMatch, onPdfHighlights
   const repo = useStore((s) => s.repo);
   const fsChange = useStore((s) => s.fsChange);
   const pdfVersion = useStore((s) => (tab.type === 'paper' ? ((s.paperStatus || {})[tab.root] || {}).version : null));
-  const [mode, setMode] = useState(tab.findMode || (hasSource ? 'tex' : 'pdf'));
+  // The phone layout reads the PDF only: its find searches the PDF text, without replace or options.
+  const mobile = useStore((s) => !!s.mobile);
+  const [mode, setMode] = useState(mobile ? 'pdf' : tab.findMode || (hasSource ? 'tex' : 'pdf'));
   const [query, setQuery] = useState(tab.findQuery || '');
   const [replacement, setReplacement] = useState('');
   const [showReplace, setShowReplace] = useState(false);
@@ -25,7 +27,7 @@ export function FindBar({ tab, hasSource, viewerApi, onTexMatch, onPdfHighlights
   const seq = useRef(0);
 
   useEffect(() => { inputRef.current && inputRef.current.focus(); inputRef.current && inputRef.current.select(); }, [focusAt]);
-  useEffect(() => { if (!hasSource && mode === 'tex') setMode('pdf'); }, [hasSource]);
+  useEffect(() => { if ((!hasSource || mobile) && mode === 'tex') { setMode('pdf'); setShowReplace(false); } }, [hasSource, mobile]);
 
   async function run(keepIndex = false) {
     const my = ++seq.current;
@@ -96,6 +98,23 @@ export function FindBar({ tab, hasSource, viewerApi, onTexMatch, onPdfHighlights
     } catch (e) { errorToast(e); }
   };
 
+  const count = error ? <span class="error">{error}</span> : (query ? (matches.length ? `${index + 1} / ${matches.length}` : t('No results')) : '');
+  if (mobile) {
+    return (
+      <div class="findbar m-findbar" role="search" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }}>
+        <div class="find-row">
+          <input ref={inputRef} class="find-input" type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck={false}
+            placeholder={t('Find in PDF text')} aria-label={t('Find in PDF text')} value={query}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey ? -1 : 1); } }} />
+          <span class="find-count" aria-live="polite">{count}</span>
+          <button class="btn icon" title={t('Previous match')} aria-label={t('Previous match')} disabled={!matches.length} onClick={() => go(-1)}><IconChevronLeft size={18} /></button>
+          <button class="btn icon" title={t('Next match')} aria-label={t('Next match')} disabled={!matches.length} onClick={() => go(1)}><IconChevronRight size={18} /></button>
+          <button class="btn icon" title={t('Close find')} aria-label={t('Close find')} onClick={onClose}><IconClose size={18} /></button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div class="findbar" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onClose(); } }}>
       <div class="find-row">
@@ -112,7 +131,7 @@ export function FindBar({ tab, hasSource, viewerApi, onTexMatch, onPdfHighlights
         <button class={`chip ${opts.caseSensitive ? 'on' : ''}`} title={t('Match case')} onClick={() => setOpts({ ...opts, caseSensitive: !opts.caseSensitive })}>Aa</button>
         <button class={`chip ${opts.wholeWord ? 'on' : ''}`} title={t('Whole word')} onClick={() => setOpts({ ...opts, wholeWord: !opts.wholeWord })}>ab</button>
         {mode === 'tex' && <button class={`chip ${opts.regex ? 'on' : ''}`} title={t('Regular expression')} onClick={() => setOpts({ ...opts, regex: !opts.regex })}>.*</button>}
-        <span class="find-count">{error ? <span class="error">{error}</span> : (query ? (matches.length ? `${index + 1} / ${matches.length}` : t('No results')) : '')}</span>
+        <span class="find-count">{count}</span>
         <button class="btn icon tiny" title={t('Previous (Shift+Enter)')} onClick={() => go(-1)}><IconChevronLeft size={14} /></button>
         <button class="btn icon tiny" title={t('Next (Enter)')} onClick={() => go(1)}><IconChevronRight size={14} /></button>
         <button class="btn icon tiny" title={t('Close (Esc)')} onClick={onClose}><IconClose size={14} /></button>

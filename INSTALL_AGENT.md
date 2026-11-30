@@ -6,8 +6,8 @@ WebAiTeX is distributed **as source code only**. There are no prebuilt packages,
 
 There are three installation options:
 
-- **Browser.** WebAiTeX runs as a persistent background service (systemd or launchd), and the user opens it in their usual web browser. The user chooses authenticated or local mode.
-- **Electron Local (optional).** A desktop app that you build from the repository's `electron/` directory. Opening the app starts the local WebAiTeX server, and quitting the app stops it. It uses local mode (no sign-in, loopback only) by default. No background service, no start at login and no external browser are needed. On Windows the app is a native Windows app, and the server runs inside WSL 2.
+- **Browser.** The WebAiTeX server runs as a persistent background service (systemd or launchd), and the user opens it in a web browser or in Electron Remote. This is the server installation, for example on a VPS. It uses authenticated mode.
+- **Electron Local (optional).** A desktop app that you build from the repository's `electron/` directory. Opening the app starts its own local WebAiTeX server with `--local` (no sign-in, loopback only), and quitting the app stops it. It is a client-side choice for the user's own computer, independent of any server installation. No background service, no start at login and no external browser are needed. On Windows the app is a native Windows app, and the server runs inside WSL 2.
 - **Electron Remote (optional).** A desktop client for an existing WebAiTeX server, such as one on a VPS. It installs, starts and manages no server, and it needs no WebAiTeX server code, TeX, Python, AI CLIs, WSL or Node.js on this computer once it is built. The user signs in on the server's own page, as in a browser.
 
 Browser and Electron Local run the same WebAiTeX code from the same checkout, with the same features, including the built-in terminal. Electron Remote shows the server's interface, with all of the server's features.
@@ -17,7 +17,8 @@ Browser and Electron Local run the same WebAiTeX code from the same checkout, wi
 - Install everything as the ordinary user who will run WebAiTeX. WebAiTeX refuses to run as root, and its scripts never use `sudo`.
 - Before you run anything that needs administrator rights (system packages, WSL installation, MacTeX, the Electron sandbox fix on Linux), tell the user what it does and get their consent. If you cannot answer a password prompt, give the user the exact command to run, or ask them to run it with `! <command>` in your session.
 - **Never handle credentials.** The user signs in to Claude Code, Codex and remote WebAiTeX servers. Do not read, copy or print tokens or cookies, and never put credentials in the WebAiTeX checkout. Proxy URLs may contain passwords: do not echo them back.
-- **Do not choose the installation option or, for Browser, the authentication mode for the user.** Ask, and wait for the answer.
+- **Do not choose the installation option for the user.** Ask, and wait for the answer.
+- **Do not ask about the authentication mode for a server installation.** The server is the same whether the user later connects with a browser or with Electron Remote, and you cannot know which, so a Browser installation always uses authenticated mode. Use local mode only when the user explicitly asks for it (a personal computer without sign-in), or for Electron Local's own server.
 - **Install only what the chosen option needs** (see the table in [section 1](#1-choose-the-configuration-with-the-user)). Electron Remote needs no WebAiTeX server, TeX, Python, AI CLIs or WSL.
 - **Keep Electron in `electron/`.** Electron and its build tools are dependencies of `electron/package.json` only. Never add them to the root `package.json`, and never run `npm install` in `electron/` for a Browser installation. Do not commit build output (`electron/build/`, `electron/out/`) or `node_modules`.
 - **Keep the security defaults.** Never start Electron with `--no-sandbox`, never disable TLS certificate checks (`--ignore-certificate-errors`, `NODE_TLS_REJECT_UNAUTHORIZED=0`), and never change the app's web preferences. Do not change WebAiTeX's branding: the apps use its existing icons as they are.
@@ -47,17 +48,19 @@ Ask these questions before you install. Give the user the options and what each 
 | --- | --- | --- | --- |
 | What it is | A background service, opened in a web browser | A desktop app with its own local server | A desktop client for an existing server |
 | When the server runs | Always (starts at boot or login) | Only while the app is open | On the remote machine; not managed by the app |
-| Authentication | Authenticated or local: the user chooses | Local by default; authenticated if the user asks | The server's own (usually authenticated mode) |
+| Authentication | Authenticated (local only if the user explicitly asks) | Its own server in local mode | The server's own (authenticated mode) |
 | Access from other devices | Possible (authenticated mode) | No | It is the other device |
 | Installed on this computer | WebAiTeX, Node.js, Python, TeX, AI CLIs | The same, plus the app (Electron, about 250 MB) | Only the app (Electron, about 250 MB) |
 | Windows | Everything inside WSL 2 | Native app; the server inside WSL 2 | Native app; no WSL |
 
-A headless server or VPS has no desktop: only Browser applies there. A common combination is Browser in authenticated mode on a server, and Electron Remote on the user's computers.
+A headless server or VPS has no desktop: only Browser applies there. A common combination is Browser on a server, and Electron Remote or a browser on the user's computers and phones.
 
-**Authentication mode** (Browser: always ask; Electron Local: confirm that local mode is fine; Electron Remote: not asked, it is the server's).
+**Authentication mode: do not ask.** It follows from the option:
 
-- **Authenticated mode.** A browser signs in with a one-time code that the user approves in a terminal (`webaitex login <code>`). This is required for access from other devices, and it is the safe choice on a shared machine.
-- **Local mode.** There is no sign-in, and only this computer can connect. Anyone who can use a browser on this computer as this user gets the same power as a shell, because the Terminal panel is a real shell. It is not suitable for machines shared with other people, and it never works behind a reverse proxy or port forwarding (WebAiTeX refuses such requests).
+- **Browser (the server): authenticated mode.** A browser, phone or Electron Remote signs in with a one-time code that the user approves in a terminal (`webaitex login <code>`), or with a passkey once the user has set passkeys up (README, *Passkeys*). This is required for access from other devices, and it is the safe choice on a shared machine.
+- **Local mode** only when the user explicitly asks for it, for a personal computer used from its own browser. There is no sign-in, and only this computer can connect. Anyone who can use a browser on this computer as this user gets the same power as a shell, because the Terminal panel is a real shell. It is not suitable for machines shared with other people, and it never works behind a reverse proxy or port forwarding (WebAiTeX refuses such requests). If the user asks for it, explain this before you install.
+- **Electron Local:** the app starts its own server with `--local`; this does not concern any server installation.
+- **Electron Remote:** uses the server's mode.
 
 The mode can be changed later from the command line without reinstalling or rebuilding (see [section 7](#7-switch-the-authentication-mode)).
 
@@ -263,14 +266,13 @@ scripts/install.sh --check                  # platform and dependency summary; c
 
 ### 6A. Browser
 
-Pass the mode the user chose. Always pass `--local` or `--auth` explicitly on a fresh install:
+Install the service in authenticated mode. Do not ask the user about the mode:
 
 ```sh
-scripts/install.sh --service --local        # local mode
-#   or
-scripts/install.sh --service --auth         # authenticated mode
-#   add --port 9400 to use another port
+scripts/install.sh --service --auth         # authenticated mode; add --port 9400 to use another port
 ```
+
+Only if the user explicitly asked for local mode, use `scripts/install.sh --service --local` instead. On an existing installation (an update or a reinstall), pass neither flag: the installer keeps the configured mode (see [section 9](#9-update)).
 
 `scripts/install.sh` does the following:
 
@@ -328,10 +330,11 @@ electron/scripts/       package.mjs (build), icons.js, desktop-config.js (Electr
 
 What both apps do:
 
-- **Security.** The windows run with Chromium's renderer sandbox, context isolation and no Node.js integration. A small preload script only reports the page's language to the app. Normal TLS certificate validation applies. The window shows only the WebAiTeX server's pages: other links open in the system browser, and pop-ups are limited to the server's own pages. Websites get no permissions except the clipboard, notifications and full screen for the WebAiTeX server.
+- **Security.** The windows run with Chromium's renderer sandbox, context isolation and no Node.js integration. A small preload script reports the page's language to the app and gives the server's own pages (main frame only) a notification bridge: show a notification, tell which one was clicked, and the background setting. Normal TLS certificate validation applies. The window shows only the WebAiTeX server's pages: other links open in the system browser, and pop-ups are limited to the server's own pages. Websites get no permissions except the clipboard, notifications and full screen for the WebAiTeX server.
 - **Menus.** There are native menus adapted to each platform: the application menu on macOS, and File, Edit, View, Window and Help on all platforms, with About and Quit (Exit on Windows). The app shows no browser context menu: WebAiTeX shows its own. WebAiTeX sees every key first, so its configurable shortcuts win over menu shortcuts. The menus add no Developer Tools shortcut, no Ctrl+W on Windows or Linux, and no Alt mnemonics (Alt+drag is a WebAiTeX gesture). Standard editing, input methods, accessibility and the built-in terminal work as in a browser.
 - **Languages.** The menus, dialogs and messages are available in all WebAiTeX languages (English, Simplified Chinese, Traditional Chinese, Japanese, French and German). They follow WebAiTeX's language setting and switch at once when the user changes it. Before a server page is shown, the app uses the last language, or the system language.
-- **Branding.** The apps use the WebAiTeX logo from `branding/` for the window, the Dock or taskbar, the macOS `.icns` and the Windows `.ico`. The build generates these icons from the logo.
+- **Branding.** The apps use the WebAiTeX logo from `branding/` for the window, the Dock or taskbar, the tray or menu bar icon, the macOS `.icns` and the Windows `.ico`. The build generates these icons from the logo.
+- **Notifications and background.** WebAiTeX's notifications (agent waiting for input or approval, long tasks finished or still running) appear as native system notifications while the window is minimized, in the background or not in focus, and as workbench popups otherwise. They follow Settings → Notifications (events, pauses, sound), where the app adds its own switches. Clicking one restores the window and opens the repository and conversation. With **Keep Running When the Window Is Closed** (on by default on macOS and Windows, off on Linux), closing the window keeps the app running with a tray or menu bar icon; Quit stops it, and with it the notifications (there is no push service). On Windows the app registers its notification ID for the current user under `HKCU\Software\Classes\AppUserModelId\io.github.kirbyr2.webaitex` (or `.remote`).
 
 ### 6B. Electron Local
 
@@ -350,7 +353,7 @@ cd ~/.local/share/webaitex
 scripts/install.sh                          # npm ci, npm run build, link webaitex; no --service
 ```
 
-**Step 2. Write the settings (`desktop.json`).** Run this in the shell whose `PATH` finds TeX and the AI CLIs, with the Node.js the server should use. Pass `--mode local` (the default) or `--mode auth` as the user chose:
+**Step 2. Write the settings (`desktop.json`).** Run this in the shell whose `PATH` finds TeX and the AI CLIs, with the Node.js the server should use. The app's own server runs in local mode (`--mode local`, the default); use `--mode auth` only if the user explicitly asks for sign-in on this computer:
 
 ```sh
 cd ~/.local/share/webaitex
@@ -573,13 +576,15 @@ Run the checks for the installed option and report each result.
 
    - **Local mode:** the response says `"authenticated":true`, and the browser or app window shows the workbench (the repository browser) without a sign-in page. A request with a foreign `Host` header must be refused:
      `curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: example.com' http://127.0.0.1:9328/api/auth` prints `403`.
-   - **Authenticated mode:** the browser or app window shows a sign-in page with a command `webaitex login <code>`. The **user** runs it in a terminal on the machine, checks the details, approves, and pastes the response code. Do not approve sign-ins on the user's behalf.
+   - **Authenticated mode:** the browser or app window shows a sign-in page with a command `webaitex login <code>`. The **user** runs it in a terminal on the machine, checks the details, approves, and pastes the response code. Do not approve sign-ins on the user's behalf. If the user wants passkeys, point them to Settings → Login and Security → Passkeys (README, *Passkeys*): they need HTTPS on a domain name, so you cannot set them up for a server reached only by IP address or SSH tunnel. Never register a passkey for the user.
 
 3. **Interface:** the user confirms that the UI loads in their browser (on Windows, the Windows browser) or in the app window, and that the menus are in the WebAiTeX language. Changing the language in Settings → UI → General changes the menus at once.
 
 4. **Electron Local lifecycle:** with the app open, `webaitex status` reports a running server. After the user quits the app, it reports "Not running" within a few seconds, and `pgrep -f 'webaitex.js serve'` prints nothing (Windows: run both inside WSL). There is no File → Change Server Address… item.
 
-5. **Electron Remote:** on first launch the connection dialog appears. After the user connects and signs in, quitting and reopening the app goes straight to the server, still signed in. File → Change Server Address… shows the saved address. A wrong port shows an error with Retry. No WebAiTeX server, TeX, Python or AI CLI was installed for it.
+5. **Electron Remote:** on first launch the connection dialog appears. After the user connects and signs in, quitting and reopening the app goes straight to the server, still signed in. File → Change Server Address… shows the saved address. A wrong port shows an error with Retry. No WebAiTeX server, TeX, Python or AI CLI was installed for it. Whether the system's passkeys work inside the app has not been verified; the one-time code always does.
+
+   **Notifications (both desktop apps, optional):** ask the user to minimize the window and send a short task to an agent, or wait for an approval request. A system notification should appear; clicking it should bring the window back to that conversation. On macOS the first notification may first need permission in System Settings → Notifications. Report what the user observed: notification delivery could not be tested when WebAiTeX was developed, except with stand-ins for Electron.
 
 6. **TeX** (Browser, Electron Local, if installed):
    - Check that `latexmk -v` and `kpsewhich article.cls` work in the server's environment. WebAiTeX shows the detected tools under Settings → LaTeX → LaTeX environment.
@@ -621,7 +626,7 @@ Electron's version is pinned in `electron/package.json` and `electron/package-lo
 3. macOS: delete `~/.local/share/webaitex-desktop` (the old wrapper project), then build and install Electron Local. `~/Applications/WebAiTeX.app` is replaced.
 4. Windows: the 0.2.1 wrapper ran inside WSL (WSLg). Remove it inside WSL as on Linux, then build the native Windows app as in [6B](#6b-electron-local). Write the Windows settings with `node electron/scripts/desktop-config.js --windows` inside WSL; add `--mode auth` if the old `desktop.json` said `"mode": "auth"`.
 
-The update keeps settings, sessions, notification channels, share links, repositories, `.webaitex-local/` state, the desktop apps' settings and the CLIs' credentials. In authenticated mode, browsers and Electron Remote stay signed in, but pending sign-in requests are discarded by the server's restart.
+The update keeps settings, sessions, passkeys, notification channels, share links, repositories, `.webaitex-local/` state, the desktop apps' settings and the CLIs' credentials. In authenticated mode, browsers and Electron Remote stay signed in, but pending sign-in requests are discarded by the server's restart.
 
 ## 10. Uninstall
 
@@ -656,6 +661,7 @@ $name = 'WebAiTeX'   # or 'WebAiTeX Remote'
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Programs\$name", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$name.lnk"
 Remove-Item -Recurse -Force "$env:APPDATA\webaitex-desktop"      # Electron Local's settings, or "$env:APPDATA\webaitex-remote"
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\WebAiTeX\src"     # the source clone, if no other app needs it
+Remove-Item -Recurse -Force "HKCU:\Software\Classes\AppUserModelId\io.github.kirbyr2.webaitex" -ErrorAction SilentlyContinue   # notification ID; ".remote" for Electron Remote
 ```
 
 The WebAiTeX server (Browser and Electron Local; on Windows inside WSL):

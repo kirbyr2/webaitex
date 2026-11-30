@@ -15,15 +15,20 @@
  * @param {'local'|'remote'} o.edition
  * @param {string} o.appName
  * @param {(key: string, vars?: object) => string} o.t
- * @param {object} o.actions   click handlers: about, changeServer, closeWindow, toggleDevTools, help, reportIssue, github, showServerLog
+ * @param {boolean} [o.keepInBackground]  whether closing the window keeps the app running (tray or menu bar icon)
+ * @param {object} o.actions   click handlers: about, changeServer, closeWindow, toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground
  */
-function buildMenuTemplate({ platform, edition, appName, t, actions }) {
+function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackground = false }) {
   const mac = platform === 'darwin';
   const sep = { type: 'separator' };
   const app = { app: appName };
 
   const fileItems = [];
   if (edition === 'remote') fileItems.push({ id: 'change-server', label: t('changeServer'), click: actions.changeServer });
+  if (actions.setKeepInBackground) {
+    if (fileItems.length) fileItems.push(sep);
+    fileItems.push({ id: 'keep-in-background', type: 'checkbox', label: t('trayKeep'), checked: !!keepInBackground, click: (item) => actions.setKeepInBackground(item.checked) });
+  }
   if (mac) {
     if (fileItems.length) fileItems.push(sep);
     fileItems.push({ role: 'close', label: t('closeWindow') });

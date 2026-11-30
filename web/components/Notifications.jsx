@@ -26,8 +26,29 @@ export async function loadNotifications() {
 // Per-browser preferences (desktop system notifications need this browser's permission).
 
 const SYSTEM_KEY = 'webaitex-system-notifications';
-const systemEnabled = () => { try { return localStorage.getItem(SYSTEM_KEY) === '1'; } catch { return false; } };
+
+/**
+ * WebAiTeX Desktop (Electron Local and Remote): the app's bridge for native
+ * notifications (null in a browser). The app shows them while its window is
+ * minimized, hidden in the background or not focused; a click restores the
+ * window and calls back with the notification's id.
+ */
+export const desktopApp = typeof window !== 'undefined' && window.webaitexDesktop && typeof window.webaitexDesktop.notify === 'function' ? window.webaitexDesktop : null;
+const desktopEvents = new Map(); // native notification id -> event
+let desktopSeq = 0;
+if (desktopApp) {
+  desktopApp.onNotificationClick((id) => {
+    const ev = desktopEvents.get(id);
+    desktopEvents.delete(id);
+    if (ev) openNotificationTarget(ev);
+  });
+}
+
+// In the desktop app, native notifications are on unless turned off; a browser asks first.
+const systemEnabled = () => { try { const v = localStorage.getItem(SYSTEM_KEY); return v === '1' || (v === null && !!desktopApp); } catch { return !!desktopApp; } };
 const systemUsable = () => systemEnabled() && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+/** The workbench is out of sight: a hidden tab, or (desktop app) a minimized, hidden or unfocused window. */
+const inBackground = () => document.visibilityState !== 'visible' || (!!desktopApp && !document.hasFocus());
 
 // ---------------------------------------------------------------------------
 // Settings page.
@@ -176,6 +197,9 @@ function fmtUntil(ms) { return new Date(ms).toLocaleTimeString([], { hour: '2-di
 function EventTable({ view }) {
   const [system, setSystem] = useState(systemEnabled);
   const [perm, setPerm] = useState(typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
+  const [desk, setDesk] = useState(null); // the desktop app's state: { notifications, keepInBackground, platform }
+  useEffect(() => { if (desktopApp) desktopApp.state().then(setDesk).catch(() => {}); }, []);
+  const setKeep = async (on) => { try { const v = await desktopApp.setKeepInBackground(on); setDesk({ ...desk, keepInBackground: v }); } catch (e) { errorToast(e); } };
   const put = async (events, extra = {}) => {
     try { setState({ notifications: await api.put('/api/notifications/events', { events, linkBase: location.origin, ...extra }) }); } catch (e) { errorToast(e); }
   };
@@ -190,7 +214,7 @@ function EventTable({ view }) {
     </td>
   );
   const toggleSystem = async (on) => {
-    if (on && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+    if (on && !desktopApp && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
       try { setPerm(await Notification.requestPermission()); } catch { /* unsupported */ }
     }
     try { localStorage.setItem(SYSTEM_KEY, on ? '1' : '0'); } catch { /* private window */ }
@@ -227,8 +251,15 @@ function EventTable({ view }) {
         <div key={c} class="channel-result bad small" data-delivery-error={c} role="alert">{c === 'telegram' ? 'Telegram' : t('Email')} · {new Date(view.lastErrors[c].at).toLocaleString()}: {view.lastErrors[c].message}</div>
       ))}
       <label class="check"><input type="checkbox" data-setting="sound" checked={view.sound} onChange={(e) => put({}, { sound: e.currentTarget.checked })} /> {t('Play a sound with workbench popups')}</label>
-      <label class="check"><input type="checkbox" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('Desktop notifications when this tab is in the background (this browser)')}</label>
-      {system && perm !== 'granted' && <div class="muted small">{perm === 'denied' ? t('The browser blocked notifications for this site; workbench popups are shown instead.') : t('The browser has not allowed notifications yet; workbench popups are shown instead.')}</div>}
+      {desktopApp ? (
+        <div class="desktop-notify" data-desktop-notifications>
+          <label class="check"><input type="checkbox" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('System notifications when the window is minimized, in the background or not in focus (this app)')}</label>
+          {desk && !desk.notifications && <div class="muted small">{t('This system does not support notifications for this app; workbench popups are shown instead.')}</div>}
+          {desk && <label class="check"><input type="checkbox" data-setting="keep-in-background" checked={desk.keepInBackground} onChange={(e) => setKeep(e.currentTarget.checked)} /> {t(desk.platform === 'darwin' ? 'Keep running when the window is closed (menu bar icon)' : 'Keep running when the window is closed (tray icon)')}</label>}
+          <div class="muted small">{t('Native notifications use this app’s connection to the server: they stop when you quit the app. The event selection, pauses and the sound setting above apply; Telegram and email are not affected.')}</div>
+        </div>
+      ) : <label class="check"><input type="checkbox" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('Desktop notifications when this tab is in the background (this browser)')}</label>}
+      {!desktopApp && system && perm !== 'granted' && <div class="muted small">{perm === 'denied' ? t('The browser blocked notifications for this site; workbench popups are shown instead.') : t('The browser has not allowed notifications yet; workbench popups are shown instead.')}</div>}
       {view.linkBase && <div class="muted small">{t('Links in messages open {u}', { u: view.linkBase })}</div>}
     </section>
   );
@@ -361,7 +392,18 @@ export async function handleNotification(ev) {
   if (!visible) await new Promise((r) => setTimeout(r, 700));
   if (!(await claim(ev.id))) return;
   const view = getState().notifications || {};
-  if (document.visibilityState !== 'visible' && systemUsable()) {
+  // The desktop app: a native notification while the window is out of sight; the popup otherwise (never both).
+  if (desktopApp && inBackground() && systemEnabled()) {
+    const d = describe(ev);
+    const id = `n${++desktopSeq}`;
+    desktopEvents.set(id, ev);
+    while (desktopEvents.size > 50) desktopEvents.delete(desktopEvents.keys().next().value);
+    let shown = false;
+    try { shown = await desktopApp.notify({ id, title: d.head, body: d.body, silent: view.sound === false }); } catch { /* fall back to the popup */ }
+    if (shown) return;
+    desktopEvents.delete(id);
+  }
+  if (!desktopApp && document.visibilityState !== 'visible' && systemUsable()) {
     const d = describe(ev);
     try {
       const n = new Notification(d.head, { body: d.body, tag: ev.id, icon: '/favicon-64.png' });

@@ -2,13 +2,15 @@
 // window and its security policy, the native menu and its language.
 'use strict';
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell } = require('electron');
+const electron = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell } = electron;
 const fs = require('node:fs');
 const path = require('node:path');
 const { buildMenuTemplate } = require('./menu');
 const { normalizeLanguage, pickLanguage, translate } = require('./i18n');
 const { createStore } = require('./store');
 const { desktopConfigDir } = require('./paths');
+const { setupBackground } = require('./background');
 
 const REPO_URL = 'https://github.com/kirbyr2/webaitex';
 const CONNECT_PAGE = path.join(__dirname, '..', 'pages', 'connect.html');
@@ -30,6 +32,9 @@ function appIcon() {
 function createShell({ edition }) {
   const configDir = desktopConfigDir(edition);
   app.setName(edition === 'remote' ? 'WebAiTeX Remote' : 'WebAiTeX');
+  // Windows attributes notifications to this ID (the Start menu shortcut should carry the same one).
+  const aumid = edition === 'remote' ? 'io.github.kirbyr2.webaitex.remote' : 'io.github.kirbyr2.webaitex';
+  if (process.platform === 'win32') app.setAppUserModelId(aumid);
   app.setPath('userData', path.join(configDir, 'electron'));
   if (!app.requestSingleInstanceLock()) {
     app.exit(0);
@@ -55,7 +60,7 @@ function createShell({ edition }) {
     get origin() { return appOrigin; },
     /** The server origin the window may show (null: none, e.g. on the connection page). */
     setOrigin(origin) { appOrigin = origin ? new URL(origin).origin : null; },
-    /** Menu click handlers specific to an edition (changeServer, showServerLog). */
+    /** Menu click handlers specific to an edition (changeServer, showServerLog, reopen: open the window again). */
     setMenuActions(actions) { Object.assign(menuActions, actions); rebuildMenu(); },
     setLanguage,
     rebuildMenu,
@@ -75,6 +80,16 @@ function createShell({ edition }) {
     rebuildMenu();
   }
 
+  const background = setupBackground(electron, {
+    store, t, icon, edition, aumid,
+    get window() { return mainWindow; },
+    isAppUrl: (url) => isAppUrl(url),
+    appName: () => app.getName(),
+    reopen: () => menuActions.reopen && menuActions.reopen(),
+    onChange: () => rebuildMenu(),
+  });
+  shellApi.background = background;
+
   function about() {
     const detail = t('aboutDetail', { version: app.getVersion() });
     dialog.showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
@@ -91,7 +106,9 @@ function createShell({ edition }) {
       edition,
       appName: app.getName(),
       t,
+      keepInBackground: background.keepInBackground(),
       actions: {
+        setKeepInBackground: (on) => background.setKeepInBackground(on),
         about,
         changeServer: () => menuActions.changeServer && menuActions.changeServer(),
         showServerLog: () => menuActions.showServerLog && menuActions.showServerLog(),
@@ -103,6 +120,7 @@ function createShell({ edition }) {
       },
     });
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+    background.updateTray();
     if (process.platform === 'darwin') {
       app.setAboutPanelOptions({
         applicationName: app.getName(),
@@ -132,6 +150,8 @@ function createShell({ edition }) {
 
   const webPreferences = () => ({
     preload: path.join(__dirname, 'preload.js'),
+    // Hidden or minimized, the page keeps its connection and timers so that notifications arrive.
+    backgroundThrottling: false,
     contextIsolation: true,
     sandbox: true,
     nodeIntegration: false,
@@ -180,11 +200,10 @@ function createShell({ edition }) {
     rebuildMenu();
   });
 
-  app.on('second-instance', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  });
+  app.on('second-instance', () => background.showWindow());
+
+  // macOS: clicking the Dock icon while the window is hidden in the background.
+  app.on('activate', () => { if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) background.showWindow(); });
 
   function savedBounds() {
     const b = store.get('window');
@@ -220,6 +239,7 @@ function createShell({ edition }) {
     const later = () => { clearTimeout(timer); timer = setTimeout(remember, 500); };
     for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) mainWindow.on(ev, later);
     mainWindow.on('close', remember);
+    background.attach(mainWindow);
     mainWindow.on('closed', () => { mainWindow = null; });
     return mainWindow;
   }

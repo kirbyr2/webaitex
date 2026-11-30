@@ -48,7 +48,12 @@ function sweepRequests(now) {
   }
 }
 
-export function startLogin({ ip, userAgent, browserIp = null }, previousBinding) {
+/**
+ * A request approved in the terminal. Without a purpose it signs a browser in;
+ * with purpose 'passkey' it re-authorizes the signed-in session `sessionId`
+ * to add a passkey (and issues no session).
+ */
+export function startLogin({ ip, userAgent, browserIp = null, purpose = null, sessionId = null }, previousBinding) {
   fs.mkdirSync(requestDir, { mode: 0o700, recursive: true });
   const createdAt = Date.now();
   sweepRequests(createdAt);
@@ -66,7 +71,7 @@ export function startLogin({ ip, userAgent, browserIp = null }, previousBinding)
   const expiresAt = createdAt + REQUEST_TTL_MS;
   // Terminal metadata is untrusted. Do not allow control sequences in it.
   const agent = String(userAgent || '').slice(0, 300).replace(/[^ -~]/g, '?');
-  const record = { id, ip, browserIp: browserIp || null, userAgent: agent, createdAt, expiresAt };
+  const record = { id, ip, browserIp: browserIp || null, userAgent: agent, createdAt, expiresAt, ...(purpose ? { purpose, sessionId } : {}) };
   writeJsonAtomic(path.join(requestDir, id, 'request.json'), record);
   requests.set(id, { ...record, bindingHash: sha256(binding) });
   return { id, binding, expiresAt };
@@ -131,9 +136,10 @@ export function describeUserAgent(ua) {
   return `${browser} on ${os} (${device})`;
 }
 
-export function redeemLogin(id, code, binding) {
+/** The approved request for this browser and response code (consumed), or null. */
+function redeemRequest(id, code, binding, purpose) {
   const request = requests.get(id);
-  if (!request || !binding || typeof code !== 'string' || code.length !== 10) return null;
+  if (!request || (request.purpose || null) !== purpose || !binding || typeof code !== 'string' || code.length !== 10) return null;
   if (!sameHash(request.bindingHash, sha256(binding))) return null;
   let decision;
   try { decision = JSON.parse(fs.readFileSync(path.join(requestDir, id, 'decision.json'), 'utf8')); }
@@ -145,9 +151,35 @@ export function redeemLogin(id, code, binding) {
     if (request.failures >= 5) removeRequest(id);
     return null;
   }
-  // Each request belongs to one server process; consume before issuing the session.
+  // Each request belongs to one server process; consume it before use.
   removeRequest(id);
-  return issueSession(request, 'SSH approval');
+  return request;
+}
+
+export function redeemLogin(id, code, binding) {
+  const request = redeemRequest(id, code, binding, null);
+  return request ? issueSession(request, 'SSH approval') : null;
+}
+
+/** Terminal re-authorization of a signed-in session (adding a passkey); true when granted. */
+export function redeemAuthorization(id, code, binding, s) {
+  const request = requests.get(id);
+  if (!request || request.sessionId !== s.id) return false;
+  if (!redeemRequest(id, code, binding, 'passkey')) return false;
+  authorize(s);
+  return true;
+}
+
+/** A fresh authorization of a session (sign-in, terminal approval or passkey) allows adding a passkey for a few minutes. */
+export const AUTHORIZE_TTL_MS = 5 * 60_000;
+export function authorize(s) { s.authorizedAt = now0(); persist(); }
+export const authorizedRecently = (s) => !!s && !s.local && Number.isFinite(s.authorizedAt) && now0() - s.authorizedAt >= 0 && now0() - s.authorizedAt < AUTHORIZE_TTL_MS;
+export function consumeAuthorization(s) { delete s.authorizedAt; persist(); }
+
+/** Revoke the sessions signed in with these passkeys. */
+export function revokeByPasskey(passkeyIds, reason = 'passkey removed') {
+  const want = new Set(passkeyIds);
+  return revoke([...load().values()].filter((s) => s.passkeyId && want.has(s.passkeyId)).map((s) => s.id), reason);
 }
 
 // Bound both memory use and the request rate across public clients.
@@ -207,7 +239,7 @@ export const sessionDays = () => Number(loadConfig().sessionDays) || 180;
  * address looked up once for the sign-in request; ip is the request source
  * address the server observed.
  */
-export function issueSession({ ip, userAgent, browserIp = null }, method = 'SSH approval') {
+export function issueSession({ ip, userAgent, browserIp = null }, method = 'SSH approval', { passkeyId = null } = {}) {
   const token = crypto.randomBytes(32).toString('base64url');
   const id = crypto.randomBytes(6).toString('hex');
   const now = now0();
@@ -216,6 +248,9 @@ export function issueSession({ ip, userAgent, browserIp = null }, method = 'SSH 
     ip, browserIp: browserIp || null, currentIp: browserIp || null, userAgent: String(userAgent || '').slice(0, 300), loginMethod: method,
     // The page load right after sign-in restores nothing new: no second login event.
     freshSignIn: true,
+    // Signing in is a fresh authorization (adding a passkey right away needs no second approval).
+    authorizedAt: now,
+    ...(passkeyId ? { passkeyId } : {}),
     activity: [{ at: now, what: 'Signed in', ip }],
   };
   load().set(id, s);

@@ -80,8 +80,8 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 - **Git**: stage, unstage, discard, commit, view history and restore, and create or switch branches.
 - **Terminal**: an interactive shell in the repository.
 - **Share links**: give someone read-only access to a file without an account. Links have a lifetime and can be revoked.
-- **Mobile layout**: on a phone, one document fills the screen. Rectangle Notes go straight to an agent, and the drawer holds files, chat and history.
-- **Notifications**: optional Telegram and e-mail (SMTP) messages for sign-in codes, sign-ins, an agent waiting for your input, and long tasks that have finished.
+- **Mobile layout**: on a phone, one document fills the screen. Rectangle Notes go straight to an agent, and the drawer holds files, chat and history. The magnifying glass in the reading toolbar searches the document (PDFs, compiled LaTeX, DjVu with a text layer, Markdown and HTML), with highlighted matches, a match count and previous/next buttons; rotating a PDF or DjVu page is in the **…** menu there.
+- **Notifications**: workbench popups, optional Telegram and e-mail (SMTP) messages for sign-in codes, sign-ins, an agent waiting for your input, and long tasks that have finished, and native system notifications in the [desktop apps](#desktop-apps-optional).
 - **Shortcuts**: every keyboard shortcut and Note gesture can be rebound under **Settings → Shortcuts and gestures**.
 
 The [mouse, trackpad and keyboard guide](docs/tutorial/en.md) describes every gesture and shortcut. It is also available in [简体中文](docs/tutorial/zh.md), [繁體中文](docs/tutorial/zh-Hant.md), [日本語](docs/tutorial/ja.md), [Français](docs/tutorial/fr.md) and [Deutsch](docs/tutorial/de.md).
@@ -115,8 +115,8 @@ WebAiTeX is distributed as source code only. There are no prebuilt packages, ins
 
 The agent asks which of three options you want and installs only what that option needs:
 
-- **Browser:** a background service (systemd or launchd) that you open in your web browser. The agent asks whether you want authenticated or local mode.
-- **Electron Local:** a desktop app with its own WebAiTeX server. It starts the server when it opens and stops it when it quits, without a background service or a browser. It uses local mode by default. On Windows the server runs inside WSL 2.
+- **Browser:** the WebAiTeX server as a background service (systemd or launchd) that you open in your web browser. It uses authenticated mode, whether you later connect with a browser or with Electron Remote; the agent uses local mode only if you ask for it.
+- **Electron Local:** a desktop app with its own WebAiTeX server. It starts the server with `--local` when it opens and stops it when it quits, without a background service or a browser. It is a choice for your own computer and has nothing to do with a server you install on a VPS. On Windows the server runs inside WSL 2.
 - **Electron Remote:** a desktop client for an existing WebAiTeX server, for example one on a VPS. It installs and runs no server, and needs no TeX, Python, AI CLIs or WSL.
 
 The agent installs the missing dependencies (Node.js, TeX, the AI CLIs, WSL 2 on Windows) with your consent, configures an optional proxy, builds the app you chose, and verifies the result. You sign in to the AI CLIs yourself. The same guide covers switching the authentication mode from the command line and updates, which keep the current mode and settings.
@@ -129,9 +129,10 @@ Install as the user who will run WebAiTeX. Nothing is installed system-wide, and
 git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex
 cd ~/.local/share/webaitex
 scripts/install.sh --check              # what is installed and what is missing; changes nothing
-scripts/install.sh --service --local    # a personal computer: no sign-in, this computer only
-scripts/install.sh --service --auth     # a server, or remote access: browser sign-in
+scripts/install.sh --service            # authenticated mode (browser sign-in), for a browser or Electron Remote
 ```
+
+Add `--local` only for a personal computer that you use from its own browser, without sign-in (see [Operating modes](#operating-modes)).
 
 Then open <http://127.0.0.1:9328>.
 
@@ -154,10 +155,16 @@ On Windows, WSL starts the service when the distribution starts. [INSTALL_AGENT.
 
 `electron/` is a separate npm project that builds two desktop apps from the same code. Its Electron dependencies are installed into `electron/node_modules` only, and only when you build an app. You build the app on the computer that runs it; [INSTALL_AGENT.md](INSTALL_AGENT.md#the-desktop-apps-electron-local-and-electron-remote) has the full steps for each platform, including the launcher, the Linux sandbox and Windows.
 
-- **Electron Local** (`WebAiTeX`) runs the server of a local checkout while it is open, in local mode on `127.0.0.1` unless its `desktop.json` says otherwise. If a WebAiTeX server already answers on its port, it shows that one and leaves it running.
+- **Electron Local** (`WebAiTeX`) runs the server of a local checkout while it is open, started with `--local` on `127.0.0.1` unless its `desktop.json` says otherwise. If a WebAiTeX server already answers on its port, it shows that one and leaves it running.
 - **Electron Remote** (`WebAiTeX Remote`) connects to an existing server. The first launch asks for the protocol (HTTP or HTTPS), the host (a name, an IPv4 or an IPv6 address) and the port. The app remembers the address and your sign-in session and reconnects at the next start. **File → Change Server Address…** changes the address. You sign in on the server's own page, as in a browser, and certificates are checked normally.
 
 Both apps have native menus for their platform, follow WebAiTeX's language setting (the menus switch as soon as you change it), keep WebAiTeX's own context menus and keyboard shortcuts, and use the WebAiTeX logo. Their pages run sandboxed, with context isolation and without Node.js.
+
+**Native notifications.** The apps show the workbench notifications (an agent waiting for input or approval, long tasks that finished or are still running) as system notifications while the window is minimized, in the background or not in focus. While it is in focus you get the usual workbench popup instead, never both. They use the event selection, pauses and sound setting under **Settings → Notifications**, where the app adds its own switches. Clicking a notification brings the window back and opens the repository and the agent conversation it is about. There is no push service: notifications arrive only while the app runs and is connected to its server.
+
+**Closing and quitting.** With **Keep Running When the Window Is Closed** (File menu, tray or menu bar icon, or Settings → Notifications), closing the window keeps the app running in the background with a tray icon (Windows, Linux) or a menu bar icon (macOS); **Quit** in that icon's menu, or the app's Quit command, stops it and its notifications. It is on by default on macOS and Windows and off on Linux, where not every desktop shows tray icons. Electron Local keeps its server running while the app runs in the background. Browser, Telegram and e-mail notifications are unchanged.
+
+Platform notes, honestly stated: notification delivery, permissions and click handling were tested with automated tests that stand in for Electron, not on real macOS, Windows or Linux desktops. On macOS the system asks once whether WebAiTeX may show notifications (System Settings → Notifications); an app you build yourself is not signed by a developer ID, and macOS may list or treat it differently from a signed app. On Windows, notifications are attributed to the app ID `io.github.kirbyr2.webaitex` (or `.remote`); Windows may only show them for apps that have a Start menu shortcut.
 
 ```sh
 cd electron
@@ -225,6 +232,9 @@ webaitex status                                Show whether the server runs, its
 webaitex login <request-code>                  Inspect and approve a browser sign-in
 webaitex sessions                              List signed-in browser sessions
 webaitex revoke <session-id>... | --all        Revoke sessions (takes effect immediately)
+webaitex passkeys                              List registered passkeys and the passkey domain
+webaitex passkeys revoke <passkey-id>... | --all
+                                               Remove passkeys and end the sessions signed in with them
 webaitex config                                Show the configuration file location and its contents
 webaitex --version
 ```
@@ -235,7 +245,7 @@ The same code runs in two modes. The mode is chosen when the server starts, on t
 
 | | Authenticated mode (default) | Local mode (`--local`) |
 | --- | --- | --- |
-| For | Servers, VPSs, shared machines, any remote access | A personal computer used only from its own browser |
+| For | Servers, VPSs, shared machines, any remote access, browsers and Electron Remote alike | A personal computer used only from its own browser, and Electron Local's own server |
 | Sign-in | Browser sign-in approved from a terminal ([below](#signing-in)) | None |
 | Reachable from | Wherever you expose it (SSH tunnel, HTTPS reverse proxy) | This computer only |
 
@@ -252,15 +262,36 @@ Local mode trusts every program running as your user on the computer, and the Te
 
 ## Signing in
 
-This section applies to authenticated mode. WebAiTeX has no passwords. A browser is approved from a shell on the server:
+This section applies to authenticated mode. WebAiTeX has no passwords. A browser, phone or Electron Remote signs in with a one-time code approved from a shell on the server, or with a [passkey](#passkeys). Both give the same kind of session.
+
+### One-time code
 
 1. Open WebAiTeX. The sign-in page shows a command such as `webaitex login 7K3M9R2DXP`. The request expires after five minutes.
 2. Run that command over SSH as the WebAiTeX user. It shows the request time, the browser's reported outbound IP address and its device details. Type `y` to approve.
 3. Paste the response code into the browser that made the request. The code works once, only in that browser, and expires within 60 seconds.
 
+### Passkeys
+
+A passkey signs you in with Face ID, Touch ID, Windows Hello, a device PIN or a security key, without SSH and without a user name. WebAiTeX uses standard WebAuthn: discoverable credentials, user verification required, no attestation. The server stores each passkey's public key, name and dates (`passkeys.json` in the configuration directory); the private key and the biometric check stay with your credential provider (iCloud Keychain, Google Password Manager, Windows Hello, a password manager or a security key).
+
+**Set up** (once, in **Settings → Login and Security → Passkeys**):
+
+1. Passkeys need HTTPS and a domain name (`http://localhost` also works, for testing). Enter the **passkey domain** (RP ID), such as `latex.example.org`, and every **origin** that browsers use to open WebAiTeX, such as `https://latex.example.org`. Behind a [reverse proxy](#remote-access) these are the public name and address, not the backend's. The settings are saved as `"passkey": { "rpId": …, "origins": [ … ] }` in `config.json`. A page opened at any other address, such as an IP address or an SSH tunnel, keeps the one-time code.
+2. **Add a passkey** within five minutes of signing in. Later, adding one needs a fresh authorization first: confirm with a passkey you already have, or approve the request in a terminal with `webaitex login <code>` (the terminal shows that the request is for adding a passkey, and it cannot sign anyone in).
+
+The domain cannot be changed later without making the existing passkeys unusable: a passkey belongs to the domain it was created for.
+
+**Sign in:** choose **Sign in with a passkey** on the sign-in page. With a provider that syncs passkeys, a passkey created on one device is offered on your others: with iCloud Keychain, one created on a Mac is offered on an iPhone or iPad signed in to the same Apple Account, which confirms it with Face ID or Touch ID. The one-time code stays on the sign-in page for devices, browsers and addresses without passkeys.
+
+**Manage:** the list shows each passkey's name, creation date, last use and how many sessions it signed in. **Remove** deletes the passkey on the server and ends the sessions signed in with it at once (also `webaitex passkeys revoke <id>` on the server). Deleting a passkey from a device's password manager does **not** remove it on the server or sign anything out, so remove it in WebAiTeX as well. Where the browser supports it, removing a passkey in WebAiTeX also tells that browser's provider that it no longer exists.
+
+What was tested: registration, sign-in with a synced copy on a second device, re-authorization, removal, expiry and the one-time-code fallback, with software authenticators in automated tests and Chrome's virtual authenticator. Real iCloud Keychain sync, Face ID and Touch ID, Windows Hello and Android were not tested. Electron Remote shows the same sign-in page; whether the system's passkeys can be used inside it depends on Electron and the platform and was not verified, so the one-time code remains available there.
+
+### Sessions
+
 - After sign-in, the browser holds an HttpOnly, SameSite=Strict session cookie. The cookie is marked Secure over HTTPS.
 - Sessions last 180 days by default.
-- A browser that has not been used for 30 days must verify again before access is restored. It can verify with a code sent through Telegram or e-mail, if configured, or with the SSH approval again.
+- A browser that has not been used for 30 days must verify again before access is restored. It can verify with a code sent through Telegram or e-mail, if configured, with the SSH approval again, or by signing in with a passkey.
 - Sign-in requests and attempts are rate-limited. Pending requests are discarded when the server restarts.
 - **Settings → Login and Security → Signed-in devices** lists your sessions with their recent activity. You can revoke one session, all others, or all of them, or use `webaitex sessions` and `webaitex revoke` on the server.
 - Revocation takes effect immediately, including for open live connections and terminals.
@@ -350,6 +381,7 @@ Edit the file by hand only while the server is stopped, because the server keeps
 | `predictNext` | on for both | Suggested next messages, per agent. |
 | `sandbox` | `auto` | `auto` confines Claude Code with `bwrap` when `bwrap` works on the machine; `off` never uses it. |
 | `sessionDays` | `180` | Lifetime of sign-in sessions (authenticated mode). |
+| `passkey` | not set | `{ "rpId": "latex.example.org", "origins": ["https://latex.example.org"] }`: the passkey domain and the origins where passkeys work (Settings → Login and Security). |
 | `cookieSecure` | `auto` | `auto`, `true` or `false`. |
 | `trustProxy`, `trustedProxies` | `true`, `["127.0.0.1", "::1"]` | Which peers may send `X-Forwarded-*` headers. |
 | `tlsCert`, `tlsKey` | — | Serve HTTPS directly. |

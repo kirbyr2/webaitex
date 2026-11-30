@@ -21,6 +21,7 @@ if (shell) {
 
   shell.setMenuActions({
     showServerLog: () => electronShell.openPath(logFile()),
+    reopen: () => { if (serverUrl) openWindow(); },
   });
 
   function openWindow() {

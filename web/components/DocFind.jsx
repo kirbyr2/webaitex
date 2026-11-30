@@ -74,15 +74,15 @@ export function DocFind({ pane, source, preview, focusAt, onClose, version }) {
   return (
     <div class="doc-find" role="search" data-find-target={pane}>
       <span class="doc-find-pane muted small">{pane === 'source' ? t('Source') : t('Preview')}</span>
-      <input ref={input} value={q} spellcheck={false} placeholder={pane === 'source' ? t('Find in source') : t('Find in preview')} aria-label={pane === 'source' ? t('Find in source') : t('Find in preview')}
+      <input ref={input} value={q} spellcheck={false} enterkeyhint="search" autocomplete="off" autocapitalize="off" placeholder={pane === 'source' ? t('Find in source') : t('Find in preview')} aria-label={pane === 'source' ? t('Find in source') : t('Find in preview')}
         onInput={(e) => setQ(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey ? -1 : 1); }
           else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
         }} />
       <span class="find-count muted small" aria-live="polite">{q ? (list.length ? `${i + 1} / ${list.length}` : '0 / 0') : ''}</span>
-      <button class="btn icon tiny" title={t('Previous match (Shift+Enter)')} aria-label={t('Previous match')} onClick={() => go(-1)}><IconChevronLeft size={13} /></button>
-      <button class="btn icon tiny" title={t('Next match (Enter)')} aria-label={t('Next match')} onClick={() => go(1)}><IconChevronRight size={13} /></button>
+      <button class="btn icon tiny" title={t('Previous match (Shift+Enter)')} aria-label={t('Previous match')} disabled={!list.length} onClick={() => go(-1)}><IconChevronLeft size={13} /></button>
+      <button class="btn icon tiny" title={t('Next match (Enter)')} aria-label={t('Next match')} disabled={!list.length} onClick={() => go(1)}><IconChevronRight size={13} /></button>
       <button class="btn icon tiny" title={t('Close (Esc)')} aria-label={t('Close find')} onClick={onClose}><IconClose size={13} /></button>
     </div>
   );

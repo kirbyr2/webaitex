@@ -5,6 +5,7 @@ import { useStore, setState } from '../store.js';
 import { holdToast } from '../actions.js';
 import { t, LANGUAGES, saveLanguage } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
+import { PasskeySignIn } from './Passkeys.jsx';
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 /** A plausible IPv4 or IPv6 address (the server validates it again). */
@@ -182,11 +183,12 @@ export function Login({ onDone }) {
         {verify ? (
           <>
             <div class="login-state info" role="status">{t('Your last visit from this browser was more than 30 days ago. Verify to continue.')}</div>
+            <PasskeySignIn onDone={onDone} />
             {channels.length > 0 && <CodeVerification channels={channels} onDone={onDone} />}
             {channels.length > 0 && <div class="login-or"><span>{t('or approve over SSH')}</span></div>}
             <SshApproval onDone={onDone} compact={channels.length > 0} />
           </>
-        ) : <SshApproval onDone={onDone} />}
+        ) : <><PasskeySignIn onDone={onDone} /><SshApproval onDone={onDone} /></>}
       </div>
     </div>
   );

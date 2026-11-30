@@ -25,6 +25,7 @@ const STRINGS = {
     errLocalMode: 'This WebAiTeX server runs in local mode and accepts connections only from its own computer.', errOther: 'Could not connect ({code}).',
     leaveTitle: 'Leave this page?', leaveDetail: 'Changes you made may not be saved.', leave: 'Leave', stay: 'Stay',
     startFailed: 'WebAiTeX could not start', serverStopped: 'The WebAiTeX server stopped unexpectedly.', logHint: 'Log: {path}',
+    trayShow: 'Show {app}', trayKeep: 'Keep Running When the Window Is Closed', backgroundTitle: '{app} is still running', backgroundBody: 'Notifications keep arriving. To quit, use Quit in the tray icon’s menu.', backgroundBodyMac: 'Notifications keep arriving. To quit, choose Quit in the menu bar icon’s menu or press Command-Q.',
   },
   zh: {
     about: '关于 {app}', services: '服务', hide: '隐藏 {app}', hideOthers: '隐藏其他', showAll: '全部显示', quit: '退出 {app}', exit: '退出',
@@ -45,6 +46,7 @@ const STRINGS = {
     errLocalMode: '该 WebAiTeX 服务器运行在本地模式，只接受来自其所在计算机的连接。', errOther: '无法连接（{code}）。',
     leaveTitle: '要离开此页面吗？', leaveDetail: '你所做的更改可能不会保存。', leave: '离开', stay: '留下',
     startFailed: 'WebAiTeX 无法启动', serverStopped: 'WebAiTeX 服务器意外停止。', logHint: '日志：{path}',
+    trayShow: '显示 {app}', trayKeep: '关闭窗口后继续运行', backgroundTitle: '{app} 仍在运行', backgroundBody: '通知会继续送达。要退出，请使用托盘图标菜单中的“退出”。', backgroundBodyMac: '通知会继续送达。要退出，请在菜单栏图标的菜单中选择“退出”，或按 Command-Q。',
   },
   'zh-Hant': {
     about: '關於 {app}', services: '服務', hide: '隱藏 {app}', hideOthers: '隱藏其他', showAll: '全部顯示', quit: '結束 {app}', exit: '結束',
@@ -65,6 +67,7 @@ const STRINGS = {
     errLocalMode: '此 WebAiTeX 伺服器以本機模式執行，只接受來自其所在電腦的連線。', errOther: '無法連線（{code}）。',
     leaveTitle: '要離開此頁面嗎？', leaveDetail: '你所做的變更可能不會儲存。', leave: '離開', stay: '留下',
     startFailed: 'WebAiTeX 無法啟動', serverStopped: 'WebAiTeX 伺服器意外停止。', logHint: '記錄：{path}',
+    trayShow: '顯示 {app}', trayKeep: '關閉視窗後繼續執行', backgroundTitle: '{app} 仍在執行', backgroundBody: '通知會繼續送達。若要結束，請使用系統匣圖示選單中的「結束」。', backgroundBodyMac: '通知會繼續送達。若要結束，請在選單列圖示的選單中選擇「結束」，或按 Command-Q。',
   },
   ja: {
     about: '{app} について', services: 'サービス', hide: '{app} を隠す', hideOthers: 'ほかを隠す', showAll: 'すべてを表示', quit: '{app} を終了', exit: '終了',
@@ -85,6 +88,7 @@ const STRINGS = {
     errLocalMode: 'この WebAiTeX サーバーはローカルモードで動作しており、同じコンピューターからの接続のみを受け付けます。', errOther: '接続できませんでした（{code}）。',
     leaveTitle: 'このページを離れますか？', leaveDetail: '行った変更が保存されない可能性があります。', leave: '離れる', stay: 'とどまる',
     startFailed: 'WebAiTeX を起動できませんでした', serverStopped: 'WebAiTeX サーバーが予期せず停止しました。', logHint: 'ログ：{path}',
+    trayShow: '{app} を表示', trayKeep: 'ウインドウを閉じても実行を続ける', backgroundTitle: '{app} は実行中です', backgroundBody: '通知は引き続き届きます。終了するには、トレイアイコンのメニューから「終了」を選んでください。', backgroundBodyMac: '通知は引き続き届きます。終了するには、メニューバーアイコンのメニューから「終了」を選ぶか、Command-Q を押してください。',
   },
   fr: {
     about: 'À propos de {app}', services: 'Services', hide: 'Masquer {app}', hideOthers: 'Masquer les autres', showAll: 'Tout afficher', quit: 'Quitter {app}', exit: 'Quitter',
@@ -105,6 +109,7 @@ const STRINGS = {
     errLocalMode: 'Ce serveur WebAiTeX fonctionne en mode local et n’accepte que les connexions de son propre ordinateur.', errOther: 'Connexion impossible ({code}).',
     leaveTitle: 'Quitter cette page ?', leaveDetail: 'Les modifications que vous avez apportées ne seront peut-être pas enregistrées.', leave: 'Quitter', stay: 'Rester',
     startFailed: 'WebAiTeX n’a pas pu démarrer', serverStopped: 'Le serveur WebAiTeX s’est arrêté de manière inattendue.', logHint: 'Journal : {path}',
+    trayShow: 'Afficher {app}', trayKeep: 'Continuer après la fermeture de la fenêtre', backgroundTitle: '{app} est toujours en cours d’exécution', backgroundBody: 'Les notifications continuent d’arriver. Pour quitter, utilisez Quitter dans le menu de l’icône de la zone de notification.', backgroundBodyMac: 'Les notifications continuent d’arriver. Pour quitter, choisissez Quitter dans le menu de l’icône de la barre des menus ou appuyez sur Commande-Q.',
   },
   de: {
     about: 'Über {app}', services: 'Dienste', hide: '{app} ausblenden', hideOthers: 'Andere ausblenden', showAll: 'Alle einblenden', quit: '{app} beenden', exit: 'Beenden',
@@ -125,6 +130,7 @@ const STRINGS = {
     errLocalMode: 'Dieser WebAiTeX-Server läuft im lokalen Modus und nimmt nur Verbindungen von seinem eigenen Computer an.', errOther: 'Verbindung nicht möglich ({code}).',
     leaveTitle: 'Diese Seite verlassen?', leaveDetail: 'Ihre Änderungen werden möglicherweise nicht gespeichert.', leave: 'Verlassen', stay: 'Bleiben',
     startFailed: 'WebAiTeX konnte nicht starten', serverStopped: 'Der WebAiTeX-Server wurde unerwartet beendet.', logHint: 'Protokoll: {path}',
+    trayShow: '{app} anzeigen', trayKeep: 'Nach dem Schließen des Fensters weiterlaufen', backgroundTitle: '{app} läuft weiter', backgroundBody: 'Mitteilungen kommen weiterhin an. Zum Beenden „Beenden“ im Menü des Infobereichssymbols wählen.', backgroundBodyMac: 'Mitteilungen kommen weiterhin an. Zum Beenden „Beenden“ im Menü des Menüleistensymbols wählen oder Befehlstaste-Q drücken.',
   },
 };
 

@@ -95,6 +95,7 @@ if (shell) {
 
   shell.setMenuActions({
     changeServer: () => showConnect(),
+    reopen: () => { if (serverUrl) open(serverUrl); else showConnect(); },
   });
 
   app.whenReady().then(() => {

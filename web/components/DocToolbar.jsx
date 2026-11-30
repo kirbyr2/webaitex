@@ -279,7 +279,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round }) 
     <div class="tool-group zoom-group" role="group" aria-label={t('Zoom')}>
       <button class="tb-btn zoom-step" title={zoomLabels[0]} aria-label={zoomLabels[0]} onClick={() => zoomBy(-1)}>−</button>
       <button class="tb-btn zoom-step" title={zoomLabels[1]} aria-label={zoomLabels[1]} onClick={() => zoomBy(1)}>+</button>
-      {rotatable && <button class="tb-btn rotate-btn" data-action="rotate" title={`${t('Rotate clockwise')}\n${clickTip(t('rotate clockwise'), t('rotate counterclockwise'))}`} aria-label={t('Rotate clockwise')}
+      {rotatable && !mobile && <button class="tb-btn rotate-btn" data-action="rotate" title={`${t('Rotate clockwise')}\n${clickTip(t('rotate clockwise'), t('rotate counterclockwise'))}`} aria-label={t('Rotate clockwise')}
         onClick={() => rotate(1)} onContextMenu={(e) => { e.preventDefault(); rotate(-1); }}><IconRotate /></button>}
     </div>
   );
@@ -354,9 +354,12 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round }) 
           onClick={() => selectTool(tab.id, rect ? 'normal' : 'rect')}><IconRect /></button>
         {zoom}
         <span class="spacer" />
+        {onFind && <button class="tb-btn m-find" data-action="find" title={t('Find in document')} aria-label={t('Find in document')} onClick={onFind}><IconSearch /></button>}
         <div class="menu-wrap">
           <button class="tb-btn menu-toggle" title={t('More options')} aria-label={t('More options')} aria-expanded={menu} onClick={() => setMenu(!menu)}><IconMore /></button>
           <Menu open={menu} onClose={() => setMenu(false)}>
+            {/* Phones: rotating is in this menu, which keeps the toolbar within the screen width. */}
+            {rotatable && <><MenuItem role="menuitem" data-action="rotate" onClick={() => { setMenu(false); rotate(1); }}><IconRotate size={14} /> {t('Rotate clockwise')}</MenuItem><div class="menu-sep" /></>}
             {editable && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
             <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
           </Menu>

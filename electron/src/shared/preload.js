@@ -1,7 +1,9 @@
-// Preload of every desktop window (sandboxed, context-isolated). It exposes
-// nothing to WebAiTeX's pages: it only reports their language (<html lang>)
-// so that the native menus follow WebAiTeX's language setting. The
-// connection page bundled with the app (file:) also gets a small API.
+// Preload of every desktop window (sandboxed, context-isolated). It reports
+// the page's language (<html lang>) so that the native menus follow
+// WebAiTeX's language setting. WebAiTeX's pages get a small notification API
+// (window.webaitexDesktop); the main process answers it only for the
+// server's own origin and the main frame. The connection page bundled with
+// the app (file:) gets its own small API.
 'use strict';
 
 const { contextBridge, ipcRenderer } = require('electron');
@@ -38,5 +40,17 @@ if (location.protocol === 'file:' && /\/pages\/connect\.html$/.test(location.pat
     preview: (connection) => ipcRenderer.invoke('connect:preview', connection),
     connect: (connection) => ipcRenderer.invoke('connect:connect', connection),
     cancel: () => ipcRenderer.invoke('connect:cancel'),
+  });
+}
+
+// Native notifications and running in the background (src/shared/background.js).
+if (location.protocol === 'http:' || location.protocol === 'https:') {
+  let clickHandler = null;
+  ipcRenderer.on('desktop:notification-click', (_e, id) => { if (clickHandler) clickHandler(String(id)); });
+  contextBridge.exposeInMainWorld('webaitexDesktop', {
+    state: () => ipcRenderer.invoke('desktop:state'),
+    notify: (n) => ipcRenderer.invoke('desktop:notify', n && { id: n.id, title: n.title, body: n.body, silent: n.silent }),
+    setKeepInBackground: (on) => ipcRenderer.invoke('desktop:set-keep-in-background', on === true),
+    onNotificationClick: (fn) => { clickHandler = typeof fn === 'function' ? fn : null; },
   });
 }

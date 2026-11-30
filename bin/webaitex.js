@@ -24,6 +24,9 @@ Usage:
   webaitex login <request-code>                  Inspect and approve a browser sign-in
   webaitex sessions                              List signed-in browser sessions
   webaitex revoke <session-id>... | --all        Revoke sessions (takes effect immediately)
+  webaitex passkeys                              List registered passkeys and the passkey domain
+  webaitex passkeys revoke <passkey-id>... | --all
+                                                 Remove passkeys and end the sessions signed in with them
   webaitex config                                Show the configuration file location
   webaitex --version`);
 }
@@ -120,8 +123,10 @@ async function main() {
     }
     const { createdAt, userAgent, browserIp } = request;
     const ago = Math.max(0, Math.round((Date.now() - createdAt) / 1000));
+    const forPasskey = request.purpose === 'passkey';
     console.error([
-      'WebAiTeX sign-in request',
+      forPasskey ? 'WebAiTeX authorization request: ADD A PASSKEY' : 'WebAiTeX sign-in request',
+      ...(forPasskey ? [`  Purpose:       allow the signed-in session ${String(request.sessionId || '').replace(/[^0-9a-f]/g, '')} to register a new passkey`] : []),
       `  Request code:  ${id}`,
       `  Requested at:  ${new Date(createdAt).toLocaleString()} (${ago} s ago)`,
       `  Browser outbound IP (browser-reported): ${browserIp || 'Unavailable'}`,
@@ -131,7 +136,7 @@ async function main() {
     const reader = createInterface({ input: process.stdin, output: process.stderr });
     const answer = await new Promise((resolve) => {
       reader.once('close', () => resolve(''));
-      reader.question('Approve this sign-in? [y/N] ', resolve);
+      reader.question(forPasskey ? 'Approve adding a passkey? [y/N] ' : 'Approve this sign-in? [y/N] ', resolve);
     });
     reader.close();
     const approved = /^(y|yes)$/i.test(answer.trim());
@@ -140,7 +145,7 @@ async function main() {
     if (approved) {
       console.error('Approved. Enter this one-time response code in the browser that requested it (valid 60 seconds):');
       console.log(decision.code);
-    } else { console.error('Sign-in denied. The request is cancelled.'); process.exitCode = 1; }
+    } else { console.error(forPasskey ? 'Denied. No passkey can be added with this request.' : 'Sign-in denied. The request is cancelled.'); process.exitCode = 1; }
     return;
   }
   if (first === 'status') { await status(); return; }
@@ -177,6 +182,31 @@ async function main() {
       r = { removed: all ? auth.revokeAll() : auth.revoke(ids) };
     }
     console.log(r.removed.length ? `Revoked: ${r.removed.join(', ')}` : 'No matching sessions.');
+    return;
+  }
+  if (first === 'passkeys') {
+    const when = (ms) => (ms ? new Date(ms).toISOString() : 'never');
+    if (args[1] === 'revoke') {
+      const all = args.includes('--all');
+      const ids = args.slice(2).filter((a) => !a.startsWith('--'));
+      if (!all && !ids.length) { usage(); process.exitCode = 2; return; }
+      let r = await control({ op: 'passkeys-revoke', ids, all });
+      if (!r) {
+        const pk = await import('../server/passkeys.js');
+        const auth = await import('../server/auth.js');
+        const removed = pk.remove(all ? pk.list().map((p) => p.id) : ids);
+        r = { removed, sessions: auth.revokeByPasskey(removed) };
+      }
+      console.log(r.removed.length ? `Removed passkeys: ${r.removed.join(', ')}; ended sessions: ${r.sessions.length ? r.sessions.join(', ') : 'none'}` : 'No matching passkeys.');
+      if (r.removed.length) console.log('Also delete the passkey in the password manager of each device; it cannot sign in here any more.');
+      return;
+    }
+    if (args.length > 1) { usage(); process.exitCode = 2; return; }
+    let r = await control({ op: 'passkeys' });
+    if (!r) { const pk = await import('../server/passkeys.js'); r = { passkeys: pk.list(), config: pk.rpConfig() }; }
+    console.log(r.config ? `Passkey domain (RP ID): ${r.config.rpId}\nOrigins: ${r.config.origins.join(' ')}` : 'Passkeys are not set up (Settings → Login and Security, or "passkey" in config.json).');
+    if (!r.passkeys.length) { console.log('No passkeys registered.'); return; }
+    for (const p of r.passkeys) console.log(`${p.id}  ${p.name}\n  Created: ${when(p.createdAt)}   Last used: ${when(p.lastUsedAt)}${p.backedUp ? '   Synced' : ''}`);
     return;
   }
   if (first && first !== 'serve' && !first.startsWith('--')) { usage(); process.exitCode = 2; return; }

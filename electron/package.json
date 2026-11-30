@@ -1,7 +1,7 @@
 {
   "name": "webaitex-desktop",
   "productName": "WebAiTeX",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Optional desktop editions of WebAiTeX: Local (runs the local server while open) and Remote (a client for an existing server).",
   "license": "MIT",
   "author": "kirbyr2",
