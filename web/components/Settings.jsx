@@ -7,7 +7,7 @@ import { clearDirectoryCache } from '../repository-browser/core.js';
 import { useStore, setState, getState } from '../store.js';
 import { t, LANGUAGES } from '../i18n.js';
 import { shareUrl } from './ShareDialog.jsx';
-import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, resetWorkspace, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools } from '../actions.js';
+import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, resetWorkspace, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode } from '../actions.js';
 import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaude, IconTerminal, IconCopy } from './icons.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
 import {
@@ -88,7 +88,7 @@ function CategoryList() {
     { id: 'shortcuts', label: t('Shortcuts and gestures'), help: t('Mouse gestures for Notes, keyboard shortcuts and tab switching') },
     { id: 'agents', label: t('Agents'), help: t('Codex and Claude Code: sign-in, default model, effort and speed') },
     { id: 'latex', label: t('LaTeX'), help: t('Builds, TeX and BibTeX paths, templates for new repositories and new files') },
-    { id: 'login', label: t('Login and Security'), help: t('Browser sign-in, signed-in devices, server and cookies') },
+    { id: 'login', label: t('Login and Security'), help: localMode() ? t('Local mode and the listening address') : t('Browser sign-in, signed-in devices, server and cookies') },
     { id: 'notifications', label: t('Notifications'), help: t('Telegram and email: verification codes, sign-in logs and agent events') },
     { id: 'sharing', label: t('Sharing'), help: t('Share links: copy or revoke them') },
   ];
@@ -663,7 +663,32 @@ function ListenAddress({ settings }) {
   );
 }
 
+/** Local mode (`webaitex serve --local`): no browser sign-in, no sessions, loopback only. */
+function LocalModePage() {
+  const settings = useStore((s) => s.settings || {});
+  const info = useStore((s) => s.serverInfo || {});
+  return (
+    <>
+      <section data-local-mode>
+        <h4>{t('Local mode')}</h4>
+        <p class="muted small">{t('WebAiTeX runs in local mode: there is no browser sign-in, and only browsers on this computer can connect. Requests from other computers, through a reverse proxy, or from other websites are refused.')}</p>
+        <p class="muted small">{t('For access from other devices, run the service in authenticated mode (without --local) and sign in with webaitex login.')}</p>
+      </section>
+      <section>
+        <h4>{t('Server')}</h4>
+        <div class="muted small">{t('The listening address applies after a restart. In local mode it must be 127.0.0.1, ::1 or localhost.')}</div>
+        <ListenAddress settings={settings} />
+        <div class="muted small">WebAiTeX {info.version} · {t('Configuration')}: <code>{info.configDir}</code></div>
+      </section>
+    </>
+  );
+}
+
 function LoginPage() {
+  return localMode() ? <LocalModePage /> : <SignInPage />;
+}
+
+function SignInPage() {
   const settings = useStore((s) => s.settings || {});
   const info = useStore((s) => s.serverInfo || {});
   const [sessions, setSessions] = useState(null);

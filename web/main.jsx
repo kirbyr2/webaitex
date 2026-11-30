@@ -24,9 +24,11 @@ initState({
 initLayoutModes();
 
 async function boot() {
-  // One visit per page load: it restores access (renewing the session and the
-  // cookie) or reports that this browser must verify first.
-  const a = await api.post('/api/session/visit', { browserIp: await pageOutboundIp() });
+  // Local mode has no sign-in (and no outbound IP lookup). Otherwise one visit
+  // per page load restores access (renewing the session and the cookie) or
+  // reports that this browser must verify first.
+  const mode = await api.get('/api/auth');
+  const a = mode.mode === 'local' ? mode : await api.post('/api/session/visit', { browserIp: await pageOutboundIp() });
   setState({ auth: a, settings: { ...getState().settings, language: browserLanguage() } });
   if (!a.authenticated) return;
   await loadSettings();

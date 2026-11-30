@@ -1346,4 +1346,9 @@ export default {
   "not found": "nicht gefunden",
   "The folder that holds latexmk, synctex and pdflatex, e.g. /usr/local/texlive/2026/bin/x86_64-linux or ~/.TinyTeX/bin/x86_64-linux. Builds, PDF ↔ source jumps and formula previews look for their programs here first.": "Der Ordner mit latexmk, synctex und pdflatex, z. B. /usr/local/texlive/2026/bin/x86_64-linux oder ~/.TinyTeX/bin/x86_64-linux. Builds, Sprünge zwischen PDF und Quelle sowie Formelvorschauen suchen ihre Programme zuerst hier.",
   "latexmk and synctex are needed to build papers and to jump between the PDF and the source. Install TeX Live or TinyTeX, then enter its bin directory above.": "latexmk und synctex werden zum Erstellen von Papers und für Sprünge zwischen PDF und Quelle benötigt. Installieren Sie TeX Live oder TinyTeX und geben Sie oben dessen bin-Verzeichnis ein.",
+  "Local mode and the listening address": "Lokaler Modus und Abhöradresse",
+  "Local mode": "Lokaler Modus",
+  "WebAiTeX runs in local mode: there is no browser sign-in, and only browsers on this computer can connect. Requests from other computers, through a reverse proxy, or from other websites are refused.": "WebAiTeX läuft im lokalen Modus: Es gibt keine Browser-Anmeldung, und nur Browser auf diesem Computer können sich verbinden. Anfragen von anderen Computern, über einen Reverse-Proxy oder von anderen Websites werden abgelehnt.",
+  "For access from other devices, run the service in authenticated mode (without --local) and sign in with webaitex login.": "Für den Zugriff von anderen Geräten starten Sie den Dienst im authentifizierten Modus (ohne --local) und melden sich mit webaitex login an.",
+  "The listening address applies after a restart. In local mode it must be 127.0.0.1, ::1 or localhost.": "Die Abhöradresse gilt nach einem Neustart. Im lokalen Modus muss sie 127.0.0.1, ::1 oder localhost sein.",
 };

@@ -38,10 +38,17 @@ import { holdIndex, releaseIndex } from './fileindex.js';
 import { codexServer } from './agents/codex.js';
 import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, workspaceDir } from './draftstore.js';
 import { publicIp } from '../shared/ip.js';
+import { localDenial, isLoopbackHost } from './localmode.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+
+// 'auth' (browser sign-in, for remote use) or 'local' (no sign-in, this computer only); set by startServer.
+let MODE = 'auth';
+const LOCAL = () => MODE === 'local';
+// Routes of the sign-in flow, which local mode does not have.
+const SIGN_IN_ROUTES = new Set(['/api/login/request', '/api/login/status', '/api/login', '/api/session/verify/start', '/api/session/verify', '/api/logout']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -249,8 +256,9 @@ const q = (url, k) => url.searchParams.get(k);
 const repoOf = (v) => assertRepo(v);
 
 route('GET', '/api/auth', async ({ session, req }) => {
+  if (LOCAL()) return { mode: 'local', authenticated: true, verify: false, sessionId: session.id, version: VERSION, language: loadConfig().language };
   const stale = !session && auth.lookupAny(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
-  return { authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, version: VERSION, language: loadConfig().language };
+  return { mode: 'auth', authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, version: VERSION, language: loadConfig().language };
 }, { public: true });
 
 /** A login event (sign-in or restoration) for the notification channels; never blocks the login. */
@@ -269,10 +277,11 @@ function setSessionCookie(req, res, token, s, extra = []) {
 // Opening or refreshing the workbench (once per page load). A valid cookie
 // whose last visit is at most 30 days old restores access and renews the
 // session and the cookie together; an older one must verify first.
-route('POST', '/api/session/visit', async ({ req, res, body }) => {
+route('POST', '/api/session/visit', async ({ req, res, body, session }) => {
+  if (LOCAL()) return { mode: 'local', version: VERSION, language: loadConfig().language, authenticated: true, sessionId: session.id };
   const token = auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME];
   const s = auth.lookupAny(token);
-  const base = { version: VERSION, language: loadConfig().language };
+  const base = { mode: 'auth', version: VERSION, language: loadConfig().language };
   if (!s) return { ...base, authenticated: false };
   if (auth.needsVerification(s)) return { ...base, authenticated: false, verify: { channels: notify.codeChannels(), lastVisit: auth.lastVisitOf(s) } };
   const r = auth.restoreVisit(s, clientIp(req), reportedIp(body));
@@ -382,6 +391,7 @@ route('PUT', '/api/settings', async ({ body }) => {
   }
   if ('host' in patch && (typeof patch.host !== 'string' || !patch.host.trim() || /[\s/]/.test(patch.host.trim()))) throw new HttpError(400, 'Invalid host');
   if ('host' in patch) patch.host = patch.host.trim();
+  if ('host' in patch && LOCAL() && !isLoopbackHost(patch.host)) throw new HttpError(400, 'Local mode listens on this computer only (127.0.0.1, ::1 or localhost). Use authenticated mode for remote access.');
   if ('port' in patch && !(Number.isInteger(Number(patch.port)) && Number(patch.port) >= 1 && Number(patch.port) <= 65535)) throw new HttpError(400, 'Invalid port');
   if ('port' in patch) patch.port = Number(patch.port);
   if ('texBinDir' in patch) {
@@ -417,7 +427,7 @@ route('POST', '/api/settings/restore-defaults', async () => {
   return { settings: settingsView(), keys: Object.keys(patch) };
 });
 
-route('GET', '/api/sessions', async ({ session }) => ({ current: session.id, sessions: auth.listSessions() }));
+route('GET', '/api/sessions', async ({ session }) => ({ mode: MODE, current: session.id, sessions: auth.listSessions() }));
 
 // Notifications (Settings → Notifications).
 route('GET', '/api/notifications', async () => notify.publicView());
@@ -1242,12 +1252,18 @@ async function serveStatic(req, res, url) {
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
+  if (LOCAL()) {
+    // Pages and assets may be opened from links; API calls only by the workbench itself.
+    const denied = localDenial(req, { strict: url.pathname.startsWith('/api/') });
+    if (denied) return send(res, 403, url.pathname.startsWith('/api/') ? { error: denied } : `${denied}\n`);
+  }
   if (url.pathname.startsWith('/r/')) return serveRepoResource(req, res, url);
   if (!url.pathname.startsWith('/api/')) return serveStatic(req, res, url);
   const r = routes.find((x) => x.method === req.method && x.pattern === url.pathname);
   if (!r) return send(res, 404, { error: 'Not found' });
+  if (LOCAL() && SIGN_IN_ROUTES.has(url.pathname)) return send(res, 400, { error: 'WebAiTeX runs in local mode, without sign-in.' });
   const cookies = auth.parseCookies(req.headers.cookie);
-  const session = auth.lookup(cookies[auth.COOKIE_NAME]);
+  const session = LOCAL() ? auth.localModeSession() : auth.lookup(cookies[auth.COOKIE_NAME]);
   if (!r.isPublic && !session) {
     // A browser away for more than 30 days verifies before any request is served (nothing is renewed).
     const stale = cookies[auth.COOKIE_NAME] && auth.lookupAny(cookies[auth.COOKIE_NAME]);
@@ -1364,7 +1380,7 @@ route('POST', '/api/html/token', async ({ body, session }) => {
 let listening = null; // { host, port, proto, overrides, startedAt }
 
 function statusReport() {
-  return { running: true, pid: process.pid, version: VERSION, ...listening };
+  return { running: true, pid: process.pid, version: VERSION, mode: MODE, ...listening };
 }
 
 function startControlSocket() {
@@ -1387,13 +1403,25 @@ function startControlSocket() {
     });
   });
   srv.listen(sock, () => { try { fs.chmodSync(sock, 0o600); } catch { /* ignore */ } });
-  srv.on('error', () => {});
+  // Without it, `webaitex status`, `sessions` and `revoke` cannot reach this process (e.g. a configuration path longer than a socket path may be).
+  srv.on('error', (e) => console.error(`Control socket ${sock} unavailable: ${e.message}`));
   return srv;
 }
 
-export async function startServer({ host, port } = {}) {
+export async function startServer({ host, port, local = false } = {}) {
   const cfg = loadConfig();
-  const h = host || process.env.WEBAITEX_HOST || cfg.host;
+  let h = host || process.env.WEBAITEX_HOST || cfg.host;
+  if (local) {
+    // Local mode never listens beyond this computer. An explicit non-loopback
+    // address is an error; one saved for authenticated mode is replaced.
+    if (!isLoopbackHost(h)) {
+      if (host || process.env.WEBAITEX_HOST) throw new Error(`Local mode listens on this computer only; ${h} is not a loopback address. Use --host 127.0.0.1, or authenticated mode for remote access.`);
+      console.log(`Local mode: ignoring the saved host ${h}; listening on 127.0.0.1.`);
+      h = '127.0.0.1';
+    }
+    MODE = 'local';
+    auth.enableLocalMode();
+  }
   const p = Number(port || process.env.WEBAITEX_PORT || cfg.port);
   // Where the listening address came from, so `webaitex status` can say what a restart applies.
   const overrides = {
@@ -1410,7 +1438,8 @@ export async function startServer({ host, port } = {}) {
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost');
     if (!['/ws', '/ws/terminal'].includes(url.pathname) || !sameOrigin(req)) { socket.destroy(); return; }
-    const session = auth.lookup(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
+    if (LOCAL() && localDenial(req, { strict: true })) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+    const session = LOCAL() ? auth.localModeSession() : auth.lookup(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
     if (!session) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
     if (url.pathname === '/ws/terminal') {
       let cwd;
@@ -1449,7 +1478,7 @@ export async function startServer({ host, port } = {}) {
   listening = { host: addr && typeof addr === 'object' ? addr.address : h, port: addr && typeof addr === 'object' ? addr.port : p, proto, overrides, startedAt: Date.now() };
   startControlSocket();
   sweepOrphanTempDirs();
-  console.log(`WebAiTeX ${VERSION} listening on ${proto}://${h.includes(':') ? `[${h}]` : h}:${p}`);
+  console.log(`WebAiTeX ${VERSION} listening on ${proto}://${h.includes(':') ? `[${h}]` : h}:${listening.port} (${MODE === 'local' ? 'local mode: no sign-in, this computer only' : 'authenticated mode'})`);
   // Fetch model lists for all configured native agents at startup.
   agents.refreshModels().catch((e) => console.error('model list:', e.message));
   const shutdown = () => { agents.shutdown(); for (const c of allContexts()) c.dispose(); removeSessionTempDirsSync(); process.exit(0); };

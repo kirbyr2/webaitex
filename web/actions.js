@@ -426,6 +426,8 @@ if (typeof window !== 'undefined') {
 
 /** Clear tabs, reading positions and unsent drafts of a repository after confirmation. */
 /** Sign out of this browser (Settings → Security, the repository overview). */
+export const localMode = () => getState().auth?.mode === 'local';
+
 export async function signOut() {
   try { const m = await import('./repository-browser/core.js'); m.clearDirectoryCache(); } catch { /* none */ }
   await api.post('/api/logout');

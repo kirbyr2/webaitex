@@ -15,8 +15,12 @@ function usage() {
   console.log(`WebAiTeX ${pkg.version}
 
 Usage:
-  webaitex [serve] [--host HOST] [--port PORT]   Start the server (default 127.0.0.1:9328)
-  webaitex status                                Show whether the server runs and where it listens
+  webaitex [serve] [--host HOST] [--port PORT] [--local]
+                                                 Start the server (default 127.0.0.1:9328).
+                                                 --local: local mode, without browser sign-in,
+                                                 reachable from this computer only
+                                                 (also WEBAITEX_MODE=local)
+  webaitex status                                Show whether the server runs, its mode and where it listens
   webaitex login <request-code>                  Inspect and approve a browser sign-in
   webaitex sessions                              List signed-in browser sessions
   webaitex revoke <session-id>... | --all        Revoke sessions (takes effect immediately)
@@ -84,6 +88,7 @@ async function status() {
   const next = hostPort(ov.host ? ov.host.value : saved.host, ov.port ? ov.port.value : saved.port);
   console.log(`WebAiTeX ${s.version} is running (pid ${s.pid}, since ${new Date(s.startedAt).toLocaleString()})`);
   console.log(`Currently listening on ${live}  (${s.proto})`);
+  console.log(s.mode === 'local' ? 'Mode: local (no sign-in; this computer only)' : 'Mode: authenticated (browser sign-in approved with webaitex login)');
   const notes = [ov.host && `host from the ${ov.host.from}: ${ov.host.value}`, ov.port && `port from the ${ov.port.from}: ${ov.port.value}`].filter(Boolean);
   if (savedAddr !== live || notes.length) {
     console.log(`Saved configuration: ${savedAddr}  (${CONFIG_PATH})`);
@@ -195,8 +200,29 @@ async function main() {
     process.exit(1);
   }
   const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+  for (let i = first === 'serve' ? 1 : 0; i < args.length; i += 1) {
+    if (args[i] === '--host' || args[i] === '--port') { if (args[i + 1] === undefined) { console.error(`${args[i]} needs a value`); process.exit(2); } i += 1; }
+    else if (args[i] !== '--local') { console.error(`Unknown option: ${args[i]}`); usage(); process.exit(2); }
+  }
+  const envMode = (process.env.WEBAITEX_MODE || '').trim().toLowerCase();
+  if (envMode && !['local', 'auth', 'authenticated'].includes(envMode)) {
+    console.error(`WEBAITEX_MODE must be "local" or "auth", not "${process.env.WEBAITEX_MODE}".`);
+    process.exit(2);
+  }
+  const local = args.includes('--local') || envMode === 'local';
+  const { CONFIG_DIR } = await import('../server/config.js');
+  const { loadEnvironmentFile } = await import('../server/envfile.js');
+  const envFile = path.join(CONFIG_DIR, 'environment');
+  const applied = loadEnvironmentFile(envFile);
+  // Names only: values such as proxy URLs may hold credentials.
+  if (applied.length) console.log(`Environment from ${envFile}: ${applied.join(', ')}`);
   const { startServer } = await import('../server/server.js');
-  await startServer({ host: opt('--host'), port: opt('--port') });
+  try {
+    await startServer({ host: opt('--host'), port: opt('--port'), local });
+  } catch (e) {
+    console.error(e.code === 'EADDRINUSE' ? `The port is already in use: ${e.message}` : e.message || e);
+    process.exit(1);
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

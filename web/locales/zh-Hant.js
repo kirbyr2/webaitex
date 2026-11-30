@@ -1346,4 +1346,9 @@ export default {
   "not found": "未找到",
   "The folder that holds latexmk, synctex and pdflatex, e.g. /usr/local/texlive/2026/bin/x86_64-linux or ~/.TinyTeX/bin/x86_64-linux. Builds, PDF ↔ source jumps and formula previews look for their programs here first.": "存放 latexmk、synctex、pdflatex 的資料夾，例如 /usr/local/texlive/2026/bin/x86_64-linux 或 ~/.TinyTeX/bin/x86_64-linux。論文編譯、PDF 與原始碼互相跳轉和公式預覽都會先在這裡找程式。",
   "latexmk and synctex are needed to build papers and to jump between the PDF and the source. Install TeX Live or TinyTeX, then enter its bin directory above.": "編譯論文和在 PDF 與原始碼之間跳轉需要 latexmk 和 synctex。請安裝 TeX Live 或 TinyTeX，然後在上面填寫它的 bin 目錄。",
+  "Local mode and the listening address": "本機模式與監聽位址",
+  "Local mode": "本機模式",
+  "WebAiTeX runs in local mode: there is no browser sign-in, and only browsers on this computer can connect. Requests from other computers, through a reverse proxy, or from other websites are refused.": "WebAiTeX 正以本機模式執行：無需瀏覽器登入，只有本機上的瀏覽器可以連線。來自其他電腦、經由反向代理或來自其他網站的請求都會被拒絕。",
+  "For access from other devices, run the service in authenticated mode (without --local) and sign in with webaitex login.": "如需從其他裝置存取，請以驗證模式（不帶 --local）執行服務，並用 webaitex login 登入。",
+  "The listening address applies after a restart. In local mode it must be 127.0.0.1, ::1 or localhost.": "監聽位址在重新啟動後生效。本機模式下必須為 127.0.0.1、::1 或 localhost。",
 };

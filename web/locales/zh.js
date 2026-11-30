@@ -1346,4 +1346,9 @@ export default {
   "not found": "未找到",
   "The folder that holds latexmk, synctex and pdflatex, e.g. /usr/local/texlive/2026/bin/x86_64-linux or ~/.TinyTeX/bin/x86_64-linux. Builds, PDF ↔ source jumps and formula previews look for their programs here first.": "存放 latexmk、synctex、pdflatex 的文件夹，例如 /usr/local/texlive/2026/bin/x86_64-linux 或 ~/.TinyTeX/bin/x86_64-linux。论文编译、PDF 与源码互相跳转和公式预览都会先在这里找程序。",
   "latexmk and synctex are needed to build papers and to jump between the PDF and the source. Install TeX Live or TinyTeX, then enter its bin directory above.": "编译论文和在 PDF 与源码之间跳转需要 latexmk 和 synctex。请安装 TeX Live 或 TinyTeX，然后在上面填写它的 bin 目录。",
+  "Local mode and the listening address": "本地模式与监听地址",
+  "Local mode": "本地模式",
+  "WebAiTeX runs in local mode: there is no browser sign-in, and only browsers on this computer can connect. Requests from other computers, through a reverse proxy, or from other websites are refused.": "WebAiTeX 正以本地模式运行：无需浏览器登录，只有本机上的浏览器可以连接。来自其他计算机、经由反向代理或来自其他网站的请求都会被拒绝。",
+  "For access from other devices, run the service in authenticated mode (without --local) and sign in with webaitex login.": "如需从其他设备访问，请以认证模式（不带 --local）运行服务，并用 webaitex login 登录。",
+  "The listening address applies after a restart. In local mode it must be 127.0.0.1, ::1 or localhost.": "监听地址在重启后生效。本地模式下必须为 127.0.0.1、::1 或 localhost。",
 };

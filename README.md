@@ -1,6 +1,6 @@
 # WebAiTeX
 
-WebAiTeX is a self-hosted, PDF-first LaTeX workbench for mathematicians. It runs on your own Linux machine or VPS (x86-64 or ARM64), and you use it from a browser.
+WebAiTeX is a self-hosted, PDF-first LaTeX workbench for mathematicians. It runs as a background service on your own computer or server, and you use it from a web browser. It supports Linux (x64 and ARM64), macOS (Intel and Apple Silicon) and Windows through WSL 2.
 
 You read the typeset paper, mark a step of a proof, and ask **Codex** or **Claude Code** about it. The agent can then edit the source, and you review the typeset result without leaving the PDF.
 
@@ -11,6 +11,7 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 - [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Operating modes](#operating-modes)
 - [Signing in](#signing-in)
 - [Remote access](#remote-access)
 - [Agents](#agents)
@@ -87,59 +88,105 @@ The [mouse, trackpad and keyboard guide](docs/tutorial/en.md) describes every ge
 
 ## Requirements
 
-- Linux with an ordinary (non-root) user account.
-- Node.js 20 or newer, npm and Git.
-- TeX Live or TinyTeX with `latexmk` and `synctex`. The installer does not require them: if they are not on `PATH`, it finishes with a note, and you can set the TeX bin directory later in **Settings → LaTeX → LaTeX environment**.
+| Platform | Architectures | Background service |
+| --- | --- | --- |
+| Linux | x64, ARM64 | systemd user unit |
+| macOS | Intel, Apple Silicon | launchd LaunchAgent |
+| Windows | x64, ARM64, through **WSL 2** only | systemd inside the WSL 2 distribution |
+
+Native Windows and WSL 1 are not supported. On Windows, install and run everything inside a WSL 2 distribution, and open WebAiTeX in a Windows browser at `http://127.0.0.1:9328`.
+
+- An ordinary (non-root) user account.
+- Node.js 20 or newer (the current LTS release is recommended), npm, Git and Python 3.9 or newer (for the built-in terminal). On Apple Silicon, use a native arm64 Node.js.
+- TeX Live, MacTeX or TinyTeX with `latexmk` and `synctex`. The installer does not require them: if they are not on `PATH`, it finishes with a note, and you can set the TeX bin directory later in **Settings → LaTeX → LaTeX environment**.
 - Optional:
   - The agents: [Codex CLI](https://github.com/openai/codex) and/or [Claude Code](https://docs.anthropic.com/en/docs/claude-code).
-  - `bubblewrap` (`bwrap`), which confines Claude Code's writes to the repository.
-  - systemd, to run WebAiTeX as a user service.
+  - `bubblewrap` (`bwrap`, Linux and WSL), which confines Claude Code's writes to the repository.
+
+WebAiTeX is distributed as source code only. There are no prebuilt packages or desktop applications: you build it on your own machine, which takes a minute, and use it in the browser you already have.
 
 ## Installation
 
-Install as the user who will run WebAiTeX. Nothing is installed system-wide and `sudo` is never used.
+### With a coding agent
+
+[INSTALL_AGENT.md](INSTALL_AGENT.md) is written for coding agents such as Claude Code or Codex. Ask your agent to follow it, for example:
+
+> Install WebAiTeX on this machine following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md
+
+The agent asks which mode you want, installs the missing dependencies (Node.js, TeX, the AI CLIs, WSL 2 on Windows) with your consent, configures an optional proxy, sets up the background service and verifies the result. You sign in to the AI CLIs yourself. The same guide covers updates.
+
+### By hand
+
+Install as the user who will run WebAiTeX. Nothing is installed system-wide, and the scripts never use `sudo`. On Windows, run these commands inside WSL 2.
 
 ```sh
 git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex
 cd ~/.local/share/webaitex
-scripts/install.sh --service
+scripts/install.sh --check              # what is installed and what is missing; changes nothing
+scripts/install.sh --service --local    # a personal computer: no sign-in, this computer only
+scripts/install.sh --service --auth     # a server, or remote access: browser sign-in
 ```
+
+Then open <http://127.0.0.1:9328>.
 
 The installer:
 
-1. Checks the requirements and reports missing optional tools.
+1. Detects the platform and architecture, and checks Node.js, npm, Git and Python. It also warns about an Intel Node.js under Rosetta on Apple Silicon, or a Windows `node` inside WSL.
 2. Runs `npm ci` and `npm run build`.
 3. Links the `webaitex` command into `~/.local/bin`. Set `WEBAITEX_BIN_DIR` to choose another directory.
-4. With `--service`, writes, enables and starts the systemd **user** unit `~/.config/systemd/user/webaitex.service` (with `NoNewPrivileges=yes`).
+4. With `--service`, installs, enables and (re)starts the background service through `scripts/service.sh`, and waits until it answers:
+   - **Linux and WSL 2:** the systemd **user** unit `~/.config/systemd/user/webaitex.service`, with `NoNewPrivileges=yes`. It also enables lingering, so the service runs without a login session and starts at boot. Use `--no-linger` to skip that.
+   - **macOS:** the LaunchAgent `~/Library/LaunchAgents/io.github.kirbyr2.webaitex.plist`. It starts at login, restarts after a crash, and logs to `~/Library/Logs/WebAiTeX/webaitex.log`.
 
-The unit copies your shell's `PATH`, so it finds `latexmk`, `claude` and `codex` the same way your shell does. Run the installer again after installing a new CLI somewhere else. For TeX alone, setting the TeX bin directory in **Settings → LaTeX → LaTeX environment** is enough.
+`--port N` sets another port. Without `--local` or `--auth`, reinstalling keeps the mode and port of the existing service. A new service uses authenticated mode.
 
-A user service stops when you log out. To keep it running:
+The service copies your shell's `PATH`, so it finds `latexmk`, `claude` and `codex` the same way your shell does. On macOS it also adds `/Library/TeX/texbin` (MacTeX), and under WSL it leaves out the Windows directories (`/mnt/c/...`). Run the installer again after installing a new CLI somewhere else. For TeX alone, setting the TeX bin directory in **Settings → LaTeX → LaTeX environment** is enough.
+
+On Windows, WSL starts the service when the distribution starts. [INSTALL_AGENT.md](INSTALL_AGENT.md#starting-with-windows-wsl-2) shows how to start it automatically when you sign in to Windows.
+
+### Managing the service
 
 ```sh
-loginctl enable-linger "$USER"
+scripts/service.sh status               # service manager state, version, mode and address
+scripts/service.sh restart | stop | start
+scripts/service.sh logs [-f]            # journalctl (Linux, WSL) or the log file (macOS)
+scripts/service.sh install --local      # switch the mode (or --auth, --port N)
+scripts/service.sh uninstall
 ```
 
-Without systemd, start the server any way you like:
+You can also run the server in the foreground, for example to try it:
 
 ```sh
-webaitex serve                      # 127.0.0.1:9328
-webaitex serve --host 127.0.0.1 --port 9400
+webaitex serve                          # authenticated mode, 127.0.0.1:9328
+webaitex serve --local --port 9400      # local mode on another port
 ```
 
-WebAiTeX refuses to run as root. It also re-executes itself with `no_new_privs` (via `setpriv`), so neither the server nor the agents it starts can gain privileges through `sudo` or setuid programs.
+WebAiTeX refuses to run as root. On Linux, it also re-executes itself with `no_new_privs` (via `setpriv`), so neither the server nor the agents it starts can gain privileges through `sudo` or setuid programs.
+
+### Proxy
+
+To let the AI CLIs, Git and the terminal reach the internet through a proxy, put the variables in `~/.config/webaitex/environment` and restart the service:
+
+```sh
+HTTPS_PROXY=http://proxy.example:3128
+HTTP_PROXY=http://proxy.example:3128
+```
+
+The server loads this file at startup and adds `localhost,127.0.0.1,::1` to `NO_PROXY`. Variables that are already set in the service's environment take precedence. The file works the same with systemd and launchd, and it is kept across updates.
 
 ### Upgrading
 
 ```sh
-cd ~/.local/share/webaitex && git pull && scripts/install.sh --service
+cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh --service
 ```
+
+The installer keeps the service's mode and port. `webaitex status` shows the version that is running.
 
 ### Uninstalling
 
 ```sh
-systemctl --user disable --now webaitex.service
-rm ~/.config/systemd/user/webaitex.service ~/.local/bin/webaitex
+scripts/service.sh uninstall
+rm ~/.local/bin/webaitex
 rm -rf ~/.local/share/webaitex      # the program
 rm -rf ~/.config/webaitex           # settings and sign-in sessions
 ```
@@ -149,8 +196,10 @@ Each repository keeps its WebAiTeX state in `.webaitex-local/`; delete those fol
 ### Command-line reference
 
 ```
-webaitex [serve] [--host HOST] [--port PORT]   Start the server (default 127.0.0.1:9328)
-webaitex status                                Show whether the server runs and where it listens
+webaitex [serve] [--host HOST] [--port PORT] [--local]
+                                               Start the server (default 127.0.0.1:9328);
+                                               --local (or WEBAITEX_MODE=local): local mode
+webaitex status                                Show whether the server runs, its mode and where it listens
 webaitex login <request-code>                  Inspect and approve a browser sign-in
 webaitex sessions                              List signed-in browser sessions
 webaitex revoke <session-id>... | --all        Revoke sessions (takes effect immediately)
@@ -158,9 +207,30 @@ webaitex config                                Show the configuration file locat
 webaitex --version
 ```
 
+## Operating modes
+
+The same code runs in two modes. The mode is chosen when the server starts, on the service's command line (`--local`) or with `WEBAITEX_MODE=local`. It cannot be changed from the browser.
+
+| | Authenticated mode (default) | Local mode (`--local`) |
+| --- | --- | --- |
+| For | Servers, VPSs, shared machines, any remote access | A personal computer used only from its own browser |
+| Sign-in | Browser sign-in approved from a terminal ([below](#signing-in)) | None |
+| Reachable from | Wherever you expose it (SSH tunnel, HTTPS reverse proxy) | This computer only |
+
+In local mode, WebAiTeX:
+
+- Listens on a loopback address only. It refuses to start with `--host` set to another address, and a non-loopback `host` saved for authenticated mode is replaced by `127.0.0.1`.
+- Accepts connections only from loopback addresses, and only with a `Host` header of `localhost`, `127.0.0.1` or `[::1]`. This protects against DNS rebinding.
+- Refuses any request that carries reverse-proxy headers (`X-Forwarded-For`, `Forwarded`, …), so it cannot be published through a proxy by mistake.
+- Refuses API calls and WebSocket connections that the browser marks as coming from another website (`Origin`, `Sec-Fetch-Site`).
+- On Linux and WSL, also refuses connections from processes of other user accounts on the same machine.
+- Has no sign-in pages, sessions or verification codes. **Settings → Login and Security** shows the mode instead.
+
+Local mode trusts every program running as your user on the computer, and the Terminal panel is a real shell. Use authenticated mode on any machine that other people use.
+
 ## Signing in
 
-WebAiTeX has no passwords. A browser is approved from a shell on the server:
+This section applies to authenticated mode. WebAiTeX has no passwords. A browser is approved from a shell on the server:
 
 1. Open WebAiTeX. The sign-in page shows a command such as `webaitex login 7K3M9R2DXP`. The request expires after five minutes.
 2. Run that command over SSH as the WebAiTeX user. It shows the request time, the browser's reported outbound IP address and its device details. Type `y` to approve.
@@ -175,7 +245,7 @@ WebAiTeX has no passwords. A browser is approved from a shell on the server:
 
 ## Remote access
 
-WebAiTeX listens on `127.0.0.1:9328` by default. To use it from another computer, either:
+Remote access requires authenticated mode. WebAiTeX listens on `127.0.0.1:9328` by default. To use it from another computer, either:
 
 - **SSH tunnel**: run `ssh -N -L 9328:127.0.0.1:9328 you@your-server`, then open <http://127.0.0.1:9328>.
 - **Reverse proxy**: keep WebAiTeX on loopback and put a TLS-terminating reverse proxy in front of it.
@@ -232,18 +302,19 @@ The agent panels and Settings show whether each CLI is signed in.
   - Claude Code runs inside `bwrap` with a read-only root file system; the repository and the CLI's own state directories are writable.
   - Codex uses its native `workspace-write` sandbox, with the repository as the only writable root and network access off.
   - Plan mode is read-only.
-  - Without a working `bwrap`, Claude Code runs unconfined. The shield (permissions) menu of the Claude Code panel says which applies.
+  - Without a working `bwrap`, Claude Code runs unconfined. That is always the case on macOS, where bubblewrap does not exist. The shield (permissions) menu of the Claude Code panel says which applies.
+  - Codex's native sandbox works on Linux, WSL 2 and macOS.
 - A running task stays bound to the paper it started from, even if you switch tabs.
 
 ## Configuration
 
-Global settings are stored in `~/.config/webaitex/config.json` (or `$XDG_CONFIG_HOME/webaitex`, or `$WEBAITEX_CONFIG_DIR`). Most of them can be changed in **Settings**. `webaitex config` prints the file's location.
+Global settings are stored in `~/.config/webaitex/config.json` (or `$XDG_CONFIG_HOME/webaitex`, or `$WEBAITEX_CONFIG_DIR`). Most of them can be changed in **Settings**. `webaitex config` prints the file's location. The same directory can hold an `environment` file with variables for the server and the programs it starts, such as a [proxy](#proxy).
 
 Edit the file by hand only while the server is stopped, because the server keeps the configuration in memory and rewrites the file.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `host`, `port` | `127.0.0.1`, `9328` | Listening address. Changes apply after a restart. `WEBAITEX_HOST`/`WEBAITEX_PORT` and `--host`/`--port` override them. |
+| `host`, `port` | `127.0.0.1`, `9328` | Listening address. Changes apply after a restart. `WEBAITEX_HOST`/`WEBAITEX_PORT` and `--host`/`--port` override them. In local mode the host must be a loopback address. |
 | `language` | `en` | `en`, `zh`, `zh-Hant`, `ja`, `fr` or `de`. |
 | `autoBuild` | `true` | Default build mode for newly opened repositories (automatic or manual). |
 | `reviewMode` | `direct` | Default for newly opened repositories: `direct` or `review`. |
@@ -254,7 +325,7 @@ Edit the file by hand only while the server is stopped, because the server keeps
 | `agentDefaults` | CLI defaults | `{ model, effort, speed }` per agent for new conversations. |
 | `predictNext` | on for both | Suggested next messages, per agent. |
 | `sandbox` | `auto` | `auto` confines Claude Code with `bwrap` when `bwrap` works on the machine; `off` never uses it. |
-| `sessionDays` | `180` | Lifetime of sign-in sessions. |
+| `sessionDays` | `180` | Lifetime of sign-in sessions (authenticated mode). |
 | `cookieSecure` | `auto` | `auto`, `true` or `false`. |
 | `trustProxy`, `trustedProxies` | `true`, `["127.0.0.1", "::1"]` | Which peers may send `X-Forwarded-*` headers. |
 | `tlsCert`, `tlsKey` | — | Serve HTTPS directly. |
@@ -271,9 +342,11 @@ Each repository keeps its local state in `.webaitex-local/`. It holds the build 
 
 WebAiTeX gives a signed-in browser the same power as an SSH session for the WebAiTeX user. In particular, the Terminal panel is an unsandboxed shell. Treat browser sessions accordingly:
 
-- Run WebAiTeX as a dedicated, unprivileged user if the machine is shared.
+- Run WebAiTeX as a dedicated, unprivileged user if the machine is shared, and use authenticated mode there.
 - Keep it on loopback behind an SSH tunnel or an HTTPS reverse proxy.
 - Revoke sessions you no longer use.
+
+In local mode, any browser and any program of your user account on the computer has that power without signing in. The checks under [Operating modes](#operating-modes) keep out other computers, other websites and (on Linux) other accounts. Local mode is not a substitute for authenticated mode on a shared or remotely reachable machine.
 
 The agents are sandboxed as described under [Agents](#agents). Share links give read-only access to the single file they were created for, until they expire or are revoked.
 
@@ -285,12 +358,26 @@ npm run build                                  # bundle web/ into dist/
 WEBAITEX_CONFIG_DIR=/tmp/webaitex-dev node bin/webaitex.js serve --port 9400
 ```
 
-Use a separate `WEBAITEX_CONFIG_DIR` for a development server, so that its sessions and settings stay apart from your own installation. Approve the development browser with `WEBAITEX_CONFIG_DIR=/tmp/webaitex-dev node bin/webaitex.js login <code>`.
+Use a separate `WEBAITEX_CONFIG_DIR` for a development server, so that its sessions and settings stay apart from your own installation. Approve the development browser with `WEBAITEX_CONFIG_DIR=/tmp/webaitex-dev node bin/webaitex.js login <code>`, or add `--local` to skip sign-in.
+
+```sh
+npm test                                       # tests (node:test): operating modes, environment file
+```
+
+To try the service scripts without touching your own service, give the instance another name and configuration directory. Keep the directory path short, because the control socket inside it must fit the Unix socket path limit:
+
+```sh
+WEBAITEX_SERVICE_NAME=webaitex-dev WEBAITEX_CONFIG_DIR=~/.cache/wtx-dev scripts/service.sh install --local --port 9400 --no-linger
+WEBAITEX_SERVICE_NAME=webaitex-dev scripts/service.sh uninstall
+```
 
 Code layout:
 
 - `bin/webaitex.js`: the command-line entry point.
-- `server/`: the Node.js HTTP and WebSocket server, builds, SyncTeX, Git, files, sign-in, notifications, and the Codex (`codex app-server`) and Claude Code (`claude -p --input-format stream-json`) drivers.
+- `scripts/install.sh`, `scripts/service.sh`: the installer and the systemd/launchd service management.
+- `test/`: automated tests (`npm test`).
+- `INSTALL_AGENT.md`: installation, update and verification steps for coding agents.
+- `server/`: the Node.js HTTP and WebSocket server, builds, SyncTeX, Git, files, sign-in and local mode (`localmode.js`), notifications, and the Codex (`codex app-server`) and Claude Code (`claude -p --input-format stream-json`) drivers.
 - `shared/`: code used by both the server and the client, such as the message format and TeX parsing helpers.
 - `web/`: the Preact client, with pdf.js, CodeMirror 6, xterm.js and KaTeX. `scripts/build.js` bundles it with esbuild.
 - `web/locales/`: interface translations. English strings are the keys.

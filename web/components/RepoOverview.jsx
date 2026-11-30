@@ -6,7 +6,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { closeRepo, resetWorkspace, signOut, errorToast } from '../actions.js';
+import { closeRepo, resetWorkspace, signOut, errorToast, localMode } from '../actions.js';
 import { setSidebarAutoHide, setDocHidden } from '../layoutmodes.js';
 import { fmtSize } from '../repository-browser/core.js';
 
@@ -61,7 +61,7 @@ export function RepoOverview() {
         <button class="btn" data-action="back-to-repositories" onClick={closeRepo}>{t('Back to repositories')}</button>
         <button class="btn" data-action="reset-workspace" onClick={() => resetWorkspace(getState().repo.path)}>{t('Reset current repository workspace')}</button>
         <button class="btn" data-action="refresh-page" onClick={() => window.location.reload()}>{t('Refresh page')}</button>
-        <button class="btn" data-action="sign-out" onClick={signOut}>{t('Sign out')}</button>
+        {!localMode() && <button class="btn" data-action="sign-out" onClick={signOut}>{t('Sign out')}</button>}
       </div>
     </div>
   );

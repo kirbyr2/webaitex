@@ -1346,4 +1346,9 @@ export default {
   "not found": "見つかりません",
   "The folder that holds latexmk, synctex and pdflatex, e.g. /usr/local/texlive/2026/bin/x86_64-linux or ~/.TinyTeX/bin/x86_64-linux. Builds, PDF ↔ source jumps and formula previews look for their programs here first.": "latexmk、synctex、pdflatex があるフォルダ。例：/usr/local/texlive/2026/bin/x86_64-linux や ~/.TinyTeX/bin/x86_64-linux。ビルド、PDF とソースの相互ジャンプ、数式プレビューはまずここでプログラムを探します。",
   "latexmk and synctex are needed to build papers and to jump between the PDF and the source. Install TeX Live or TinyTeX, then enter its bin directory above.": "論文のビルドと PDF・ソース間のジャンプには latexmk と synctex が必要です。TeX Live または TinyTeX をインストールし、その bin ディレクトリを上に入力してください。",
+  "Local mode and the listening address": "ローカルモードと待ち受けアドレス",
+  "Local mode": "ローカルモード",
+  "WebAiTeX runs in local mode: there is no browser sign-in, and only browsers on this computer can connect. Requests from other computers, through a reverse proxy, or from other websites are refused.": "WebAiTeX はローカルモードで動作しています。ブラウザーのサインインは不要で、このコンピューター上のブラウザーだけが接続できます。他のコンピューター、リバースプロキシ経由、または他のウェブサイトからのリクエストは拒否されます。",
+  "For access from other devices, run the service in authenticated mode (without --local) and sign in with webaitex login.": "他のデバイスからアクセスするには、認証モード（--local なし）でサービスを実行し、webaitex login でサインインしてください。",
+  "The listening address applies after a restart. In local mode it must be 127.0.0.1, ::1 or localhost.": "待ち受けアドレスは再起動後に有効になります。ローカルモードでは 127.0.0.1、::1、localhost のいずれかである必要があります。",
 };

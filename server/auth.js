@@ -161,6 +161,18 @@ export function rateLimited(ip, kind) {
 }
 
 // ---------------------------------------------------------------------------
+// Local mode (`webaitex serve --local`): every admitted request uses one
+// built-in session that is never stored, listed, renewed or revoked. Which
+// requests are admitted is decided in localmode.js.
+let localSession = null;
+export function enableLocalMode() {
+  const now = Date.now();
+  localSession = { id: 'local', local: true, createdAt: now, lastSeen: now, lastVisit: now, expiresAt: Number.MAX_SAFE_INTEGER, activity: [] };
+  return localSession;
+}
+export const localModeSession = () => localSession;
+
+// ---------------------------------------------------------------------------
 // Sessions.
 let sessions = null; // id -> session
 const listeners = new Set();
@@ -300,6 +312,7 @@ export function verificationState(requestId) {
 }
 
 export function touch(s, ip, what) {
+  if (s.local) return; // local mode: nothing to record
   const now = now0();
   s.lastSeen = now;
   if (ip) s.ip = ip;
@@ -315,6 +328,7 @@ export function listSessions() {
 
 /** A session by id that is valid and verified (used by signed resource links). */
 export function activeSessionById(id) {
+  if (localSession && id === localSession.id) return localSession;
   const s = load().get(id);
   if (!s || now0() > s.expiresAt || needsVerification(s)) return null;
   return s;
