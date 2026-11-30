@@ -103,7 +103,7 @@ Native Windows and WSL 1 are not supported. On Windows, install and run everythi
   - The agents: [Codex CLI](https://github.com/openai/codex) and/or [Claude Code](https://docs.anthropic.com/en/docs/claude-code).
   - `bubblewrap` (`bwrap`, Linux and WSL), which confines Claude Code's writes to the repository.
 
-WebAiTeX is distributed as source code only. There are no prebuilt packages or desktop applications: you build it on your own machine, which takes a minute, and use it in the browser you already have.
+WebAiTeX is distributed as source code only. There are no prebuilt packages or desktop applications: you build it on your own machine, which takes a minute, and use it in the browser you already have. If you prefer a desktop window, your coding agent can build an optional Electron wrapper locally (see [INSTALL_AGENT.md](INSTALL_AGENT.md#6b-electron-mode)). The wrapper lives outside this repository, which has no Electron dependency.
 
 ## Installation
 
@@ -113,7 +113,12 @@ WebAiTeX is distributed as source code only. There are no prebuilt packages or d
 
 > Install WebAiTeX on this machine following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md
 
-The agent asks which mode you want, installs the missing dependencies (Node.js, TeX, the AI CLIs, WSL 2 on Windows) with your consent, configures an optional proxy, sets up the background service and verifies the result. You sign in to the AI CLIs yourself. The same guide covers updates.
+The guide offers two options:
+
+- **Browser mode:** a background service (systemd or launchd) that you open in your web browser. The agent asks whether you want authenticated or local mode.
+- **Electron mode:** a desktop app that the agent builds locally. It starts WebAiTeX when it opens and stops it when it quits, without a background service. It uses local mode by default.
+
+The agent installs the missing dependencies (Node.js, TeX, the AI CLIs, WSL 2 on Windows) with your consent, configures an optional proxy, and verifies the result. You sign in to the AI CLIs yourself. The same guide covers switching the authentication mode from the command line and updates, which keep the current mode.
 
 ### By hand
 
