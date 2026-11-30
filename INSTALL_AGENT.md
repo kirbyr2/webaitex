@@ -2,29 +2,32 @@
 
 This guide is for a coding agent (Claude Code, Codex or similar) that installs, configures, updates or verifies WebAiTeX on the user's machine. Follow it in order. Human readers can use it too, but the [README](README.md) is the main user documentation.
 
-WebAiTeX is distributed **as source code only**. There are no prebuilt packages, installers or desktop applications, and you must not download any: you build everything on the target machine.
+WebAiTeX is distributed **as source code only**. There are no prebuilt packages, installers or desktop applications, and you must not download any: you install the dependencies and build everything on the target machine.
 
-There are two ways to install it:
+There are three installation options:
 
-- **Browser mode.** WebAiTeX runs as a persistent background service (systemd or launchd), and the user opens it in their usual web browser. The user chooses authenticated or local mode.
-- **Electron mode (optional).** You build a small desktop wrapper locally, outside the WebAiTeX repository. Opening the app starts the WebAiTeX server, and quitting the app stops it. No background service and no external browser are needed. It uses local mode (no sign-in) by default.
+- **Browser.** WebAiTeX runs as a persistent background service (systemd or launchd), and the user opens it in their usual web browser. The user chooses authenticated or local mode.
+- **Electron Local (optional).** A desktop app that you build from the repository's `electron/` directory. Opening the app starts the local WebAiTeX server, and quitting the app stops it. It uses local mode (no sign-in, loopback only) by default. No background service, no start at login and no external browser are needed. On Windows the app is a native Windows app, and the server runs inside WSL 2.
+- **Electron Remote (optional).** A desktop client for an existing WebAiTeX server, such as one on a VPS. It installs, starts and manages no server, and it needs no WebAiTeX server code, TeX, Python, AI CLIs, WSL or Node.js on this computer once it is built. The user signs in on the server's own page, as in a browser.
 
-Both options run the same WebAiTeX code from the same checkout, with the same features, including the built-in terminal.
+Browser and Electron Local run the same WebAiTeX code from the same checkout, with the same features, including the built-in terminal. Electron Remote shows the server's interface, with all of the server's features.
 
 ## Ground rules
 
 - Install everything as the ordinary user who will run WebAiTeX. WebAiTeX refuses to run as root, and its scripts never use `sudo`.
 - Before you run anything that needs administrator rights (system packages, WSL installation, MacTeX, the Electron sandbox fix on Linux), tell the user what it does and get their consent. If you cannot answer a password prompt, give the user the exact command to run, or ask them to run it with `! <command>` in your session.
-- **Never handle credentials.** The user signs in to Claude Code and Codex. Do not read, copy or print tokens, and never put credentials in the WebAiTeX checkout. Proxy URLs may contain passwords: do not echo them back.
-- **Do not choose the authentication mode for the user** in browser mode. Ask, and wait for the answer.
-- **Keep Electron out of the WebAiTeX repository.** Do not add Electron or any other dependency to the checkout's `package.json`, and do not commit wrapper files to it. Do not change WebAiTeX's branding: use its existing icons as they are.
-- Preserve existing state when you reinstall or update: the configuration directory (`~/.config/webaitex/`), the repositories and their `.webaitex-local/` folders, the AI CLIs' own state (`~/.claude*`, `~/.codex`), the desktop wrapper's settings (`~/.config/webaitex-desktop/`), and any local changes in the checkout.
+- **Never handle credentials.** The user signs in to Claude Code, Codex and remote WebAiTeX servers. Do not read, copy or print tokens or cookies, and never put credentials in the WebAiTeX checkout. Proxy URLs may contain passwords: do not echo them back.
+- **Do not choose the installation option or, for Browser, the authentication mode for the user.** Ask, and wait for the answer.
+- **Install only what the chosen option needs** (see the table in [section 1](#1-choose-the-configuration-with-the-user)). Electron Remote needs no WebAiTeX server, TeX, Python, AI CLIs or WSL.
+- **Keep Electron in `electron/`.** Electron and its build tools are dependencies of `electron/package.json` only. Never add them to the root `package.json`, and never run `npm install` in `electron/` for a Browser installation. Do not commit build output (`electron/build/`, `electron/out/`) or `node_modules`.
+- **Keep the security defaults.** Never start Electron with `--no-sandbox`, never disable TLS certificate checks (`--ignore-certificate-errors`, `NODE_TLS_REJECT_UNAUTHORIZED=0`), and never change the app's web preferences. Do not change WebAiTeX's branding: the apps use its existing icons as they are.
+- Preserve existing state when you reinstall or update: the configuration directory (`~/.config/webaitex/`), the repositories and their `.webaitex-local/` folders, the AI CLIs' own state (`~/.claude*`, `~/.codex`), the desktop apps' settings (`webaitex-desktop` and `webaitex-remote`, see [6D](#6d-install-the-built-desktop-app)), and any local changes in the checkout.
 - Reuse tools that are already installed when they meet the requirements. Do not install a second Node.js, TeX distribution or CLI unless the existing one is unusable, and if so, say why.
 - At the end, report what you installed, what you changed, what you verified, and anything you could not verify (see [Final report](#11-final-report)).
 
 ### Are you running inside WebAiTeX?
 
-If you are running inside WebAiTeX (its Claude Code or Codex panel, or its Terminal), restarting the server or reinstalling the service kills your own process. Quitting the desktop app has the same effect. Check first:
+If you are running inside WebAiTeX (its Claude Code or Codex panel, or its Terminal), restarting the server or reinstalling the service kills your own process. Quitting Electron Local has the same effect. Check first:
 
 ```sh
 echo "${WEBAITEX_TERMINAL:-}"                     # 1 inside the WebAiTeX terminal
@@ -40,25 +43,27 @@ Ask these questions before you install. Give the user the options and what each 
 
 **Installation option.**
 
-| | Browser mode | Electron mode |
-| --- | --- | --- |
-| How it runs | A background service that starts at boot or login and keeps running | Only while the desktop app is open |
-| How it is opened | The user's web browser at `http://127.0.0.1:9328` | The WebAiTeX app window |
-| Authentication | Authenticated or local: the user chooses | Local by default; authenticated if the user asks |
-| Remote access | Possible (authenticated mode, SSH tunnel or HTTPS reverse proxy) | No (it is a desktop app) |
-| Platforms | Linux, macOS, Windows through WSL 2 | Linux desktop, macOS, Windows through WSL 2 with WSLg |
-| Extra download | None | Electron (about 100 MB, inside the wrapper directory) |
+| | Browser | Electron Local | Electron Remote |
+| --- | --- | --- | --- |
+| What it is | A background service, opened in a web browser | A desktop app with its own local server | A desktop client for an existing server |
+| When the server runs | Always (starts at boot or login) | Only while the app is open | On the remote machine; not managed by the app |
+| Authentication | Authenticated or local: the user chooses | Local by default; authenticated if the user asks | The server's own (usually authenticated mode) |
+| Access from other devices | Possible (authenticated mode) | No | It is the other device |
+| Installed on this computer | WebAiTeX, Node.js, Python, TeX, AI CLIs | The same, plus the app (Electron, about 250 MB) | Only the app (Electron, about 250 MB) |
+| Windows | Everything inside WSL 2 | Native app; the server inside WSL 2 | Native app; no WSL |
 
-A headless server or VPS has no desktop, so only browser mode applies there.
+A headless server or VPS has no desktop: only Browser applies there. A common combination is Browser in authenticated mode on a server, and Electron Remote on the user's computers.
 
-**Authentication mode** (browser mode: always ask; Electron mode: confirm that local mode is fine).
+**Authentication mode** (Browser: always ask; Electron Local: confirm that local mode is fine; Electron Remote: not asked, it is the server's).
 
 - **Authenticated mode.** A browser signs in with a one-time code that the user approves in a terminal (`webaitex login <code>`). This is required for access from other devices, and it is the safe choice on a shared machine.
 - **Local mode.** There is no sign-in, and only this computer can connect. Anyone who can use a browser on this computer as this user gets the same power as a shell, because the Terminal panel is a real shell. It is not suitable for machines shared with other people, and it never works behind a reverse proxy or port forwarding (WebAiTeX refuses such requests).
 
 The mode can be changed later from the command line without reinstalling or rebuilding (see [section 7](#7-switch-the-authentication-mode)).
 
-**Other choices.**
+**Electron Remote: the server.** Ask for the server's address (protocol, host and port) only to test it, if the user wants you to: the user enters it in the app's connection dialog on first launch. The server must be reachable from this computer. Over the internet, that means HTTPS with a certificate the operating system trusts, usually a reverse proxy in front of an authenticated-mode server. An SSH tunnel to a loopback-only server also works (see [6C](#6c-electron-remote)).
+
+**Other choices** (Browser and Electron Local).
 
 | Choice | Options | Suggestion to offer |
 | --- | --- | --- |
@@ -66,11 +71,11 @@ The mode can be changed later from the command line without reinstalling or rebu
 | AI CLIs | Claude Code, Codex, both, or neither | What the user has subscriptions for. |
 | TeX | Existing distribution, TeX Live / MacTeX (full), or TinyTeX (small) | Reuse an existing one. Otherwise a full TeX Live or MacTeX if disk space allows (about 5–8 GB), or TinyTeX. |
 | Proxy | None, or an HTTP(S) proxy URL | Only if the user needs one to reach the AI services or the package registries. |
-| Install location | `~/.local/share/webaitex` (and `~/.local/share/webaitex-desktop` for the wrapper) | Keep the defaults. |
+| Install location | `~/.local/share/webaitex` | Keep the default. |
 
 ## 2. Detect the environment
 
-Run these commands and record the results:
+On Linux, macOS and inside WSL, run these commands and record the results:
 
 ```sh
 uname -s; uname -m                       # Linux | Darwin; x86_64 | aarch64 | arm64
@@ -78,40 +83,49 @@ cat /etc/os-release 2>/dev/null | head -3 # Linux distribution
 cat /proc/sys/kernel/osrelease 2>/dev/null  # contains "microsoft-standard-WSL2" under WSL 2
 sysctl -n hw.optional.arm64 2>/dev/null  # macOS: 1 on Apple Silicon (even in a Rosetta shell)
 id -u; echo "$SHELL"
-echo "DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}"  # a graphical session (needed for Electron mode on Linux/WSL)
+echo "DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}"  # a graphical session (needed for the Electron options on Linux)
 node -v; node -p process.arch; npm -v; git --version; python3 --version
 command -v latexmk synctex kpsewhich pdflatex claude codex bwrap
 ```
 
 From the repository root, `scripts/install.sh --check` prints the same summary and installs nothing.
 
-| Target | Supported | Browser mode service | Electron mode |
-| --- | --- | --- | --- |
-| Linux x64 | yes | systemd user unit | yes, in a desktop session |
-| Linux arm64 | yes | systemd user unit | yes, in a desktop session |
-| macOS Intel | yes | launchd LaunchAgent | yes |
-| macOS Apple Silicon | yes | launchd LaunchAgent | yes (native arm64) |
-| Windows x64 / arm64 | WSL 2 only | systemd inside WSL 2 | inside WSL 2, shown on Windows by WSLg |
-| Native Windows, WSL 1 | no | — | — |
+On Windows, for the Electron options, also run in PowerShell:
 
-Use the architecture of the environment that actually runs Node.js. On Apple Silicon, `node -p process.arch` must print `arm64`. If it prints `x64`, Node.js is an Intel build running under Rosetta: install the arm64 build. Never copy `node_modules`, `dist/` or a built app between machines or architectures. `npm ci` and `npm install` fetch the right builds for the machine they run on.
+```powershell
+$env:PROCESSOR_ARCHITECTURE              # AMD64 or ARM64
+node -v; node -p process.arch; git --version   # Windows Node.js and Git, needed to build the app
+wsl --status; wsl --list --verbose       # Electron Local only: a WSL 2 distribution
+```
+
+| Target | Browser | Electron Local | Electron Remote |
+| --- | --- | --- | --- |
+| Linux x64 / arm64 | systemd user unit | yes, in a desktop session | yes, in a desktop session |
+| macOS Intel / Apple Silicon | launchd LaunchAgent | yes (native arch) | yes (native arch) |
+| Windows x64 / arm64 | systemd inside WSL 2 | native Windows app, server inside WSL 2 | native Windows app |
+| Windows without WSL 2 (or WSL 1) | no | no | yes |
+
+Use the architecture of the environment that actually runs the program. On Apple Silicon and on Windows ARM64, `node -p process.arch` must print `arm64`. If it prints `x64`, Node.js is an Intel build running under emulation: install the arm64 build. The desktop apps are built for the architecture of the Node.js that builds them. Never copy `node_modules`, `dist/` or a built app between machines or architectures. `npm ci` fetches the right builds for the machine it runs on.
 
 ## 3. Install the prerequisites
 
-Required:
+What each option needs:
 
-- **Git**
-- **Node.js 20 or newer** with npm. The current Node.js LTS release is recommended. WebAiTeX is tested with Node.js 22.
-- **Python 3.9 or newer**, for the built-in terminal.
+| | Browser | Electron Local | Electron Remote |
+| --- | --- | --- | --- |
+| Git | yes | yes | yes (to get the source) |
+| Node.js with npm | 20 or newer | 22.12 or newer (Electron's build tools need it) | 22.12 or newer, **to build only** |
+| Python 3.9 or newer (terminal) | yes | yes | no |
+| TeX distribution | for papers | for papers | no |
+| AI CLIs, bubblewrap | optional | optional | no |
+| Windows | everything inside WSL 2 | the above inside WSL 2, plus Git and Node.js **for Windows** to build the app | Git and Node.js for Windows to build the app; no WSL |
 
-Needed for papers, but not for installation:
+Details:
 
-- A **TeX distribution** with `latexmk`, `synctex`, `kpsewhich` and the engines the user needs (`pdflatex`, `xelatex`, `lualatex`).
-
-Optional:
-
-- **Claude Code** and/or **Codex CLI**.
-- **bubblewrap** (`bwrap`, Linux and WSL only): it confines Claude Code's writes to the repository.
+- **Node.js.** The current Node.js LTS release is recommended. WebAiTeX is tested with Node.js 22.
+- **TeX** with `latexmk`, `synctex`, `kpsewhich` and the engines the user needs (`pdflatex`, `xelatex`, `lualatex`). It is not needed for the installation itself.
+- **bubblewrap** (`bwrap`, Linux and WSL only) confines Claude Code's writes to the repository.
+- **Electron Remote** needs Node.js only to build the app. The built app contains its own runtime. If the user does not otherwise need Node.js, you may leave it installed for future updates, or remove it after building if the user asks.
 
 ### Linux and WSL 2
 
@@ -132,7 +146,7 @@ If the distribution's Node.js is older than 20, or missing, install a current LT
 - **The official binaries** from <https://nodejs.org/>.
 - **NodeSource** packages.
 
-With nvm, Node.js lives under `~/.nvm`. That is fine: both the service and the desktop wrapper record the absolute path of the `node` they were set up with. After switching Node.js versions, set them up again (`scripts/install.sh --service`, or regenerate `desktop.json`).
+With nvm, Node.js lives under `~/.nvm`. That is fine: both the service and Electron Local record the absolute path of the `node` they were set up with. After switching Node.js versions, set them up again (`scripts/install.sh --service`, or regenerate `desktop.json`).
 
 TeX:
 
@@ -153,34 +167,45 @@ curl -sL "https://yihui.org/tinytex/install-bin-unix.sh" | sh
 
 Another option is the official [TeX Live installer](https://tug.org/texlive/quickinstall.html).
 
+For Electron Remote on Linux, only Git and Node.js are needed (`sudo apt install -y git ca-certificates` and Node.js as above).
+
 ### macOS (Intel and Apple Silicon)
 
 1. Install the Command Line Tools if `git --version` asks for them: `xcode-select --install`. They provide Git, Python 3 and `codesign`.
 2. Install Node.js with [Homebrew](https://brew.sh/) (`brew install node`) or the official installer from <https://nodejs.org/>. Homebrew lives in `/opt/homebrew` on Apple Silicon and in `/usr/local` on Intel. Make sure the right `brew shellenv` runs in `~/.zprofile`.
-3. TeX: [MacTeX](https://tug.org/mactex/) (`brew install --cask mactex-no-gui`, which needs an administrator password and about 5 GB), or TinyTeX as above (in `~/Library/TinyTeX`). MacTeX puts its programs in `/Library/TeX/texbin`. The service and the desktop wrapper add that directory to WebAiTeX's `PATH`.
+3. TeX (Browser and Electron Local): [MacTeX](https://tug.org/mactex/) (`brew install --cask mactex-no-gui`, which needs an administrator password and about 5 GB), or TinyTeX as above (in `~/Library/TinyTeX`). MacTeX puts its programs in `/Library/TeX/texbin`. The service and Electron Local add that directory to WebAiTeX's `PATH`.
 4. bubblewrap does not exist on macOS. Claude Code then runs without WebAiTeX's write confinement. Codex uses its own macOS sandbox. Tell the user about this.
 
-### Windows: WSL 2
+### Windows
+
+**Browser** runs entirely inside WSL 2. **Electron Local** is a native Windows app whose server runs inside WSL 2. **Electron Remote** is a native Windows app and needs no WSL: skip to step 6.
 
 1. In PowerShell, check for WSL: `wsl --status` and `wsl --list --verbose`.
 2. If WSL is missing, run this in an **administrator** PowerShell: `wsl --install -d Ubuntu`. Restart Windows if asked, then create the Linux user when Ubuntu first starts.
 3. Make sure the distribution uses version 2: `wsl --set-version Ubuntu 2`.
-4. Browser mode needs systemd inside the distribution. Enable it, then restart WSL:
+4. Browser only: the service needs systemd inside the distribution. Enable it, then restart WSL:
 
    ```sh
    printf '[boot]\nsystemd=true\n' | sudo tee -a /etc/wsl.conf
    ```
 
    In PowerShell: `wsl --shutdown`. Open the distribution again and check with `systemctl --user status`.
-5. Do everything else **inside WSL**, following the Linux instructions: Node.js, Git, Python, TeX, the AI CLIs and WebAiTeX.
+5. Browser and Electron Local: install the server's dependencies **inside WSL**, following the Linux instructions: Node.js, Git, Python, TeX, the AI CLIs and WebAiTeX.
    - `command -v node npm` must not point to `/mnt/c/...`, which is a Windows program. The installer refuses Windows Node.js.
-6. Keep the user's paper repositories in the Linux file system, such as `~/papers`, not under `/mnt/c`. File watching and builds are slow or unreliable on `/mnt/c`.
-7. Browser mode: the Windows browser reaches the service at `http://127.0.0.1:9328` or `http://localhost:9328` through WSL's localhost forwarding.
-8. Electron mode: the app runs inside WSL and appears as a Windows window through **WSLg**. WSLg ships with current WSL releases on Windows 11 and on Windows 10 with the Store version of WSL. Check that `DISPLAY` or `WAYLAND_DISPLAY` is set inside WSL. Run `wsl --update` if it is not.
+   - Keep the user's paper repositories in the Linux file system, such as `~/papers`, not under `/mnt/c`. File watching and builds are slow or unreliable on `/mnt/c`.
+   - The Windows side reaches the server at `http://127.0.0.1:9328` through WSL's localhost forwarding, which is on by default.
+6. Electron Local and Electron Remote: install **Git for Windows** and **Node.js for Windows** (22.12 or newer; the arm64 build on Windows ARM64) to build the app, with the user's consent:
+
+   ```powershell
+   winget install --id Git.Git -e
+   winget install --id OpenJS.NodeJS.LTS -e
+   ```
+
+   Open a new PowerShell afterwards, so that `git` and `node` are on `PATH`. These are separate from anything inside WSL.
 
 ## 4. Install the AI CLIs (optional)
 
-Install the official versions inside the target environment (inside WSL on Windows). Check the vendors' documentation for the current instructions:
+Browser and Electron Local only: Electron Remote uses the CLIs of the server. Install the official versions inside the target environment (inside WSL on Windows). Check the vendors' documentation for the current instructions:
 
 - Claude Code: <https://docs.anthropic.com/en/docs/claude-code>. For example, use the native installer (`curl -fsSL https://claude.ai/install.sh | bash`) or `npm install -g @anthropic-ai/claude-code`. Check with `claude --version`.
 - Codex CLI: <https://github.com/openai/codex>. For example, `npm install -g @openai/codex`, or `brew install --cask codex` on macOS. Check with `codex --version`.
@@ -196,19 +221,22 @@ codex login                  # or, without a local browser: codex login --device
 
 Check sign-in without printing secrets: run `codex login status`. For Claude Code, the agent panels and Settings → Agents in WebAiTeX show whether each CLI is signed in.
 
-WebAiTeX uses the CLIs as they are found on the `PATH` recorded at setup. If you install a CLI later, set up again: rerun `scripts/install.sh --service` in browser mode, or regenerate `desktop.json` in Electron mode.
+WebAiTeX uses the CLIs as they are found on the `PATH` recorded at setup. If you install a CLI later, set up again: rerun `scripts/install.sh --service` (Browser), or regenerate `desktop.json` (Electron Local, [step 4](#6b-electron-local)).
 
 ## 5. Proxy (optional)
 
 Configure a proxy only if the user needs one. Use the user's own proxy URL, and do not assume that a proxy makes an AI service available or permitted where the user is.
 
-- **During installation:** export the variables in the shell that runs the installer, so that `git`, `npm`, Electron's download and the CLI installers use them:
+- **During installation:** export the variables in the shell that runs the installer, so that `git`, `npm` and the CLI installers use them. Electron's own download (Electron options) uses them when `ELECTRON_GET_USE_PROXY` is set:
 
   ```sh
   export HTTPS_PROXY=http://proxy.example:3128 HTTP_PROXY=http://proxy.example:3128 NO_PROXY=localhost,127.0.0.1,::1
+  export ELECTRON_GET_USE_PROXY=1 GLOBAL_AGENT_HTTPS_PROXY="$HTTPS_PROXY"   # Electron options only
   ```
 
-- **For the running server** (both options): create `~/.config/webaitex/environment` (or `$WEBAITEX_CONFIG_DIR/environment`) with mode 600, then restart the server (`scripts/service.sh restart`, or quit and reopen the app):
+  In PowerShell: `$env:HTTPS_PROXY = 'http://proxy.example:3128'`, and the same for the other variables.
+
+- **For the running server** (Browser and Electron Local): create `~/.config/webaitex/environment` (or `$WEBAITEX_CONFIG_DIR/environment`) with mode 600, then restart the server (`scripts/service.sh restart`, or quit and reopen the app). On Windows, Electron Local's server reads this file inside WSL.
 
   ```sh
   umask 077; cat > ~/.config/webaitex/environment <<'EOF'
@@ -219,12 +247,13 @@ Configure a proxy only if the user needs one. Use the user's own proxy URL, and 
 
   - The server loads this file at startup and passes the variables to the AI CLIs, Git and the terminal it starts. When a proxy is set, it adds `localhost,127.0.0.1,::1` to `NO_PROXY`, so local traffic stays local.
   - The file has one `KEY=VALUE` per line, and `#` starts a comment. A variable already set in the server's own environment takes precedence. The server's log lists the variable names it applied, never their values.
-  - The file works the same with systemd, launchd and the desktop app, and it survives reinstalls and updates.
+  - The file works the same with systemd, launchd and Electron Local, and it survives reinstalls and updates.
+- **Electron Remote** connects through the operating system's proxy settings, like Chrome: the system settings on Windows and macOS, and the desktop's proxy settings or the `HTTPS_PROXY`/`NO_PROXY` variables of its session on Linux.
 - Check connectivity through the CLIs themselves, for example by starting a short conversation in WebAiTeX. A successful `curl` to an API host does not mean the CLI is signed in or allowed to use the service.
 
 ## 6. Install
 
-Both options start the same way: clone and build the WebAiTeX checkout.
+Browser and Electron Local start the same way: clone the WebAiTeX checkout (on Windows, inside WSL). Electron Remote does not need it: go to [6C](#6c-electron-remote).
 
 ```sh
 git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex
@@ -232,7 +261,7 @@ cd ~/.local/share/webaitex
 scripts/install.sh --check                  # platform and dependency summary; changes nothing
 ```
 
-### 6A. Browser mode
+### 6A. Browser
 
 Pass the mode the user chose. Always pass `--local` or `--auth` explicitly on a fresh install:
 
@@ -284,321 +313,225 @@ schtasks /Create /TN "WebAiTeX (WSL)" /SC ONLOGON /RL LIMITED /TR "wsl.exe -d Ub
 
 The task keeps the distribution, and with it the service, running. To remove it: `schtasks /Delete /TN "WebAiTeX (WSL)" /F`.
 
-### 6B. Electron mode
+### The desktop apps (Electron Local and Electron Remote)
 
-The desktop wrapper is a separate, tiny Electron project that you create in its own directory. It is not part of the WebAiTeX repository, is never committed there, and is never distributed: you build it on the user's machine.
+Both desktop apps are built from the repository's `electron/` directory, a separate npm project with its own `package.json` and lock file. Electron and `@electron/packager` are installed into `electron/node_modules` only. The root project and Browser installations never get them.
 
 ```
-~/.local/share/webaitex/            the WebAiTeX checkout (unchanged, no Electron in it)
-~/.local/share/webaitex-desktop/    the wrapper: package.json, main.js, node_modules/electron
-~/.config/webaitex-desktop/         the wrapper's settings (desktop.json) and Electron's own data
-~/.config/webaitex/                 WebAiTeX's settings, shared with browser mode
+electron/src/shared/    menus, languages, window and security policy, preload (both apps)
+electron/src/local/     Electron Local: starts and stops the WebAiTeX server
+electron/src/remote/    Electron Remote: the connection dialog and server check
+electron/scripts/       package.mjs (build), icons.js, desktop-config.js (Electron Local settings)
 ```
 
-How it works:
+`npm run package:local` and `npm run package:remote` build the app for the current platform and architecture into `electron/out/`. Each app contains only its own code: the Remote app has no server-management code at all.
 
-- When the app opens, it starts `node <checkout>/bin/webaitex.js serve --port <port> [--local]` under a small supervisor process, waits for the server, and shows it in a window.
-- When the app quits, it stops the server. Because the supervisor watches a pipe from the app, the server also stops if the app crashes or is killed.
-- If a WebAiTeX server already answers on the port, for example a browser-mode service, the app shows that server instead and leaves it running when it quits.
-- The built-in terminal, the agents, the PDF reader and all other features are the normal WebAiTeX interface. The window and launcher use the existing WebAiTeX logo from `branding/`.
+What both apps do:
 
-**Step 1. Build the checkout without a service.** If the user is switching from browser mode, first remove the service with their consent (`scripts/service.sh uninstall`). Otherwise the app would attach to the service instead of starting its own server.
+- **Security.** The windows run with Chromium's renderer sandbox, context isolation and no Node.js integration. A small preload script only reports the page's language to the app. Normal TLS certificate validation applies. The window shows only the WebAiTeX server's pages: other links open in the system browser, and pop-ups are limited to the server's own pages. Websites get no permissions except the clipboard, notifications and full screen for the WebAiTeX server.
+- **Menus.** There are native menus adapted to each platform: the application menu on macOS, and File, Edit, View, Window and Help on all platforms, with About and Quit (Exit on Windows). The app shows no browser context menu: WebAiTeX shows its own. WebAiTeX sees every key first, so its configurable shortcuts win over menu shortcuts. The menus add no Developer Tools shortcut, no Ctrl+W on Windows or Linux, and no Alt mnemonics (Alt+drag is a WebAiTeX gesture). Standard editing, input methods, accessibility and the built-in terminal work as in a browser.
+- **Languages.** The menus, dialogs and messages are available in all WebAiTeX languages (English, Simplified Chinese, Traditional Chinese, Japanese, French and German). They follow WebAiTeX's language setting and switch at once when the user changes it. Before a server page is shown, the app uses the last language, or the system language.
+- **Branding.** The apps use the WebAiTeX logo from `branding/` for the window, the Dock or taskbar, the macOS `.icns` and the Windows `.ico`. The build generates these icons from the logo.
+
+### 6B. Electron Local
+
+Electron Local runs the server of a local WebAiTeX checkout while the app is open:
+
+- When the app opens, it starts `node <checkout>/bin/webaitex.js serve --port <port> [--local]` under a small supervisor process, waits for the server, and shows it.
+- When the app quits, it stops the server. The supervisor watches a pipe from the app, so the server also stops if the app crashes or is killed.
+- If a WebAiTeX server already answers on the port, for example a Browser service, the app shows that server and leaves it running when it quits.
+- On Windows, the app runs the supervisor and the server inside WSL 2 through `wsl.exe`, and connects through WSL's localhost forwarding.
+- There is no Change Server Address action: the server is always `127.0.0.1` on the port in `desktop.json`.
+
+**Step 1. Build the checkout without a service** (on Windows: inside WSL). If the user is switching from Browser, first remove the service with their consent (`scripts/service.sh uninstall`). Otherwise the app attaches to the service instead of starting its own server.
 
 ```sh
 cd ~/.local/share/webaitex
 scripts/install.sh                          # npm ci, npm run build, link webaitex; no --service
 ```
 
-**Step 2. Create the wrapper project.**
+**Step 2. Write the settings (`desktop.json`).** Run this in the shell whose `PATH` finds TeX and the AI CLIs, with the Node.js the server should use. Pass `--mode local` (the default) or `--mode auth` as the user chose:
 
 ```sh
-mkdir -p ~/.local/share/webaitex-desktop && cd ~/.local/share/webaitex-desktop
-cat > package.json <<'EOF'
-{
-  "name": "webaitex-desktop",
-  "productName": "WebAiTeX",
-  "private": true,
-  "version": "1.0.0",
-  "main": "main.js"
-}
-EOF
-npm install --save-dev --save-exact --no-audit --no-fund electron@latest
-# Electron downloads its binary in a postinstall step; if that was skipped or failed:
-[ -d node_modules/electron/dist ] || node node_modules/electron/install.js
+cd ~/.local/share/webaitex
+node electron/scripts/desktop-config.js --mode local               # Linux, macOS
+node electron/scripts/desktop-config.js --mode local --windows     # Windows: run inside WSL
 ```
 
-Then save this file as `~/.local/share/webaitex-desktop/main.js`:
+| | File |
+| --- | --- |
+| Linux | `~/.config/webaitex-desktop/desktop.json` (or under `$XDG_CONFIG_HOME`) |
+| macOS | `~/.config/webaitex-desktop/desktop.json` |
+| Windows | `%APPDATA%\webaitex-desktop\desktop.json` (`--windows` finds it from WSL) |
 
-```js
-// WebAiTeX desktop wrapper (built locally; not part of the WebAiTeX repository).
-// Starts the WebAiTeX server from the core checkout when the app opens, shows
-// it in a window, and stops it when the app quits.
-const { app, BrowserWindow, dialog, shell } = require('electron');
-const { spawn } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+The file holds `checkout`, `node`, `path` (the `PATH` the server gets), `port`, `mode` and, on Windows, `wslDistro` (the WSL distribution). On Windows, `checkout`, `node` and `path` are paths inside WSL. The app reads the file at every start, so changing it never requires a rebuild.
 
-const CONFIG_DIR = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'webaitex-desktop');
-const CONFIG_FILE = path.join(CONFIG_DIR, 'desktop.json');
-// Electron's own data stays out of the WebAiTeX configuration directory.
-app.setPath('userData', path.join(CONFIG_DIR, 'electron'));
-
-function readConfig() {
-  const c = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-  const mode = (process.env.WEBAITEX_DESKTOP_MODE || c.mode || 'local').toLowerCase();
-  if (!['local', 'auth'].includes(mode)) throw new Error(`mode must be "local" or "auth", not "${mode}" (${CONFIG_FILE})`);
-  for (const k of ['checkout', 'node']) if (!c[k]) throw new Error(`"${k}" is missing in ${CONFIG_FILE}`);
-  return { checkout: c.checkout, node: c.node, path: c.path || process.env.PATH, port: Number(c.port) || 9328, mode };
-}
-
-// The server runs under a small supervisor that stops the server's whole
-// process group when its stdin closes: when this app quits, and also when it
-// crashes or is killed, since the pipe closes with the process.
-const SUPERVISOR = `
-const { spawn } = require('node:child_process');
-const child = spawn(process.execPath, JSON.parse(process.argv[1]), { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
-let stopping = false;
-const stop = () => {
-  if (stopping) return;
-  stopping = true;
-  try { process.kill(-child.pid, 'SIGTERM'); } catch {}
-  setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} process.exit(0); }, 5000).unref();
-};
-process.stdin.on('end', stop);
-process.stdin.on('error', stop);
-process.stdin.resume();
-for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, stop);
-child.on('exit', (code, signal) => process.exit(code === null ? 1 : code));
-`;
-
-let backend = null; // the supervisor of the server this app started (null when attached to a running one)
-let base = null;
-let win = null;
-let quitting = false;
-const logFile = () => path.join(app.getPath('logs'), 'backend.log');
-
-/** A WebAiTeX server already answering on the port (for example the browser-mode service). */
-async function probe(port) {
-  try {
-    const r = await fetch(`http://127.0.0.1:${port}/api/auth`, { signal: AbortSignal.timeout(1500) });
-    const j = await r.json();
-    return j && typeof j.version === 'string' ? j : null;
-  } catch { return null; }
-}
-
-function startBackend(cfg) {
-  fs.mkdirSync(path.dirname(logFile()), { recursive: true });
-  const log = fs.createWriteStream(logFile(), { flags: 'a' });
-  log.write(`\n--- ${new Date().toISOString()} starting (${cfg.mode} mode, port ${cfg.port})\n`);
-  const args = [path.join(cfg.checkout, 'bin', 'webaitex.js'), 'serve', '--port', String(cfg.port)];
-  if (cfg.mode === 'local') args.push('--local');
-  const child = spawn(cfg.node, ['-e', SUPERVISOR, JSON.stringify(args)], {
-    cwd: os.homedir(), stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, PATH: cfg.path, WEBAITEX_MODE: cfg.mode, ELECTRON_RUN_AS_NODE: '' },
-  });
-  backend = child;
-  return new Promise((resolve, reject) => {
-    let out = '';
-    const timer = setTimeout(() => reject(new Error(`the server did not start within 60 seconds:\n${out.slice(-2000)}`)), 60000);
-    const onData = (d) => {
-      log.write(d);
-      out += d;
-      const m = /listening on (https?:\/\/\S+)/.exec(out);
-      if (m && !base) { clearTimeout(timer); resolve(m[1].replace('://localhost', '://127.0.0.1')); }
-    };
-    child.stdout.on('data', onData);
-    child.stderr.on('data', onData);
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.on('exit', (code, signal) => {
-      log.write(`--- server exited (${signal || code})\n`);
-      backend = null;
-      clearTimeout(timer);
-      if (!base) reject(new Error(`the server exited (${signal || code}):\n${out.slice(-2000)}`));
-      else if (!quitting) { dialog.showErrorBox('WebAiTeX', `The WebAiTeX server stopped unexpectedly. See ${logFile()}`); app.quit(); }
-    });
-  });
-}
-
-/** Stop the server: closing the supervisor's stdin makes it stop the server (SIGTERM, then SIGKILL after 5 s). */
-function stopBackend() {
-  const child = backend;
-  if (!child || child.exitCode !== null) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } resolve(); }, 8000);
-    child.once('exit', () => { clearTimeout(timer); resolve(); });
-    child.stdin.end();
-  });
-}
-
-function createWindow() {
-  const icon = path.join(readConfig().checkout, 'branding', 'webaitex-logo-small-512.png');
-  win = new BrowserWindow({
-    width: 1440, height: 920, title: 'WebAiTeX', icon: fs.existsSync(icon) ? icon : undefined, show: false,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
-  });
-  const origin = new URL(base).origin;
-  const external = (url) => { if (/^(https?|mailto):/i.test(url)) shell.openExternal(url); };
-  // Workbench pages (share links, HTML previews) open in app windows; everything else in the default browser.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(`${origin}/`) || url === origin) return { action: 'allow' };
-    external(url);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(`${origin}/`)) { e.preventDefault(); external(url); } });
-  win.once('ready-to-show', () => win.show());
-  win.on('closed', () => { win = null; });
-  win.loadURL(base);
-}
-
-if (!app.requestSingleInstanceLock()) app.quit();
-else {
-  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(async () => {
-    try {
-      const cfg = readConfig();
-      const running = await probe(cfg.port);
-      if (running) {
-        // Attach to the server that is already running; it is not ours to stop.
-        base = `http://127.0.0.1:${cfg.port}`;
-      } else {
-        base = await startBackend(cfg);
-      }
-      createWindow();
-    } catch (e) {
-      dialog.showErrorBox('WebAiTeX could not start', `${e.message}\n\nLog: ${logFile()}`);
-      quitting = true;
-      await stopBackend();
-      app.exit(1);
-    }
-  });
-  app.on('activate', () => { if (!win && base) createWindow(); });
-  app.on('window-all-closed', () => app.quit());
-  app.on('will-quit', (e) => {
-    if (!backend) return;
-    e.preventDefault();
-    quitting = true;
-    stopBackend().then(() => app.quit());
-  });
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { quitting = true; stopBackend().then(() => app.exit(0)); });
-}
-```
-
-**Step 3. Write the wrapper's settings.** Run this in the shell whose `PATH` finds TeX and the AI CLIs. Pass `local` (the default) or `auth` as the user chose:
+**Step 3. Build the app.** On Linux and macOS, build from the same checkout:
 
 ```sh
-mkdir -p ~/.config/webaitex-desktop
-node -e '
-const fs = require("fs"), os = require("os"), path = require("path");
-const wsl = /microsoft/i.test(os.release());
-let dirs = [...new Set(process.env.PATH.split(":"))].filter((d) => d && !(wsl && /^\/mnt\/[a-z]\//i.test(d)));
-if (process.platform === "darwin" && fs.existsSync("/Library/TeX/texbin") && !dirs.includes("/Library/TeX/texbin")) dirs.push("/Library/TeX/texbin");
-const nodeDir = path.dirname(process.execPath);
-const cfg = {
-  checkout: path.join(os.homedir(), ".local/share/webaitex"),
-  node: process.execPath,
-  path: [nodeDir, ...dirs.filter((d) => d !== nodeDir)].join(":"),
-  port: 9328,
-  mode: process.argv[1] || "local",
-};
-fs.writeFileSync(path.join(os.homedir(), ".config/webaitex-desktop/desktop.json"), JSON.stringify(cfg, null, 2) + "\n");
-console.log(cfg);
-' local
+cd ~/.local/share/webaitex/electron
+npm ci                                      # Electron and the packager, into electron/node_modules
+npm run package:local                       # prints the folder of the app in electron/out/
 ```
 
-`desktop.json` holds `checkout`, `node`, `path` (the `PATH` the server gets), `port` and `mode`. If `XDG_CONFIG_HOME` is set, the wrapper reads `$XDG_CONFIG_HOME/webaitex-desktop/desktop.json` instead.
+If `npm ci` skipped or failed Electron's download (`node_modules/electron/dist` is missing), run `node node_modules/electron/install.js`.
 
-**Step 4. Add a launcher.**
+On Windows, build in **PowerShell** from a Windows-side clone. Only `electron/` and `branding/` are needed, and the build must not run from a `\\wsl$\` path:
 
-Linux and WSL 2:
-
-**a. The Chromium sandbox.** Linux keeps Chromium's sandbox on, and you must not work around it with `--no-sandbox`. Start the app once (step c). If it aborts with *"The SUID sandbox helper binary was found, but is not configured correctly"*, unprivileged user namespaces are restricted. That is the case on Ubuntu 23.10 and newer, where `sysctl kernel.apparmor_restrict_unprivileged_userns` prints `1`. With the user's consent, fix it in one of two ways.
-
-The preferred fix is an AppArmor profile. It survives Electron updates as long as the path stays the same:
-
-```sh
-E="$HOME/.local/share/webaitex-desktop/node_modules/electron/dist/electron"
-sudo tee /etc/apparmor.d/webaitex-desktop >/dev/null <<EOF
-abi <abi/4.0>,
-include <tunables/global>
-profile webaitex-desktop "$E" flags=(unconfined) {
-  userns,
-  include if exists <local/webaitex-desktop>
-}
-EOF
-sudo apparmor_parser -r /etc/apparmor.d/webaitex-desktop
+```powershell
+$src = "$env:LOCALAPPDATA\WebAiTeX\src"
+git clone --filter=blob:none --sparse https://github.com/kirbyr2/webaitex.git $src
+git -C $src sparse-checkout set electron branding
+cd "$src\electron"
+npm ci
+npm run package:local
 ```
 
-The other fix is to set the SUID helper. Repeat it after every Electron update:
+Use the same revision as the WSL checkout (`git -C $src checkout <tag or commit>` if it is not the latest).
+
+**Step 4. Install the app** as described in [6D](#6d-install-the-built-desktop-app).
+
+**Step 5. Open the app.** The window shows the workbench directly in local mode, or the sign-in page in authenticated mode.
+
+#### Managing Electron Local
+
+| Task | How |
+| --- | --- |
+| Start the server | Open the app |
+| Stop the server | Quit the app (closing its window quits it) |
+| Restart the server | Quit and reopen the app |
+| Logs | Help → Show Server Log. Linux: `~/.config/webaitex-desktop/electron/logs/backend.log`. macOS: `~/Library/Logs/WebAiTeX/backend.log`. Windows: `%APPDATA%\webaitex-desktop\electron\logs\backend.log`. |
+| Port or mode | `desktop.json` ([section 7](#7-switch-the-authentication-mode)) |
+| Is a server still running? | `webaitex status` (Windows: `wsl.exe -e webaitex status`, or run it inside WSL). After the app quits it says "Not running", unless a Browser service exists. |
+
+### 6C. Electron Remote
+
+Electron Remote is a client for an existing WebAiTeX server. It installs, starts and stops no server, and does not need the WebAiTeX checkout's server code.
+
+**Step 1. Get the source.** Only `electron/` and `branding/` are needed. Linux and macOS:
 
 ```sh
-S="$HOME/.local/share/webaitex-desktop/node_modules/electron/dist/chrome-sandbox"
-sudo chown root:root "$S" && sudo chmod 4755 "$S"
+git clone --filter=blob:none --sparse https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex-remote/src
+git -C ~/.local/share/webaitex-remote/src sparse-checkout set electron branding
 ```
 
-**b. Shared libraries.** `ldd ~/.local/share/webaitex-desktop/node_modules/electron/dist/electron | grep "not found"` must print nothing. On Debian/Ubuntu, the usual missing packages are `libnss3`, `libgtk-3-0`, `libgbm1`, `libasound2` and `libxss1`. Newer Ubuntu releases add a `t64` suffix to some of them, such as `libgtk-3-0t64` and `libasound2t64`.
+Windows (PowerShell): the same into `$env:LOCALAPPDATA\WebAiTeX\src` (see [6B, step 3](#6b-electron-local)); both apps can be built from that clone. If the machine already has a full WebAiTeX checkout, you may build from its `electron/` directory instead.
 
-**c. A command and a desktop entry:**
+**Step 2. Build the app:**
 
 ```sh
-W="$HOME/.local/share/webaitex-desktop"
+cd ~/.local/share/webaitex-remote/src/electron      # Windows: cd "$env:LOCALAPPDATA\WebAiTeX\src\electron"
+npm ci
+npm run package:remote
+```
+
+**Step 3. Install the app** as described in [6D](#6d-install-the-built-desktop-app).
+
+**Step 4. First launch.** The app shows a connection dialog:
+
+- **Protocol**: HTTPS or HTTP.
+- **Host**: a domain name, an IPv4 address or an IPv6 address (with or without brackets).
+- **Port**: 443 for HTTPS and 80 for HTTP by default; any port from 1 to 65535.
+
+The dialog shows the resulting address, such as `https://[2001:db8::1]:8443/`, and warns about unencrypted HTTP to another computer. **Connect** checks that a WebAiTeX server answers, then opens it. The user signs in on the server's page as in a browser: in authenticated mode, the server shows a `webaitex login <code>` command that the user approves **on the server**. Errors (refused, unknown host, timeout, untrusted certificate, not a WebAiTeX server, a local-mode server on another computer) are explained in the dialog, which offers **Retry** and lets the user edit the address.
+
+The app remembers the address and the sign-in session, and reconnects by itself at the next start. **File → Change Server Address…** opens the dialog again, with the current address filled in and a **Cancel** button.
+
+The server side:
+
+- Remote access needs **authenticated mode** on the server. A local-mode server accepts only its own computer. Electron Remote on that same computer can use it at `http://127.0.0.1:9328`.
+- Over a network, put the server behind HTTPS with a certificate that the operating system trusts, for example a reverse proxy with a public certificate (see the README's *Remote access*). Electron Remote never accepts an untrusted certificate. For a private certificate authority, add it to the system's trust store (Linux: the NSS database `~/.pki/nssdb`, with `certutil`; macOS: Keychain Access; Windows: the user's *Trusted Root Certification Authorities*).
+- Without a public HTTPS address, use an SSH tunnel to a server that listens on loopback: `ssh -N -L 9328:127.0.0.1:9328 user@server`, then connect to HTTP, `127.0.0.1`, port `9328`.
+
+Settings: `~/.config/webaitex-remote/` on Linux and macOS, `%APPDATA%\webaitex-remote\` on Windows. `state.json` holds the address, the language and the window position. `electron/` holds the browser data, including the session cookie. The user can sign out on the server's page as usual.
+
+### 6D. Install the built desktop app
+
+The build prints the app's folder in `electron/out/`. Install it as follows. Replace any previous copy entirely, but never delete the settings folders (`webaitex-desktop`, `webaitex-remote`).
+
+| | Electron Local | Electron Remote |
+| --- | --- | --- |
+| Built folder | `out/WebAiTeX-<platform>-<arch>` | `out/WebAiTeX Remote-<platform>-<arch>` |
+| Executable | `webaitex-desktop` | `webaitex-remote` |
+| Linux install folder | `~/.local/share/webaitex-desktop/app` | `~/.local/share/webaitex-remote/app` |
+| macOS app | `~/Applications/WebAiTeX.app` | `~/Applications/WebAiTeX Remote.app` |
+| Windows install folder | `%LOCALAPPDATA%\Programs\WebAiTeX` | `%LOCALAPPDATA%\Programs\WebAiTeX Remote` |
+
+**Linux.** Set the variables for the app you install, then copy it and add a command and a desktop entry:
+
+```sh
+# Electron Local:
+NAME="WebAiTeX"; EXE=webaitex-desktop; DIR="$HOME/.local/share/webaitex-desktop"; SRC="$HOME/.local/share/webaitex/electron"
+# Electron Remote:
+NAME="WebAiTeX Remote"; EXE=webaitex-remote; DIR="$HOME/.local/share/webaitex-remote"; SRC="$HOME/.local/share/webaitex-remote/src/electron"
+
+ARCH=$(node -p process.arch)
+rm -rf "$DIR/app" && mkdir -p "$DIR" && cp -a "$SRC/out/$NAME-linux-$ARCH" "$DIR/app"
 mkdir -p ~/.local/bin ~/.local/share/applications
-printf '#!/bin/sh\nexec "%s/node_modules/electron/dist/electron" "%s" "$@"\n' "$W" "$W" > ~/.local/bin/webaitex-desktop
-chmod +x ~/.local/bin/webaitex-desktop
-cat > ~/.local/share/applications/webaitex.desktop <<EOF
+ln -sf "$DIR/app/$EXE" ~/.local/bin/$EXE
+cat > ~/.local/share/applications/$EXE.desktop <<EOF
 [Desktop Entry]
 Type=Application
-Name=WebAiTeX
+Name=$NAME
 Comment=PDF-first LaTeX workbench
-Exec="$HOME/.local/bin/webaitex-desktop"
-Icon=$HOME/.local/share/webaitex/branding/webaitex-logo-small-512.png
+Exec="$DIR/app/$EXE"
+Icon=$DIR/app/icon.png
 Terminal=false
 Categories=Office;Publishing;
 EOF
 ```
 
-Under WSL 2, WSLg usually adds entries from `~/.local/share/applications` to the Windows Start menu. If it does not, the user can start the app from a WSL terminal with `webaitex-desktop`.
+Then check the Linux requirements.
 
-macOS: package an app bundle locally, sign it ad hoc, and install it in `~/Applications`. The `.icns` icon is generated from the existing WebAiTeX logo:
+*The Chromium sandbox.* Start the app once from a terminal (`$EXE`). If it aborts with *"The SUID sandbox helper binary was found, but is not configured correctly"*, unprivileged user namespaces are restricted. That is the case on Ubuntu 23.10 and newer, where `sysctl kernel.apparmor_restrict_unprivileged_userns` prints `1`. Do not use `--no-sandbox`. With the user's consent, add an AppArmor profile for the app's executable. It survives app updates, because the path stays the same:
 
 ```sh
-cd ~/.local/share/webaitex-desktop
-npm install --save-dev --save-exact --no-audit --no-fund @electron/packager
-mkdir -p build/WebAiTeX.iconset
-LOGO=~/.local/share/webaitex/branding/webaitex-logo-small-512.png
-for s in 16 32 128 256 512; do
-  sips -z $s $s "$LOGO" --out build/WebAiTeX.iconset/icon_${s}x${s}.png >/dev/null
-  [ $s -le 256 ] && sips -z $((s*2)) $((s*2)) "$LOGO" --out build/WebAiTeX.iconset/icon_${s}x${s}@2x.png >/dev/null
-done
-iconutil -c icns build/WebAiTeX.iconset -o build/WebAiTeX.icns
-npx --no-install electron-packager . WebAiTeX --out=build --overwrite --ignore='^/build' \
-  --icon=build/WebAiTeX.icns --app-bundle-id=io.github.kirbyr2.webaitex.desktop
-mkdir -p ~/Applications
-rm -rf ~/Applications/WebAiTeX.app
-ditto "build/WebAiTeX-darwin-$(node -p process.arch)/WebAiTeX.app" ~/Applications/WebAiTeX.app
-codesign --force --deep --sign - ~/Applications/WebAiTeX.app   # ad-hoc signature for this machine
+sudo tee /etc/apparmor.d/$EXE >/dev/null <<EOF
+abi <abi/4.0>,
+include <tunables/global>
+profile $EXE "$DIR/app/$EXE" flags=(unconfined) {
+  userns,
+  include if exists <local/$EXE>
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/$EXE
 ```
 
-The packager builds for the machine's own architecture (arm64 on Apple Silicon, x64 on Intel). The bundle contains only the wrapper. It reads `desktop.json` at runtime, so changing settings never requires repackaging. The server log is `~/Library/Logs/WebAiTeX/backend.log`.
+The alternative is the SUID helper, which you must set again after every update: `sudo chown root:root "$DIR/app/chrome-sandbox" && sudo chmod 4755 "$DIR/app/chrome-sandbox"`.
 
-**Step 5. Open the app.** Use the launcher or `webaitex-desktop` (Linux/WSL), or open `~/Applications/WebAiTeX.app` (macOS). The window shows the workbench directly in local mode, or the sign-in page in authenticated mode.
+*Shared libraries.* `ldd "$DIR/app/$EXE" | grep "not found"` must print nothing. On Debian/Ubuntu, the usual missing packages are `libnss3`, `libgtk-3-0`, `libgbm1`, `libasound2` and `libxss1`. Newer Ubuntu releases add a `t64` suffix to some of them, such as `libgtk-3-0t64` and `libasound2t64`.
 
-#### Managing the desktop app
+**macOS.** The build signs the app ad hoc, which Apple Silicon requires. Copy it with `ditto`, which keeps the signature:
 
-| Task | How |
-| --- | --- |
-| Start the server | Open the app |
-| Stop the server | Quit the app (closing its last window quits it) |
-| Restart the server | Quit and reopen the app |
-| Logs | `~/.config/webaitex-desktop/electron/logs/backend.log` (Linux/WSL), `~/Library/Logs/WebAiTeX/backend.log` (macOS) |
-| Switch mode | [section 7](#7-switch-the-authentication-mode) |
-| Is a server still running? | `webaitex status`. After quitting the app it should say "Not running" (unless a browser-mode service exists). |
+```sh
+# Electron Local:  NAME="WebAiTeX";        SRC=~/.local/share/webaitex/electron
+# Electron Remote: NAME="WebAiTeX Remote"; SRC=~/.local/share/webaitex-remote/src/electron
+mkdir -p ~/Applications
+rm -rf ~/Applications/"$NAME.app"
+ditto "$SRC/out/$NAME-darwin-$(node -p process.arch)/$NAME.app" ~/Applications/"$NAME.app"
+```
+
+Built locally, the app has no quarantine attribute, so Gatekeeper does not block it.
+
+**Windows (PowerShell).** Copy the app and add a Start menu shortcut:
+
+```powershell
+# Electron Local:  $name = 'WebAiTeX';        $exe = 'webaitex-desktop'
+# Electron Remote: $name = 'WebAiTeX Remote'; $exe = 'webaitex-remote'
+$dest = "$env:LOCALAPPDATA\Programs\$name"
+if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+Copy-Item -Recurse "$env:LOCALAPPDATA\WebAiTeX\src\electron\out\$name-win32-$(node -p process.arch)" $dest
+$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$name.lnk")
+$lnk.TargetPath = "$dest\$exe.exe"; $lnk.WorkingDirectory = $dest; $lnk.Save()
+```
+
+After installing, `electron/node_modules` (about 250 MB) and `electron/build/` can be deleted to save space. `npm ci` brings them back for the next build. Keep `electron/out/` or delete it: the installed copy is independent.
 
 ## 7. Switch the authentication mode
 
 Switching never needs a reinstall, an `npm ci` or a rebuild. Settings, repositories, notification channels and share links are kept. Sign-in sessions from authenticated mode stay stored: they are not used in local mode, and they are valid again when the user switches back (subject to their normal expiry).
 
-**Browser mode.** Rewrite the service's command line and restart it. Run this from the installed checkout:
+**Browser.** Rewrite the service's command line and restart it. Run this from the installed checkout:
 
 ```sh
 scripts/service.sh install --local          # switch to local mode
@@ -608,29 +541,31 @@ node bin/webaitex.js status                 # shows "Mode: local" or "Mode: auth
 
 `scripts/service.sh install` only rewrites the systemd unit or LaunchAgent and restarts the service. It keeps the port and does not touch the build. A server started by hand takes the mode from its command line: `webaitex serve --local` for local mode, or `webaitex serve` for authenticated mode. `WEBAITEX_MODE=local` does the same as `--local`.
 
-**Electron mode.** Change `mode` in `desktop.json`, then quit and reopen the app:
+**Electron Local.** Change `mode` in `desktop.json`, then quit and reopen the app:
 
 ```sh
-node -e 'const fs=require("fs"),f=process.argv[1],c=JSON.parse(fs.readFileSync(f));c.mode=process.argv[2];fs.writeFileSync(f,JSON.stringify(c,null,2)+"\n")' \
-  ~/.config/webaitex-desktop/desktop.json auth     # or: local
+cd ~/.local/share/webaitex
+node electron/scripts/desktop-config.js --mode auth            # or --mode local; add --windows inside WSL for the Windows app
 ```
 
-For a single launch, `WEBAITEX_DESKTOP_MODE=auth webaitex-desktop` overrides the file (Linux/WSL). The wrapper does not need to be rebuilt or repackaged.
+Only `mode` changes; the other settings stay as they are. For a single launch, the environment variable `WEBAITEX_DESKTOP_MODE=auth` (or `local`) overrides the file, and `WEBAITEX_DESKTOP_PORT` overrides the port. The app does not need to be rebuilt.
+
+**Electron Remote** has no mode of its own: it uses the server's. Switch the server as above. To use another server, use **File → Change Server Address…**.
 
 ## 8. Verify
 
-Run these checks and report each result.
+Run the checks for the installed option and report each result.
 
-1. **Versions and server:** from the checkout, run these commands while the service runs or the app is open:
+1. **Versions and server** (Browser, Electron Local): from the checkout, run these commands while the service runs or the app is open (Windows: inside WSL):
 
    ```sh
    node bin/webaitex.js --version            # the checkout's version
    node bin/webaitex.js status               # the running server: version, mode, address
    ```
 
-   The version that `status` reports must match `--version`. If it does not, the server still runs old code: restart the service, or quit and reopen the app.
+   The version that `status` reports must match `--version`. If it does not, the server still runs old code: restart the service, or quit and reopen the app. The desktop apps show their own version under About; it is the WebAiTeX version they were built from.
 
-2. **Mode:**
+2. **Mode** (Browser, Electron Local):
 
    ```sh
    curl -s http://127.0.0.1:9328/api/auth   # "mode":"local" or "mode":"auth"
@@ -640,63 +575,90 @@ Run these checks and report each result.
      `curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: example.com' http://127.0.0.1:9328/api/auth` prints `403`.
    - **Authenticated mode:** the browser or app window shows a sign-in page with a command `webaitex login <code>`. The **user** runs it in a terminal on the machine, checks the details, approves, and pastes the response code. Do not approve sign-ins on the user's behalf.
 
-3. **Interface:** the user confirms that the UI loads in their browser (on Windows, the Windows browser) or in the app window.
+3. **Interface:** the user confirms that the UI loads in their browser (on Windows, the Windows browser) or in the app window, and that the menus are in the WebAiTeX language. Changing the language in Settings → UI → General changes the menus at once.
 
-4. **Electron lifecycle** (Electron mode): with the app open, `webaitex status` reports a running server. After the user quits the app, it reports "Not running" within a few seconds, and `pgrep -f 'webaitex.js serve'` prints nothing.
+4. **Electron Local lifecycle:** with the app open, `webaitex status` reports a running server. After the user quits the app, it reports "Not running" within a few seconds, and `pgrep -f 'webaitex.js serve'` prints nothing (Windows: run both inside WSL). There is no File → Change Server Address… item.
 
-5. **TeX** (if installed):
+5. **Electron Remote:** on first launch the connection dialog appears. After the user connects and signs in, quitting and reopening the app goes straight to the server, still signed in. File → Change Server Address… shows the saved address. A wrong port shows an error with Retry. No WebAiTeX server, TeX, Python or AI CLI was installed for it.
+
+6. **TeX** (Browser, Electron Local, if installed):
    - Check that `latexmk -v` and `kpsewhich article.cls` work in the server's environment. WebAiTeX shows the detected tools under Settings → LaTeX → LaTeX environment.
    - For an end-to-end check, create a small test repository, for example `~/webaitex-test` with `git init` and a `main.tex` containing `\documentclass{article}\begin{document}Hello $x^2$.\end{document}`. Open it in WebAiTeX and confirm that the PDF builds.
    - Then Cmd/Ctrl+click in the PDF: it should jump to the source line (SyncTeX).
    - Delete the test repository afterwards if the user wishes.
 
-6. **AI CLIs** (if installed): Settings → Agents shows each CLI as found and signed in. Sending a first message uses the user's quota, so ask before you do it.
+7. **AI CLIs** (if installed): Settings → Agents shows each CLI as found and signed in. Sending a first message uses the user's quota, so ask before you do it.
 
-7. **Terminal:** the Terminal panel opens a shell in a repository. This needs `python3`.
+8. **Terminal:** the Terminal panel opens a shell in a repository. This needs `python3` on the server.
 
-8. **Restart resilience:**
-   - Browser mode: run `scripts/service.sh restart`, then `node bin/webaitex.js status`. On Linux, check that `loginctl show-user "$USER" -p Linger` says `yes`, if the user wants the service to run without a login session.
-   - Electron mode: quit and reopen the app.
+9. **Restart resilience:**
+   - Browser: run `scripts/service.sh restart`, then `node bin/webaitex.js status`. On Linux, check that `loginctl show-user "$USER" -p Linger` says `yes`, if the user wants the service to run without a login session.
+   - Electron Local and Electron Remote: quit and reopen the app.
 
 ## 9. Update
 
-Updates keep the authentication mode. Do not pass `--local` or `--auth`, and do not edit `mode` in `desktop.json`, unless the user asks for a different mode.
+Updates keep the authentication mode and all settings. Do not pass `--local` or `--auth`, and do not change `mode` in `desktop.json`, unless the user asks for a different mode.
 
-1. Find the installed checkout. In browser mode it is in the `ExecStart` line of `~/.config/systemd/user/webaitex.service`, or in `ProgramArguments` of the macOS plist. In Electron mode it is `checkout` in `~/.config/webaitex-desktop/desktop.json`. It is usually `~/.local/share/webaitex`.
+1. Find the installed checkout or source clone:
+   - Browser: the `ExecStart` line of `~/.config/systemd/user/webaitex.service`, or `ProgramArguments` in the macOS plist.
+   - Electron Local: `checkout` in `desktop.json` (on Windows also the Windows-side clone, `%LOCALAPPDATA%\WebAiTeX\src`).
+   - Electron Remote: `~/.local/share/webaitex-remote/src` (Windows: `%LOCALAPPDATA%\WebAiTeX\src`).
 2. Check its state: `git status --short`, `git branch -vv`, `git log -1 --oneline`. If there are local changes, do not discard them. Ask the user, or stash them with a descriptive message and report it.
-3. Get the requested revision. Use `git pull --ff-only` for the current branch, or `git fetch --tags && git checkout <tag>` for a specific release.
+3. Get the requested revision. Use `git pull --ff-only` for the current branch, or `git fetch --tags && git checkout <tag>` for a specific release. Keep the Windows-side clone at the same revision as the WSL checkout.
 4. Rebuild and restart:
-   - **Browser mode:** `scripts/install.sh --service`. It rebuilds, keeps the existing mode and port, and restarts the service.
-   - **Electron mode:** ask the user to quit the app, then run `scripts/install.sh` (without `--service`) and reopen the app. `desktop.json`, including its mode, is untouched. The wrapper needs no rebuild for WebAiTeX updates.
-5. Verify as in [section 8](#8-verify). The running version from `webaitex status` must be the new one.
+   - **Browser:** `scripts/install.sh --service`. It rebuilds, keeps the existing mode and port, and restarts the service.
+   - **Electron Local:** ask the user to quit the app. Run `scripts/install.sh` (without `--service`; on Windows, inside WSL). Then rebuild the app (`cd electron && npm ci && npm run package:local`, on Windows from the Windows-side clone) and install it again as in [6D](#6d-install-the-built-desktop-app). `desktop.json`, including its mode, is untouched. Reopen the app.
+   - **Electron Remote:** ask the user to quit the app. Run `npm ci && npm run package:remote` in `electron/`, and install it again as in [6D](#6d-install-the-built-desktop-app). The server address and the sign-in session are kept.
+5. Verify as in [section 8](#8-verify). For Browser and Electron Local, the running version from `webaitex status` must be the new one.
 6. If the update fails, check out the previous commit (recorded in step 2) and rebuild as in step 4.
 
-Update Electron itself only when the user asks, or when the installed version no longer works:
+Electron's version is pinned in `electron/package.json` and `electron/package-lock.json`. It changes with WebAiTeX releases: do not upgrade it on your own.
 
-1. `cd ~/.local/share/webaitex-desktop && npm install --save-dev --save-exact electron@latest`.
-2. On macOS, repeat the packaging commands from [6B](#6b-electron-mode).
-3. On Linux, redo the SUID fix if you used it. An AppArmor profile keeps working, because the path is unchanged.
+**Upgrading from the 0.2.1 Electron wrapper.** WebAiTeX 0.2.1 had you create a wrapper project in `~/.local/share/webaitex-desktop` (`package.json`, `main.js`, `node_modules`) and, on macOS, a bundle packaged from it. Electron Local replaces it and reads the same settings: `~/.config/webaitex-desktop/desktop.json` (mode, port, paths) and the Electron data next to it are kept as they are. With the user's consent:
 
-The update keeps settings, sessions, notification channels, share links, repositories, `.webaitex-local/` state, the wrapper's settings and the CLIs' credentials. In authenticated mode, browsers stay signed in, but pending sign-in requests are discarded by the restart.
+1. Quit the app, and update and rebuild the checkout as above.
+2. Linux: delete the old wrapper files (`rm -rf ~/.local/share/webaitex-desktop/{package.json,package-lock.json,main.js,node_modules,build}`), then build and install Electron Local as in [6B](#6b-electron-local) step 3 and [6D](#6d-install-the-built-desktop-app). 6D replaces the command `~/.local/bin/webaitex-desktop`. Remove the old desktop entry `~/.local/share/applications/webaitex.desktop`, since 6D writes `webaitex-desktop.desktop`. If you created the AppArmor profile `/etc/apparmor.d/webaitex-desktop` for the old path, rewrite it for the new executable as in 6D.
+3. macOS: delete `~/.local/share/webaitex-desktop` (the old wrapper project), then build and install Electron Local. `~/Applications/WebAiTeX.app` is replaced.
+4. Windows: the 0.2.1 wrapper ran inside WSL (WSLg). Remove it inside WSL as on Linux, then build the native Windows app as in [6B](#6b-electron-local). Write the Windows settings with `node electron/scripts/desktop-config.js --windows` inside WSL; add `--mode auth` if the old `desktop.json` said `"mode": "auth"`.
+
+The update keeps settings, sessions, notification channels, share links, repositories, `.webaitex-local/` state, the desktop apps' settings and the CLIs' credentials. In authenticated mode, browsers and Electron Remote stay signed in, but pending sign-in requests are discarded by the server's restart.
 
 ## 10. Uninstall
 
-Browser mode:
+Browser:
 
 ```sh
 scripts/service.sh uninstall              # stop and remove the service
 ```
 
-Electron mode (quit the app first):
+Electron Local (quit the app first):
 
 ```sh
-rm -rf ~/.local/share/webaitex-desktop ~/.config/webaitex-desktop
-rm -f ~/.local/bin/webaitex-desktop ~/.local/share/applications/webaitex.desktop   # Linux/WSL
-rm -rf ~/Applications/WebAiTeX.app ~/Library/Logs/WebAiTeX                        # macOS
+rm -rf ~/.local/share/webaitex-desktop ~/.config/webaitex-desktop                 # Linux: the app and its settings
+rm -f ~/.local/bin/webaitex-desktop ~/.local/share/applications/webaitex-desktop.desktop
 sudo rm -f /etc/apparmor.d/webaitex-desktop                                       # if you created it (ask first)
+rm -rf ~/Applications/WebAiTeX.app ~/.config/webaitex-desktop ~/Library/Logs/WebAiTeX   # macOS
 ```
 
-Both:
+Electron Remote (quit the app first; this also removes its sign-in session):
+
+```sh
+rm -rf ~/.local/share/webaitex-remote ~/.config/webaitex-remote                   # Linux: the app, source and settings
+rm -f ~/.local/bin/webaitex-remote ~/.local/share/applications/webaitex-remote.desktop
+sudo rm -f /etc/apparmor.d/webaitex-remote                                        # if you created it (ask first)
+rm -rf ~/Applications/"WebAiTeX Remote.app" ~/.local/share/webaitex-remote ~/.config/webaitex-remote "$HOME/Library/Logs/WebAiTeX Remote"   # macOS
+```
+
+Windows (PowerShell), for either app:
+
+```powershell
+$name = 'WebAiTeX'   # or 'WebAiTeX Remote'
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Programs\$name", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$name.lnk"
+Remove-Item -Recurse -Force "$env:APPDATA\webaitex-desktop"      # Electron Local's settings, or "$env:APPDATA\webaitex-remote"
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\WebAiTeX\src"     # the source clone, if no other app needs it
+```
+
+The WebAiTeX server (Browser and Electron Local; on Windows inside WSL):
 
 ```sh
 rm ~/.local/bin/webaitex
@@ -710,20 +672,24 @@ Repositories keep WebAiTeX's state in `.webaitex-local/`, which Git ignores. Rem
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `systemctl --user` fails under WSL | systemd is not enabled. See [Windows: WSL 2](#windows-wsl-2), step 4. |
+| `systemctl --user` fails under WSL | systemd is not enabled. See [Windows](#windows), step 4. |
 | `systemctl --user` fails over SSH on Linux | There is no user manager without a login session. Run `loginctl enable-linger "$USER"` (`sudo` may be needed), then log in again. |
 | The service starts and stops at once | Read `scripts/service.sh logs`. Common causes: the port is in use (use `--port`); local mode with `--host` set to a non-loopback address; `dist/` was not built (rerun the installer). |
 | `webaitex status` says "Not running" while the page works | The configuration directory path is too long for a Unix socket (about 100 characters), or the status command used a different `WEBAITEX_CONFIG_DIR` than the server. |
 | Local mode answers 403 | The request came from another computer, through a proxy, with a foreign `Host` name, or from another user account (Linux). Open `http://127.0.0.1:<port>` or `http://localhost:<port>` on the same computer. For remote access, use authenticated mode. |
-| WSL: the Windows browser cannot connect | Check `wsl -l -v` (version 2, running), and test `curl.exe http://127.0.0.1:9328/api/auth` in PowerShell. If localhost forwarding is disabled in `%UserProfile%\.wslconfig` (`localhostForwarding=false`), re-enable it. In mirrored networking mode, a refused local-mode request means that Windows traffic does not arrive as loopback: use NAT mode or authenticated mode. |
+| WSL: Windows cannot connect to the server | Check `wsl -l -v` (version 2, running), and test `curl.exe http://127.0.0.1:9328/api/auth` in PowerShell. If localhost forwarding is disabled in `%UserProfile%\.wslconfig` (`localhostForwarding=false`), re-enable it. In mirrored networking mode, a refused local-mode request means that Windows traffic does not arrive as loopback: use NAT mode or authenticated mode. |
 | macOS: `launchctl bootstrap` fails with error 5 | The job was still unloading. Run `scripts/service.sh install` again. Over SSH without a GUI login, the script uses the `user/<uid>` domain. |
-| Electron aborts: "SUID sandbox helper … not configured correctly" | Linux user namespaces are restricted. Add the AppArmor profile or the SUID fix from [6B](#6b-electron-mode), step 4a. Do not use `--no-sandbox`. |
-| Electron: "error while loading shared libraries" | Install the libraries that `ldd .../electron/dist/electron \| grep "not found"` lists. |
-| Electron (WSL): "Missing X server or $DISPLAY" | WSLg is not available. Run `wsl --update` in PowerShell, then `wsl --shutdown`, and reopen. Otherwise use browser mode. |
-| The app shows an error dialog at start | Read the backend log (see [Managing the desktop app](#managing-the-desktop-app)). Common causes: a wrong `checkout` or `node` in `desktop.json`, `dist/` not built (run `scripts/install.sh`), or the port used by another program. |
-| The app shows a different mode than `desktop.json` | A browser-mode service, or another server, already runs on the port. The app attaches to it. Remove the service (`scripts/service.sh uninstall`), or set another `port` in `desktop.json`. |
-| macOS: the app does not open after packaging | Sign it again ad hoc (`codesign --force --deep --sign - ~/Applications/WebAiTeX.app`), and check that it was packaged on this Mac for its own architecture. |
-| Papers do not build | TeX is not on the server's `PATH`. Set Settings → LaTeX → LaTeX environment → TeX bin directory, or fix `PATH` and set up again (browser mode: rerun `scripts/install.sh --service`; Electron mode: regenerate `desktop.json`). |
+| `npm ci` in `electron/` fails with an engine error | Electron's build tools need Node.js 22.12 or newer on the machine that builds the app. |
+| Electron aborts: "SUID sandbox helper … not configured correctly" | Linux user namespaces are restricted. Add the AppArmor profile or the SUID fix from [6D](#6d-install-the-built-desktop-app). Do not use `--no-sandbox`. |
+| Electron: "error while loading shared libraries" | Install the libraries that `ldd <app>/<executable> \| grep "not found"` lists. |
+| Electron Local shows an error dialog at start | Read the server log (Help → Show Server Log, or the paths in [Managing Electron Local](#managing-electron-local)). Common causes: a wrong `checkout` or `node` in `desktop.json`, `dist/` not built (run `scripts/install.sh`), or the port used by another program. |
+| Electron Local on Windows: "wsl.exe" errors or the server never starts | Check `wsl -l -v` and the `wslDistro` name in `desktop.json`. Run `wsl.exe -d <distro> --exec <node> <checkout>/bin/webaitex.js --version` in PowerShell with the values from `desktop.json`. Regenerate the file inside WSL with `desktop-config.js --windows --refresh`. |
+| Electron Local shows a different mode than `desktop.json` | A Browser service, or another server, already runs on the port. The app attaches to it. Remove the service (`scripts/service.sh uninstall`), or set another port (`desktop-config.js --port 9400`). |
+| Electron Remote: "certificate is not trusted" | The server's certificate is self-signed, expired, or for another name. Fix the certificate, or add the private certificate authority to the system trust store (see [6C](#6c-electron-remote)). Do not disable certificate checks. |
+| Electron Remote: "runs in local mode" | The server accepts only its own computer. Switch it to authenticated mode, or use an SSH tunnel and connect to `127.0.0.1`. |
+| Electron Remote: "not a WebAiTeX server (HTTP 301/302/404)" | The address points to something else, such as a reverse proxy that redirects HTTP to HTTPS (choose HTTPS and port 443), or another site on that port. |
+| macOS: the app does not open after installing | Sign it again ad hoc (`codesign --force --deep --sign - ~/Applications/WebAiTeX.app`), and check that it was built on this Mac for its own architecture. |
+| Papers do not build | TeX is not on the server's `PATH`. Set Settings → LaTeX → LaTeX environment → TeX bin directory, or fix `PATH` and set up again (Browser: rerun `scripts/install.sh --service`; Electron Local: `desktop-config.js --refresh`). |
 | An AI CLI is "not found" | It was installed after setup. Set up again as above, or set `claudePath` or `codexPath` in the configuration. |
 | Apple Silicon is slow, or esbuild fails | Node.js is an x64 build under Rosetta. Install arm64 Node.js, delete `node_modules`, and rerun the installer. |
 
@@ -731,10 +697,10 @@ Repositories keep WebAiTeX's state in `.webaitex-local/`, which Git ignores. Rem
 
 Finish with a short report to the user that covers:
 
-- **Option:** browser mode or Electron mode.
-- **Platform:** the OS, the architecture, and the Node.js version and its path.
-- **Mode and address:** the authentication mode, the URL or app location, how to sign in (authenticated mode), and how to switch modes (section 7).
-- **Running it:** in browser mode, the service manager, the definition file, and the commands to start, stop, restart and view logs. In Electron mode, the wrapper directory, the launcher, `desktop.json`, the log, and any sandbox fix you applied.
-- **Components:** what you installed or reused (TeX distribution and its bin directory, Claude Code, Codex, bubblewrap, Electron version) and where.
+- **Option:** Browser, Electron Local or Electron Remote.
+- **Platform:** the OS, the architecture, and the Node.js version and its path (on Windows, for the Electron options, also the Windows Node.js used to build).
+- **Mode and address:** the authentication mode, the URL or app location, how to sign in (authenticated mode), and how to switch modes (section 7). For Electron Remote, the server the user connected to, if they did.
+- **Running it:** for Browser, the service manager, the definition file, and the commands to start, stop, restart and view logs. For the Electron options, the installed app, the launcher or shortcut, the settings folder (`desktop.json` for Electron Local), the log, and any sandbox fix you applied.
+- **Components:** what you installed or reused (TeX distribution and its bin directory, Claude Code, Codex, bubblewrap, Electron version) and where. For Electron Remote, confirm that nothing else was installed.
 - **Proxy:** the proxy configuration, without secrets.
-- **Verification:** each check from [section 8](#8-verify) with its result. List anything you could not verify, with the reason, and what the user still has to do (CLI sign-in, browser sign-in approval, Windows logon task).
+- **Verification:** each check from [section 8](#8-verify) with its result. List anything you could not verify, with the reason, and what the user still has to do (CLI sign-in, sign-in approval, Windows logon task).

@@ -2,6 +2,10 @@
 node_modules/
 dist/
 
+# Desktop editions: staged and packaged apps (built on each user's machine)
+electron/build/
+electron/out/
+
 # WebAiTeX's per-repository state (tabs, drafts, attachments)
 .webaitex-local/
 

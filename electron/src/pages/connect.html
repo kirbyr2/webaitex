@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' file:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebAiTeX</title>
+<link rel="stylesheet" href="connect.css">
+<script src="connect.js" defer></script>
+</head>
+<body>
+<main class="card" hidden>
+  <header>
+    <img id="logo" alt="" width="48" height="48">
+    <div>
+      <h1 id="title"></h1>
+      <p id="intro"></p>
+    </div>
+  </header>
+  <form id="form" novalidate>
+    <div class="row">
+      <label class="field protocol"><span id="l-protocol"></span>
+        <select id="protocol" name="protocol">
+          <option value="https">HTTPS</option>
+          <option value="http">HTTP</option>
+        </select>
+      </label>
+      <label class="field host"><span id="l-host"></span>
+        <input id="host" name="host" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="host-error">
+      </label>
+      <label class="field port"><span id="l-port"></span>
+        <input id="port" name="port" type="number" inputmode="numeric" min="1" max="65535" step="1" required aria-describedby="port-error">
+      </label>
+    </div>
+    <p class="field-error" id="host-error" role="alert"></p>
+    <p class="field-error" id="port-error" role="alert"></p>
+    <p class="address"><span id="l-address"></span> <code id="url"></code></p>
+    <p class="warning" id="http-warning" hidden></p>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <div class="error" id="error" role="alert" hidden>
+      <strong id="error-title"></strong>
+      <p id="error-text"></p>
+    </div>
+    <div class="buttons">
+      <button type="button" id="cancel" hidden></button>
+      <button type="submit" id="connect" class="primary"></button>
+    </div>
+  </form>
+</main>
+</body>
+</html>
