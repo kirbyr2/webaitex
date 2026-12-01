@@ -11,6 +11,7 @@ const { normalizeLanguage, pickLanguage, translate } = require('./i18n');
 const { createStore } = require('./store');
 const { desktopConfigDir } = require('./paths');
 const { setupBackground } = require('./background');
+const { setupProjects } = require('./projects');
 
 const REPO_URL = 'https://github.com/kirbyr2/webaitex';
 const CONNECT_PAGE = path.join(__dirname, '..', 'pages', 'connect.html');
@@ -90,6 +91,15 @@ function createShell({ edition }) {
   });
   shellApi.background = background;
 
+  const projects = setupProjects(electron, {
+    store, t, edition, background,
+    get window() { return mainWindow; },
+    get origin() { return appOrigin; },
+    isAppUrl: (url) => isAppUrl(url),
+    rebuildMenu: () => rebuildMenu(),
+  });
+  shellApi.projects = projects;
+
   function about() {
     const detail = t('aboutDetail', { version: app.getVersion() });
     dialog.showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
@@ -107,7 +117,9 @@ function createShell({ edition }) {
       appName: app.getName(),
       t,
       keepInBackground: background.keepInBackground(),
+      projects: projects.menuProjects(),
       actions: {
+        ...projects.menuActions,
         setKeepInBackground: (on) => background.setKeepInBackground(on),
         about,
         changeServer: () => menuActions.changeServer && menuActions.changeServer(),
@@ -150,6 +162,8 @@ function createShell({ edition }) {
 
   const webPreferences = () => ({
     preload: path.join(__dirname, 'preload.js'),
+    // The preload tells WebAiTeX's page which edition shows it.
+    additionalArguments: [`--webaitex-edition=${edition}`],
     // Hidden or minimized, the page keeps its connection and timers so that notifications arrive.
     backgroundThrottling: false,
     contextIsolation: true,
@@ -200,7 +214,11 @@ function createShell({ edition }) {
     rebuildMenu();
   });
 
-  app.on('second-instance', () => background.showWindow());
+  // A second launch: show this window, and open the folder or entry it names (a file manager, say).
+  app.on('second-instance', (_e, argv, workingDirectory) => {
+    background.showWindow();
+    projects.secondInstance(argv, workingDirectory);
+  });
 
   // macOS: clicking the Dock icon while the window is hidden in the background.
   app.on('activate', () => { if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) background.showWindow(); });
@@ -240,6 +258,12 @@ function createShell({ edition }) {
     for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) mainWindow.on(ev, later);
     mainWindow.on('close', remember);
     background.attach(mainWindow);
+    // A new page (reload, another server) asks for pending opens again once it is ready.
+    mainWindow.webContents.on('did-start-navigation', (e, _url, isSameDocument, isMainFrame) => {
+      const main = e && typeof e.isMainFrame === 'boolean' ? e.isMainFrame : isMainFrame;
+      const same = e && typeof e.isSameDocument === 'boolean' ? e.isSameDocument : isSameDocument;
+      if (main && !same) projects.pageReset();
+    });
     mainWindow.on('closed', () => { mainWindow = null; });
     return mainWindow;
   }

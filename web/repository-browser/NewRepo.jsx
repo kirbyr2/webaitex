@@ -24,6 +24,7 @@ export function NewRepoScreen({ listing, onBack, onDone }) {
   const [withRc, setWithRc] = useState(false);
   const [rc, setRc] = useState(null);
   const [rcEdited, setRcEdited] = useState(false);
+  const [withEntry, setWithEntry] = useState(true);
   useEffect(() => {
     api.get('/api/fs/init-info', { path: listing.path }).then(setExisting).catch(() => setExisting({ gitignore: null, latexmkrc: null }));
   }, [listing.path]);
@@ -35,7 +36,7 @@ export function NewRepoScreen({ listing, onBack, onDone }) {
     try {
       let dir = listing.path;
       if (name.trim()) dir = (await api.post('/api/fs/mkdir', { parent: listing.path, name: name.trim() })).path;
-      const body = { path: dir, gitignore: giValue };
+      const body = { path: dir, gitignore: giValue, entry: withEntry };
       if (withRc) { body.latexmkrc = rcValue; body.latexmkrcEdited = rcEdited; }
       const r = await api.post('/api/fs/git-init', body);
       // The listing refreshes: the new repository offers its blue Open button.
@@ -57,6 +58,9 @@ export function NewRepoScreen({ listing, onBack, onDone }) {
       {withRc && <label class="field"><span>{target.latexmkrc != null ? t('.latexmkrc (existing; kept unless you edit it)') : t('.latexmkrc (from Settings → LaTeX)')}</span>
         <textarea class="template-editor latexmkrc-editor" spellcheck={false} rows={10} value={rcValue} aria-label=".latexmkrc" onInput={(e) => { setRc(e.currentTarget.value); setRcEdited(true); }} />
       </label>}
+      <label class="check" title={t('An empty .webaitex file at the repository root opens the repository: double-click it on a desktop with a WebAiTeX app, or use Open in the repository browser. An existing one is kept.')}>
+        <input type="checkbox" class="create-entry" checked={withEntry} onChange={(e) => setWithEntry(e.currentTarget.checked)} /> {t('Create a project entry (.webaitex)')}
+      </label>
       <p class="muted small">{t('These edits apply to this repository only. Change the defaults under Settings → LaTeX.')}</p>
       <button class="btn primary small" onClick={create}>{name.trim() ? t('Create and initialize') : t('Initialize this folder')}</button>
       <div class="section-label">{t('Create with an agent')}</div>

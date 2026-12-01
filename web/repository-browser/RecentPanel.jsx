@@ -11,6 +11,7 @@ import { openContextMenu } from '../components/ContextMenu.jsx';
 import { openGesture, copyDirectLink, directLink, crumbs } from './core.js';
 import { dropTargetProps } from './dragmove.js';
 import { IconRepo, IconFolder, IconChevronRight, IconChevronDown } from '../components/icons.jsx';
+import { nativeProjects, openEntryDialog } from '../components/Projects.jsx';
 
 const browse = (p) => setState({ browserPath: p });
 
@@ -20,14 +21,15 @@ function recentMenu(ev, r) {
     { label: t('Open'), onClick: () => openGesture(r).onClick({ button: 0, stopPropagation() {}, preventDefault() {} }) },
     { label: t('Open in new window'), onClick: () => window.open(directLink(r), '_blank', 'noopener') },
     { label: t('Copy direct link'), action: 'copy-direct-link', onClick: () => copyDirectLink(r) },
-    { label: t('Show in file browser'), onClick: () => browse(r) },
+    ...(nativeProjects ? [] : [{ label: t('Show in file browser'), onClick: () => browse(r) }]),
+    { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: r }) },
     { sep: true },
     { label: t('Reset workspace'), danger: true, title: t('Close its tabs and delete its unsent drafts'), onClick: () => resetWorkspace(r) },
   ], { label: r.split('/').pop() });
 }
 
 export function RecentPanel() {
-  const recent = useStore((s) => s.browserRecent || []);
+  const recent = useStore((s) => (nativeProjects ? (s.desktopRecent || []).slice(0, 8) : s.browserRecent || []));
   return (
     <div class="panel recent-panel" data-panel="recent">
       <div class="panel-title">{t('Recently opened Git repositories')}</div>
@@ -39,8 +41,9 @@ export function RecentPanel() {
           </button>
         ))}
       </div>
-      <div class="section-label recent-tree-label">{t('Folders')}</div>
-      <DirTree />
+      {/* Electron Local opens folders with the system's dialogs: no folder tree of its own. */}
+      {!nativeProjects && <div class="section-label recent-tree-label">{t('Folders')}</div>}
+      {!nativeProjects && <DirTree />}
     </div>
   );
 }

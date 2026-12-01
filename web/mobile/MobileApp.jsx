@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace } from '../actions.js';
+import { isEntryName, openEntryFile } from '../components/Projects.jsx';
 import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf, copyDirectLink } from '../repository-browser/core.js';
 import { FilePreview } from '../repository-browser/preview.jsx';
 import { openContextMenu, ContextMenuHost } from '../components/ContextMenu.jsx';
@@ -56,6 +57,7 @@ function entryMenu(ev, entry, listing) {
   const rel = repoRoot && entry.path.startsWith(`${repoRoot}/`) ? entry.path.slice(repoRoot.length + 1) : null;
   openContextMenu(ev, [
     entry.isRepo && { label: t('Open'), onClick: () => openRepo(entry.path) },
+    !entry.isDir && isEntryName(entry.name) && { label: t('Open'), onClick: () => openEntryFile(entry.path) },
     !entry.isDir && previewable(entry.name) && { label: t('Preview'), onClick: () => setState({ mobilePreview: entry.path }) },
     !entry.isDir && { label: t('Download'), onClick: () => downloadPaths([entry.path]) },
     entry.isRepo && { label: t('Copy direct link'), onClick: () => copyDirectLink(entry.path) },
@@ -115,7 +117,7 @@ function MobilePicker() {
           ))}
           {files.map((e) => (
             <div key={e.path} class="m-row is-file" data-path={e.path}>
-              <button class="m-main" onClick={(ev) => (previewable(e.name) ? setState({ mobilePreview: e.path }) : entryMenu(ev, e, listing))}>
+              <button class="m-main" onClick={(ev) => (isEntryName(e.name) ? openEntryFile(e.path) : previewable(e.name) ? setState({ mobilePreview: e.path }) : entryMenu(ev, e, listing))}>
                 <IconFile size={18} /><span class="m-name">{e.name}</span><span class="m-sub muted small">{fmtSize(e.size)} · {fmtTime(e.mtime)}</span>
               </button>
               <button class="btn icon" data-action="download" aria-label={t('Download {n}', { n: e.name })} title={t('Download')} onClick={() => downloadPaths([e.path])}><IconDownload size={16} /></button>
@@ -155,6 +157,7 @@ function MobileWorkbench({ repo }) {
   const drawer = useStore((s) => s.mobileDrawer);
   const activity = useStore((s) => s.activity);
   const missingFile = useStore((s) => s.missingFile);
+  const missingNote = useStore((s) => s.missingFileNote || null);
   const tab = tabs.find((x) => x.id === activeId) || null;
   // The drawer starts collapsed; a folder without Git starts in its agent chat.
   useEffect(() => {
@@ -177,7 +180,7 @@ function MobileWorkbench({ repo }) {
           </button>
         )}
       </div>
-      {missingFile && <div class="file-banner warn missing-file" role="alert">{t('File not found in this repository: {p}', { p: missingFile })}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setState({ missingFile: null })}><IconClose size={12} /></button></div>}
+      {missingFile && <div class="file-banner warn missing-file" role="alert">{missingNote || t('File not found in this repository: {p}', { p: missingFile })}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setState({ missingFile: null })}><IconClose size={12} /></button></div>}
       <main class="m-doc">
         {repo.directoryOnly ? <AgentPanel key={agent || 'codex'} agent={agent || 'codex'} />
           : tab ? (readingView(tab) ? null : <TabContent key={tab.id} tab={tab} />)

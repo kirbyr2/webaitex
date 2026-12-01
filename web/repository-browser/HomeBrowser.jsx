@@ -16,6 +16,7 @@ import { UploadPanel, MoveDialog, extractArchive, droppedItems } from './transfe
 import { FilePreview } from './preview.jsx';
 import { startMoveDrag, endMoveDrag, dropTargetProps } from './dragmove.js';
 import { NewRepoScreen } from './NewRepo.jsx';
+import { isEntryName, openEntryFile, openEntryDialog } from '../components/Projects.jsx';
 import {
   IconFolder, IconFile, IconRepo, IconLink, IconNewFolder, IconPlus, IconUpload, IconDownload, IconMove, IconArchive, IconTrash, IconRefresh, IconPdf, IconChevronLeft, IconCodex, IconClaude,
   IconCopy, IconUndo, IconSearch, IconReveal, IconSort,
@@ -105,6 +106,13 @@ export function HomeBrowser({ workspace = null }) {
   const linkTarget = openTarget;
   const oneArchive = selEntries.length === 1 && !selEntries[0].isDir && isArchive(selEntries[0].name) ? selEntries[0].path : null;
   const repoRoot = repoRootOf(listing);
+  // A selected project entry (.webaitex) opens with the toolbar's Open button too.
+  const oneEntry = !oneRepo && selEntries.length === 1 && !selEntries[0].isDir && isEntryName(selEntries[0].name) ? selEntries[0].path : null;
+  // Create Project Entry: the selected repository, else the one containing this folder (and a selected file).
+  const entryRepo = oneRepo || repoRoot;
+  const inRepo = (p) => !!repoRoot && p.startsWith(`${repoRoot}/`);
+  const entryFor = (e) => (!e.isDir && !isEntryName(e.name) && inRepo(e.path) ? e.path.slice(repoRoot.length + 1) : null);
+  const createEntry = () => openEntryDialog({ repo: entryRepo, file: !oneRepo && selEntries.length === 1 ? entryFor(selEntries[0]) : null });
 
   const browse = (p) => { setError(null); load(p); };
   /** Leave the search, open the item's folder (the sidebar tree follows the shown folder) and highlight the item. */
@@ -168,8 +176,11 @@ export function HomeBrowser({ workspace = null }) {
       items.push({ label: t('Open'), onClick: () => openGesture(e.path).onClick({ button: 0, stopPropagation() {}, preventDefault() {} }) });
       items.push({ label: t('Open in new window'), onClick: () => window.open(directLink(e.path), '_blank', 'noopener') });
       items.push({ label: t('Copy direct link'), action: 'copy-direct-link', onClick: () => copyDirectLink(e.path) });
+      items.push({ label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: e.path }) });
       items.push({ sep: true });
     }
+    if (!e.isDir && isEntryName(e.name)) items.push({ label: t('Open'), action: 'open-entry', onClick: () => openEntryFile(e.path) }, { sep: true });
+    if (entryFor(e)) items.push({ label: t('Create WebAiTeX Entry for This File…'), action: 'create-file-entry', onClick: () => openEntryDialog({ repo: repoRoot, file: entryFor(e) }) }, { sep: true });
     // Search results: the same reveal as the row's own button.
     if (searching) items.push({ label: t('Reveal in containing folder'), action: 'reveal', onClick: () => revealInFolder(e) }, { sep: true });
     if (e.isDir) items.push({ label: t('Browse'), onClick: () => browse(e.path) });
@@ -210,6 +221,7 @@ export function HomeBrowser({ workspace = null }) {
       <div class="hb-toolbar browser-actions" role="toolbar" aria-label={t('File actions')}>
         <button class="btn small" onClick={newFolder}><IconNewFolder size={15} /> {t('New Folder')}</button>
         <button class="btn small" disabled={listing.isRepo} title={listing.isRepo ? t('This folder is already a Git repository') : undefined} onClick={() => setCreating(true)}><IconPlus size={15} /> {t('New Git Repository')}</button>
+        <button class="btn small" data-action="create-entry" disabled={!entryRepo} title={entryRepo ? t('A .webaitex file that opens {n}', { n: entryRepo.split('/').pop() }) : t('Select a Git repository')} onClick={createEntry}><IconRepo size={15} /> {t('Create Project Entry…')}</button>
         <span class="tb-sep" />
         <button class="btn small" data-action="upload" onClick={() => setUploading(true)}><IconUpload size={15} /> {t('Upload')}</button>
         <button class="btn small" data-action="download" disabled={!sel.length} onClick={() => downloadPaths(sel)}><IconDownload size={15} /> {t('Download')}</button>
@@ -223,7 +235,9 @@ export function HomeBrowser({ workspace = null }) {
         <button class="btn icon" data-action="sort" aria-haspopup="menu" title={`${t('Sort')}: ${sortLabel(rule)}`} aria-label={`${t('Sort')}: ${sortLabel(rule)}`}
           onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); openSortMenu({ x: r.left, y: r.bottom + 4 }, 'picker', openContextMenu); }}><IconSort size={15} /></button>
         <button class="btn icon" title={t('Refresh')} aria-label={t('Refresh')} onClick={refresh}><IconRefresh size={15} /></button>
-        <OpenButton path={openTarget} label={t('Open repository')} className="toolbar-open" />
+        {oneEntry
+          ? <button class="btn primary small open-repo-btn toolbar-open" data-open-entry={oneEntry} onClick={() => openEntryFile(oneEntry)}>{t('Open')}</button>
+          : <OpenButton path={openTarget} label={t('Open repository')} className="toolbar-open" />}
       </div>
       {linkError && <div class="file-banner warn deep-link-error" role="alert">{linkError} <button class="btn icon tiny" aria-label={t('Dismiss')} onClick={() => setState({ deepLinkError: null })}>×</button></div>}
       {error && <div class="file-banner warn" role="alert">{error}</div>}
@@ -250,7 +264,7 @@ export function HomeBrowser({ workspace = null }) {
               onDragEnd={endMoveDrag}
               {...(e.isDir ? dropTargetProps(e.path) : {})}
               onClick={(ev) => select(e, ev)}
-              onDblClick={() => (e.isDir ? browse(e.path) : previewable(e.name) && setPreview(e.path))}
+              onDblClick={() => (e.isDir ? browse(e.path) : isEntryName(e.name) ? openEntryFile(e.path) : previewable(e.name) && setPreview(e.path))}
               onContextMenu={(ev) => rowMenu(ev, e)}>
               <span class="hb-check" onClick={(ev) => ev.stopPropagation()} onDblClick={(ev) => ev.stopPropagation()}>
                 <input type="checkbox" class="hb-row-check" aria-label={e.name} checked={sel.includes(e.path)} onChange={() => toggle(e)} />
@@ -270,6 +284,7 @@ export function HomeBrowser({ workspace = null }) {
                 {!e.isDir && previewable(e.name) && <button class="btn ghost small" data-action="preview" onClick={(ev) => { ev.stopPropagation(); setPreview(e.path); }}>{t('Preview')}</button>}
                 {searching && <button class="btn ghost small icon-only hb-reveal" data-action="reveal" title={t('Reveal in containing folder')} aria-label={t('Reveal in containing folder')} onClick={(ev) => { ev.stopPropagation(); revealInFolder(e); }}><IconReveal size={15} /></button>}
                 {e.isRepo && <OpenButton path={e.path} />}
+                {!e.isDir && isEntryName(e.name) && <button class="btn primary small open-repo-btn" data-open-entry={e.path} title={t('Open the project this entry names')} onClick={(ev) => { ev.stopPropagation(); openEntryFile(e.path); }}>{t('Open')}</button>}
               </span>
             </div>
           ))}

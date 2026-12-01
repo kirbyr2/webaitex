@@ -20,6 +20,7 @@ import { GestureTip } from './GestureTip.jsx';
 import { TerminalPanel } from './Terminal.jsx';
 import { FileTree } from './FilesPanel.jsx';
 import { HomeBrowser } from '../repository-browser/HomeBrowser.jsx';
+import { DesktopHome, nativeProjects } from './Projects.jsx';
 import { ChoiceDialog } from '../repository-browser/transfer.jsx';
 import { ShareDialog } from './ShareDialog.jsx';
 import { SearchPanel, DiagnosticsPanel, GitPanel } from './Panels.jsx';
@@ -439,7 +440,7 @@ export function Workbench() {
       </aside>
       {!autoHide && !docHidden && <div class="splitter h main-split" onMouseDown={startDrag} />}
       {(!docHidden || autoHide) && (
-        <main class="main">{repo?.directoryOnly ? <HomeBrowser key={repo.path} workspace={repo} /> : repo ? (docHidden ? <RepoOverview /> : <DocumentArea />) : <HomeBrowser key="home" />}</main>
+        <main class="main">{repo?.directoryOnly ? <HomeBrowser key={repo.path} workspace={repo} /> : repo ? (docHidden ? <RepoOverview /> : <DocumentArea />) : nativeProjects ? <DesktopHome /> : <HomeBrowser key="home" />}</main>
       )}
       {docHidden && (
         <ExpandButton />

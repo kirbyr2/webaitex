@@ -611,9 +611,10 @@ export function DocumentArea() {
   const [target, dropHandlers] = useTabDrop(bodyRef);
   const overlay = target && <div class={`tab-drop-target ${target}`} aria-hidden="true" />;
   const missing = useStore((s) => s.missingFile || null);
+  const missingNote = useStore((s) => s.missingFileNote || null);
   const missingBanner = missing && (
     <div class="file-banner warn missing-file" role="alert">
-      {t('File not found in this repository: {p}', { p: missing })}
+      {missingNote || t('File not found in this repository: {p}', { p: missing })}
       <button class="btn icon tiny" aria-label={t('Dismiss')} onClick={() => setState({ missingFile: null })}>×</button>
     </div>
   );

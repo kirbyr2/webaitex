@@ -80,6 +80,7 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 - **Git**: stage, unstage, discard, commit, view history and restore, and create or switch branches.
 - **Terminal**: an interactive shell in the repository.
 - **Share links**: give someone read-only access to a file without an account. Links have a lifetime and can be revoked.
+- **Project entries**: a small `.webaitex` file opens its repository, and optionally one of its documents, from the repository browser's **Open** button or with a double-click on a desktop that has a WebAiTeX app ([details](#project-entries)).
 - **Mobile layout**: on a phone, one document fills the screen. Rectangle Notes go straight to an agent, and the drawer holds files, chat and history. The magnifying glass in the reading toolbar searches the document (PDFs, compiled LaTeX, DjVu with a text layer, Markdown and HTML), with highlighted matches, a match count and previous/next buttons; rotating a PDF or DjVu page is in the **…** menu there.
 - **Notifications**: workbench popups, optional Telegram and e-mail (SMTP) messages for sign-in codes, sign-ins, an agent waiting for your input, and long tasks that have finished, and native system notifications in the [desktop apps](#desktop-apps-optional).
 - **Shortcuts**: every keyboard shortcut and Note gesture can be rebound under **Settings → Shortcuts and gestures**.
@@ -164,7 +165,13 @@ Both apps have native menus for their platform, follow WebAiTeX's language setti
 
 **Closing and quitting.** With **Keep Running When the Window Is Closed** (File menu, tray or menu bar icon, or Settings → Notifications), closing the window keeps the app running in the background with a tray icon (Windows, Linux) or a menu bar icon (macOS); **Quit** in that icon's menu, or the app's Quit command, stops it and its notifications. It is on by default on macOS and Windows and off on Linux, where not every desktop shows tray icons. Electron Local keeps its server running while the app runs in the background. Browser, Telegram and e-mail notifications are unchanged.
 
-Platform notes, honestly stated: notification delivery, permissions and click handling were tested with automated tests that stand in for Electron, not on real macOS, Windows or Linux desktops. On macOS the system asks once whether WebAiTeX may show notifications (System Settings → Notifications); an app you build yourself is not signed by a developer ID, and macOS may list or treat it differently from a signed app. On Windows, notifications are attributed to the app ID `io.github.kirbyr2.webaitex` (or `.remote`); Windows may only show them for apps that have a Start menu shortcut.
+**Opening projects in Electron Local.** The server's files are this computer's, so Electron Local has no repository browser of its own. Its home screen and **File** menu use the system's folder dialogs (Finder's on macOS, File Explorer's on Windows, the desktop's file chooser on Linux): **Open Repository or Folder…**, **Open Project Entry…**, **New Git Repository…** (the usual form with the `.gitignore` and `.latexmkrc` templates; existing files are kept) and **Create Project Entry…**. **File → Open Recent** lists the recently opened repositories; one that was moved or deleted is reported and can be removed from the list, and **Clear Recent Projects** empties it. A folder that is not a Git repository can be initialized, or opened for Codex or Claude Code; a folder inside a repository opens that repository. Inside a repository, the file tree and everything else work as before. On Windows the server runs inside WSL 2: a folder on a drive (`D:\Papers` → `/mnt/d/Papers`) or inside WSL (`\\wsl.localhost\Ubuntu\home\…` → `/home/…`) is translated to the server's path and checked before anything opens; folders in another WSL distribution, on other network shares, or under a custom automount root other than `/mnt/` are refused with an explanation. In a browser and in Electron Remote the repository browser is unchanged, since the files belong to the server.
+
+**Opening from the system.** Both apps open a folder or a `.webaitex` entry that you drop on their window, or on their icon where the system supports it (macOS Dock icon; on Windows and Linux, a launcher or shortcut that passes the path), that you pass on the command line, or that a file manager hands over. If the app is already running, that instance comes to the front; the open waits until the page is loaded and, if needed, signed in, and never starts a second server. **File → Show “Open in WebAiTeX” in …** (or Settings → Desktop app) adds, on request, an explicit action to the file manager and removes it again: a Finder Quick Action on macOS (`~/Library/Services`), a folder context-menu command and an *Open with* handler for `.webaitex` files on Windows (in the current user's registry, `HKCU\Software\Classes`), and a Nautilus script, a Dolphin service menu and a Nemo action on Linux, with a MIME type for `.webaitex` files. How folders open by default is not changed; `.webaitex` files get the app as their default only where none is set, and otherwise appear under *Open with*. This needs the packaged app.
+
+**Paired folders in Electron Remote.** If you keep the server's files in sync with a folder on your computer (Syncthing, Nextcloud, …), Electron Remote can open the same project on the server when you open a local folder or entry. After the first connection it shows the server's starting directory (`fileBrowserRoot`, or the service user's home directory) and asks once for the local folder that corresponds to it; the pair is saved on this computer for that server and can be changed under **File → Paired Folders…** or Settings → Desktop app. A local folder (or the folder of an empty entry, or the repository of a document entry) is turned into a path relative to the local folder, such as `Math/Algebra`, and resolved against the paired server folder, whatever folder the repository browser shows. With `/Users/mei/Papers` or `D:\Papers` paired to `/srv/papers`, double-clicking `Math/Algebra/Algebra.webaitex` opens `/srv/papers/Math/Algebra`. The server checks that the target exists and is a repository before it opens. A target outside the pairing, missing on the server (not synced yet, or moved), or a starting directory that changed since pairing, shows both paths with **Review pairing** and **Browse the server**. WebAiTeX does not sync files itself.
+
+Platform notes, honestly stated: notification delivery, permissions and click handling were tested with automated tests that stand in for Electron, not on real macOS, Windows or Linux desktops. On macOS the system asks once whether WebAiTeX may show notifications (System Settings → Notifications); an app you build yourself is not signed by a developer ID, and macOS may list or treat it differently from a signed app. On Windows, notifications are attributed to the app ID `io.github.kirbyr2.webaitex` (or `.remote`); Windows may only show them for apps that have a Start menu shortcut. The same holds for opening projects: the native dialogs, drops on the window or icon, the file-manager actions (macOS Quick Action, Windows registry commands, Nautilus/Dolphin/Nemo files), `open-file` events and the WSL path translation were tested with unit tests and a simulated desktop bridge in a browser, not inside Electron on real macOS, Windows or Linux desktops. Whether a given Linux file manager or desktop offers the actions depends on that desktop.
 
 ```sh
 cd electron
@@ -209,7 +216,7 @@ The server loads this file at startup and adds `localhost,127.0.0.1,::1` to `NO_
 cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh --service
 ```
 
-The installer keeps the service's mode and port. `webaitex status` shows the version that is running. For the desktop apps, rebuild and reinstall the app after updating the source; their settings (`desktop.json`, the server address and the sign-in session) are kept. See [INSTALL_AGENT.md](INSTALL_AGENT.md#9-update).
+The installer keeps the service's mode and port. `webaitex status` shows the version that is running. For the desktop apps, rebuild and reinstall the app after updating the source; their settings (`desktop.json`, the server address, the sign-in session and the paired folders) are kept, and so is a file-manager integration you added. See [INSTALL_AGENT.md](INSTALL_AGENT.md#9-update).
 
 ### Uninstalling
 
@@ -220,7 +227,7 @@ rm -rf ~/.local/share/webaitex      # the program
 rm -rf ~/.config/webaitex           # settings and sign-in sessions
 ```
 
-Each repository keeps its WebAiTeX state in `.webaitex-local/`; delete those folders as well if you want.
+Each repository keeps its WebAiTeX state in `.webaitex-local/`; delete those folders as well if you want. `.webaitex` project entries are ordinary files of your repositories and stay. Before removing a desktop app, turn off **File → Show “Open in WebAiTeX” in …** if you turned it on ([INSTALL_AGENT.md](INSTALL_AGENT.md#10-uninstall) lists the files and registry keys).
 
 ### Command-line reference
 
@@ -259,6 +266,21 @@ In local mode, WebAiTeX:
 - Has no sign-in pages, sessions or verification codes. **Settings → Login and Security** shows the mode instead.
 
 Local mode trusts every program running as your user on the computer, and the Terminal panel is a real shell. Use authenticated mode on any machine that other people use.
+
+## Project entries
+
+A project entry is a file with the extension `.webaitex` that opens a repository in WebAiTeX:
+
+- **Empty** (zero bytes): opens the directory that contains it. **New Git Repository** creates an empty `.webaitex` at the repository root by default (a checkbox in its form; an existing one is kept).
+- **A document entry** is JSON with two relative paths: `{"repository": ".", "open": "main.tex"}`. `repository` is resolved from the directory that contains the entry, then `open` from that repository's root. An entry with `open` must also have `repository`; `{"repository": ".."}` alone opens a repository without a document.
+
+If the repository is missing or not a Git repository, WebAiTeX says so and opens nothing. If the repository is valid but the document is missing or outside it, the repository opens with a message about the document.
+
+**Create Project Entry…** is in the repository browser's toolbar and its menus, in the file tree's menu (right-click empty space: the open repository, even when a subfolder is selected; right-click a file: **Create WebAiTeX Entry for This File…**), and in Electron Local's File menu. It suggests a name from the document or the folder, saves at the repository root unless you choose another folder (then `repository` is recalculated from there), shows the repository and document it will open and its exact contents, and never replaces an existing file: with a name that is taken it suggests another one, such as `main 2.webaitex`. A repository can have several named entries.
+
+Nested repositories work as expected. With `Papers/` and `Papers/Algebra/` both Git repositories and the entry in `Papers/Algebra/`, `{"repository":".","open":"main.tex"}` opens the `Algebra` workspace and `{"repository":"..","open":"Algebra/main.tex"}` opens the `Papers` workspace; both show the same document.
+
+The same rules apply to the repository browser's **Open** button (and a double-click on the entry there), to a double-click or drop in the desktop apps, and, through [paired folders](#desktop-apps-optional), to Electron Remote. Entries contain only relative paths, so they keep working when the folder is synced to another computer or moved as a whole.
 
 ## Signing in
 

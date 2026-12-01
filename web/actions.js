@@ -106,12 +106,27 @@ export async function openFromUrl() {
     setUrlRepo(null);
     return;
   }
+  await openResolved(r);
+}
+
+/**
+ * Open a resolved target ({ repo, file, fileStatus, paperRoot } from
+ * /api/fs/resolve or /api/entry/resolve) with the repository browser's Open
+ * action, then its document. A document that is missing or outside the
+ * repository leaves the repository open with a message. True when the
+ * repository opened.
+ */
+export async function openResolved(r) {
   await openRepo(r.repo);
-  if (!getState().repo || getState().repo.path !== r.repo) return;
-  if (!r.file) return;
-  if (r.fileStatus !== 'ok') { setState({ missingFile: r.file }); return; }
-  if (r.paperRoot) { await openPath(r.paperRoot, { view: 'pdf' }); return; }
+  if (!getState().repo || getState().repo.path !== r.repo) return false;
+  if (!r.file) return true;
+  if (r.fileStatus !== 'ok') {
+    setState({ missingFile: r.file, missingFileNote: r.fileStatus === 'outside' ? t('The document {p} is outside this repository, so only the repository was opened.', { p: r.file }) : null });
+    return true;
+  }
+  if (r.paperRoot) { await openPath(r.paperRoot, { view: 'pdf' }); return true; }
   await openPath(r.file, { view: /\.(md|markdown|html?)$/i.test(r.file) ? 'preview' : undefined });
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -288,7 +303,7 @@ export async function openRepo(repo) {
     lastSaved = '';
     savedParts = Object.fromEntries(WS_KEYS.map((k) => [k, JSON.stringify((r.workspace || {})[k] ?? null)]));
     setUrlRepo(r.repo);
-    setState({ deepLinkError: null, missingFile: null });
+    setState({ deepLinkError: null, missingFile: null, missingFileNote: null });
     document.title = `${r.name} — WebAiTeX`;
     const ws = r.workspace || {};
     setState({
@@ -324,7 +339,7 @@ export async function openRepo(repo) {
 export function closeRepo() {
   dismissPopupsOf(getState().repo && getState().repo.path);
   flushWorkspaceSave();
-  setState({ missingFile: null, docHidden: false });
+  setState({ missingFile: null, missingFileNote: null, docHidden: false });
   setUrlRepo(null);
   document.title = 'WebAiTeX';
   workspaceReady = false;

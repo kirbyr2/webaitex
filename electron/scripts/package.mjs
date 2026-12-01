@@ -37,6 +37,21 @@ function parseArgs(argv) {
   return o;
 }
 
+/** Info.plist additions: the document types the app opens. */
+function macDocumentTypes() {
+  const uti = 'io.github.kirbyr2.webaitex.entry';
+  return {
+    CFBundleDocumentTypes: [
+      { CFBundleTypeName: 'Folder', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: ['public.folder'] },
+      { CFBundleTypeName: 'WebAiTeX project entry', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Default', LSItemContentTypes: [uti] },
+    ],
+    // Imported, not exported: both editions declare it, and neither owns it.
+    UTImportedTypeDeclarations: [
+      { UTTypeIdentifier: uti, UTTypeDescription: 'WebAiTeX project entry', UTTypeConformsTo: ['public.data'], UTTypeTagSpecification: { 'public.filename-extension': ['webaitex'] } },
+    ],
+  };
+}
+
 const copyDir = (from, to) => fs.cpSync(from, to, { recursive: true, filter: (f) => !/(^|[\\/])(\.DS_Store|node_modules)$/.test(f) });
 
 async function main() {
@@ -79,6 +94,9 @@ async function main() {
     icon: o.platform === 'win32' ? icons.ico : o.platform === 'darwin' ? icons.icns : undefined,
     appBundleId: ed.bundleId,
     appCategoryType: 'public.app-category.productivity',
+    // macOS: folders and project entries can be dropped on the Dock icon or opened with the
+    // app; folders only as an alternative (Finder stays their default), entries by choice.
+    extendInfo: macDocumentTypes(),
     appCopyright: `© ${new Date().getFullYear()} kirbyr2`,
     win32metadata: { CompanyName: 'kirbyr2', ProductName: ed.productName, FileDescription: ed.productName, OriginalFilename: `${ed.executableName}.exe`, InternalName: ed.executableName },
   });

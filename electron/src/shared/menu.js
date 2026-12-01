@@ -16,14 +16,51 @@
  * @param {string} o.appName
  * @param {(key: string, vars?: object) => string} o.t
  * @param {boolean} [o.keepInBackground]  whether closing the window keeps the app running (tray or menu bar icon)
- * @param {object} o.actions   click handlers: about, changeServer, closeWindow, toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground
+ * @param {object} [o.projects]  { recent: [{ label, path }], integration: { available, installed } } (project actions, when actions.openFolder is set)
+ * @param {object} o.actions   click handlers: about, changeServer, closeWindow, toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground,
+ *   and for projects openFolder, openEntry, newRepo, createEntry (Local), openRecent(path), clearRecent (Local), pairing (Remote), setIntegration(on)
  */
-function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackground = false }) {
+function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackground = false, projects = null }) {
   const mac = platform === 'darwin';
   const sep = { type: 'separator' };
   const app = { app: appName };
+  // Windows and Linux show & as a mnemonic marker: a folder name's & is doubled.
+  const plain = (s) => (mac ? s : String(s).replace(/&/g, '&&'));
 
   const fileItems = [];
+  if (actions.openFolder) {
+    const p = projects || {};
+    const local = edition === 'local';
+    fileItems.push({ id: 'open-folder', label: t(local ? 'openFolder' : 'openSyncedFolder'), click: actions.openFolder });
+    fileItems.push({ id: 'open-entry', label: t(local ? 'openEntry' : 'openSyncedEntry'), click: actions.openEntry });
+    if (local) {
+      const recent = (p.recent || []).slice(0, 10);
+      fileItems.push({
+        id: 'open-recent',
+        label: t('openRecent'),
+        submenu: [
+          ...(recent.length
+            ? recent.map((r, i) => ({ id: `recent-${i}`, label: plain(r.label), toolTip: r.path, click: () => actions.openRecent(r.path) }))
+            : [{ id: 'recent-none', label: t('noRecent'), enabled: false }]),
+          sep,
+          { id: 'clear-recent', label: t('clearRecent'), enabled: recent.length > 0, click: actions.clearRecent },
+        ],
+      });
+      fileItems.push(sep);
+      fileItems.push({ id: 'new-repo', label: t('newRepo'), click: actions.newRepo });
+      fileItems.push({ id: 'create-entry', label: t('createEntry'), click: actions.createEntry });
+    } else {
+      fileItems.push(sep);
+      fileItems.push({ id: 'pairing', label: t('pairing'), click: actions.pairing });
+    }
+    if (actions.setIntegration) {
+      const ig = p.integration || {};
+      fileItems.push({
+        id: 'file-manager', type: 'checkbox', label: t(mac ? 'integrationMac' : platform === 'win32' ? 'integrationWin' : 'integrationLinux', app),
+        checked: !!ig.installed, enabled: !!ig.available, click: (item) => actions.setIntegration(item.checked),
+      });
+    }
+  }
   if (edition === 'remote') fileItems.push({ id: 'change-server', label: t('changeServer'), click: actions.changeServer });
   if (actions.setKeepInBackground) {
     if (fileItems.length) fileItems.push(sep);

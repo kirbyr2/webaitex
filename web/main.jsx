@@ -15,6 +15,7 @@ import { initLayoutModes } from './layoutmodes.js';
 import { MobileApp, watchMobile } from './mobile/MobileApp.jsx';
 import { NotificationPopups, PauseLinkDialog, handleNotification, handleNotifyLink, loadNotifications } from './components/Notifications.jsx';
 import { TaskSettingsDialog } from './components/GoalTask.jsx';
+import { DesktopProjects, startDesktopProjects } from './components/Projects.jsx';
 
 initState({
   auth: null, settings: { language: 'en' }, repo: null, tabs: [], activeTabId: null, activity: 'files',
@@ -38,6 +39,8 @@ async function boot() {
   await openFromUrl();
   // A link from a Telegram or email notification (after sign-in, if it was needed).
   handleNotifyLink();
+  // Desktop apps: folders and project entries opened from the system (pending ones arrive now).
+  startDesktopProjects().catch((e) => console.error(e));
 }
 
 // A 401 from a background request: show the sign-in (or verification) page without renewing anything.
@@ -90,6 +93,7 @@ function App() {
       <NotificationPopups />
       <PauseLinkDialog />
       <TaskSettingsDialog />
+      <DesktopProjects />
     </>
   );
 }

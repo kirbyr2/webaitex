@@ -6,6 +6,7 @@ import { openContextMenu } from './ContextMenu.jsx';
 import { uploadAll } from '../repository-browser/transfer.jsx';
 import { copyDirectLink, fmtTime, useSortRule, sortEntries, sortLabel, openSortMenu } from '../repository-browser/core.js';
 import { openShareDialog } from './ShareDialog.jsx';
+import { openEntryDialog, isEntryName, openEntryFile } from './Projects.jsx';
 import { useStore, setState, getState } from '../store.js';
 import { t, fmtAgo } from '../i18n.js';
 import { openRepo, openDirectoryWorkspace, closeRepo, resetWorkspace, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, REPO_FILES_MIME } from '../actions.js';
@@ -109,7 +110,10 @@ function TreeMenu() {
       {!e.isDir && <button class="menu-item" onClick={() => downloadRepoFile(e.path)}>{t('Download to device')}</button>}
       {!e.isDir && <button class="menu-item" data-action="copy-direct-link" onClick={() => copyDirectLink(repo.path, e.path)}>{t('Copy direct link')}</button>}
       {!e.isDir && <button class="menu-item" data-action="share-file" onClick={() => openShareDialog({ repo: repo.path, path: e.path })}>{t('Share file…')}</button>}
-      {!e.isDir && <div class="menu-sep" />}
+      {!e.isDir && !isEntryName(e.name) && <button class="menu-item" data-action="create-file-entry" onClick={() => openEntryDialog({ repo: repo.path, file: e.path })}>{t('Create WebAiTeX Entry for This File…')}</button>}
+      {!e.isDir && isEntryName(e.name) && <button class="menu-item" data-action="open-entry" onClick={() => openEntryFile(`${repo.path}/${e.path}`)}>{t('Open the project this entry names')}</button>}
+      {e.isDir && <button class="menu-item" data-action="create-entry" onClick={() => openEntryDialog({ repo: repo.path })}>{t('Create Project Entry…')}</button>}
+      <div class="menu-sep" />
       <button class="menu-item" onClick={rename}>{t('Rename…')}</button>
       <button class="menu-item danger" onClick={del}>{t('Delete')}</button>
     </div>
@@ -207,6 +211,17 @@ export function FileTree() {
       <div class="muted small target-dir">{t('Target folder:')} <code>{selectedDir === '.' ? '/' : selectedDir}</code></div>
       <div class="panel-body tree" ref={treeRef} tabIndex={0} onPaste={onPaste}
         onClick={(e) => { if (e.target === e.currentTarget) setState({ selectedDir: '.', selectedFile: null }); }}
+        onContextMenu={(e) => {
+          // Empty space: new files at the top level, and a project entry for the open repository.
+          if (e.target !== e.currentTarget) return;
+          e.preventDefault();
+          openContextMenu(e, [
+            { label: t('New File…'), action: 'new-plain-file', onClick: () => newEntry('.', 'file') },
+            { label: t('New Folder…'), action: 'new-folder', onClick: () => newEntry('.', 'dir') },
+            { sep: true },
+            { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: repo.path }) },
+          ], { label: repo.name });
+        }}
         onDragOver={(e) => e.preventDefault()}
         onDrop={async (e) => { e.preventDefault(); if (e.dataTransfer.files.length) await uploadFiles(selectedDir, [...e.dataTransfer.files]); }}>
         <TreeDir dir="." depth={0} version={version} />

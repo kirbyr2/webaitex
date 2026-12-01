@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import zlib from 'node:zlib';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -35,6 +36,7 @@ import { refPreview, linePreview } from './texrefpreview.js';
 import { lockOwner, releaseLock } from './codexlock.js';
 import * as fsops from './fsops.js';
 import * as shares from './shares.js';
+import * as entries from './entries.js';
 import { holdIndex, releaseIndex } from './fileindex.js';
 import { codexServer } from './agents/codex.js';
 import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, workspaceDir } from './draftstore.js';
@@ -612,13 +614,65 @@ route('GET', '/api/fs/list', async ({ url }) => {
 });
 route('POST', '/api/fs/mkdir', async ({ body }) => ({ path: await files.makeDirectory(body.parent, body.name) }));
 route('GET', '/api/fs/init-info', async ({ url }) => files.initInfo(q(url, 'path')));
-route('POST', '/api/fs/git-init', async ({ body }) => ({
-  path: await files.gitInit(body.path, {
+route('POST', '/api/fs/git-init', async ({ body }) => {
+  const p = await files.gitInit(body.path, {
     gitignore: typeof body.gitignore === 'string' ? body.gitignore : null,
     latexmkrc: typeof body.latexmkrc === 'string' ? body.latexmkrc : null,
     latexmkrcEdited: body.latexmkrcEdited === true,
-  }),
-}));
+  });
+  // The project entry (an empty .webaitex at the root); an existing one is kept.
+  const entry = body.entry === true ? await entries.createDefaultEntry(p) : false;
+  return { path: p, entry };
+});
+// The repository browser's starting directory (the paired server root of Electron Remote).
+route('GET', '/api/fs/root', async () => ({ root: fileBrowserRoot(), home: os.homedir(), wslDistro: process.env.WSL_DISTRO_NAME || null }));
+/**
+ * A directory chosen on this computer (Electron Local): whether it exists, is
+ * accessible and is (or is inside) a Git repository. `distro`: the WSL
+ * distribution the path belongs to (Windows), which must be this server's.
+ */
+route('GET', '/api/fs/dir-info', async ({ url }) => {
+  const p = absPath(q(url, 'path'));
+  const distro = q(url, 'distro');
+  const own = process.env.WSL_DISTRO_NAME || null;
+  if (distro && (!own || own.toLowerCase() !== distro.toLowerCase())) {
+    throw new HttpError(400, own ? `This folder is in the WSL distribution ${distro}, but the WebAiTeX server runs in ${own}.` : `This folder is in the WSL distribution ${distro}, which the WebAiTeX server cannot reach.`, { reason: 'wsl-distro', path: p });
+  }
+  let st = null;
+  try { st = await fsp.stat(p); } catch { /* missing */ }
+  if (!st) throw new HttpError(404, `Folder not found: ${p}`, { reason: 'missing', path: p });
+  if (!st.isDirectory()) throw new HttpError(400, `Not a folder: ${p}`, { reason: 'not-dir', path: p });
+  try { await fsp.access(p, fs.constants.R_OK | fs.constants.X_OK); } catch { throw new HttpError(403, `The WebAiTeX server cannot read ${p}`, { reason: 'no-access', path: p }); }
+  let writable = true;
+  try { await fsp.access(p, fs.constants.W_OK); } catch { writable = false; }
+  let repoRoot = null;
+  for (let d = p; ; d = path.dirname(d)) { if (files.isGitRepo(d)) { repoRoot = d; break; } if (d === path.dirname(d)) break; }
+  return { path: p, isRepo: repoRoot === p, repoRoot, writable };
+});
+// Recent repositories (the repository browser's Recent panel and Electron Local's Open Recent).
+route('GET', '/api/fs/recent', async () => ({ recent: loadConfig().recentRepositories.filter((r) => files.isGitRepo(r)) }));
+route('POST', '/api/fs/recent/clear', async () => { saveConfig({ recentRepositories: [] }); return { recent: [] }; });
+route('POST', '/api/fs/recent/remove', async ({ body }) => {
+  const list = loadConfig().recentRepositories.filter((r) => r !== body.path);
+  saveConfig({ recentRepositories: list });
+  return { recent: list.filter((r) => files.isGitRepo(r)) };
+});
+
+// Project entries (.webaitex files): open, preview and create.
+route('GET', '/api/entry/resolve', async ({ url }) => {
+  const entry = absPath(q(url, 'path'));
+  const parsed = await entries.readEntry(entry);
+  const target = entries.entryTarget(entry, parsed);
+  entries.checkRepository(target.repo, entry);
+  if (!target.file) return { entry, repo: target.repo, file: null };
+  if (target.fileError) return { entry, repo: target.repo, file: target.file, fileStatus: 'outside' };
+  return { entry, ...(await resolveRepoFile(target.repo, target.file)) };
+});
+route('POST', '/api/entry/preview', async ({ body }) => entries.planEntry({ repo: body.repo, file: body.file || null, dir: body.dir || null, name: body.name || null }));
+route('POST', '/api/entry/create', async ({ body }) => {
+  const r = await entries.createEntry({ repo: body.repo, file: body.file || null, dir: body.dir || null, name: body.name || null });
+  return { path: r.path, name: r.name, dir: r.dir, content: r.content };
+});
 
 // Repository browser (before a repository is open): absolute paths.
 const absPath = (p) => { if (typeof p !== 'string' || !path.isAbsolute(p)) throw new HttpError(400, 'Absolute path required'); return path.resolve(p); };
@@ -669,19 +723,25 @@ route('POST', '/api/fs/extract', async ({ body }) => fsops.extract(absPath(body.
 route('GET', '/api/fs/text', async ({ url }) => { const p = absPath(q(url, 'path')); return files.readText(p, { repo: path.dirname(p) }); });
 
 /**
- * Direct links: ?repo= relative (to the file browser starting directory) or
- * absolute (leading /), and an optional repository-relative ?file=.
+ * Direct links: ?repo= relative (to the file browser starting directory, or
+ * to ?base=, an absolute directory such as Electron Remote's paired server
+ * root, which the result may not leave) or absolute (leading /), and an
+ * optional repository-relative ?file=.
  */
 route('GET', '/api/fs/resolve', async ({ url }) => {
   const raw = q(url, 'repo') || '';
   if (!raw) throw new HttpError(400, 'Choose a repository');
-  const p = raw.startsWith('/') ? path.resolve(raw) : path.resolve(fileBrowserRoot(), raw);
-  let st = null;
-  try { st = fs.statSync(p); } catch { /* missing */ }
-  if (!st) throw new HttpError(404, `Repository not found: ${p}`, { reason: 'missing', path: p });
-  if (!st.isDirectory() || !files.isGitRepo(p)) throw new HttpError(404, `This directory is not a Git repository: ${p}`, { reason: 'not-repo', path: p });
+  const base = q(url, 'base') ? absPath(q(url, 'base')) : null;
+  const p = raw.startsWith('/') ? path.resolve(raw) : path.resolve(base || fileBrowserRoot(), raw);
+  if (base && p !== base && !p.startsWith(base === '/' ? '/' : `${base}${path.sep}`)) throw new HttpError(400, `${p} is outside ${base}`, { reason: 'outside-base', path: p });
+  entries.checkRepository(p);
   const file = q(url, 'file');
   if (!file) return { repo: p, file: null };
+  return resolveRepoFile(p, file);
+});
+
+/** A document of a repository for a link or entry: { repo, file, fileStatus (ok, missing or outside), paperRoot }. */
+async function resolveRepoFile(p, file) {
   let rel;
   try { rel = path.relative(p, repoPath(p, file)).split(path.sep).join('/'); } catch { return { repo: p, file, fileStatus: 'outside' }; }
   let fst = null;
@@ -694,7 +754,7 @@ route('GET', '/api/fs/resolve', async ({ url }) => {
     }
   }
   return { repo: p, file: rel, fileStatus: fst && fst.isFile() ? 'ok' : 'missing', paperRoot };
-});
+}
 
 // Share links. Signed-in routes manage them; /api/share/* are public and
 // authorize reads of the shared content only.

@@ -16,6 +16,7 @@ import {
 } from '../prefs.js';
 import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
+import { DesktopSettings, desktopEdition } from './Projects.jsx';
 import { isSingleEmoji, DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
 
 const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
@@ -92,6 +93,7 @@ function CategoryList() {
     { id: 'login', label: t('Login and Security'), help: localMode() ? t('Local mode and the listening address') : t('Browser sign-in, signed-in devices, server and cookies') },
     { id: 'notifications', label: t('Notifications'), help: t('Telegram and email: verification codes, sign-in logs and agent events') },
     { id: 'sharing', label: t('Sharing'), help: t('Share links: copy or revoke them') },
+    ...(desktopEdition ? [{ id: 'desktop', label: t('Desktop app'), help: desktopEdition === 'remote' ? t('Paired folders and “Open in WebAiTeX” in the file manager') : t('“Open in WebAiTeX” in the file manager') }] : []),
   ];
   return (
     <>
@@ -807,6 +809,7 @@ export function SettingsPanel() {
   else if (page === 'login') { title = t('Login and Security'); back = null; content = <LoginPage />; }
   else if (page === 'notifications') { title = t('Notifications'); back = null; content = <NotificationSettings />; }
   else if (page === 'sharing') { title = t('Sharing'); back = null; content = <SharingPage />; }
+  else if (page === 'desktop' && desktopEdition) { title = t('Desktop app'); back = null; content = <DesktopSettings />; }
   return (
     <div class="panel settings-panel" data-page={page || 'root'}>
       <PageHead title={page ? title : t('Settings')} back={page ? back : false} />
