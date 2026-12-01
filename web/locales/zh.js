@@ -1504,4 +1504,5 @@ export default {
   "An empty .webaitex file at the repository root opens the repository: double-click it on a desktop with a WebAiTeX app, or use Open in the repository browser. An existing one is kept.": "仓库根目录下的空 .webaitex 文件会打开该仓库：在装有 WebAiTeX 应用的桌面上双击它，或在仓库浏览器中使用“打开”。已有的文件会保留。",
   "Create a project entry (.webaitex)": "创建项目入口（.webaitex）",
   "WebAiTeX server version {v}": "WebAiTeX 服务器版本 {v}",
+  "Delete this draft and everything in it? This cannot be undone.": "删除此草稿及其全部内容？此操作无法撤销。",
 };

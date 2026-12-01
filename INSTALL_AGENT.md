@@ -580,7 +580,7 @@ Run the checks for the installed option and report each result.
    node bin/webaitex.js status               # the running server: version, mode, address
    ```
 
-   The version that `status` reports must match `--version`. If it does not, the server still runs old code: restart the service, or quit and reopen the app. The web interface shows the running server's version beside the logo on the sign-in screen and at the right end of the document tab bar (on a phone: at the bottom of the drawer).
+   The version that `status` reports must match `--version`. If it does not, the server still runs old code: restart the service, or quit and reopen the app. The web interface shows the running server's version beside the logo on the sign-in screen, in the repository overview (with the sidebar and the document workspace hidden) and, on a phone, at the bottom of the drawer.
 
    The desktop apps' About (**Help → About** on Windows and Linux, the app menu on macOS) names two versions: *Desktop app* (the WebAiTeX version the app was built from) and *Connected server* (the version the server reports; *not available* while it does not answer). The two are upgraded separately. When they differ, the app warns once per server and version pair in a session, with both numbers and a **Continue** button: update the older one (rebuild the desktop app, or update the server) so that both match.
 

@@ -9,7 +9,7 @@ import {
   CONV_KEY, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
-  steerQueued, unqueueToDraft, retryQueued, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast,
+  steerQueued, unqueueToDraft, retryQueued, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { clickTip, isMac } from '../prefs.js';
@@ -619,7 +619,12 @@ export function AgentPanel({ agent }) {
       // The Goal submenu: the native goal's state and the agent's own operations (also during execution).
       { label: t('Goal'), action: 'goal', openAt: (at) => openGoalMenu(at, agent) },
       { label: t('Task notification settings…'), action: 'task-settings', disabled: !running, title: running ? undefined : t('Available while a task runs in this conversation'), onClick: () => openTaskSettings(agent, sessionId) },
-      { label: t('Delete current draft'), action: 'delete-draft', onClick: () => removeDraft(activeDraftId()) },
+      // Deleting asks first; Cancel, Escape or a click outside keep the draft.
+      { label: t('Delete current draft'), action: 'delete-draft', onClick: async () => {
+        const id = activeDraftId();
+        const ok = await confirmDialog(t('Delete current draft'), t('Delete this draft and everything in it? This cannot be undone.'), { okLabel: t('Delete') });
+        if (ok === true && storeOf().order.includes(id)) removeDraft(id);
+      } },
     ];
     if (storeOf().order.length > 1) {
       items.push({ label: t('Merge into another draft'), action: 'merge', disabled: !targets.length, title: targets.length ? undefined : t('No other draft holds anything'),

@@ -1504,4 +1504,5 @@ export default {
   "An empty .webaitex file at the repository root opens the repository: double-click it on a desktop with a WebAiTeX app, or use Open in the repository browser. An existing one is kept.": "Eine leere .webaitex-Datei im Stammordner des Repositorys öffnet das Repository: Doppelklicken Sie sie auf einem Desktop mit einer WebAiTeX-App, oder verwenden Sie „Öffnen“ im Repository-Browser. Eine vorhandene Datei bleibt erhalten.",
   "Create a project entry (.webaitex)": "Projekteintrag (.webaitex) erstellen",
   "WebAiTeX server version {v}": "Version des WebAiTeX-Servers: {v}",
+  "Delete this draft and everything in it? This cannot be undone.": "Diesen Entwurf mit seinem gesamten Inhalt löschen? Das kann nicht rückgängig gemacht werden.",
 };

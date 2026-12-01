@@ -17,7 +17,6 @@ import { clickTip, viewPref, keyLabel, keyBinding } from '../prefs.js';
 import { toggleDocFullscreen, toggleFocus, setDocHidden } from '../layoutmodes.js';
 import { IconReturn } from './icons.jsx';
 import { ReturnControl } from './ReturnControl.jsx';
-import { ServerVersion } from './Chrome.jsx';
 import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
 import { backToTopOffered, explicitNavigation } from '../readpos.js';
 import { returnToChat } from '../filerefs.js';
@@ -597,7 +596,6 @@ function WorkspaceLights() {
   const focusTip = `${focus ? t('Exit Focus mode: pin the sidebar and the document bars') : t('Focus mode: document full screen and sidebar auto-hide')} (${k('focusMode')})`;
   return (
     <div class="workspace-lights" role="group" aria-label={t('Document workspace')}>
-      <ServerVersion class="frame-version" />
       <button class="layout-btn" data-action="hide-doc" title={t('Hide document workspace')} aria-label={t('Hide document workspace')} onClick={() => setDocHidden(true)}><IconPanelHide size={15} /></button>
       <button class={`layout-btn ${focus ? 'on' : ''}`} data-action="focus-mode" title={focusTip} aria-label={focus ? t('Exit Focus mode') : t('Focus mode')} aria-pressed={focus} onClick={toggleFocus}><IconTarget size={15} /></button>
       <button class={`layout-btn ${fullscreen ? 'on' : ''}`} data-action="doc-fullscreen" title={fsTip} aria-label={fullscreen ? t('Exit document full screen') : t('Document full screen')} aria-pressed={fullscreen} onClick={toggleDocFullscreen}>{fullscreen ? <IconMinimize size={15} /> : <IconMaximize size={15} />}</button>
