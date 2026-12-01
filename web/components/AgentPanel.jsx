@@ -442,6 +442,17 @@ function replyModel(msgs, k, chat) {
   return (chat.native && chat.native.model) || null;
 }
 
+/**
+ * Delete current draft (the menus and the preview window): asks first, and
+ * deletes only after Delete; Cancel, Escape or a click outside keep the draft.
+ */
+async function confirmRemoveDraft(id) {
+  const ok = await confirmDialog(t('Delete current draft'), t('Delete this draft and everything in it? This cannot be undone.'), { okLabel: t('Delete') });
+  if (ok !== true || !storeOf().order.includes(id)) return false;
+  removeDraft(id);
+  return true;
+}
+
 export function AgentPanel({ agent }) {
   const repo = useStore((s) => s.repo);
   const tab = useStore((s) => (s.tabs || []).find((x) => x.id === s.activeTabId) || null);
@@ -619,12 +630,7 @@ export function AgentPanel({ agent }) {
       // The Goal submenu: the native goal's state and the agent's own operations (also during execution).
       { label: t('Goal'), action: 'goal', openAt: (at) => openGoalMenu(at, agent) },
       { label: t('Task notification settings…'), action: 'task-settings', disabled: !running, title: running ? undefined : t('Available while a task runs in this conversation'), onClick: () => openTaskSettings(agent, sessionId) },
-      // Deleting asks first; Cancel, Escape or a click outside keep the draft.
-      { label: t('Delete current draft'), action: 'delete-draft', onClick: async () => {
-        const id = activeDraftId();
-        const ok = await confirmDialog(t('Delete current draft'), t('Delete this draft and everything in it? This cannot be undone.'), { okLabel: t('Delete') });
-        if (ok === true && storeOf().order.includes(id)) removeDraft(id);
-      } },
+      { label: t('Delete current draft'), action: 'delete-draft', onClick: () => confirmRemoveDraft(activeDraftId()) },
     ];
     if (storeOf().order.length > 1) {
       items.push({ label: t('Merge into another draft'), action: 'merge', disabled: !targets.length, title: targets.length ? undefined : t('No other draft holds anything'),
@@ -777,7 +783,7 @@ export function AgentPanel({ agent }) {
       </div>
       {preview && <PreviewDialog agent={agent} onClose={() => setPreview(false)}
         onSend={() => { setPreview(false); doSend(); }}
-        onDelete={(id) => { setPreview(false); removeDraft(id); }} />}
+        onDelete={async (id) => { if (await confirmRemoveDraft(id)) setPreview(false); }} />}
       {closing && closing.id === draftId && <PreviewDialog key={closing.at} agent={agent} title={t('Close this draft?')}
         onClose={() => setState({ draftClose: null })}
         onDelete={(id) => removeDraft(id)}

@@ -16,7 +16,8 @@ import {
 } from '../prefs.js';
 import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
-import { DesktopSettings, desktopEdition } from './Projects.jsx';
+import { confirmRisky, cliText, cliValue } from './risky.jsx';
+import { desktop, hasDesktop, desktopEdition, desktopVersion, missingFeaturesLine } from '../desktop.js';
 import { isSingleEmoji, DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
 
 const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
@@ -43,19 +44,68 @@ function Check({ checked, onChange, children, title }) {
 }
 
 /** A text input saved on blur (or Enter). */
-function TextSetting({ k, label, help, placeholder, type = 'text', settings, min, max }) {
+function TextSetting({ k, label, help, placeholder, type = 'text', settings, min, max, confirm = null, children = null }) {
   const [v, setV] = useState(settings[k] ?? '');
   useEffect(() => setV(settings[k] ?? ''), [settings[k]]);
-  const commit = () => {
+  const busy = useRef(false);
+  const commit = async () => {
     const val = type === 'number' ? Number(v) : v;
-    if (val !== settings[k]) saveSettings({ [k]: val });
+    if (val === settings[k] || busy.current) return;
+    // A setting that can lock you out (or moves links) says first what happens.
+    if (confirm) {
+      busy.current = true;
+      const ok = await confirm(val, settings[k]);
+      busy.current = false;
+      if (!ok) { setV(settings[k] ?? ''); return; }
+    }
+    saveSettings({ [k]: val });
   };
   return (
     <label class="field">
       <span>{label}</span>
       <input type={type} value={v} min={min} max={max} placeholder={placeholder || ''} onInput={(e) => setV(e.currentTarget.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit(); }} />
       {help && <span class="help">{help}</span>}
+      {children}
     </label>
+  );
+}
+
+/**
+ * The server root (web Settings → Root): where links and entries are relative
+ * to, and where the repository browser starts. In Electron Remote, the
+ * computer's own root (the local root) is shown beside it, read-only.
+ */
+function RootSetting({ settings, info }) {
+  const [local, setLocal] = useState(null);
+  const remote = desktopEdition === 'remote' && hasDesktop('localRoot');
+  useEffect(() => {
+    if (!remote) return undefined;
+    let live = true;
+    const load = () => desktop.localRoot().then((r) => { if (live) setLocal(r || {}); }).catch(() => {});
+    load();
+    window.addEventListener('focus', load);
+    return () => { live = false; window.removeEventListener('focus', load); };
+  }, []);
+  const confirm = (val, old) => confirmDialog(t('Change the root?'), (
+    <div class="listen-confirm root-confirm">
+      <div><span class="muted">{t('Current')}</span> <code>{old || info.home}</code></div>
+      <div><span class="muted">{t('New')}</span> <code>{val || info.home}</code></div>
+      <p>{t('Relative links and .webaitex entries will now resolve against the new root. That is the intended way to move a tree: move the folder, then change the root.')}</p>
+    </div>
+  ), { okLabel: t('Change root') });
+  return (
+    <TextSetting k="fileBrowserRoot" settings={settings} label={t('Root')} placeholder={info.home} confirm={confirm}
+      help={t('The root of your WebAiTeX tree on the server. Links and entries store paths relative to it, and the repository browser starts here. Empty = home directory of the service user.')}>
+      <span class="help root-scope">{t('The root is not a security boundary: AI agents can read anything the WebAiTeX user can, and the Terminal is an unrestricted shell. Files outside the root open normally; only their link, share and entry items are disabled.')}</span>
+      {remote ? (
+        <span class="root-other" data-local-root>
+          <span class="muted small">{t('This computer’s root (the desktop app’s local root)')}</span>
+          {local && local.localRoot ? <code>{local.localRoot}</code> : <span class="muted small">{t('not set')}</span>}
+          <span class="muted small">{t('The folder on this computer that holds the same tree. It is set in the desktop app’s menu bar (Root…), for this server only.')}</span>
+          <button type="button" class="btn small" data-action="set-local-root" onClick={() => desktop.showRootDialog()}>{t('Set this computer’s root…')}</button>
+        </span>
+      ) : !desktopEdition && <span class="help">{t('Electron Remote keeps its own local root for the same tree, the folder on that computer that holds it; it is set in the desktop app’s menu bar (Root…).')}</span>}
+    </TextSetting>
   );
 }
 
@@ -93,7 +143,7 @@ function CategoryList() {
     { id: 'login', label: t('Login and Security'), help: localMode() ? t('Local mode and the listening address') : t('Browser sign-in, signed-in devices, server and cookies') },
     { id: 'notifications', label: t('Notifications'), help: t('Telegram and email: verification codes, sign-in logs and agent events') },
     { id: 'sharing', label: t('Sharing'), help: t('Share links: copy or revoke them') },
-    ...(desktopEdition ? [{ id: 'desktop', label: t('Desktop app'), help: desktopEdition === 'remote' ? t('Paired folders and “Open in WebAiTeX” in the file manager') : t('“Open in WebAiTeX” in the file manager') }] : []),
+    { id: 'about', label: t('About'), help: t('Versions of the server and the desktop app') },
   ];
   return (
     <>
@@ -261,7 +311,9 @@ function ShortcutRow({ action }) {
         }}>
         <kbd>{recording ? t('Press keys…') : keyLabel(pending && conflict ? pending : cur)}</kbd>
       </button>
+      <button class="btn small" data-action="key-none" disabled={cur === null && !pending} title={t('No keyboard shortcut for this action')} onClick={() => { setPending(null); save(''); }}>{t('None')}</button>
       <button class="btn small" disabled={cur === action.def && !pending} onClick={() => { setPending(null); save(null); }}>{t('Restore default')}</button>
+      {action.browserMayTake && !desktop && <div class="muted small" data-note="browser-may-take">{t('May be taken by the browser: Chrome and Safari use this key for their own settings. It always works in the desktop apps.')}</div>}
       {conflict && <div class="warn-text small" role="alert">{t('{k} is already used for {a}. Choose another combination.', { k: keyLabel(pending), a: conflict })}</div>}
     </div>
   );
@@ -302,6 +354,7 @@ function GestureSettings({ settings }) {
         <Check checked={settings.reverseTrackpadTabs !== false} onChange={(v) => saveSettings({ reverseTrackpadTabs: v })} title={t('Document tabs and draft tabs')}>{t('Reverse horizontal trackpad swipes')}</Check>
         <Check checked={settings.reverseWheelTabs === true} onChange={(v) => saveSettings({ reverseWheelTabs: v })} title={t('Document tabs and draft tabs')}>{t('Reverse horizontal mouse wheel')}</Check>
       </div>
+      {desktop && <p class="muted small" data-note="menu-bar">{t('In the desktop app, these actions are also in the menu bar (View, Window, File and Edit), which shows the same keys.')}</p>}
       <div class="key-ref-wrap">
         <table class="key-ref">
           <tbody>
@@ -357,7 +410,7 @@ function UiPage() {
             {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
           </select>
         </label>
-        <TextSetting k="fileBrowserRoot" settings={settings} label={t('File browser starting directory')} placeholder={info.home} help={t('Navigation only. Empty = home directory of the service user.')} />
+        <div id="root-setting"><RootSetting settings={settings} info={info} /></div>
         <EmojiSetting settings={settings} />
       </section>
       <PanelLayout settings={settings} />
@@ -639,17 +692,24 @@ function ListenAddress({ settings }) {
     if (!changed) return;
     const p = Number(port);
     if (!host.trim() || !Number.isInteger(p) || p < 1 || p > 65535) { errorToast(new Error(t('Enter a host name or address and a port between 1 and 65535.'))); return; }
-    const ok = await confirmDialog(t('Change the listening address?'), (
-      <div class="listen-confirm">
-        <div><span class="muted">{t('Current')}</span> <code>{addr(settings.host, settings.port)}</code></div>
-        <div><span class="muted">{t('New')}</span> <code>{addr(host.trim(), p)}</code></div>
-        <p class="warn-text">{t('This change takes effect the next time the service starts. If your reverse proxy or SSH tunnel still points to the old address, the web interface may become unreachable.')}</p>
-      </div>
-    ), { okLabel: t('Confirm changes') });
+    const undo = [];
+    if (host.trim() !== String(settings.host ?? '')) undo.push(`webaitex config set host ${cliText(settings.host)}`);
+    if (p !== Number(settings.port)) undo.push(`webaitex config set port ${settings.port}`);
+    const ok = await confirmRisky({
+      title: t('Change the listening address?'),
+      what: <>
+        <span class="listen-diff"><span class="muted">{t('Current')}</span> <code>{addr(settings.host, settings.port)}</code> <span class="muted">{t('New')}</span> <code>{addr(host.trim(), p)}</code></span><br />
+        {t('After the restart, WebAiTeX listens on {a}. Update your reverse proxy or SSH tunnel to match.', { a: addr(host.trim(), p) })}
+      </>,
+      undo, restart: true,
+    });
     if (!ok) { reset(); return; }
     await saveSettings({ host: host.trim(), port: p });
     toast(t('Saved. Restart the service to listen on {a}.', { a: addr(host.trim(), p) }));
   };
+  // The address in effect, when --host, --port or WEBAITEX_HOST / _PORT override the saved one.
+  const listen = (useStore((st) => st.serverInfo) || {}).listen;
+  const ov = listen && listen.overrides ? [listen.overrides.host, listen.overrides.port].filter(Boolean) : [];
   return (
     <div class="listen-address">
       <label class="field"><span>{t('Host')}</span>
@@ -662,6 +722,9 @@ function ListenAddress({ settings }) {
         <button class="btn small primary" disabled={!changed} onClick={save}>{t('Save')}</button>
         <button class="btn small" disabled={!changed} onClick={reset}>{t('Cancel')}</button>
       </div>
+      {listen && ov.length > 0 && <div class="muted small listen-effective" data-listen-effective>
+        {t('In effect now: {a}', { a: addr(listen.host, listen.port) })} — {ov.map((o) => t('{v} from the {from}', { v: o.value, from: o.from })).join('; ')}. {t('These override the saved values above.')}
+      </div>}
     </div>
   );
 }
@@ -709,6 +772,7 @@ function SignInPage() {
         <h4>{t('Browser sign-in')}</h4>
         <p class="muted small">{t('A browser signs in with a one-time code from webaitex login <id> on the VPS, or with a passkey registered below.')}</p>
         <TextSetting k="sessionDays" type="number" min={1} max={3650} settings={settings} label={t('Session lifetime (days)')}
+          confirm={(v, old) => confirmRisky({ title: t('Change the session lifetime?'), what: t('Sessions will last {n} days from their last renewal. A device that is away longer must sign in again with a passkey, a code or SSH.', { n: v }), undo: [`webaitex config set sessionDays ${old}`] })}
           help={t('Opening the workbench renews the session and its cookie. A browser whose last visit is more than 30 days ago verifies again (code or SSH).')} />
       </section>
       <PasskeySettings />
@@ -743,7 +807,18 @@ function SignInPage() {
         <div class="muted small">{t('Listening address and cookie options apply after a restart.')}</div>
         <ListenAddress settings={settings} />
         <label class="field"><span>{t('Secure cookies')}</span>
-          <select value={String(settings.cookieSecure)} onChange={(e) => saveSettings({ cookieSecure: e.currentTarget.value === 'auto' ? 'auto' : e.currentTarget.value === 'true' })}>
+          <select value={String(settings.cookieSecure)} onChange={async (e) => {
+            const el = e.currentTarget;
+            const v = el.value === 'auto' ? 'auto' : el.value === 'true';
+            const ok = await confirmRisky({
+              title: t('Change secure cookies?'),
+              what: v === true ? t('Sign-in cookies will be sent over HTTPS only. Browsers that reach WebAiTeX over plain HTTP can no longer sign in or stay signed in.')
+                : v === false ? t('Sign-in cookies will also be sent without HTTPS. Use this only on a network you trust.') : t('Sign-in cookies will be secure when the request arrives over HTTPS.'),
+              undo: [`webaitex config set cookieSecure ${cliValue(settings.cookieSecure)}`],
+            });
+            if (!ok) { el.value = String(settings.cookieSecure); return; }
+            saveSettings({ cookieSecure: v });
+          }}>
             <option value="auto">{t('Automatic (when served over HTTPS)')}</option>
             <option value="true">{t('Always')}</option>
             <option value="false">{t('Never')}</option>
@@ -787,6 +862,22 @@ function SharingPage() {
   );
 }
 
+/** Settings → About: the server's version and, in a desktop app, the app's. */
+function AboutPage() {
+  const info = useStore((s) => s.serverInfo || {});
+  const line = missingFeaturesLine(info.desktopFeatures);
+  return (
+    <section class="about-page" data-about>
+      <h4>WebAiTeX</h4>
+      <div class="problem-path"><span class="muted small">{t('Server')}</span><code data-about-server>{info.version || '—'}</code></div>
+      {desktop && <div class="problem-path"><span class="muted small">{desktopEdition === 'remote' ? t('Desktop app (Electron Remote)') : t('Desktop app (Electron Local)')}</span><code data-about-desktop>{desktopVersion || t('older than 0.2.7')}</code></div>}
+      {line && <p class="muted small" data-missing-features>{line}</p>}
+      <p class="muted small">{t('The server and the desktop app have separate versions. Each states the lowest version it needs from the other, so most server updates need no desktop rebuild.')}</p>
+      <div class="muted small">{t('Configuration')}: <code>{info.configDir}</code></div>
+    </section>
+  );
+}
+
 export function SettingsPanel() {
   const page = useStore((s) => s.settingsPage || null);
   const anchor = useStore((s) => s.settingsAnchor);
@@ -809,7 +900,7 @@ export function SettingsPanel() {
   else if (page === 'login') { title = t('Login and Security'); back = null; content = <LoginPage />; }
   else if (page === 'notifications') { title = t('Notifications'); back = null; content = <NotificationSettings />; }
   else if (page === 'sharing') { title = t('Sharing'); back = null; content = <SharingPage />; }
-  else if (page === 'desktop' && desktopEdition) { title = t('Desktop app'); back = null; content = <DesktopSettings />; }
+  else if (page === 'about') { title = t('About'); back = null; content = <AboutPage />; }
   return (
     <div class="panel settings-panel" data-page={page || 'root'}>
       <PageHead title={page ? title : t('Settings')} back={page ? back : false} />

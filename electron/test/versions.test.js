@@ -1,12 +1,13 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { compareVersions, aboutLines, mismatchText, createVersionTracker } = require('../src/shared/versions');
+const { compareVersions, aboutLines, createVersionTracker } = require('../src/shared/versions');
+const { compatStatus, compatDialog, compatAboutLine, updateSteps } = require('../src/shared/compat');
 const { LANGUAGES, translate } = require('../src/shared/i18n');
 
 const en = (k, v) => translate('en', k, v);
 
-/** A fake server per origin: { version } answers, null refuses, a function decides per call. */
+/** A fake server per origin: an /api/auth body answers, null refuses, a function decides per call. */
 function fakeFetch(servers) {
   const calls = [];
   const fetchImpl = async (url) => {
@@ -21,11 +22,11 @@ function fakeFetch(servers) {
   return { fetchImpl, calls };
 }
 
-function tracker(servers, appVersion = '0.2.5') {
+function tracker(servers, appVersion = '0.2.7', serverMin = '0.2.6') {
   const { fetchImpl, calls } = fakeFetch(servers);
   const warnings = [];
   const changes = [];
-  const v = createVersionTracker({ appVersion, fetchImpl, onChange: (s) => changes.push(s), onMismatch: (p) => warnings.push(p) });
+  const v = createVersionTracker({ appVersion, serverMin, fetchImpl, onChange: (s) => changes.push(s), onIncompatible: (p) => warnings.push(p) });
   return { v, calls, warnings, changes };
 }
 
@@ -39,26 +40,63 @@ test('versions compare numerically, pre-releases first', () => {
   assert.equal(compareVersions('dev', '1.0.0'), null);
 });
 
-test('matching versions: About names both, no warning', async () => {
-  const { v, warnings } = tracker({ 'http://127.0.0.1:9328': { version: '0.2.5' } });
+test('compatibility: each side’s minimum decides, not equality', () => {
+  // Equal versions.
+  assert.equal(compatStatus({ desktop: '0.2.7', serverMin: '0.2.6', server: '0.2.7', desktopMin: '0.2.6' }).status, 'compatible');
+  // Different but compatible, either side newer.
+  assert.equal(compatStatus({ desktop: '0.2.7', serverMin: '0.2.6', server: '0.2.6', desktopMin: '0.2.6' }).status, 'compatible');
+  assert.equal(compatStatus({ desktop: '0.2.6', serverMin: '0.2.6', server: '0.2.9', desktopMin: '0.2.6' }).status, 'compatible');
+  // The desktop app below the server's minimum.
+  assert.equal(compatStatus({ desktop: '0.2.5', serverMin: '0.2.6', server: '0.2.7', desktopMin: '0.2.6' }).status, 'desktop-too-old');
+  // The server below the app's minimum.
+  assert.equal(compatStatus({ desktop: '0.2.7', serverMin: '0.2.6', server: '0.2.5', desktopMin: null }).status, 'server-too-old');
+  // A server without desktopMin (older than the check) accepts any desktop app.
+  assert.equal(compatStatus({ desktop: '0.1.0', serverMin: null, server: '0.2.5', desktopMin: null }).status, 'compatible');
+  // Pre-releases sort before their release.
+  assert.equal(compatStatus({ desktop: '0.2.6-rc.1', serverMin: null, server: '0.2.7', desktopMin: '0.2.6' }).status, 'desktop-too-old');
+  assert.equal(compatStatus({ desktop: '0.2.6', serverMin: '0.2.6', server: '0.2.6-beta', desktopMin: null }).status, 'server-too-old');
+  // Unknown server version: nothing to say.
+  assert.equal(compatStatus({ desktop: '0.2.7', serverMin: '0.2.6', server: null }).status, 'unknown');
+});
+
+test('the update dialog names the side and the commands for this computer', () => {
+  const remoteDesktop = compatDialog(en, { edition: 'remote', platform: 'darwin', desktop: '0.2.5', server: '0.2.7', desktopMin: '0.2.6', serverMin: '0.2.6' });
+  assert.equal(remoteDesktop.side, 'desktop');
+  assert.match(remoteDesktop.commands, /webaitex-remote\/src && git pull --ff-only && cd electron && npm ci && npm run package:remote/);
+  assert.match(remoteDesktop.detail, /Desktop app: 0\.2\.5\nConnected server: 0\.2\.7/);
+  assert.match(remoteDesktop.detail, /Quit this app first/);
+  const remoteServer = compatDialog(en, { edition: 'remote', platform: 'linux', desktop: '0.2.7', server: '0.2.5', desktopMin: null, serverMin: '0.2.6', checkout: '/home/u/.local/share/webaitex' });
+  assert.equal(remoteServer.side, 'server');
+  assert.equal(remoteServer.commands, 'cd /home/u/.local/share/webaitex && git pull --ff-only && scripts/install.sh --service');
+  assert.match(compatDialog(en, { edition: 'remote', platform: 'linux', desktop: '0.2.7', server: '0.2.5', serverMin: '0.2.6' }).commands, /<server checkout>/);
+  const local = compatDialog(en, { edition: 'local', platform: 'win32', desktop: '0.2.5', server: '0.2.7', desktopMin: '0.2.6', serverMin: '0.2.6', checkout: '/home/mei/webaitex' });
+  assert.match(local.commands, /^cd \/home\/mei\/webaitex && git pull --ff-only && scripts\/install\.sh\ncd electron && npm ci && npm run package:local$/);
+  assert.match(local.detail, /WSL/);
+  assert.equal(compatDialog(en, { edition: 'local', platform: 'linux', desktop: '0.2.7', server: '0.2.7', desktopMin: '0.2.6', serverMin: '0.2.6' }), null, 'compatible: no dialog');
+  assert.equal(updateSteps({ edition: 'remote', platform: 'win32', side: 'desktop' }).commands[0].startsWith('cd %LOCALAPPDATA%\\WebAiTeX\\src'), true);
+  assert.equal(compatAboutLine(en, { desktop: '0.2.7', server: '0.2.6', serverMin: '0.2.6', desktopMin: '0.2.6' }), 'Compatible with this server.');
+});
+
+test('compatible versions: About names both, no warning', async () => {
+  const { v, warnings } = tracker({ 'http://127.0.0.1:9328': { version: '0.2.6', desktopMin: '0.2.6', passkeyHandoff: true, desktopFeatures: [{ label: 'x', since: '0.2.7' }] } });
   v.setOrigin('http://127.0.0.1:9328/');
   assert.equal(v.snapshot().status, 'checking');
-  assert.deepEqual(aboutLines(en, v.snapshot()), ['Desktop app: 0.2.5', 'Connected server: checking…']);
+  assert.deepEqual(aboutLines(en, v.snapshot()), ['Desktop app: 0.2.7', 'Connected server: checking…']);
   const s = await v.settled();
   assert.equal(s.status, 'known');
-  assert.deepEqual(aboutLines(en, s), ['Desktop app: 0.2.5', 'Connected server: 0.2.5']);
+  assert.equal(s.desktopMin, '0.2.6');
+  assert.equal(s.passkeyHandoff, true);
+  assert.deepEqual(s.features, [{ label: 'x', since: '0.2.7' }]);
+  assert.deepEqual(aboutLines(en, s), ['Desktop app: 0.2.7', 'Connected server: 0.2.6']);
   assert.deepEqual(warnings, []);
 });
 
-test('a newer desktop app or a newer server: one warning per server and version', async () => {
-  const servers = { 'https://a.example': { version: '0.2.4' }, 'https://b.example': { version: '0.2.6' } };
+test('an incompatible pair: one warning per server and version pair', async () => {
+  const servers = { 'https://a.example': { version: '0.2.5' }, 'https://b.example': { version: '0.2.9', desktopMin: '0.2.8' } };
   const { v, warnings } = tracker(servers);
   v.setOrigin('https://a.example/');
   await v.settled();
-  assert.deepEqual(warnings, [{ origin: 'https://a.example', desktop: '0.2.5', server: '0.2.4' }]);
-  const text = mismatchText(en, warnings[0]);
-  assert.match(text.detail, /Desktop app: 0\.2\.5\nConnected server: 0\.2\.4/);
-  assert.match(text.detail, /desktop app is newer/);
+  assert.deepEqual(warnings, [{ origin: 'https://a.example', desktop: '0.2.7', server: '0.2.5', desktopMin: null, serverMin: '0.2.6' }]);
   // Signing in, another repository, a reload or a reconnect to the same version: no repeat.
   await v.refresh();
   await v.refresh();
@@ -72,18 +110,15 @@ test('a newer desktop app or a newer server: one warning per server and version'
   assert.equal(v.snapshot().status, 'checking');
   await v.settled();
   assert.equal(warnings.length, 2);
-  assert.match(mismatchText(en, warnings[1]).detail, /server is newer/);
-  // Back to the first server, still 0.2.4: already shown in this session.
+  assert.equal(warnings[1].desktopMin, '0.2.8');
+  // Back to the first server, still 0.2.5: already shown in this session.
   v.setOrigin('https://a.example/');
   await v.settled();
   assert.equal(warnings.length, 2);
-  // The first server is upgraded, to a version that still differs: a new pair.
+  // Upgraded to a compatible version: nothing.
   servers['https://a.example'] = { version: '0.2.6' };
   await v.refresh();
-  assert.equal(warnings.length, 3);
-  servers['https://a.example'] = { version: '0.2.5' };
-  await v.refresh();
-  assert.equal(warnings.length, 3);
+  assert.equal(warnings.length, 2);
 });
 
 test('an unavailable server: About says so, and nothing is compared until it answers', async () => {
@@ -92,7 +127,7 @@ test('an unavailable server: About says so, and nothing is compared until it ans
   v.setOrigin('https://down.example');
   const s = await v.settled();
   assert.equal(s.status, 'unavailable');
-  assert.deepEqual(aboutLines(en, s), ['Desktop app: 0.2.5', 'Connected server: version not available']);
+  assert.deepEqual(aboutLines(en, s), ['Desktop app: 0.2.7', 'Connected server: version not available']);
   assert.deepEqual(warnings, []);
   servers['https://down.example'] = { version: '0.2.3' };
   await v.refresh();
@@ -105,30 +140,32 @@ test('an unavailable server: About says so, and nothing is compared until it ans
 test('switching servers ignores the old server’s late answer', async () => {
   let release;
   const slow = new Promise((r) => { release = r; });
-  const { v, warnings } = tracker({ 'https://old.example': () => slow, 'https://new.example': { version: '0.2.5' } });
+  const { v, warnings } = tracker({ 'https://old.example': () => slow, 'https://new.example': { version: '0.2.7' } });
   v.setOrigin('https://old.example');
   v.setOrigin('https://new.example');
   await v.settled();
   release({ version: '0.1.0' });
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(v.snapshot().server, '0.2.5');
+  assert.equal(v.snapshot().server, '0.2.7');
   assert.equal(v.snapshot().origin, 'https://new.example');
   assert.deepEqual(warnings, []);
   v.setOrigin(null);
-  assert.deepEqual(aboutLines(en, v.snapshot()), ['Desktop app: 0.2.5', 'Connected server: not connected']);
+  assert.deepEqual(aboutLines(en, v.snapshot()), ['Desktop app: 0.2.7', 'Connected server: not connected']);
 });
 
-test('About and the warning are translated in every language', () => {
+test('About and the update dialog are translated in every language', () => {
   for (const lang of LANGUAGES) {
     const t = (k, vars) => translate(lang, k, vars);
     for (const status of ['known', 'checking', 'unavailable', 'none']) {
-      for (const line of aboutLines(t, { desktop: '0.2.5', server: '0.2.4', status })) assert.ok(!/\{\w+\}/.test(line), `${lang}: ${line}`);
+      for (const line of aboutLines(t, { desktop: '0.2.7', server: '0.2.4', status })) assert.ok(!/\{\w+\}/.test(line), `${lang}: ${line}`);
     }
-    for (const server of ['0.2.4', '0.2.6', 'dev']) {
-      const m = mismatchText(t, { desktop: '0.2.5', server });
-      assert.ok(m.detail.includes('0.2.5') && m.detail.includes(server), lang);
-      assert.ok(!/\{\w+\}/.test(m.detail + m.title), lang);
+    for (const [edition, platform] of [['local', 'linux'], ['local', 'win32'], ['remote', 'darwin'], ['remote', 'win32']]) {
+      for (const [desktop, server, desktopMin] of [['0.2.5', '0.2.7', '0.2.6'], ['0.2.7', '0.2.5', null]]) {
+        const d = compatDialog(t, { edition, platform, desktop, server, desktopMin, serverMin: '0.2.6' });
+        assert.ok(d.detail.includes(desktop) && d.detail.includes(server), lang);
+        assert.ok(!/\{\w+\}/.test(d.detail + d.title), `${lang}: ${d.detail}`);
+      }
     }
-    assert.ok(t('continue').trim(), lang);
+    for (const k of ['copyCommands', 'openGuide', 'later']) assert.ok(t(k).trim(), lang);
   }
 });

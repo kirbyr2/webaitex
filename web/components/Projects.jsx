@@ -3,16 +3,17 @@
 //     tree, desktop apps) and create them (Create Project Entry dialog);
 //   - Electron Local: the home screen with native folder selection instead
 //     of the repository browser, File menu actions and Open Recent;
-//   - Electron Remote: a local folder paired with the server's starting
-//     directory, so that folders and entries opened on this computer open the
-//     same project on the server;
+//   - Electron Remote: folders and entries on this computer, translated with
+//     the local root (the folder that holds the same tree as the server root);
+//   - a repository outside the root: Move into the root…;
 //   - folders and entries dropped on a desktop app's window.
 // The desktop bridge is window.webaitexDesktop (electron/src/shared/preload.js).
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { openRepo, openResolved, openDirectoryWorkspace, closeRepo, errorToast, toast } from '../actions.js';
+import { openRepo, openResolved, openTarget, openDirectoryWorkspace, closeRepo, flushWorkspaceSave, errorToast, toast } from '../actions.js';
+import { MoveDialog } from '../repository-browser/transfer.jsx';
 import { NewRepoScreen } from '../repository-browser/NewRepo.jsx';
 import { refreshBrowser } from '../repository-browser/core.js';
 import { openContextMenu } from './ContextMenu.jsx';
@@ -358,108 +359,79 @@ export function DesktopHome() {
 }
 
 // ---------------------------------------------------------------------------
-// Electron Remote: paired folders.
+// Electron Remote: folders and entries on this computer, through the local
+// root (the folder on this computer that holds the same tree as the server
+// root). The app sends the path relative to the local root; the server
+// resolves it against its current root, so moving the tree on the server
+// only needs a new server root.
 
-/** The server's starting directory (the proposed paired root). */
-const serverRoot = () => api.get('/api/fs/root').then((r) => r.root);
+const rootAction = () => (bridge && typeof bridge.showRootDialog === 'function' ? [{ label: t('Root…'), id: 'set-local-root', primary: true, run: () => bridge.showRootDialog() }] : []);
 
-/** Open the pairing dialog; `retry` (a local path) opens again once paired. */
-export async function openPairing({ retry = null } = {}) {
-  let root = null;
-  try { root = await serverRoot(); } catch (e) { errorToast(e); return; }
-  const m = await bridge.mapping();
-  setState({ pairingDialog: { root, mapping: m.mapping, retry, at: Date.now() } });
-}
-
-function PairingDialog() {
-  const d = useStore((s) => s.pairingDialog || null);
-  return d ? <PairingForm key={d.at} d={d} /> : null;
-}
-
-function PairingForm({ d }) {
-  const [local, setLocal] = useState(d.mapping ? d.mapping.localRoot : null);
-  const [error, setError] = useState(null);
-  const close = () => setState({ pairingDialog: null });
-  const choose = async () => {
-    const r = await bridge.pickDirectory({ purpose: 'pair', root: d.root, defaultPath: local || undefined });
-    if (r) setLocal(r.native);
-  };
-  const save = async () => {
-    try {
-      await bridge.setMapping({ remoteRoot: d.root, localRoot: local });
-      close();
-      toast(t('{a} is now paired with {b}', { a: local, b: d.root }));
-      if (d.retry) bridge.openPath(d.retry);
-    } catch (e) { setError(e.message); }
-  };
-  const later = async () => { if (!d.mapping) await bridge.dismissPairing(); close(); };
-  const changed = d.mapping && d.mapping.remoteRoot !== d.root;
-  return (
-    <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div class="modal wide pairing-dialog" role="dialog" aria-modal="true" aria-label={t('Paired folders')}>
-        <div class="modal-title">{t('Paired folders')}</div>
-        <p class="muted small">{t('If you keep this server’s files in sync with a folder on this computer, pair the two folders once. Folders and .webaitex entries that you then open on this computer (double-click, drag and drop, the File menu or the file manager) open the same project on the server.')}</p>
-        <div class="problem-path"><span class="muted small">{t('Server folder (the repository browser’s starting directory)')}</span><code data-remote-root>{d.root}</code></div>
-        {changed && <div class="file-banner warn">{t('The server’s starting directory changed. It was {p} when you paired the folders.', { p: d.mapping.remoteRoot })}</div>}
-        <div class="problem-path"><span class="muted small">{t('Folder on this computer')}</span>{local ? <code data-local-root>{local}</code> : <span class="muted">{t('not chosen')}</span>}</div>
-        <div><button class="btn small" data-action="choose-local-root" onClick={choose}>{t('Choose…')}</button></div>
-        <p class="muted small">{t('WebAiTeX does not sync files. The pairing is saved on this computer for this server only; the starting directory still only sets where the repository browser starts.')}</p>
-        {error && <div class="file-banner warn" role="alert">{error}</div>}
-        <div class="modal-actions">
-          {d.mapping
-            ? <button class="btn danger" data-action="remove-pairing" onClick={async () => { await bridge.removeMapping(); close(); }}>{t('Remove pairing')}</button>
-            : <button class="btn" data-action="pair-later" onClick={later}>{t('Not now')}</button>}
-          <button class="btn" onClick={close}>{t('Cancel')}</button>
-          <button class="btn primary" data-action="save-pairing" disabled={!local} onClick={save}>{t('Save')}</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** A folder or entry on this computer (Remote): open its project on the server through the pairing. */
-async function openMapped(req) {
-  const review = { label: t('Review pairing'), id: 'review-pairing', run: () => openPairing({ retry: req.native }) };
-  const browse = (dir) => ({ label: t('Browse the server'), id: 'browse-server', run: () => browseServer(dir || req.remoteRoot) });
-  let root;
-  try { root = await serverRoot(); } catch (e) { errorToast(e); return; }
-  if (root !== req.remoteRoot) {
-    showProblem({
-      title: t('The server’s starting directory changed'),
-      body: t('The pairing uses the server folder from when it was set up. Review the pairing, or browse the server.'),
-      paths: [[t('Paired server folder'), req.remoteRoot], [t('Current starting directory'), root], [t('Folder on this computer'), req.localRepo]],
-      actions: [browse(root), { ...review, primary: true }],
-    });
-    return;
-  }
+/** A folder or entry on this computer, relative to the local root (Remote). */
+async function openRelative(req) {
   let r;
-  try { r = await api.get('/api/fs/resolve', { repo: req.rel, base: req.remoteRoot, ...(req.open ? { file: req.open } : {}) }); } catch (e) {
+  try { r = await api.get('/api/fs/resolve', { repo: req.rel, ...(req.open ? { file: req.open } : {}) }); } catch (e) {
     const d = e.data || {};
     showProblem({
       title: d.reason === 'not-repo' ? t('This folder on the server is not a Git repository') : t('This project was not found on the server'),
-      body: d.reason === 'not-repo' ? null : t('It may not have synced yet, it may have moved, or the pairing may not match.'),
-      paths: [[t('Folder on this computer'), req.localRepo], [t('Folder on the server'), d.path || `${req.remoteRoot}/${req.rel}`]],
-      actions: [browse(d.path ? parentOf(d.path) : req.remoteRoot), review],
+      body: d.reason === 'not-repo' ? null : t('It may not have synced yet, or it may have moved. Check that the local root holds the same tree as the server root.'),
+      paths: [[t('Folder on this computer'), req.localRepo || req.native], [t('Folder on the server'), d.path || req.rel]],
+      actions: [{ label: t('Browse the server'), id: 'browse-server', run: () => browseServer(d.path ? parentOf(d.path) : null) }, ...rootAction().map((a) => ({ ...a, primary: false }))],
     });
     return;
   }
   await openResolved(r);
 }
 
-function mappedProblem(req) {
-  if (req.reason === 'no-mapping') { openPairing({ retry: req.native }); return; }
-  const review = { label: t('Review pairing'), id: 'review-pairing', primary: true, run: () => openPairing({ retry: req.native }) };
-  const browse = { label: t('Browse the server'), id: 'browse-server', run: () => browseServer(req.remoteRoot) };
-  if (req.reason === 'outside-mapping') {
+function relativeProblem(req) {
+  if (req.reason === 'no-root' || req.reason === 'outside-root') {
     showProblem({
-      title: t('This folder is outside the paired folder'),
-      body: t('Only folders and entries inside the paired folder can be opened on the server.'),
-      paths: [[t('Target'), req.localRepo || req.native], [t('Paired folder on this computer'), req.localRoot], [t('Paired server folder'), req.remoteRoot]],
-      actions: [browse, review],
+      title: req.reason === 'no-root' ? t('Set this computer’s root first') : t('This folder is outside this computer’s root'),
+      body: t('Electron Remote finds a local folder on the server through the local root: the folder on this computer that holds the same tree as the server root. Only folders and entries inside it can be opened.'),
+      paths: [[t('Target'), req.localRepo || req.native], [t('This computer’s root'), req.localRoot]],
+      actions: rootAction(),
     });
     return;
   }
   showProblem({ title: t('This project entry cannot be opened'), body: entryReasons()[req.reason] || req.reason, paths: [[t('Project entry'), req.native]] });
+}
+
+/** A desktop app before 0.2.7 (paired folders): resolved below the paired server folder. */
+async function openMappedLegacy(req) {
+  let r;
+  try { r = await api.get('/api/fs/resolve', { repo: req.rel, base: req.remoteRoot, ...(req.open ? { file: req.open } : {}) }); } catch (e) {
+    showProblem({ title: t('This project was not found on the server'), body: e.message, paths: [[t('Folder on this computer'), req.localRepo]] });
+    return;
+  }
+  await openResolved(r);
+}
+
+// ---------------------------------------------------------------------------
+// Move into the root…: a repository outside the root moves into a folder
+// inside it (the repository browser's move dialog); its link items then
+// become available.
+
+export function moveIntoRoot(repoPath) {
+  flushWorkspaceSave();
+  closeRepo();
+  setState({ rootMove: { repo: repoPath, at: Date.now() } });
+}
+
+function RootMoveDialog() {
+  const d = useStore((s) => s.rootMove || null);
+  const root = useStore((s) => (s.settings || {}).fileBrowserRoot || (s.serverInfo || {}).home || '/');
+  const moved = useRef(null);
+  if (!d) return null;
+  return <MoveDialog key={d.at} sources={[d.repo]} start={root}
+    onDone={(dest) => { moved.current = `${dest === '/' ? '' : dest}/${base(d.repo)}`; }}
+    onClose={() => {
+      // Moved: open it at its new place (its links now work); canceled: open it again where it was.
+      const next = moved.current || d.repo;
+      if (moved.current) toast(t('Moved to {p}', { p: moved.current }));
+      moved.current = null;
+      setState({ rootMove: null });
+      openRepo(next).catch(errorToast);
+    }} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -479,8 +451,11 @@ async function handleRequest(req) {
   if (req.kind === 'error') systemProblem(req);
   else if (req.kind === 'folder') await openLocalFolder(req);
   else if (req.kind === 'entry') await openLocalEntry(req);
-  else if (req.kind === 'mapped') await openMapped(req);
-  else if (req.kind === 'mapped-error') mappedProblem(req);
+  else if (req.kind === 'relative') await openRelative(req);
+  else if (req.kind === 'relative-error') relativeProblem(req);
+  else if (req.kind === 'target') await openTarget(req.repo, req.file || null);
+  else if (req.kind === 'mapped') await openMappedLegacy(req);
+  else if (req.kind === 'mapped-error') relativeProblem({ ...req, reason: req.reason === 'no-mapping' ? 'no-root' : req.reason === 'outside-mapping' ? 'outside-root' : req.reason });
 }
 
 async function handleMenu(m) {
@@ -490,12 +465,15 @@ async function handleMenu(m) {
     openEntryDialog({ repo: s.repo && !s.repo.directoryOnly ? s.repo.path : null });
   } else if (m.action === 'open-recent') await openRecent(m.path);
   else if (m.action === 'clear-recent') { try { await api.post('/api/fs/recent/clear', {}); } catch (e) { errorToast(e); } syncRecent(); }
-  else if (m.action === 'pairing') openPairing();
+  else if (m.action === 'move-into-root') { const r = getState().repo; if (r && !r.directoryOnly) moveIntoRoot(r.path); }
 }
 
 /** Dropping a folder or entry on the window (where no other part of the page takes the drop). */
 function setupDrops() {
-  const droppable = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
+  const types = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])];
+  // A link dragged from a browser or a notes app: opened like File → Open Link….
+  const linkDrop = (e) => !types(e).includes('Files') && types(e).includes('text/uri-list') && typeof bridge.openLink === 'function';
+  const droppable = (e) => types(e).includes('Files') || linkDrop(e);
   window.addEventListener('dragover', (e) => {
     if (e.defaultPrevented || !droppable(e)) return;
     e.preventDefault();
@@ -504,6 +482,11 @@ function setupDrops() {
   window.addEventListener('drop', (e) => {
     if (e.defaultPrevented || !droppable(e)) return;
     e.preventDefault();
+    if (linkDrop(e)) {
+      const url = (e.dataTransfer.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#'));
+      if (url) bridge.openLink(url.trim());
+      return;
+    }
     const item = [...(e.dataTransfer.items || [])].find((i) => i.kind === 'file');
     const entry = item && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
     const f = e.dataTransfer.files[0];
@@ -526,51 +509,11 @@ export async function startDesktopProjects() {
     else if (msg.type === 'menu') handleMenu(msg).catch(errorToast);
   });
   if (nativeProjects) syncRecent();
-  if (desktopEdition === 'remote') {
-    // First connection to this server: offer to pair folders (once; Settings → Desktop app later).
-    const m = await bridge.mapping();
-    if (!m.mapping && !m.dismissed && !getState().pairingDialog) openPairing();
-  }
 }
 
 /** The repository list changed (a repository opened): keep Open Recent current. */
 export function DesktopProjects() {
   const repoPath = useStore((s) => (s.repo && !s.repo.directoryOnly ? s.repo.path : null));
   useEffect(() => { if (nativeProjects && repoPath) syncRecent(); }, [repoPath]);
-  return <><ProblemDialog /><EntryDialog /><NewRepoDialog />{bridge && desktopEdition === 'remote' && <PairingDialog />}</>;
-}
-
-// ---------------------------------------------------------------------------
-// Settings → Desktop app.
-
-export function DesktopSettings() {
-  const [ig, setIg] = useState(null);
-  const [m, setM] = useState(null);
-  const pairing = useStore((s) => s.pairingDialog);
-  useEffect(() => { bridge.integration().then(setIg).catch(() => setIg(null)); }, []);
-  useEffect(() => { if (desktopEdition === 'remote') bridge.mapping().then(setM).catch(() => {}); }, [pairing]);
-  const fm = bridge.platform === 'darwin' ? t('Finder (a Quick Action)') : bridge.platform === 'win32' ? t('File Explorer (the folder context menu)') : t('the file manager (Nautilus scripts, Dolphin and Nemo)');
-  return (
-    <div class="desktop-settings">
-      {desktopEdition === 'remote' && (
-        <section id="paired-folders">
-          <h4>{t('Paired folders')}</h4>
-          {m && m.mapping ? (
-            <>
-              <div class="problem-path"><span class="muted small">{t('Server folder')}</span><code>{m.mapping.remoteRoot}</code></div>
-              <div class="problem-path"><span class="muted small">{t('Folder on this computer')}</span><code>{m.mapping.localRoot}</code></div>
-            </>
-          ) : <p class="muted small">{t('No folders are paired with this server.')}</p>}
-          <button class="btn small" data-action="edit-pairing" onClick={() => openPairing()}>{m && m.mapping ? t('Change…') : t('Pair folders…')}</button>
-        </section>
-      )}
-      <section id="file-manager">
-        <h4>{t('Open in WebAiTeX')}</h4>
-        <p class="muted small">{t('Adds “Open in WebAiTeX” for folders and .webaitex entries to {fm}. Folders still open as before by default.', { fm })}</p>
-        {ig && !ig.available && <p class="muted small">{t('Available in the packaged app only.')}</p>}
-        <label class="check"><input type="checkbox" data-action="file-manager" disabled={!ig || !ig.available} checked={!!(ig && ig.installed)}
-          onChange={async (e) => { const on = e.currentTarget.checked; try { setIg(await bridge.setIntegration(on)); } catch (err) { errorToast(err); } }} /> {t('Show “Open in WebAiTeX” in the file manager')}</label>
-      </section>
-    </div>
-  );
+  return <><ProblemDialog /><EntryDialog /><NewRepoDialog /><RootMoveDialog /></>;
 }

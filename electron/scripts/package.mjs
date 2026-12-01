@@ -37,7 +37,7 @@ function parseArgs(argv) {
   return o;
 }
 
-/** Info.plist additions: the document types the app opens. */
+/** Info.plist additions: the document types the app opens, and webaitex:// links. */
 function macDocumentTypes() {
   const uti = 'io.github.kirbyr2.webaitex.entry';
   return {
@@ -45,6 +45,9 @@ function macDocumentTypes() {
       { CFBundleTypeName: 'Folder', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Alternate', LSItemContentTypes: ['public.folder'] },
       { CFBundleTypeName: 'WebAiTeX project entry', CFBundleTypeRole: 'Viewer', LSHandlerRank: 'Default', LSItemContentTypes: [uti] },
     ],
+    // Both editions declare webaitex://; Launch Services picks one, and that app hands a link
+    // for the other edition's server over to it (src/shared/linkroute.js).
+    CFBundleURLTypes: [{ CFBundleURLName: 'io.github.kirbyr2.webaitex.link', CFBundleURLSchemes: ['webaitex'] }],
     // Imported, not exported: both editions declare it, and neither owns it.
     UTImportedTypeDeclarations: [
       { UTTypeIdentifier: uti, UTTypeDescription: 'WebAiTeX project entry', UTTypeConformsTo: ['public.data'], UTTypeTagSpecification: { 'public.filename-extension': ['webaitex'] } },
@@ -67,6 +70,8 @@ async function main() {
   // Only this edition's code: the Remote app has no backend code at all.
   const parts = ['main.js', 'shared', o.edition, ...(o.edition === 'remote' ? ['pages'] : [])];
   for (const part of parts) copyDir(path.join(root, 'src', part), path.join(app, 'src', part));
+  // The lowest server version this app needs (and the server's features list), read at run time.
+  fs.copyFileSync(path.join(root, '..', 'shared', 'compat.json'), path.join(app, 'src', 'shared', 'compat.json'));
   fs.writeFileSync(path.join(app, 'edition.json'), `${JSON.stringify({ edition: o.edition })}\n`);
   fs.writeFileSync(path.join(app, 'package.json'), `${JSON.stringify({
     name: `webaitex-${o.edition}`, productName: ed.productName, version: pkg.version, description: ed.description,

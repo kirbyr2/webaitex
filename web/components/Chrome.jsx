@@ -5,7 +5,8 @@ import { useStore, setState } from '../store.js';
 import { holdToast } from '../actions.js';
 import { t, LANGUAGES, saveLanguage } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
-import { PasskeySignIn } from './Passkeys.jsx';
+import { PasskeySignIn, BrowserPasskeySignIn } from './Passkeys.jsx';
+import { compareHost } from '../../shared/hostcheck.js';
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 /** A plausible IPv4 or IPv6 address (the server validates it again). */
@@ -39,7 +40,7 @@ export async function browserOutboundIp(timeoutMs = 4000) {
 }
 
 /** Approval of a sign-in request in the SSH terminal (`webaitex login <id>`), then its response code. */
-function SshApproval({ onDone, compact = false }) {
+function SshApproval({ onDone, compact = false, blocked = false }) {
   const [code, setCode] = useState('');
   const [request, setRequest] = useState(null);
   const [error, setError] = useState(null);
@@ -60,7 +61,7 @@ function SshApproval({ onDone, compact = false }) {
     catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
-  useEffect(() => { begin(); return () => clearTimeout(timer.current); }, []);
+  useEffect(() => { if (!blocked) begin(); return () => clearTimeout(timer.current); }, [blocked]);
   // Follow the request: approved / denied in the terminal, or expired.
   const [state, setLoginState] = useState('pending');
   useEffect(() => {
@@ -109,8 +110,8 @@ function SshApproval({ onDone, compact = false }) {
       {(state === 'expired' || state === 'unknown') && <div class="login-state bad" role="alert">{t('This sign-in request expired.')} <button type="button" class="linkish" onClick={begin}>{t('New sign-in request')}</button></div>}
       <input class="code-input" autocomplete="one-time-code" spellcheck={false} placeholder={t('Response code')} aria-label={t('Response code')} value={code} onInput={(e) => setCode(e.currentTarget.value)} />
       {error && <div class="error small" role="alert">{error}</div>}
-      <button type="submit" class="btn primary big" disabled={!request || !code.trim() || busy}>{t('Sign in')}</button>
-      <button type="button" class="btn ghost small" disabled={busy} onClick={begin}>{t('New sign-in request')}</button>
+      <button type="submit" class="btn primary big" disabled={blocked || !request || !code.trim() || busy}>{t('Sign in')}</button>
+      <button type="button" class="btn ghost small" disabled={blocked || busy} onClick={begin}>{t('New sign-in request')}</button>
     </form>
   );
 }
@@ -118,7 +119,7 @@ function SshApproval({ onDone, compact = false }) {
 const CHANNEL_NAMES = { telegram: 'Telegram', smtp: 'email' };
 
 /** A browser away for more than 30 days: a code from the selected channels, with SSH approval always offered. */
-function CodeVerification({ channels, onDone }) {
+function CodeVerification({ channels, onDone, blocked = false }) {
   const [req, setReq] = useState(null);
   const [code, setCode] = useState('');
   const [error, setError] = useState(null);
@@ -129,7 +130,7 @@ function CodeVerification({ channels, onDone }) {
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
-  useEffect(() => { send(); }, []);
+  useEffect(() => { if (!blocked) send(); }, [blocked]);
   const submit = async (e) => {
     e.preventDefault();
     if (!req || busy) return;
@@ -146,8 +147,8 @@ function CodeVerification({ channels, onDone }) {
       {req && req.errors && Object.entries(req.errors).map(([c, m]) => <div key={c} class="login-state bad" role="alert">{t('{c} delivery failed: {m}', { c: t(CHANNEL_NAMES[c] || c), m })}</div>)}
       <input class="code-input verify-code" inputMode="numeric" autocomplete="one-time-code" spellcheck={false} maxLength={6} placeholder={t('Verification code')} aria-label={t('Verification code')} value={code} onInput={(e) => setCode(e.currentTarget.value.replace(/\D/g, ''))} />
       {error && <div class="error small" role="alert">{error}</div>}
-      <button type="submit" class="btn primary big" disabled={!req || code.trim().length !== 6 || busy}>{t('Verify')}</button>
-      <button type="button" class="btn ghost small" disabled={busy} onClick={send}>{t('Send a new code')}</button>
+      <button type="submit" class="btn primary big" disabled={blocked || !req || code.trim().length !== 6 || busy}>{t('Verify')}</button>
+      <button type="button" class="btn ghost small" disabled={blocked || busy} onClick={send}>{t('Send a new code')}</button>
     </form>
   );
 }
@@ -188,25 +189,69 @@ export function ServerVersion({ class: cls = '' }) {
   return <span class={`server-version ${cls}`} data-server-version={version} title={label} aria-label={label}>v{version}</span>;
 }
 
+/**
+ * A reverse proxy that does not forward the public host and port: from the
+ * Host header that GET /api/auth reports (before any sign-in is tried), or
+ * from a rejected request's reason (403 Cross-origin request rejected).
+ */
+export function hostProblem(info, rejected = null) {
+  if (rejected && (rejected.reason === 'host-port-mismatch' || rejected.reason === 'origin-mismatch')) {
+    let expected = location.host;
+    try { expected = new URL(rejected.origin).host; } catch { /* the page's own */ }
+    return { reason: rejected.reason, expected, host: rejected.host || '' };
+  }
+  if (!info || typeof info.host !== 'string' || !info.host) return null; // a server older than this check
+  return compareHost({ origin: location.origin, host: info.host });
+}
+
+export function HostWarning({ problem }) {
+  if (!problem) return null;
+  const nginx = <code>proxy_set_header Host $http_host;</code>;
+  return (
+    <div class="file-banner warn host-warning" role="alert" data-host-problem={problem.reason}>
+      {problem.reason === 'host-port-mismatch' ? (
+        <>
+          <p><b>{t('The reverse proxy drops the port from the Host header.')}</b></p>
+          <p>{t('The browser uses {b}, but the server received {s}.', { b: problem.expected, s: problem.host || t('(none)') })}</p>
+          <p>{t('In nginx, set this inside the location block, then reload nginx:')} {nginx}</p>
+        </>
+      ) : (
+        <>
+          <p><b>{t('The reverse proxy does not forward the address the browser uses.')}</b></p>
+          <p>{t('The browser uses {b}, but the server received {s}.', { b: problem.expected, s: problem.host || t('(none)') })}</p>
+          <p>{t('The proxy must forward the public host name and port unchanged. In nginx:')} {nginx}</p>
+        </>
+      )}
+      <p class="muted small">{t('Signing in is disabled until this is fixed, because every sign-in request would be rejected.')}</p>
+    </div>
+  );
+}
+
 export function Login({ onDone }) {
   const revoked = useStore((s) => s.revoked);
   const verify = useStore((s) => s.auth && s.auth.verify);
+  const info = useStore((s) => s.authInfo || null);
+  const rejected = useStore((s) => s.originRejected || null);
+  const problem = hostProblem(info, rejected);
+  const blocked = !!problem;
   const channels = (verify && verify.channels) || [];
   return (
     <div class="login">
       <LanguageSwitcher />
       <div class="login-card">
         <h1 class="login-logo"><img src="/logo.svg" alt="WebAiTeX" width="236" height="58" /><ServerVersion class="login-version" /></h1>
+        <HostWarning problem={problem} />
         {revoked && <div class="file-banner warn">{t('This session was revoked. Sign in again.')}</div>}
         {verify ? (
           <>
             <div class="login-state info" role="status">{t('Your last visit from this browser was more than 30 days ago. Verify to continue.')}</div>
-            <PasskeySignIn onDone={onDone} />
-            {channels.length > 0 && <CodeVerification channels={channels} onDone={onDone} />}
+            <BrowserPasskeySignIn onDone={onDone} blocked={blocked} info={info} />
+            <PasskeySignIn onDone={onDone} blocked={blocked} />
+            {channels.length > 0 && <CodeVerification channels={channels} onDone={onDone} blocked={blocked} />}
             {channels.length > 0 && <div class="login-or"><span>{t('or approve over SSH')}</span></div>}
-            <SshApproval onDone={onDone} compact={channels.length > 0} />
+            <SshApproval onDone={onDone} compact={channels.length > 0} blocked={blocked} />
           </>
-        ) : <><PasskeySignIn onDone={onDone} /><SshApproval onDone={onDone} /></>}
+        ) : <><BrowserPasskeySignIn onDone={onDone} blocked={blocked} info={info} /><PasskeySignIn onDone={onDone} blocked={blocked} /><SshApproval onDone={onDone} blocked={blocked} /></>}
       </div>
     </div>
   );

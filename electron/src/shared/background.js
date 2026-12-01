@@ -35,7 +35,26 @@ function cleanNotification(p) {
   const id = str(p.id, 100);
   const title = str(p.title, MAX_TITLE).trim();
   if (!id || !/^[\w.:-]+$/.test(id) || !title) return null;
-  return { id, title, body: str(p.body, MAX_BODY), silent: p.silent === true };
+  const repo = typeof p.repo === 'string' && p.repo.startsWith('/') && p.repo.length < 4096 ? p.repo : null;
+  // The event the click opens (handed to whichever window opens it): small, plain JSON only.
+  let event = null;
+  if (p.event && typeof p.event === 'object') {
+    try { const j = JSON.stringify(p.event); if (j.length <= 4096) event = JSON.parse(j); } catch { event = null; }
+  }
+  return { id, title, body: str(p.body, MAX_BODY), silent: p.silent === true, repo, event };
+}
+
+/**
+ * Where a notification's click goes: the window that shows its repository,
+ * else the window that showed the notification (if still open), else the
+ * last used one. windows: [{ id, repo, lastUsed }].
+ */
+function clickTarget({ windows, repo, sourceId }) {
+  const showing = repo && windows.filter((w) => w.repo === repo).sort((a, b) => b.lastUsed - a.lastUsed)[0];
+  if (showing) return showing.id;
+  if (windows.some((w) => w.id === sourceId)) return sourceId;
+  const last = windows.slice().sort((a, b) => b.lastUsed - a.lastUsed)[0];
+  return last ? last.id : null;
 }
 
 /** Windows: the app's notification identity for this user (an unpackaged app registers its AppUserModelID). */
@@ -59,7 +78,7 @@ function trayMenuTemplate({ t, appName, keepInBackground, actions }) {
 
 /**
  * Wire notifications, the tray icon and close-to-background into a shell.
- * electron: the Electron module; shell: { store, t, icon, window, isAppUrl, appName }.
+ * electron: the Electron module; shell: { store, t, icon, entries(), lastEntry(), showEntry(e), entryOf(win), isAppUrl, appName, reopen }.
  */
 function setupBackground(electron, shell) {
   const { app, ipcMain, Notification, Tray, Menu, nativeImage } = electron;
@@ -72,13 +91,11 @@ function setupBackground(electron, shell) {
     return typeof v === 'boolean' ? v : defaultKeepInBackground(process.platform);
   };
 
+  /** Tray Show, a click: the last used window (a new one when none is open). */
   function showWindow() {
-    const win = shell.window;
-    if (!win || win.isDestroyed()) { if (shell.reopen) shell.reopen(); return; }
-    if (win.isMinimized()) win.restore();
-    if (!win.isVisible()) win.show();
-    win.focus();
-    if (process.platform === 'darwin' && app.dock) app.dock.show();
+    const e = shell.lastEntry();
+    if (!e) { if (shell.reopen) shell.reopen(); return; }
+    shell.showEntry(e);
   }
 
   function trayImage() {
@@ -110,15 +127,28 @@ function setupBackground(electron, shell) {
     if (shell.onChange) shell.onChange();
   }
 
-  function notify(p) {
-    if (!Notification.isSupported()) return false;
+  // Show System Notifications (the menu bar; this computer's setting).
+  const systemNotifications = () => shell.store.get('systemNotifications') !== false;
+  function setSystemNotifications(on) {
+    shell.store.set('systemNotifications', !!on);
+    if (shell.onChange) shell.onChange();
+  }
+
+  /** A native notification, only while no WebAiTeX window is in focus (the focused window shows a popup). */
+  function notify(p, source) {
+    if (!Notification.isSupported() || !systemNotifications()) return false;
+    if (shell.entries().some((e) => e.win.isFocused() && e.win.isVisible())) return false;
     const n = new Notification({ title: p.title, body: p.body, silent: p.silent, ...(shell.icon && process.platform !== 'darwin' ? { icon: shell.icon } : {}) });
     const forget = () => live.delete(p.id);
+    const sourceId = source ? source.id : null;
     n.on('click', () => {
       forget();
-      showWindow();
-      const win = shell.window;
-      if (win && !win.isDestroyed()) win.webContents.send('desktop:notification-click', p.id);
+      const list = shell.entries();
+      const id = clickTarget({ windows: list.map((e) => ({ id: e.id, repo: e.repo, lastUsed: e.lastUsed })), repo: p.repo, sourceId });
+      const e = list.find((x) => x.id === id);
+      if (!e) { if (shell.reopen) shell.reopen(); return; }
+      shell.showEntry(e);
+      e.win.webContents.send('desktop:notification-click', p.id, p.event);
     });
     n.on('close', forget);
     n.on('failed', forget);
@@ -133,12 +163,20 @@ function setupBackground(electron, shell) {
   const fromApp = (ev) => !!(ev.senderFrame && ev.senderFrame === ev.sender.mainFrame && shell.isAppUrl(ev.senderFrame.url));
   ipcMain.handle('desktop:state', (ev) => {
     if (!fromApp(ev)) throw new Error('not allowed');
-    return { notifications: Notification.isSupported(), keepInBackground: keep(), platform: process.platform, edition: shell.edition };
+    return { notifications: Notification.isSupported(), systemNotifications: systemNotifications(), keepInBackground: keep(), platform: process.platform, edition: shell.edition };
   });
   ipcMain.handle('desktop:notify', (ev, payload) => {
     if (!fromApp(ev)) throw new Error('not allowed');
     const p = cleanNotification(payload);
-    return p ? notify(p) : false;
+    return p ? notify(p, shell.entryOf(electron.BrowserWindow.fromWebContents(ev.sender))) : false;
+  });
+  // The page's earlier choice (its localStorage, before 0.2.7), carried over once.
+  ipcMain.handle('desktop:adopt-system-notifications', (ev, on) => {
+    if (!fromApp(ev) || typeof on !== 'boolean') throw new Error('not allowed');
+    if (shell.store.get('systemNotificationsAdopted')) return systemNotifications();
+    shell.store.set('systemNotificationsAdopted', true);
+    setSystemNotifications(on);
+    return systemNotifications();
   });
   ipcMain.handle('desktop:set-keep-in-background', (ev, on) => {
     if (!fromApp(ev) || typeof on !== 'boolean') throw new Error('not allowed');
@@ -160,11 +198,17 @@ function setupBackground(electron, shell) {
     updateTray,
     setKeepInBackground,
     keepInBackground: keep,
+    setSystemNotifications,
+    systemNotifications,
     get quitting() { return quitting; },
-    /** Attach to the main window: closing it hides it while the app keeps running in the background. */
+    /**
+     * Attach to a window: closing the last open window hides it while the app
+     * keeps running in the background; other windows close.
+     */
     attach(win) {
       win.on('close', (e) => {
-        if (closeAction({ quitting, keepInBackground: keep() }) !== 'hide') return;
+        const others = shell.entries().filter((x) => x.win !== win && x.win.isVisible());
+        if (others.length || closeAction({ quitting, keepInBackground: keep() }) !== 'hide') return;
         e.preventDefault();
         if (win.isFullScreen()) { win.once('leave-full-screen', () => win.hide()); win.setFullScreen(false); } else win.hide();
         if (!hintShown && Notification.isSupported()) {
@@ -177,4 +221,4 @@ function setupBackground(electron, shell) {
   };
 }
 
-module.exports = { setupBackground, closeAction, cleanNotification, trayMenuTemplate, defaultKeepInBackground, windowsAumidCommands };
+module.exports = { setupBackground, closeAction, cleanNotification, clickTarget, trayMenuTemplate, defaultKeepInBackground, windowsAumidCommands };

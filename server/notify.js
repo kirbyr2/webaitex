@@ -14,7 +14,8 @@
 //   taskStopFailed – an automatic stop condition was reached but stopping failed
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { loadConfig, saveConfig } from './config.js';
+import { loadConfig, saveConfig, fileBrowserRoot } from './config.js';
+import { relativeTo } from '../shared/links.js';
 import { sendMail, SmtpError, TLS_MODES, redactSecrets } from './smtp.js';
 
 export const EVENT_TYPES = ['loginCode', 'loginLog', 'aiWaiting', 'longTask'];
@@ -266,6 +267,11 @@ const AGENT = { codex: 'Codex', claude: 'Claude Code' };
 function linkFor(type, action, extra = {}) {
   const base = notificationConfig().linkBase;
   if (!base) return '';
+  // The repository relative to the server root, as every stored link writes it (absolute outside the root).
+  if (extra.repo) {
+    const rel = relativeTo(fileBrowserRoot(), extra.repo);
+    if (rel !== null) extra = { ...extra, repo: rel };
+  }
   const u = new URL(base);
   u.searchParams.set('notify', action);
   u.searchParams.set('type', type);

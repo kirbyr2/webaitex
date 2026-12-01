@@ -1,60 +1,165 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildMenuTemplate } = require('../src/shared/menu');
+const { buildMenuTemplate, dockMenuTemplate, toAccelerator, nativeShortcuts, PAGE_ACTIONS, FIXED_KEYS } = require('../src/shared/menu');
 const { LANGUAGES, translate } = require('../src/shared/i18n');
 
 // Roles of Electron's MenuItem (https://www.electronjs.org/docs/latest/api/menu-item#roles).
 const ROLES = new Set(['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'delete', 'selectAll', 'reload', 'forceReload', 'toggleDevTools', 'resetZoom', 'zoomIn', 'zoomOut', 'togglefullscreen', 'window', 'minimize', 'close', 'help', 'about', 'services', 'hide', 'hideOthers', 'unhide', 'quit', 'startSpeaking', 'stopSpeaking', 'zoom', 'front', 'appMenu', 'fileMenu', 'editMenu', 'viewMenu', 'shareMenu', 'recentDocuments', 'toggleTabBar', 'selectNextTab', 'selectPreviousTab', 'showAllTabs', 'mergeAllWindows', 'clearRecentDocuments', 'moveTabToNewWindow', 'windowMenu']);
+const PLATFORMS = ['darwin', 'win32', 'linux'];
+const EDITIONS = ['local', 'remote'];
 const noop = () => {};
-const actions = { about: noop, changeServer: noop, closeWindow: noop, toggleDevTools: noop, help: noop, reportIssue: noop, github: noop, showServerLog: noop };
-const build = (platform, edition, lang = 'en') => buildMenuTemplate({ platform, edition, appName: 'WebAiTeX', t: (k, v) => translate(lang, k, v), actions });
-const items = (template) => template.flatMap((m) => [m, ...(m.submenu || [])]);
+const baseActions = () => ({
+  about: noop, page: noop, newWindow: noop, openLink: noop, changeServer: noop, root: noop, closeWindow: noop, toggleDevTools: noop,
+  help: noop, reportIssue: noop, github: noop, showServerLog: noop,
+  setKeepInBackground: noop, setSystemNotifications: noop, setOpenInNewWindow: noop,
+  openFolder: noop, openEntry: noop, newRepo: noop, createEntry: noop, openRecent: noop, clearRecent: noop, setIntegration: noop,
+});
+const build = (platform, edition, { lang = 'en', page = null, actions = baseActions(), ...rest } = {}) => buildMenuTemplate({ platform, edition, appName: 'WebAiTeX', t: (k, v) => translate(lang, k, v), actions, page, ...rest });
+const items = (template) => template.flatMap((m) => [m, ...(m.submenu || []).flatMap((i) => [i, ...(i.submenu || [])])]);
+const byId = (template, id) => items(template).find((i) => i.id === id);
 const ids = (template) => items(template).map((i) => i.id).filter(Boolean);
 const top = (template) => template.map((m) => m.label);
+const allEnabled = Object.fromEntries(Object.keys(PAGE_ACTIONS).map((id) => [id, true]));
 
 test('menus per platform', () => {
   assert.deepEqual(top(build('darwin', 'remote')), ['WebAiTeX', 'File', 'Edit', 'View', 'Window', 'Help']);
   assert.deepEqual(top(build('linux', 'remote')), ['File', 'Edit', 'View', 'Window', 'Help']);
   assert.deepEqual(top(build('win32', 'local')), ['File', 'Edit', 'View', 'Window', 'Help']);
   const mac = build('darwin', 'local');
-  assert.deepEqual(mac[0].submenu.filter((i) => i.role).map((i) => i.role), ['about', 'services', 'hide', 'hideOthers', 'unhide', 'quit']);
+  // About and Settings… are WebAiTeX's own items on macOS (About shows the server's version too).
+  assert.deepEqual(mac[0].submenu.filter((i) => i.id).map((i) => i.id), ['about', 'page-openSettings']);
+  assert.deepEqual(mac[0].submenu.filter((i) => i.role).map((i) => i.role), ['services', 'hide', 'hideOthers', 'unhide', 'quit']);
   assert.ok(items(build('win32', 'local')).some((i) => i.role === 'quit' && i.label === 'Exit'));
   assert.ok(items(build('linux', 'local')).some((i) => i.role === 'quit' && i.label === 'Quit WebAiTeX'));
-  for (const p of ['win32', 'linux']) assert.ok(ids(build(p, 'local')).includes('about'), p);
-});
-
-test('Change Server Address is in the Remote edition only', () => {
-  for (const p of ['darwin', 'win32', 'linux']) {
-    assert.ok(ids(build(p, 'remote')).includes('change-server'), p);
-    assert.ok(!ids(build(p, 'local')).includes('change-server'), p);
-    assert.ok(ids(build(p, 'local')).includes('server-log'), p);
-    assert.ok(!ids(build(p, 'remote')).includes('server-log'), p);
+  for (const p of ['win32', 'linux']) {
+    assert.ok(ids(build(p, 'local')).includes('about'), p);
+    // Settings is in File on Windows and Linux.
+    assert.ok(build(p, 'local')[0].submenu.some((i) => i.id === 'page-openSettings'), p);
   }
 });
 
-test('valid roles, no shortcuts that WebAiTeX or the system needs', () => {
-  for (const p of ['darwin', 'win32', 'linux']) {
-    for (const e of ['local', 'remote']) {
-      for (const i of items(build(p, e))) {
-        if (i.role) assert.ok(ROLES.has(i.role), `${p} ${i.role}`);
-        assert.ok(!('accelerator' in i), `${p} ${i.label} sets an accelerator`);
-        if (i.type !== 'separator') assert.ok(i.label || i.role, 'unlabelled item');
-        if (i.label) assert.ok(!i.label.includes('&'), `${i.label}: no Alt mnemonics`);
-        if (!i.role && !i.submenu && i.type !== 'separator') assert.equal(typeof i.click, 'function', i.label);
-      }
-      // Ctrl+W must not close the only window on Windows and Linux.
-      if (p !== 'darwin') assert.ok(!items(build(p, e)).some((i) => i.role === 'close'));
+test('every page action has its place: File, Edit, View, Window', () => {
+  for (const p of PLATFORMS) {
+    for (const e of EDITIONS) {
+      const m = build(p, e);
+      const fileIdx = p === 'darwin' ? 1 : 0;
+      const sub = (i) => m[i].submenu.map((x) => x.id).filter(Boolean);
+      assert.ok(sub(fileIdx).includes('page-save'), `${p} ${e} save`);
+      assert.ok(sub(fileIdx + 1).includes('page-find'), `${p} ${e} find`);
+      for (const id of ['viewSource', 'viewPreview', 'viewSplit', 'sync', 'returnSwap']) assert.ok(sub(fileIdx + 2).includes(`page-${id}`), `${p} ${e} ${id}`);
+      for (const id of ['toggleSidebar', 'docFullscreen', 'focusMode', 'prevTab', 'nextTab']) assert.ok(sub(fileIdx + 3).includes(`page-${id}`), `${p} ${e} ${id}`);
+      // Each page action appears exactly once.
+      for (const id of Object.keys(PAGE_ACTIONS)) assert.equal(ids(m).filter((x) => x === `page-${id}`).length, 1, `${p} ${e} ${id}`);
     }
   }
 });
 
+test('Change Server Address and Root… are in the Remote edition only; New Window and Open Link… in both', () => {
+  for (const p of PLATFORMS) {
+    assert.ok(ids(build(p, 'remote')).includes('change-server'), p);
+    assert.ok(ids(build(p, 'remote')).includes('root'), p);
+    assert.ok(!ids(build(p, 'local')).includes('change-server'), p);
+    assert.ok(!ids(build(p, 'local')).includes('root'), p);
+    assert.ok(ids(build(p, 'local')).includes('server-log'), p);
+    assert.ok(!ids(build(p, 'remote')).includes('server-log'), p);
+    for (const e of EDITIONS) {
+      for (const id of ['new-window', 'open-link', 'keep-in-background', 'system-notifications', 'open-in-new-window', 'file-manager']) assert.ok(ids(build(p, e)).includes(id), `${p} ${e} ${id}`);
+    }
+  }
+});
+
+test('page items: disabled until the page enables them; default, custom and None keys shown, never registered', () => {
+  for (const p of PLATFORMS) {
+    for (const e of EDITIONS) {
+      // No page (the connection page, or still loading): every page item is disabled.
+      for (const id of Object.keys(PAGE_ACTIONS)) assert.equal(byId(build(p, e), `page-${id}`).enabled, false, `${p} ${e} ${id}`);
+      const page = { enabled: { ...allEnabled, sync: false }, bindings: { toggleSidebar: 'Mod+B', viewSource: 'Mod+Ctrl+X', focusMode: '', openSettings: 'Mod+,' } };
+      const m = build(p, e, { page });
+      assert.equal(byId(m, 'page-sync').enabled, false);
+      assert.equal(byId(m, 'page-viewSource').enabled, true);
+      // Default key.
+      assert.equal(byId(m, 'page-toggleSidebar').accelerator, p === 'darwin' ? 'Command+B' : 'Ctrl+B');
+      // Custom key (Ctrl is the Control key on macOS).
+      assert.equal(byId(m, 'page-viewSource').accelerator, p === 'darwin' ? 'Command+Control+X' : 'Ctrl+X');
+      // None: no key shown.
+      assert.ok(!('accelerator' in byId(m, 'page-focusMode')));
+      // Fixed keys.
+      assert.equal(byId(m, 'page-save').accelerator, toAccelerator(FIXED_KEYS.save, p));
+      assert.equal(byId(m, 'page-find').accelerator, toAccelerator(FIXED_KEYS.find, p));
+      for (const i of items(m)) if (i.id && i.id.startsWith('page-') && i.accelerator) assert.equal(i.registerAccelerator, false, `${p} ${i.id}`);
+      // A click runs the action in the page.
+      const got = [];
+      const a = { ...baseActions(), page: (id) => got.push(id) };
+      byId(build(p, e, { page, actions: a }), 'page-docFullscreen').click();
+      assert.deepEqual(got, ['docFullscreen']);
+    }
+  }
+});
+
+test('valid roles, no shortcuts except shown ones, labelled, clickable', () => {
+  for (const p of PLATFORMS) {
+    for (const e of EDITIONS) {
+      for (const i of items(build(p, e, { page: { enabled: allEnabled, bindings: {} } }))) {
+        if (i.role) assert.ok(ROLES.has(i.role), `${p} ${i.role}`);
+        // Only page items (not registered) and New Window carry a key.
+        if ('accelerator' in i) assert.ok(i.id === 'new-window' || (i.id.startsWith('page-') && i.registerAccelerator === false), `${p} ${i.label} sets an accelerator`);
+        if (i.type !== 'separator') assert.ok(i.label || i.role, 'unlabelled item');
+        if (i.label && p !== 'darwin') assert.ok(!/(^|[^&])&([^&]|$)/.test(i.label), `${i.label}: no Alt mnemonics`);
+        if (!i.role && !i.submenu && i.type !== 'separator' && i.enabled !== false) assert.equal(typeof i.click, 'function', i.label);
+      }
+      // Ctrl+W must not close the only window on Windows and Linux.
+      if (p !== 'darwin') assert.ok(!items(build(p, e)).some((i) => i.role === 'close'));
+      // No two separators in a row in File.
+      const file = build(p, e)[p === 'darwin' ? 1 : 0].submenu;
+      file.forEach((it, k) => assert.ok(!(it.type === 'separator' && file[k + 1] && file[k + 1].type === 'separator'), `${p} ${e} double separator`));
+    }
+  }
+});
+
+test('the switches show their state and report the new one', () => {
+  const got = [];
+  const actions = { ...baseActions(), setSystemNotifications: (on) => got.push(['n', on]), setOpenInNewWindow: (on) => got.push(['w', on]), setKeepInBackground: (on) => got.push(['k', on]) };
+  const m = build('linux', 'remote', { actions, systemNotifications: false, openInNewWindow: true, keepInBackground: true });
+  assert.equal(byId(m, 'system-notifications').checked, false);
+  assert.equal(byId(m, 'open-in-new-window').checked, true);
+  assert.equal(byId(m, 'keep-in-background').checked, true);
+  byId(m, 'system-notifications').click({ checked: true });
+  byId(m, 'open-in-new-window').click({ checked: false });
+  assert.deepEqual(got, [['n', true], ['w', false]]);
+});
+
+test('accelerators and the menu bar’s own keys', () => {
+  assert.equal(toAccelerator('Mod+Shift+Z', 'darwin'), 'Command+Shift+Z');
+  assert.equal(toAccelerator('Alt+Shift+Z', 'win32'), 'Alt+Shift+Z');
+  assert.equal(toAccelerator('Mod+,', 'linux'), 'Ctrl+,');
+  assert.equal(toAccelerator('', 'linux'), null);
+  assert.equal(toAccelerator(null, 'linux'), null);
+  const t = (k, v) => translate('en', k, v);
+  const mac = nativeShortcuts({ platform: 'darwin', t }).map((s) => s.keys);
+  assert.ok(mac.includes('Mod+N') && mac.includes('Mod+Q') && mac.includes('Mod+W'));
+  const lin = nativeShortcuts({ platform: 'linux', t }).map((s) => s.keys);
+  assert.ok(lin.includes('Mod+Shift+N') && !lin.includes('Mod+W'));
+  assert.ok(nativeShortcuts({ platform: 'win32', t }).every((s) => s.label && !/\{/.test(s.label)));
+});
+
+test('the Dock menu: New Window and the open windows', () => {
+  const t = (k, v) => translate('en', k, v);
+  const got = [];
+  const m = dockMenuTemplate({ t, windows: [{ id: 1, title: 'algebra' }, { id: 2, title: 'thesis' }], actions: { newWindow: () => got.push('new'), focus: (id) => got.push(id) } });
+  assert.deepEqual(m.map((i) => i.label || i.type), ['New Window', 'separator', 'algebra', 'thesis']);
+  m[0].click(); m[3].click();
+  assert.deepEqual(got, ['new', 2]);
+  assert.equal(dockMenuTemplate({ t, windows: [], actions: { newWindow: noop, focus: noop } }).length, 1);
+});
+
 test('menus are translated', () => {
   for (const lang of LANGUAGES) {
-    const labels = items(build('linux', 'remote', lang)).map((i) => i.label).filter(Boolean);
+    const labels = items(build('linux', 'remote', { lang })).map((i) => i.label).filter(Boolean);
     assert.ok(labels.every((l) => !/\{\w+\}/.test(l)), lang);
-    if (lang !== 'en') assert.notDeepEqual(top(build('linux', 'remote', lang)), top(build('linux', 'remote', 'en')), lang);
+    if (lang !== 'en') assert.notDeepEqual(top(build('linux', 'remote', { lang })), top(build('linux', 'remote')), lang);
   }
-  assert.equal(build('linux', 'remote', 'zh')[0].submenu[0].label, '更改服务器地址…');
-  assert.equal(build('darwin', 'remote', 'ja')[1].label, 'ファイル');
+  assert.equal(byId(build('linux', 'remote', { lang: 'zh' }), 'change-server').label, '更改服务器地址…');
+  assert.equal(byId(build('linux', 'remote', { lang: 'zh' }), 'new-window').label, '新建窗口');
+  assert.equal(build('darwin', 'remote', { lang: 'ja' })[1].label, 'ファイル');
 });

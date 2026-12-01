@@ -28,6 +28,10 @@ Usage:
   webaitex passkeys revoke <passkey-id>... | --all
                                                  Remove passkeys and end the sessions signed in with them
   webaitex config                                Show the configuration file location
+  webaitex config get <key>                      Show a setting (as JSON)
+  webaitex config set <key> <value>              Change a setting, checked like web Settings
+                                                 (JSON values such as true, 9328 or {"rpId":…} are parsed)
+  webaitex config unset <key>                    Restore a setting's default
   webaitex --version`);
 }
 
@@ -90,6 +94,8 @@ async function status() {
   const ov = s.overrides || {};
   const next = hostPort(ov.host ? ov.host.value : saved.host, ov.port ? ov.port.value : saved.port);
   console.log(`WebAiTeX ${s.version} is running (pid ${s.pid}, since ${new Date(s.startedAt).toLocaleString()})`);
+  if (s.checkout) console.log(`Server version: ${s.version}   Desktop app version in this checkout: ${s.desktopVersion || 'unknown'}   (${s.checkout})`);
+  if (s.desktopMin) console.log(`Supports desktop apps from ${s.desktopMin}; desktop apps of this checkout need a server from ${s.serverMin}`);
   console.log(`Currently listening on ${live}  (${s.proto})`);
   console.log(s.mode === 'local' ? 'Mode: local (no sign-in; this computer only)' : 'Mode: authenticated (browser sign-in approved with webaitex login)');
   const notes = [ov.host && `host from the ${ov.host.from}: ${ov.host.value}`, ov.port && `port from the ${ov.port.from}: ${ov.port.value}`].filter(Boolean);
@@ -100,6 +106,66 @@ async function status() {
     else if (savedAddr !== live) console.log(`After a restart: still ${live}, because the overrides above take precedence over the saved configuration.`);
   }
 }
+
+const show = (v) => (v === undefined ? '(not set)' : JSON.stringify(v));
+
+/**
+ * `webaitex config [get|set|unset]`: read and change the server's settings
+ * from the command line, for the first setup and for recovery (for example a
+ * port that the reverse proxy does not use). The running server applies a
+ * change itself; otherwise config.json is written directly.
+ */
+async function config(rest) {
+  const { CONFIG_PATH, readSavedConfig, loadConfig, DEFAULTS } = await import('../server/config.js');
+  const sub = rest[0];
+  if (!sub) {
+    console.log(CONFIG_PATH);
+    console.log(JSON.stringify(loadConfig(), null, 2));
+    return;
+  }
+  const { CLI_KEYS, RESTART_SETTINGS, LOCKOUT_SETTINGS, applySettings, parseCliValue } = await import('../server/settings.js');
+  const key = rest[1];
+  const known = () => {
+    if (key && CLI_KEYS.includes(key)) return true;
+    console.error(key ? `Unknown setting: ${key}` : 'Name a setting.');
+    console.error(`Settings: ${CLI_KEYS.join(', ')}`);
+    process.exitCode = 2;
+    return false;
+  };
+  if (sub === 'get') {
+    if (rest.length !== 2 || !known()) { if (rest.length !== 2) { usage(); process.exitCode = 2; } return; }
+    const saved = readSavedConfig();
+    console.log(show(saved[key] === undefined ? DEFAULTS[key] : saved[key]));
+    const sock = path.join((await import('../server/config.js')).CONFIG_DIR, 'control.sock');
+    const r = await queryStatus(sock);
+    const ov = r.reply && r.reply.overrides && r.reply.overrides[key];
+    if (ov) console.error(`In effect: ${show(ov.value)} (from the ${ov.from}, which takes precedence over the saved value)`);
+    return;
+  }
+  if (sub !== 'set' && sub !== 'unset') { usage(); process.exitCode = 2; return; }
+  if ((sub === 'set' && rest.length !== 3) || (sub === 'unset' && rest.length !== 2)) { usage(); process.exitCode = 2; return; }
+  if (!known()) return;
+  const cmd = sub === 'set' ? { set: { [key]: parseCliValue(rest[2]) }, unset: [] } : { set: {}, unset: [key] };
+  let r = await control({ op: 'config-set', ...cmd });
+  const running = !!r;
+  if (r && r.error === 'unknown op') {
+    console.error('The running server predates this command. Stop it, run this command again, then start it.');
+    process.exitCode = 1;
+    return;
+  }
+  if (!r) {
+    try { r = await applySettings(cmd); } catch (e) { r = { error: e.message }; }
+  }
+  if (r.error) { console.error(`Not saved: ${r.error}`); process.exitCode = 1; return; }
+  const k = Object.keys(r.value)[0] || key;
+  console.log(`${k}: ${show(r.old[k])} -> ${show(r.value[k])}`);
+  if (RESTART_SETTINGS.has(k)) {
+    console.log(running ? 'Restart WebAiTeX for this to take effect (systemctl --user restart webaitex, or restart the app).' : 'It takes effect when WebAiTeX starts.');
+  } else console.log(running ? 'In effect now.' : 'It takes effect when WebAiTeX starts.');
+  if (LOCKOUT_SETTINGS.has(k)) console.log(`If you cannot reach WebAiTeX afterwards, undo it with: webaitex config set ${k} ${shellQuote(JSON.stringify(r.old[k]))}`);
+}
+
+const shellQuote = (s) => (/^[\w.:/@+-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
 
 function noNewPrivsSet() {
   try { return /NoNewPrivs:\s*1/.test(fs.readFileSync('/proc/self/status', 'utf8')); } catch { return true; }
@@ -151,12 +217,7 @@ async function main() {
   if (first === 'status') { await status(); return; }
   if (first === '--version' || first === '-v') { console.log(pkg.version); return; }
   if (first === '--help' || first === '-h' || first === 'help') { usage(); return; }
-  if (first === 'config') {
-    const { CONFIG_DIR, loadConfig } = await import('../server/config.js');
-    console.log(path.join(CONFIG_DIR, 'config.json'));
-    console.log(JSON.stringify(loadConfig(), null, 2));
-    return;
-  }
+  if (first === 'config') { await config(args.slice(1)); return; }
   if (first === 'sessions') {
     let list = (await control({ op: 'list' }))?.sessions;
     if (!list) { const auth = await import('../server/auth.js'); list = auth.listSessions(); }

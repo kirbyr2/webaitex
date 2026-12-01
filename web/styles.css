@@ -1736,3 +1736,11 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .login-card .login-logo { align-items: flex-end; gap: 8px; }
 .login-card .login-logo .login-version { font-size: 12px; font-weight: 500; padding-bottom: 6px; }
 .repo-overview .overview-version { margin-top: -8px; font-size: 12px; }
+
+/* A direct link opened in a browser: the floating "Open with the WebAiTeX app" prompt. */
+.open-in-app { position: fixed; right: 16px; bottom: 16px; z-index: 300; max-width: min(360px, calc(100vw - 32px)); background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.open-in-app .oia-title { font-weight: 600; }
+.open-in-app .oia-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.open-in-app.handoff { left: 50%; right: auto; transform: translateX(-50%); bottom: auto; top: 20%; }
+.handoff-code { font: 600 28px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; margin: 6px 0; }
+.handoff-wait { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }

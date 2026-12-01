@@ -273,7 +273,7 @@ export function MoveDialog({ sources = null, dest = null, start, onClose, onDone
     setBusy(true);
     const ok = copy ? await copyFiles(list, target) : await moveFiles(list, target);
     setBusy(false);
-    if (ok) { onDone && onDone(); onClose(); }
+    if (ok) { if (onDone) onDone(target); onClose(); }
   };
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>

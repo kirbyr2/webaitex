@@ -1,0 +1,192 @@
+// Checking changes to the server's settings: one set of rules for web
+// Settings (PUT /api/settings) and the command line (`webaitex config set`).
+// Also which settings need a restart and which can lock the user out.
+import fs from 'node:fs';
+import { validActivityLayout } from '../shared/activity.js';
+import { isSingleEmoji } from '../shared/emoji.js';
+import { loadConfig, saveConfig, DEFAULTS } from './config.js';
+import { HttpError } from './files.js';
+import { normalizeEncoding } from './encoding.js';
+import { checkTexBinDir } from './texenv.js';
+import { isLoopbackHost } from './localmode.js';
+
+/** Settings that web Settings may change. */
+export const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSplit', 'language', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
+  'predictNext', 'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings',
+  'reverseTrackpadTabs', 'reverseWheelTabs', 'userEmoji']);
+
+/** Settings only the command line (or config.json) changes. */
+export const CLI_ONLY_SETTINGS = new Set(['tlsCert', 'tlsKey', 'trustedProxies', 'sandbox', 'latexmkPath', 'synctexPath', 'claudePath', 'codexPath', 'passkey', 'recentRepositories']);
+
+/** Settings that take effect only after the server restarts. */
+export const RESTART_SETTINGS = new Set(['host', 'port', 'tlsCert', 'tlsKey', 'sandbox', 'claudePath', 'codexPath']);
+
+/** Settings whose change can make WebAiTeX unreachable or sign everyone out. */
+export const LOCKOUT_SETTINGS = new Set(['host', 'port', 'trustProxy', 'trustedProxies', 'cookieSecure', 'sessionDays', 'tlsCert', 'tlsKey', 'passkey']);
+
+const plainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const bad = (message) => new HttpError(400, message);
+
+/** Validate (and merge into the saved values) the nested preference groups. */
+function checkPreferences(patch) {
+  const cur = loadConfig();
+  if ('predictNext' in patch) {
+    const v = patch.predictNext;
+    if (!plainObject(v) || !Object.entries(v).every(([k, x]) => ['codex', 'claude'].includes(k) && typeof x === 'boolean')) throw bad('Invalid prediction setting');
+    patch.predictNext = { ...cur.predictNext, ...v };
+  }
+  if ('readerDefaults' in patch) {
+    const v = patch.readerDefaults;
+    const ok = plainObject(v) && Object.entries(v).every(([k, x]) => {
+      if (k === 'pdfZoom') return ['fit-width', 'fit-page'].includes(x);
+      if (k === 'mdZoom') return typeof x === 'number' && x >= 0.5 && x <= 3;
+      return ['showLineNumbers', 'wordWrap', 'showStatusBar', 'syncScroll', 'showPdfNav'].includes(k) && typeof x === 'boolean';
+    });
+    if (!ok) throw bad('Invalid reader defaults');
+    patch.readerDefaults = { ...cur.readerDefaults, ...v };
+  }
+  if ('editorDefaults' in patch) {
+    const v = patch.editorDefaults;
+    const ok = plainObject(v) && Object.entries(v).every(([k, x]) => (k === 'fontSize' ? Number.isInteger(x) && x >= 8 && x <= 40
+      : k === 'tabWidth' ? Number.isInteger(x) && x >= 1 && x <= 16 : k === 'indentWithTabs' && typeof x === 'boolean'));
+    if (!ok) throw bad('Invalid editor defaults');
+    patch.editorDefaults = { ...cur.editorDefaults, ...v };
+  }
+  for (const k of ['gitignoreTemplate', 'latexmkrcTemplate']) {
+    if (k in patch && (typeof patch[k] !== 'string' || patch[k].length > 200000)) throw bad('Invalid template');
+  }
+  if ('newTexDefaults' in patch) {
+    const v = patch.newTexDefaults;
+    const ok = plainObject(v) && Object.entries(v).every(([k, x]) => (k === 'encoding' ? !!normalizeEncoding(x) : k === 'engine' && ['project', 'pdflatex', 'xelatex', 'lualatex'].includes(x)));
+    if (!ok) throw bad('Invalid new TeX file defaults');
+    patch.newTexDefaults = { ...cur.newTexDefaults, ...v, ...(v.encoding ? { encoding: normalizeEncoding(v.encoding) } : {}) };
+  }
+  if ('mdEncoding' in patch) {
+    if (!normalizeEncoding(patch.mdEncoding)) throw bad('Unsupported encoding');
+    patch.mdEncoding = normalizeEncoding(patch.mdEncoding);
+  }
+  if ('gestures' in patch) {
+    const v = patch.gestures;
+    const binding = (b) => b === null || (plainObject(b) && Object.entries(b).every(([k, x]) => (['mouse', 'key'].includes(k) && (x === null || (typeof x === 'string' && x.length < 40)))
+      || (['shiftClick', 'dblClick'].includes(k) && typeof x === 'boolean')));
+    if (!plainObject(v) || ('enabled' in v && typeof v.enabled !== 'boolean') || ('bindings' in v && !(plainObject(v.bindings) && Object.values(v.bindings).every(binding)))) throw bad('Invalid gesture settings');
+    patch.gestures = { ...cur.gestures, ...v };
+  }
+  if ('keyBindings' in patch) {
+    // null: the default; '': no shortcut (None).
+    const v = patch.keyBindings;
+    if (!plainObject(v) || !Object.values(v).every((x) => x === null || (typeof x === 'string' && x.length < 40))) throw bad('Invalid keyboard shortcuts');
+  }
+  for (const k of ['reverseTrackpadTabs', 'reverseWheelTabs']) if (k in patch && typeof patch[k] !== 'boolean') throw bad('Invalid tab-switching direction');
+  if ('userEmoji' in patch) {
+    if (patch.userEmoji === null) patch.userEmoji = DEFAULTS.userEmoji;
+    else if (!isSingleEmoji(patch.userEmoji)) throw bad('Paste a single emoji');
+  }
+}
+
+function validAgentDefaults(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const value = (x) => x === null || (typeof x === 'string' && x.length > 0 && x.length < 200);
+  return Object.entries(v).every(([agent, d]) => ['codex', 'claude'].includes(agent) && d && typeof d === 'object'
+    && Object.entries(d).every(([k, x]) => (k === 'at' ? x == null || Number.isFinite(x) : ['model', 'effort', 'speed'].includes(k) && value(x))));
+}
+
+/** The settings of the command line only. */
+async function checkCliOnly(patch) {
+  for (const k of ['tlsCert', 'tlsKey']) {
+    if (!(k in patch)) continue;
+    if (typeof patch[k] !== 'string') throw bad(`${k} must be a file path, or empty`);
+    if (patch[k] && !fs.existsSync(patch[k])) throw bad(`${k}: file not found: ${patch[k]}`);
+  }
+  if ('trustedProxies' in patch && !(Array.isArray(patch.trustedProxies) && patch.trustedProxies.every((x) => typeof x === 'string' && x.length < 64))) throw bad('trustedProxies must be a JSON array of addresses, such as ["127.0.0.1","::1"]');
+  if ('sandbox' in patch && !['auto', 'bwrap', 'off'].includes(patch.sandbox)) throw bad('sandbox must be auto, bwrap or off');
+  for (const k of ['latexmkPath', 'synctexPath', 'claudePath', 'codexPath']) {
+    if (k in patch && (typeof patch[k] !== 'string' || !patch[k].trim())) throw bad(`${k} must be a program name or path`);
+  }
+  if ('passkey' in patch && patch.passkey !== null) {
+    const { normalizeConfig } = await import('./passkeys.js');
+    try { patch.passkey = normalizeConfig(patch.passkey); } catch (e) { throw bad(e.message); }
+  }
+  if ('recentRepositories' in patch && !(Array.isArray(patch.recentRepositories) && patch.recentRepositories.every((x) => typeof x === 'string' && x.startsWith('/')))) throw bad('recentRepositories must be a JSON array of absolute paths');
+}
+
+/**
+ * Check a change of settings and return the values to save. `keys`: the
+ * settings this caller may change (web Settings: EDITABLE_SETTINGS; the
+ * command line: both sets). Unknown keys are dropped (web) or rejected
+ * (`strict`, the command line). Throws HttpError(400) with the reason.
+ */
+export async function checkSettings(body, { local = false, cli = false } = {}) {
+  const allowed = (k) => EDITABLE_SETTINGS.has(k) || (cli && CLI_ONLY_SETTINGS.has(k));
+  const patch = {};
+  for (const [k, v] of Object.entries(body || {})) {
+    if (allowed(k)) patch[k] = v;
+    else if (cli) throw bad(`Unknown setting: ${k}`);
+  }
+  if ('activityIcons' in patch && patch.activityIcons !== null && !validActivityLayout(patch.activityIcons)) throw bad('Invalid activity icon layout');
+  if ('swapPanels' in patch && typeof patch.swapPanels !== 'boolean') throw bad('Invalid panel position');
+  if ('swapSplit' in patch && typeof patch.swapSplit !== 'boolean') throw bad('Invalid split order');
+  for (const k of ['autoBuild', 'trustProxy']) if (k in patch && typeof patch[k] !== 'boolean') throw bad(`${k} must be true or false`);
+  if ('cookieSecure' in patch && ![true, false, 'auto'].includes(patch.cookieSecure)) throw bad('cookieSecure must be auto, true or false');
+  if ('theme' in patch && !['light', 'dark'].includes(patch.theme)) throw bad('theme must be light or dark');
+  if ('language' in patch && !['en', 'zh', 'ja', 'zh-Hant', 'fr', 'de'].includes(patch.language)) throw bad('Unsupported language');
+  if ('sessionDays' in patch && !(Number.isInteger(Number(patch.sessionDays)) && Number(patch.sessionDays) >= 1 && Number(patch.sessionDays) <= 3650)) throw bad('Session lifetime must be 1–3650 days');
+  if ('sessionDays' in patch) patch.sessionDays = Number(patch.sessionDays);
+  checkPreferences(patch);
+  if ('fileBrowserRoot' in patch) {
+    if (typeof patch.fileBrowserRoot !== 'string') throw bad('The root must be an absolute path, or empty');
+    patch.fileBrowserRoot = patch.fileBrowserRoot.trim().replace(/(.)\/+$/, '$1');
+    if (patch.fileBrowserRoot && !patch.fileBrowserRoot.startsWith('/')) throw bad('The root must be an absolute path, or empty');
+    if (patch.fileBrowserRoot && !fs.existsSync(patch.fileBrowserRoot)) throw bad('Directory does not exist');
+  }
+  for (const k of ['texmfHome', 'bibInputs']) if (k in patch && typeof patch[k] !== 'string') throw bad(`${k} must be a path, or empty`);
+  if (patch.reviewMode && !['direct', 'review'].includes(patch.reviewMode)) throw bad('Invalid review mode');
+  if ('agentDefaults' in patch) {
+    if (!validAgentDefaults(patch.agentDefaults)) throw bad('Invalid agent defaults');
+    const cur = loadConfig().agentDefaults || DEFAULTS.agentDefaults;
+    // `at`: when the defaults were last chosen; a repository's own model
+    // preferences apply only when they were chosen later.
+    const stamp = (agent) => (patch.agentDefaults[agent] ? { at: Date.now() } : {});
+    patch.agentDefaults = { codex: { ...DEFAULTS.agentDefaults.codex, ...cur.codex, ...patch.agentDefaults.codex, ...stamp('codex') }, claude: { ...DEFAULTS.agentDefaults.claude, ...cur.claude, ...patch.agentDefaults.claude, ...stamp('claude') } };
+  }
+  if ('host' in patch && (typeof patch.host !== 'string' || !patch.host.trim() || /[\s/]/.test(patch.host.trim()))) throw bad('Invalid host');
+  if ('host' in patch) patch.host = patch.host.trim();
+  if ('host' in patch && local && !isLoopbackHost(patch.host)) throw bad('Local mode listens on this computer only (127.0.0.1, ::1 or localhost). Use authenticated mode for remote access.');
+  if ('port' in patch && !(Number.isInteger(Number(patch.port)) && Number(patch.port) >= 1 && Number(patch.port) <= 65535)) throw bad('Invalid port');
+  if ('port' in patch) patch.port = Number(patch.port);
+  if ('texBinDir' in patch) {
+    try { patch.texBinDir = checkTexBinDir(patch.texBinDir); } catch (e) { throw bad(e.message); }
+  }
+  if (cli) await checkCliOnly(patch);
+  return patch;
+}
+
+/**
+ * A command-line value: JSON when it parses (true, 9328, ["a"], {"rpId":…},
+ * null), else the text itself ("127.0.0.1", "/home/me/papers").
+ */
+export function parseCliValue(text) {
+  const s = String(text);
+  try { return JSON.parse(s); } catch { return s; }
+}
+
+/** Every setting the command line knows (its keys in config.json). */
+export const CLI_KEYS = [...EDITABLE_SETTINGS, ...CLI_ONLY_SETTINGS].sort();
+
+/**
+ * Change settings from the command line: `set` { key: value } and `unset`
+ * [key] (back to the default). Returns { old, value, restart }: the previous
+ * and new values, and the keys that need a restart.
+ */
+export async function applySettings({ set = {}, unset = [] }, { local = false } = {}) {
+  const body = { ...set };
+  for (const k of unset) {
+    if (!CLI_KEYS.includes(k)) throw bad(`Unknown setting: ${k}`);
+    body[k] = k === 'passkey' ? null : structuredClone(DEFAULTS[k] === undefined ? null : DEFAULTS[k]);
+  }
+  const patch = await checkSettings(body, { local, cli: true });
+  const before = loadConfig();
+  const old = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k] === undefined ? null : structuredClone(before[k])]));
+  saveConfig(patch);
+  return { old, value: patch, restart: Object.keys(patch).filter((k) => RESTART_SETTINGS.has(k)) };
+}

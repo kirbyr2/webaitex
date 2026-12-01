@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { getState, setState, useStore } from '../store.js';
+import { copyLink } from '../links.js';
 import { t, uiLocale } from '../i18n.js';
 import { openRepo, copyText, errorToast } from '../actions.js';
 
@@ -84,14 +85,17 @@ export const previewKind = (name) => {
 export const isArchive = (name) => /\.(zip|7z|rar|tar\.gz|tgz)$/i.test(name || '');
 
 // ---------------------------------------------------------------------------
-// Direct links: ?repo=<absolute path>[&file=<repository-relative path>].
+// Opening a repository in a new browser window: this server's address with
+// ?repo= (absolute, which works inside and outside the root). Links for
+// copying are written relative to the root by web/links.js.
 
 const enc = (v) => encodeURIComponent(v).replace(/%2F/gi, '/');
 export function directLink(repo, file = null) {
   return `${location.origin}/?repo=${enc(repo)}${file ? `&file=${enc(file)}` : ''}`;
 }
+/** Copy a repository's (or file's) direct link, relative to the root; outside the root it explains why not. */
 export function copyDirectLink(repo, file = null) {
-  return copyText(directLink(repo, file), t('Direct link copied'));
+  return copyLink('direct', repo, file);
 }
 
 /**

@@ -1,13 +1,62 @@
 // The native application menu, per platform and edition (pure: returns an
 // Electron menu template, so it can be tested without Electron).
 //
-// Shortcuts: the page sees every key first, and a menu accelerator only acts
-// on keys WebAiTeX leaves unhandled, so WebAiTeX's own (configurable)
-// shortcuts take precedence. Beyond that:
+// WebAiTeX's configurable actions (Settings → Keyboard shortcuts) appear in
+// the menus where they fit, with the keys currently bound to them. Those keys
+// are only shown (registerAccelerator: false): the page handles them, and a
+// menu click sends the action to the page, which runs it through the same
+// code as the key. The page reports which actions apply (state.enabled) and
+// their keys (state.bindings); before that, the items are disabled.
+//
+// Beyond that:
 //   - Developer Tools has no shortcut.
 //   - Windows and Linux: Close Window has no Ctrl+W, and labels carry no
 //     Alt mnemonics (Alt+drag is a WebAiTeX Note gesture).
 'use strict';
+
+/** The page's actions in the menu: id → label key (the menu that shows each is fixed below). */
+const PAGE_ACTIONS = {
+  viewSource: 'showSource', viewPreview: 'showPreview', viewSplit: 'showSplit', sync: 'syncJump', returnSwap: 'returnSwap',
+  toggleSidebar: 'toggleSidebar', docFullscreen: 'docFullscreen', focusMode: 'focusMode', prevTab: 'prevTab', nextTab: 'nextTab',
+  openSettings: 'settings', save: 'save', find: 'find',
+};
+/** Fixed keys of the page (Settings → Keyboard shortcuts lists them as reference). */
+const FIXED_KEYS = { save: 'Mod+S', find: 'Mod+F' };
+
+/**
+ * A WebAiTeX key string ('Mod+Ctrl+J'; Mod = Command on macOS, Ctrl elsewhere;
+ * Ctrl = the Control key on macOS) as an Electron accelerator, or null.
+ */
+function toAccelerator(keys, platform) {
+  if (!keys || typeof keys !== 'string') return null;
+  const mac = platform === 'darwin';
+  const parts = keys.split('+');
+  // "Mod++" (the plus key): the last part is empty.
+  if (parts[parts.length - 1] === '' && parts.length > 1) { parts.pop(); parts[parts.length - 1] = 'Plus'; }
+  const key = parts.pop();
+  if (!key) return null;
+  const mapped = parts.map((p) => ({ Mod: mac ? 'Command' : 'Ctrl', Ctrl: mac ? 'Control' : 'Ctrl', Meta: mac ? 'Command' : 'Super', Alt: 'Alt', Shift: 'Shift' }[p]));
+  if (mapped.some((m) => !m)) return null;
+  const mods = [...new Set(mapped)]; // Mod+Ctrl on Windows and Linux is one Ctrl
+  const k = { Escape: 'Esc', ' ': 'Space', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right' }[key] || (key.length === 1 ? key.toUpperCase() : key);
+  return [...mods, k].join('+');
+}
+
+/**
+ * The menu bar's own shortcuts, in WebAiTeX's key notation, for Settings'
+ * conflict check in the desktop app: [{ keys, label }].
+ */
+function nativeShortcuts({ platform, t }) {
+  const mac = platform === 'darwin';
+  const list = [
+    ['Mod+R', 'reload'], ['Mod+0', 'actualSize'], ['Mod+=', 'zoomIn'], ['Mod+Shift+=', 'zoomIn'], ['Mod+-', 'zoomOut'],
+    ['Mod+Z', 'undo'], ['Mod+Shift+Z', 'redo'], ['Mod+X', 'cut'], ['Mod+C', 'copy'], ['Mod+V', 'paste'], ['Mod+A', 'selectAll'],
+    [mac ? 'Mod+N' : 'Mod+Shift+N', 'newWindow'],
+  ];
+  if (mac) list.push(['Mod+Ctrl+F', 'toggleFullScreen'], ['Mod+M', 'minimize'], ['Mod+H', 'hide'], ['Mod+Alt+H', 'hideOthers'], ['Mod+Q', 'quit'], ['Mod+W', 'closeWindow'], ['Mod+Alt+Shift+V', 'pasteAndMatchStyle']);
+  else list.push(['Mod+Q', 'quit']);
+  return list.map(([keys, key]) => ({ keys, label: t(key, { app: 'WebAiTeX' }) }));
+}
 
 /**
  * @param {object} o
@@ -15,22 +64,47 @@
  * @param {'local'|'remote'} o.edition
  * @param {string} o.appName
  * @param {(key: string, vars?: object) => string} o.t
- * @param {boolean} [o.keepInBackground]  whether closing the window keeps the app running (tray or menu bar icon)
- * @param {object} [o.projects]  { recent: [{ label, path }], integration: { available, installed } } (project actions, when actions.openFolder is set)
- * @param {object} o.actions   click handlers: about, changeServer, closeWindow, toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground,
- *   and for projects openFolder, openEntry, newRepo, createEntry (Local), openRecent(path), clearRecent (Local), pairing (Remote), setIntegration(on)
+ * @param {object} [o.page]  the focused window's report: { enabled: { id: bool }, bindings: { id: keys | null } }
+ * @param {boolean} [o.keepInBackground]
+ * @param {boolean} [o.systemNotifications]  Show System Notifications
+ * @param {boolean} [o.openInNewWindow]  Open projects in a new window
+ * @param {object} [o.projects]  { recent: [{ label, path }], integration: { available, installed } }
+ * @param {object} o.actions  click handlers: about, page(id), newWindow, openLink, changeServer, root, closeWindow,
+ *   toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground, setSystemNotifications,
+ *   and for projects openFolder, openEntry, newRepo, createEntry (Local), openRecent(path), clearRecent (Local), setIntegration(on)
  */
-function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackground = false, projects = null }) {
+function buildMenuTemplate({ platform, edition, appName, t, actions, page = null, keepInBackground = false, systemNotifications = true, openInNewWindow = false, projects = null }) {
   const mac = platform === 'darwin';
   const sep = { type: 'separator' };
   const app = { app: appName };
   // Windows and Linux show & as a mnemonic marker: a folder name's & is doubled.
   const plain = (s) => (mac ? s : String(s).replace(/&/g, '&&'));
+  const enabled = (page && page.enabled) || {};
+  const bindings = (page && page.bindings) || {};
+
+  /** An item that runs a page action, showing its current keys without registering them. */
+  const pageItem = (id) => {
+    const keys = id in FIXED_KEYS ? FIXED_KEYS[id] : bindings[id];
+    const accelerator = toAccelerator(keys, platform);
+    return {
+      id: `page-${id}`,
+      label: t(PAGE_ACTIONS[id]),
+      enabled: !!enabled[id],
+      ...(accelerator ? { accelerator, registerAccelerator: false } : {}),
+      click: () => actions.page(id),
+    };
+  };
+
+  const settingsItems = [];
+  if (actions.setKeepInBackground) settingsItems.push({ id: 'keep-in-background', type: 'checkbox', label: t('trayKeep'), checked: !!keepInBackground, click: (item) => actions.setKeepInBackground(item.checked) });
+  if (actions.setOpenInNewWindow) settingsItems.push({ id: 'open-in-new-window', type: 'checkbox', label: t('openInNewWindow'), checked: !!openInNewWindow, click: (item) => actions.setOpenInNewWindow(item.checked) });
+  if (actions.setSystemNotifications) settingsItems.push({ id: 'system-notifications', type: 'checkbox', label: t('showSystemNotifications'), checked: !!systemNotifications, click: (item) => actions.setSystemNotifications(item.checked) });
 
   const fileItems = [];
+  if (actions.newWindow) fileItems.push({ id: 'new-window', label: t('newWindow'), accelerator: mac ? 'Command+N' : 'Ctrl+Shift+N', click: actions.newWindow }, sep);
+  const p = projects || {};
+  const local = edition === 'local';
   if (actions.openFolder) {
-    const p = projects || {};
-    const local = edition === 'local';
     fileItems.push({ id: 'open-folder', label: t(local ? 'openFolder' : 'openSyncedFolder'), click: actions.openFolder });
     fileItems.push({ id: 'open-entry', label: t(local ? 'openEntry' : 'openSyncedEntry'), click: actions.openEntry });
     if (local) {
@@ -46,35 +120,38 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackg
           { id: 'clear-recent', label: t('clearRecent'), enabled: recent.length > 0, click: actions.clearRecent },
         ],
       });
-      fileItems.push(sep);
-      fileItems.push({ id: 'new-repo', label: t('newRepo'), click: actions.newRepo });
-      fileItems.push({ id: 'create-entry', label: t('createEntry'), click: actions.createEntry });
-    } else {
-      fileItems.push(sep);
-      fileItems.push({ id: 'pairing', label: t('pairing'), click: actions.pairing });
-    }
-    if (actions.setIntegration) {
-      const ig = p.integration || {};
-      fileItems.push({
-        id: 'file-manager', type: 'checkbox', label: t(mac ? 'integrationMac' : platform === 'win32' ? 'integrationWin' : 'integrationLinux', app),
-        checked: !!ig.installed, enabled: !!ig.available, click: (item) => actions.setIntegration(item.checked),
-      });
     }
   }
+  if (actions.openLink) fileItems.push({ id: 'open-link', label: t('openLink'), click: actions.openLink });
+  if (actions.openFolder && local) {
+    fileItems.push(sep);
+    fileItems.push({ id: 'new-repo', label: t('newRepo'), click: actions.newRepo });
+    fileItems.push({ id: 'create-entry', label: t('createEntry'), click: actions.createEntry });
+  }
+  if (fileItems.length) fileItems.push(sep);
+  fileItems.push(pageItem('save'));
+  // This computer's settings (the menu bar is their only place).
+  fileItems.push(sep);
+  if (!mac) fileItems.push(pageItem('openSettings'));
+  if (edition === 'remote' && actions.root) fileItems.push({ id: 'root', label: t('root'), click: actions.root });
   if (edition === 'remote') fileItems.push({ id: 'change-server', label: t('changeServer'), click: actions.changeServer });
-  if (actions.setKeepInBackground) {
-    if (fileItems.length) fileItems.push(sep);
-    fileItems.push({ id: 'keep-in-background', type: 'checkbox', label: t('trayKeep'), checked: !!keepInBackground, click: (item) => actions.setKeepInBackground(item.checked) });
+  if (actions.openFolder && actions.setIntegration) {
+    const ig = p.integration || {};
+    fileItems.push({
+      id: 'file-manager', type: 'checkbox', label: t(mac ? 'integrationMac' : platform === 'win32' ? 'integrationWin' : 'integrationLinux', app),
+      checked: !!ig.installed, enabled: !!ig.available, click: (item) => actions.setIntegration(item.checked),
+    });
   }
-  if (mac) {
-    if (fileItems.length) fileItems.push(sep);
-    fileItems.push({ role: 'close', label: t('closeWindow') });
-  } else {
-    if (fileItems.length) fileItems.push(sep);
+  if (settingsItems.length) fileItems.push(...settingsItems);
+  fileItems.push(sep);
+  if (mac) fileItems.push({ role: 'close', label: t('closeWindow') });
+  else {
     fileItems.push({ id: 'close-window', label: t('closeWindow'), click: actions.closeWindow });
     fileItems.push(sep);
     fileItems.push({ role: 'quit', label: platform === 'win32' ? t('exit') : t('quit', app) });
   }
+  // No two separators in a row.
+  const tidy = (items) => items.filter((it, i, a) => !(it.type === 'separator' && (i === 0 || a[i - 1].type === 'separator' || i === a.length - 1)));
 
   const editItems = [
     { role: 'undo', label: t('undo') },
@@ -87,9 +164,17 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackg
     { role: 'delete', label: t('delete') },
     sep,
     { role: 'selectAll', label: t('selectAll') },
+    sep,
+    pageItem('find'),
   ];
 
   const viewItems = [
+    pageItem('viewSource'),
+    pageItem('viewPreview'),
+    pageItem('viewSplit'),
+    pageItem('sync'),
+    pageItem('returnSwap'),
+    sep,
     { role: 'reload', label: t('reload') },
     sep,
     { role: 'resetZoom', label: t('actualSize') },
@@ -101,9 +186,10 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackg
     { id: 'devtools', label: t('toggleDevTools'), click: actions.toggleDevTools },
   ];
 
+  const windowActions = ['toggleSidebar', 'docFullscreen', 'focusMode', 'prevTab', 'nextTab'].map(pageItem);
   const windowItems = mac
-    ? [{ role: 'minimize', label: t('minimize') }, { role: 'zoom', label: t('zoom') }, sep, { role: 'front', label: t('front') }]
-    : [{ role: 'minimize', label: t('minimize') }, { id: 'close-window-2', label: t('closeWindow'), click: actions.closeWindow }];
+    ? [...windowActions, sep, { role: 'minimize', label: t('minimize') }, { role: 'zoom', label: t('zoom') }, sep, { role: 'front', label: t('front') }]
+    : [...windowActions, sep, { role: 'minimize', label: t('minimize') }, { id: 'close-window-2', label: t('closeWindow'), click: actions.closeWindow }];
 
   const helpItems = [
     { id: 'help-guide', label: t('helpGuide'), click: actions.help },
@@ -118,7 +204,9 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackg
     template.push({
       label: appName,
       submenu: [
-        { role: 'about', label: t('about', app) },
+        { id: 'about', label: t('about', app), click: actions.about },
+        // macOS apps put their settings right below About.
+        pageItem('openSettings'),
         sep,
         { role: 'services', label: t('services') },
         sep,
@@ -131,7 +219,7 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackg
     });
   }
   template.push(
-    { label: t('file'), submenu: fileItems },
+    { label: t('file'), submenu: tidy(fileItems) },
     { label: t('edit'), submenu: editItems },
     { label: t('view'), submenu: viewItems },
     // macOS: the window and help roles add the window list and the help search field.
@@ -141,4 +229,32 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, keepInBackg
   return template;
 }
 
-module.exports = { buildMenuTemplate };
+/** The page's menu report, checked: only known action ids, booleans and key strings. */
+function cleanReport(r) {
+  if (!r || typeof r !== 'object') return null;
+  const enabled = {};
+  const bindings = {};
+  for (const id of Object.keys(PAGE_ACTIONS)) {
+    if (r.enabled && typeof r.enabled[id] === 'boolean') enabled[id] = r.enabled[id];
+    const k = r.bindings && r.bindings[id];
+    if (typeof k === 'string' && k.length < 40) bindings[id] = k;
+  }
+  const str = (v, n = 4096) => (typeof v === 'string' && v.length <= n ? v : null);
+  const repo = r.repo && typeof r.repo === 'object' && str(r.repo.path) && r.repo.path.startsWith('/') ? { path: r.repo.path, name: str(r.repo.name, 300) || '', directoryOnly: r.repo.directoryOnly === true } : null;
+  return {
+    enabled, bindings, repo,
+    authenticated: typeof r.authenticated === 'boolean' ? r.authenticated : null,
+    serverRoot: str(r.serverRoot) && r.serverRoot.startsWith('/') ? r.serverRoot : null,
+    checkout: str(r.checkout) && r.checkout.startsWith('/') ? r.checkout : null,
+  };
+}
+
+/** The Dock menu (macOS): New Window and the open windows by repository. */
+function dockMenuTemplate({ t, windows = [], actions }) {
+  return [
+    { id: 'dock-new-window', label: t('newWindow'), click: actions.newWindow },
+    ...(windows.length ? [{ type: 'separator' }, ...windows.map((w) => ({ id: `dock-window-${w.id}`, label: w.title, click: () => actions.focus(w.id) }))] : []),
+  ];
+}
+
+module.exports = { buildMenuTemplate, dockMenuTemplate, toAccelerator, nativeShortcuts, cleanReport, PAGE_ACTIONS, FIXED_KEYS };

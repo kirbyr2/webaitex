@@ -46,6 +46,19 @@
       <button type="submit" id="connect" class="primary"></button>
     </div>
   </form>
+  <section class="roots" id="roots" hidden>
+    <div class="root-row">
+      <div class="root-value"><span id="l-server-root"></span> <code id="server-root"></code></div>
+      <div class="root-buttons"><button type="button" id="refresh-root"></button> <button type="button" id="open-server-root"></button></div>
+      <p class="hint" id="server-root-hint"></p>
+    </div>
+    <div class="root-row">
+      <div class="root-value"><span id="l-local-root"></span> <code id="local-root"></code></div>
+      <div class="root-buttons"><button type="button" id="set-local-root"></button></div>
+      <p class="hint" id="local-root-hint"></p>
+    </div>
+    <p class="note" id="root-note" role="status" hidden></p>
+  </section>
 </main>
 </body>
 </html>

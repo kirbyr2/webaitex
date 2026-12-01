@@ -117,6 +117,8 @@ export const KEY_ACTIONS = [
   { id: 'toggleSidebar', label: 'Pin or auto-hide the sidebar', where: 'Repository home screen and workbench', def: 'Mod+B', editable: true },
   { id: 'docFullscreen', label: 'Toggle document full screen', where: 'Document workspace', def: isMac ? 'Mod+Ctrl+E' : 'Alt+Shift+E', editable: true },
   { id: 'focusMode', label: 'Toggle Focus mode', where: 'Document workspace', def: isMac ? 'Mod+Ctrl+R' : 'Alt+Shift+R', editable: true },
+  // Chrome and Safari use Mod+, for their own settings: in a browser the key may never reach the page.
+  { id: 'openSettings', label: 'Open Settings', where: 'Everywhere (the server settings, in this window)', def: 'Mod+,', editable: true, browserMayTake: true },
 ];
 export const KEY_REFERENCE = [
   { label: 'Find', keys: 'Mod+F', where: 'The last clicked view: PDF, TeX, Markdown, HTML, DjVu or the chat history' },
@@ -127,9 +129,16 @@ export const KEY_REFERENCE = [
   { label: 'Inverse SyncTeX: show the source of a point', keys: 'Mod+Click', where: 'Compiled PDF' },
 ];
 
+/** The current keys of an action: the saved binding, the default, or null when set to None (''). */
 export function keyBinding(id, s = getState()) {
   const saved = ((s.settings || {}).keyBindings || {})[id];
+  if (saved === '') return null;
   return saved || KEY_ACTIONS.find((a) => a.id === id).def;
+}
+
+/** Every action's current keys, for the desktop app's menu bar: { id: keys | null }. */
+export function keyBindings(s = getState()) {
+  return Object.fromEntries(KEY_ACTIONS.map((a) => [a.id, keyBinding(a.id, s)]));
 }
 
 /** Human-readable keys for this platform: ⌘⌃J on macOS, Ctrl+Alt+J elsewhere. */
@@ -172,13 +181,23 @@ export function keyFromEvent(e) {
   return parts.join('+');
 }
 
-/** Shortcuts that are taken in the same context (the reference keys and other actions). */
-export function keyConflict(id, keys, s = getState()) {
+/**
+ * Shortcuts that are taken in the same context: the reference keys, other
+ * actions and, in the desktop apps, the native menu's own shortcuts
+ * (`nativeShortcuts`: [{ keys, label }] from the app, e.g. Reload, Full
+ * Screen, New Window). In a browser, Open Settings is not checked: the
+ * browser may take its key anyway.
+ */
+export function keyConflict(id, keys, s = getState(), nativeShortcuts = s.nativeShortcuts || null) {
   if (!keys) return null;
+  const action = KEY_ACTIONS.find((a) => a.id === id);
+  if (action && action.browserMayTake && !nativeShortcuts) return null;
   const ref = KEY_REFERENCE.find((r) => r.keys === keys);
   if (ref) return t(ref.label);
   const other = KEY_ACTIONS.find((a) => a.id !== id && keyBinding(a.id, s) === keys);
-  return other ? t(other.label) : null;
+  if (other) return t(other.label);
+  const native = (nativeShortcuts || []).find((n) => n.keys === keys);
+  return native ? t('{m} in the menu bar', { m: native.label }) : null;
 }
 
 // ---------------------------------------------------------------------------

@@ -11,7 +11,8 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace } from '../actions.js';
 import { isEntryName, openEntryFile } from '../components/Projects.jsx';
-import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf, copyDirectLink } from '../repository-browser/core.js';
+import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf } from '../repository-browser/core.js';
+import { rootCheck, linkable, outsideTip, copyLink } from '../links.js';
 import { FilePreview } from '../repository-browser/preview.jsx';
 import { openContextMenu, ContextMenuHost } from '../components/ContextMenu.jsx';
 import { ShareDialog, openShareDialog } from '../components/ShareDialog.jsx';
@@ -53,17 +54,21 @@ export function MobileApp() {
 // ---------------------------------------------------------------------------
 // Repository picker (read-only): browse, recent list, preview, download, open.
 
-function entryMenu(ev, entry, listing) {
+async function entryMenu(ev, entry, listing) {
   const repoRoot = entry.isRepo ? entry.path : repoRootOf(listing);
   const rel = repoRoot && entry.path.startsWith(`${repoRoot}/`) ? entry.path.slice(repoRoot.length + 1) : null;
+  if (repoRoot) await rootCheck([repoRoot]);
+  const off = repoRoot && !linkable(repoRoot) ? { disabled: true, title: outsideTip() } : {};
   openContextMenu(ev, [
     entry.isRepo && { label: t('Open'), onClick: () => openRepo(entry.path) },
     !entry.isDir && isEntryName(entry.name) && { label: t('Open'), onClick: () => openEntryFile(entry.path) },
     !entry.isDir && previewable(entry.name) && { label: t('Preview'), onClick: () => setState({ mobilePreview: entry.path }) },
     !entry.isDir && { label: t('Download'), onClick: () => downloadPaths([entry.path]) },
-    entry.isRepo && { label: t('Copy direct link'), onClick: () => copyDirectLink(entry.path) },
-    !entry.isDir && rel && { label: t('Copy direct link'), onClick: () => copyDirectLink(repoRoot, rel) },
-    !entry.isDir && rel && { label: t('Share file…'), onClick: () => openShareDialog({ repo: repoRoot, path: rel, name: entry.name }) },
+    entry.isRepo && { label: t('Copy direct link'), ...off, onClick: () => copyLink('direct', entry.path) },
+    entry.isRepo && { label: t('Copy WebAiTeX link'), ...off, onClick: () => copyLink('webaitex', entry.path) },
+    !entry.isDir && rel && { label: t('Copy direct link'), ...off, onClick: () => copyLink('direct', repoRoot, rel) },
+    !entry.isDir && rel && { label: t('Copy WebAiTeX link'), ...off, onClick: () => copyLink('webaitex', repoRoot, rel) },
+    !entry.isDir && rel && { label: t('Share file…'), ...off, onClick: () => openShareDialog({ repo: repoRoot, path: rel, name: entry.name }) },
   ], { label: entry.name });
 }
 
@@ -255,12 +260,17 @@ function MobileFiles({ repo, onOpened }) {
     const tab = await openPath(relOf(e.path));
     if (tab) { activateTab(tab.id); onOpened(); }
   };
-  const menu = (ev, e) => openContextMenu(ev, [
-    READABLE.test(e.name) && { label: t('Open'), onClick: () => openFile(e) },
-    { label: t('Download'), onClick: () => downloadPaths([e.path]) },
-    { label: t('Copy direct link'), onClick: () => copyDirectLink(repo.path, relOf(e.path)) },
-    { label: t('Share file…'), onClick: () => openShareDialog({ repo: repo.path, path: relOf(e.path), name: e.name }) },
-  ], { label: e.name });
+  const menu = async (ev, e) => {
+    await rootCheck([repo.path]);
+    const off = linkable(repo.path) ? {} : { disabled: true, title: outsideTip() };
+    openContextMenu(ev, [
+      READABLE.test(e.name) && { label: t('Open'), onClick: () => openFile(e) },
+      { label: t('Download'), onClick: () => downloadPaths([e.path]) },
+      { label: t('Copy direct link'), ...off, onClick: () => copyLink('direct', repo.path, relOf(e.path)) },
+      { label: t('Copy WebAiTeX link'), ...off, onClick: () => copyLink('webaitex', repo.path, relOf(e.path)) },
+      { label: t('Share file…'), ...off, onClick: () => openShareDialog({ repo: repo.path, path: relOf(e.path), name: e.name }) },
+    ], { label: e.name });
+  };
   return (
     <div class="m-files" ref={scroller}>
       {tabs.length > 0 && (

@@ -19,15 +19,25 @@ if (shell) {
   let serverUrl = null;
   let quitting = false;
 
+  let port = null;
   shell.setMenuActions({
     showServerLog: () => electronShell.openPath(logFile()),
-    reopen: () => { if (serverUrl) openWindow(); },
+    reopen: () => { if (serverUrl) shell.createWindow({ url: serverUrl }); },
+    // Links name the server as 127.0.0.1 or localhost and this port (linkroute.js treats them alike).
+    ownServer: () => (port ? { protocol: 'http', host: '127.0.0.1', port } : null),
   });
 
-  function openWindow() {
-    const win = shell.window || shell.createWindow();
-    win.loadURL(serverUrl).catch(() => { /* the page shows the error */ });
-    return win;
+  /** The windows of the last session (repositories, sizes, positions), else one window. */
+  function openWindows() {
+    const plan = shell.restorePlan();
+    plan.forEach((w, i) => {
+      const e = shell.createWindow({ bounds: w.bounds, maximized: w.maximized, url: serverUrl });
+      // A project named at launch goes to the first window (or the one showing it).
+      if (w.repo) shell.projects.openRepoIn(e, w.repo);
+      if (i === 0) e.win.focus();
+    });
+    shell.linksReady();
+    shell.projects.openStartupPaths();
   }
 
   async function fail(title, err) {
@@ -56,14 +66,12 @@ if (shell) {
     } catch (e) {
       return fail(t('startFailed'), e);
     }
+    port = cfg.port;
+    shell.setCheckout(cfg.checkout);
     shell.setOrigin(serverUrl);
-    openWindow();
+    shell.setHome(serverUrl);
+    openWindows();
     return undefined;
-  });
-
-  app.on('activate', () => {
-    // macOS: clicking the Dock icon with no window open.
-    if (serverUrl && !shell.window) openWindow();
   });
 
   app.on('window-all-closed', () => app.quit());

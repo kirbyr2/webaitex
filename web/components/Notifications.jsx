@@ -36,16 +36,33 @@ const SYSTEM_KEY = 'webaitex-system-notifications';
 export const desktopApp = typeof window !== 'undefined' && window.webaitexDesktop && typeof window.webaitexDesktop.notify === 'function' ? window.webaitexDesktop : null;
 const desktopEvents = new Map(); // native notification id -> event
 let desktopSeq = 0;
+// The part of an event a notification's click needs (the app hands it to the
+// window that shows the event's repository, which may be another window).
+const clickEvent = (ev) => ({
+  id: ev.id, type: ev.type, repo: ev.repo || null, agent: ev.agent || null, sessionId: ev.sessionId || null,
+  requestId: ev.requestId || null, itemId: ev.itemId || null, final: ev.final ? String(ev.final).slice(0, 200) : null, sessionRecord: ev.sessionRecord || null,
+});
 if (desktopApp) {
-  desktopApp.onNotificationClick((id) => {
-    const ev = desktopEvents.get(id);
+  desktopApp.onNotificationClick((id, ev) => {
+    const mine = desktopEvents.get(id);
     desktopEvents.delete(id);
-    if (ev) openNotificationTarget(ev);
+    const target = mine || (ev && typeof ev === 'object' ? ev : null);
+    if (target) openNotificationTarget(target);
   });
+  // Show System Notifications moved to the app's menu bar (0.2.7): this browser
+  // profile's earlier choice is carried over once.
+  if (typeof desktopApp.adoptSystemNotifications === 'function') {
+    try { const v = localStorage.getItem(SYSTEM_KEY); if (v === '0' || v === '1') desktopApp.adoptSystemNotifications(v === '1'); } catch { /* private storage */ }
+  }
 }
 
-// In the desktop app, native notifications are on unless turned off; a browser asks first.
-const systemEnabled = () => { try { const v = localStorage.getItem(SYSTEM_KEY); return v === '1' || (v === null && !!desktopApp); } catch { return !!desktopApp; } };
+// A browser asks first (this browser's switch). In the desktop app, the app's
+// menu bar has the switch (Show System Notifications), and notify() answers false when it is off.
+const desktopDecides = () => !!desktopApp && typeof desktopApp.adoptSystemNotifications === 'function';
+const systemEnabled = () => {
+  if (desktopDecides()) return true;
+  try { const v = localStorage.getItem(SYSTEM_KEY); return v === '1' || (v === null && !!desktopApp); } catch { return !!desktopApp; }
+};
 const systemUsable = () => systemEnabled() && typeof Notification !== 'undefined' && Notification.permission === 'granted';
 /** The workbench is out of sight: a hidden tab, or (desktop app) a minimized, hidden or unfocused window. */
 const inBackground = () => document.visibilityState !== 'visible' || (!!desktopApp && !document.hasFocus());
@@ -209,7 +226,7 @@ function EventTable({ view }) {
   const cell = (type, ch, enabled, why) => (
     <td class={`event-cell ${enabled ? '' : 'disabled'}`} title={enabled ? undefined : why}>
       <input type="checkbox" data-event={type} data-channel={ch} disabled={!enabled} checked={!!view.events[type][ch] && enabled}
-        aria-label={`${t(EVENT_LABELS[type])}: ${ch === 'popup' ? t('Workbench popup') : ch === 'telegram' ? 'Telegram' : t('Email')}`}
+        aria-label={`${t(EVENT_LABELS[type])}: ${ch === 'popup' ? t('Popup or system notification (browser or desktop app)') : ch === 'telegram' ? 'Telegram' : t('Email')}`}
         onChange={(e) => put({ [type]: { [ch]: e.currentTarget.checked } })} />
     </td>
   );
@@ -224,7 +241,7 @@ function EventTable({ view }) {
     <section id="notify-events">
       <h4>{t('Events')}</h4>
       <table class="event-table">
-        <thead><tr><th>{t('Event')}</th><th title={t('Workbench popup')}>{t('Popup')}</th><th class={tg ? '' : 'disabled'}>Telegram</th><th class={em ? '' : 'disabled'}>{t('Email')}</th></tr></thead>
+        <thead><tr><th>{t('Event')}</th><th title={t('Popup or system notification (browser or desktop app)')}>{t('App')}</th><th class={tg ? '' : 'disabled'}>Telegram</th><th class={em ? '' : 'disabled'}>{t('Email')}</th></tr></thead>
         <tbody>
           {Object.keys(EVENT_LABELS).map((type) => {
             const paused = view.pauses && view.pauses[type];
@@ -251,7 +268,8 @@ function EventTable({ view }) {
         <div key={c} class="channel-result bad small" data-delivery-error={c} role="alert">{c === 'telegram' ? 'Telegram' : t('Email')} · {new Date(view.lastErrors[c].at).toLocaleString()}: {view.lastErrors[c].message}</div>
       ))}
       <label class="check"><input type="checkbox" data-setting="sound" checked={view.sound} onChange={(e) => put({}, { sound: e.currentTarget.checked })} /> {t('Play a sound with workbench popups')}</label>
-      {desktopApp ? (
+      {/* Desktop apps from 0.2.7 keep these in their menu bar (File menu): nothing desktop-only here. */}
+      {desktopDecides() ? null : desktopApp ? (
         <div class="desktop-notify" data-desktop-notifications>
           <label class="check"><input type="checkbox" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('System notifications when the window is minimized, in the background or not in focus (this app)')}</label>
           {desk && !desk.notifications && <div class="muted small">{t('This system does not support notifications for this app; workbench popups are shown instead.')}</div>}
@@ -388,8 +406,9 @@ export function dismissRepoPopups(repoPath) {
 export async function handleNotification(ev) {
   if (!ev || !ev.id) return;
   const visible = document.visibilityState === 'visible';
-  // A background tab lets a visible one take the event first.
-  if (!visible) await new Promise((r) => setTimeout(r, 700));
+  // A background tab (or, in the desktop app, a window not in focus) lets the visible or
+  // focused one take the event first: it shows a popup, and no native notification appears.
+  if (!visible || (desktopApp && !document.hasFocus())) await new Promise((r) => setTimeout(r, 700));
   if (!(await claim(ev.id))) return;
   const view = getState().notifications || {};
   // The desktop app: a native notification while the window is out of sight; the popup otherwise (never both).
@@ -399,7 +418,7 @@ export async function handleNotification(ev) {
     desktopEvents.set(id, ev);
     while (desktopEvents.size > 50) desktopEvents.delete(desktopEvents.keys().next().value);
     let shown = false;
-    try { shown = await desktopApp.notify({ id, title: d.head, body: d.body, silent: view.sound === false }); } catch { /* fall back to the popup */ }
+    try { shown = await desktopApp.notify({ id, title: d.head, body: d.body, silent: view.sound === false, repo: ev.repo || null, event: clickEvent(ev) }); } catch { /* fall back to the popup */ }
     if (shown) return;
     desktopEvents.delete(id);
   }
@@ -518,7 +537,12 @@ export async function handleNotifyLink() {
   const type = u.searchParams.get('type');
   if (!action || !EVENT_LABELS[type]) return;
   const q = u.searchParams;
-  const ev = { type, repo: q.get('repo') || null, agent: q.get('agent'), sessionId: q.get('session'), requestId: q.get('request'), itemId: q.get('item'), sessionRecord: q.get('device') };
+  // The repository is written relative to the server root (absolute in older messages).
+  let repo = q.get('repo') || null;
+  if (repo && !repo.startsWith('/')) {
+    try { repo = (await api.get('/api/fs/resolve', { repo })).repo; } catch { repo = null; }
+  }
+  const ev = { type, repo, agent: q.get('agent'), sessionId: q.get('session'), requestId: q.get('request'), itemId: q.get('item'), sessionRecord: q.get('device') };
   // Leave the address bar as it would be without the link parameters (the repository stays).
   for (const k of ['notify', 'type', 'agent', 'session', 'request', 'item', 'id', 'device']) q.delete(k);
   history.replaceState(null, '', u);

@@ -1,0 +1,63 @@
+// The configurable actions (Settings → Keyboard shortcuts) by id, so that a
+// key press and a desktop app's menu bar item run the same code. The
+// workbench registers the actions it owns (sidebar, full screen, Focus,
+// SyncTeX); the tab and view actions live in shortcuts.js. Also: what each
+// action applies to right now, which the desktop app's menu shows as enabled
+// or disabled items.
+import { getState } from './store.js';
+import { shortcutStrip, targetTab } from './shortcuts.js';
+import { stepDocumentTab, switchView } from './actions.js';
+import { stepDraftTab } from './drafts.js';
+import { hasReturn, swapReturn } from './returnpos.js';
+
+const runners = new Map();
+/** A component's action: registerKeyAction('toggleSidebar', fn) → unregister. */
+export function registerKeyAction(id, run) {
+  runners.set(id, run);
+  return () => { if (runners.get(id) === run) runners.delete(id); };
+}
+
+const VIEW_TYPES = new Set(['paper', 'markdown', 'html']);
+runners.set('prevTab', () => (shortcutStrip() === 'drafts' ? stepDraftTab(-1) : stepDocumentTab(-1)));
+runners.set('nextTab', () => (shortcutStrip() === 'drafts' ? stepDraftTab(1) : stepDocumentTab(1)));
+for (const [id, view] of [['viewSource', 'source'], ['viewPreview', 'preview'], ['viewSplit', 'split']]) {
+  runners.set(id, () => { const t = targetTab(); if (t && VIEW_TYPES.has(t.type)) switchView(t.id, view); });
+}
+runners.set('returnSwap', () => { const t = targetTab(); if (t && hasReturn(t.id)) swapReturn(t.id, null); });
+
+/** Run an action (from a key press or a menu item); false when it does not apply here. */
+export function runKeyAction(id) {
+  if (!availableActions()[id]) return false;
+  const run = runners.get(id);
+  if (!run) return false;
+  run();
+  return true;
+}
+
+/**
+ * Which actions apply now: nothing before sign-in or without a repository
+ * (Open Settings and the sidebar excepted); view items only in a TeX,
+ * Markdown or HTML tab; tab items only with tabs open.
+ */
+export function availableActions(s = getState()) {
+  const signedIn = !!(s.auth && s.auth.authenticated);
+  const repo = s.repo && !s.repo.directoryOnly ? s.repo : null;
+  const tabs = s.tabs || [];
+  const tab = repo && (targetTab() || null);
+  const docTab = !!tab && VIEW_TYPES.has(tab.type);
+  return {
+    openSettings: signedIn,
+    toggleSidebar: signedIn,
+    viewSource: signedIn && docTab,
+    viewPreview: signedIn && docTab,
+    viewSplit: signedIn && docTab,
+    sync: signedIn && !!tab && ['paper', 'pdf', 'markdown'].includes(tab.type),
+    returnSwap: signedIn && !!tab && hasReturn(tab.id),
+    docFullscreen: signedIn && !!repo,
+    focusMode: signedIn && !!repo,
+    prevTab: signedIn && !!repo && tabs.length > 0,
+    nextTab: signedIn && !!repo && tabs.length > 0,
+    save: signedIn && !!tab && ['paper', 'markdown'].includes(tab.type),
+    find: signedIn && !!repo,
+  };
+}

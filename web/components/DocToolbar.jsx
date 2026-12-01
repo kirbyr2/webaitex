@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { copyDirectLink } from '../repository-browser/core.js';
+import { copyLink, linkable, outsideTip } from '../links.js';
 import { openShareDialog } from './ShareDialog.jsx';
 import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool } from '../actions.js';
 import { viewerApis } from '../panes.js';
@@ -16,6 +16,7 @@ import {
   IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo,
 } from './icons.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
+import { placeMenu, visibleView } from '../menuplace.js';
 import { noteToolClicked } from './GestureTip.jsx';
 import { flushPendingSaves } from './TextFilePane.jsx';
 import { useEditHistory, undoFile, redoFile } from '../edithistory.js';
@@ -31,12 +32,23 @@ export function Menu({ open, onClose, children }) {
     document.addEventListener('keydown', k);
     return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
   }, [open]);
+  // Placed like every other menu: below its button, above it when it does not
+  // fit, aligned with the button's right edge when it does not fit to the right.
+  const [pos, setPos] = useState(null);
+  useLayoutEffect(() => {
+    if (!open || !ref.current) { setPos(null); return; }
+    const el = ref.current;
+    const anchor = el.parentElement && (el.parentElement.querySelector('.menu-toggle') || el.parentElement);
+    const a = anchor.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    setPos(placeMenu({ rect: { left: a.left, top: a.top - 6, right: a.right, bottom: a.bottom + 6 } }, { width: r.width, height: r.height }, visibleView()));
+  }, [open]);
   if (!open) return null;
-  return <div class="menu" role="menu" ref={ref}>{children}</div>;
+  return <div class="menu placed" role="menu" ref={ref} style={pos ? { position: 'fixed', left: `${pos.left}px`, top: `${pos.top}px`, right: 'auto', maxHeight: `min(${pos.maxHeight}px, 80vh, 640px)` } : { visibility: 'hidden' }}>{children}</div>;
 }
 
 export const MenuItem = ({ checked, onClick, children, disabled, role = 'menuitemcheckbox', ...rest }) => (
-  <button class="menu-item" role={role} aria-checked={checked == null ? undefined : !!checked} disabled={disabled} onClick={onClick} data-action={rest['data-action']}><span class="menu-check">{checked ? <IconCheck size={14} /> : null}</span>{children}</button>
+  <button class="menu-item" role={role} aria-checked={checked == null ? undefined : !!checked} disabled={disabled} onClick={onClick} data-action={rest['data-action']} title={rest.title}><span class="menu-check">{checked ? <IconCheck size={14} /> : null}</span>{children}</button>
 );
 
 export function Splitter({ onDrag }) {
@@ -186,9 +198,12 @@ function FileMenu({ tab, kind, status, close }) {
   const isPaper = kind === 'paper';
   const path = isPaper ? (tab.texFile || tab.root) : tab.path;
   const pdfReady = !!(status && status.pdfRel);
-  const item = (action, icon, label, run, disabled = false) => (
-    <MenuItem role="menuitem" data-action={action} disabled={disabled} onClick={() => { close(); run(); }}>{icon} {label}</MenuItem>
+  const item = (action, icon, label, run, disabled = false, title = undefined) => (
+    <MenuItem role="menuitem" data-action={action} disabled={disabled} title={title} onClick={() => { close(); run(); }}>{icon} {label}</MenuItem>
   );
+  // Links, sharing and entries need the repository inside the root.
+  const inRoot = linkable(repo);
+  const off = inRoot ? undefined : outsideTip();
   const openPdf = () => window.open(isPaper ? api.url('/api/paper/pdf', { repo, root: tab.root, v: status && status.version }) : api.url('/api/raw', { repo, path: tab.path }), '_blank', 'noopener');
   return (
     <div class="menu-group file-group" role="group" aria-label={t('File')}>
@@ -201,11 +216,13 @@ function FileMenu({ tab, kind, status, close }) {
       {(kind === 'pdf' || kind === 'markdown' || kind === 'djvu') && item('download', <IconDownload size={14} />, t('Download'), () => downloadSource(path))}
       {kind === 'pdf' && item('open-in-browser', <IconExternal size={14} />, t('Open in browser'), openPdf)}
       {kind === 'html' && item('open-html', <IconExternal size={14} />, t('Open in browser'), () => openHtmlInBrowser(tab.path))}
-      {item('share-file', <IconShare size={14} />, t('Create share link…'), () => openShareDialog({ repo, path }))}
+      {item('share-file', <IconShare size={14} />, t('Create share link…'), () => openShareDialog({ repo, path }), !inRoot, off)}
       {isPaper ? <>
-        {item('copy-tex-link', <IconLink size={14} />, t('Copy TeX source link'), () => copyDirectLink(repo, path))}
-        {item('copy-pdf-link', <IconLink size={14} />, t('Copy compiled PDF link'), () => copyDirectLink(repo, status.pdfRel), !pdfReady)}
-      </> : item('copy-direct-link', <IconLink size={14} />, t('Copy direct link'), () => copyDirectLink(repo, tab.path))}
+        {item('copy-tex-link', <IconLink size={14} />, t('Copy TeX source link'), () => copyLink('direct', repo, path), !inRoot, off)}
+        {item('copy-pdf-link', <IconLink size={14} />, t('Copy compiled PDF link'), () => copyLink('direct', repo, status.pdfRel), !pdfReady || !inRoot, off)}
+      </> : item('copy-direct-link', <IconLink size={14} />, t('Copy direct link'), () => copyLink('direct', repo, tab.path), !inRoot, off)}
+      {item('copy-webaitex-link', <IconLink size={14} />, t('Copy WebAiTeX link'), () => copyLink('webaitex', repo, path), !inRoot, off)}
+      {item('copy-webaitex-link-md', <IconLink size={14} />, t('Copy WebAiTeX link as Markdown'), () => copyLink('webaitex', repo, path, { markdown: true }), !inRoot, off)}
     </div>
   );
 }
@@ -215,8 +232,7 @@ function BuildButton({ tab, status }) {
   const building = status && status.state === 'building';
   const menu = (e) => {
     e.preventDefault();
-    const r = e.currentTarget.closest('.build-split').getBoundingClientRect();
-    openContextMenu(e.type === 'contextmenu' ? e : { clientX: r.left, clientY: r.bottom + 2 }, [
+    openContextMenu(e.type === 'contextmenu' ? e : e.currentTarget.closest('.build-split'), [
       { label: t('Force full rebuild'), title: t('Run latexmk -g for this paper, including its bibliography rules'), disabled: building, onClick: () => buildPaper(tab.root, { force: true }) },
       { label: t('View build log'), onClick: () => setState({ activity: 'diagnostics', showBuildLog: { root: tab.root, at: Date.now() } }) },
     ], { label: t('Build options') });

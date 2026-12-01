@@ -8,21 +8,23 @@ import { useStore, setState } from '../store.js';
 import { t } from '../i18n.js';
 import { resetWorkspace } from '../actions.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
-import { openGesture, copyDirectLink, directLink, crumbs } from './core.js';
+import { openGesture, directLink, crumbs } from './core.js';
+import { rootCheck, linkItems } from '../links.js';
 import { dropTargetProps } from './dragmove.js';
 import { IconRepo, IconFolder, IconChevronRight, IconChevronDown } from '../components/icons.jsx';
 import { nativeProjects, openEntryDialog } from '../components/Projects.jsx';
 
 const browse = (p) => setState({ browserPath: p });
 
-function recentMenu(ev, r) {
+async function recentMenu(ev, r) {
   ev.preventDefault();
+  await rootCheck([r]);
   openContextMenu(ev, [
     { label: t('Open'), onClick: () => openGesture(r).onClick({ button: 0, stopPropagation() {}, preventDefault() {} }) },
     { label: t('Open in new window'), onClick: () => window.open(directLink(r), '_blank', 'noopener') },
-    { label: t('Copy direct link'), action: 'copy-direct-link', onClick: () => copyDirectLink(r) },
     ...(nativeProjects ? [] : [{ label: t('Show in file browser'), onClick: () => browse(r) }]),
-    { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: r }) },
+    { sep: true },
+    ...linkItems(r, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: r }) } }),
     { sep: true },
     { label: t('Reset workspace'), danger: true, title: t('Close its tabs and delete its unsent drafts'), onClick: () => resetWorkspace(r) },
   ], { label: r.split('/').pop() });

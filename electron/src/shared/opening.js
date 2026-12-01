@@ -1,48 +1,13 @@
 // Opening projects from the operating system (pure: no Electron here, so it
 // can be tested anywhere): folder and project-entry paths from the command
 // line, Windows paths for a server inside WSL 2, project entries
-// (.webaitex), and the Remote edition's paired folders.
+// (.webaitex), and the Remote edition's local root.
 'use strict';
 
 const path = require('node:path');
 
-const ENTRY_EXT = '.webaitex';
-const MAX_ENTRY_BYTES = 64 * 1024;
-
-const isEntryName = (name) => typeof name === 'string' && name.toLowerCase().endsWith(ENTRY_EXT);
-
-// ---------------------------------------------------------------------------
-// Project entries. The same rules as server/entries.js (a test compares them).
-
-const isAbsoluteAnywhere = (p) => p.startsWith('/') || p.startsWith('\\') || /^[A-Za-z]:/.test(p);
-
-function relativeField(v) {
-  if (typeof v !== 'string') return null;
-  const s = v.trim().replace(/\\/g, '/');
-  if (!s) return '.';
-  if (isAbsoluteAnywhere(s) || s.includes('\0')) return null;
-  return path.posix.normalize(s).replace(/\/+$/, '') || '.';
-}
-
-/** { ok: true, empty, repository, open } or { ok: false, reason }. */
-function parseEntry(text) {
-  const s = String(text == null ? '' : text).replace(/^\uFEFF/, '');
-  if (!s.trim()) return { ok: true, empty: true, repository: null, open: null };
-  let j;
-  try { j = JSON.parse(s); } catch { return { ok: false, reason: 'invalid-json' }; }
-  if (!j || typeof j !== 'object' || Array.isArray(j)) return { ok: false, reason: 'not-object' };
-  const hasRepo = j.repository !== undefined && j.repository !== null;
-  const hasOpen = j.open !== undefined && j.open !== null && j.open !== '';
-  if (hasOpen && !hasRepo) return { ok: false, reason: 'open-without-repository' };
-  const repository = hasRepo ? relativeField(j.repository) : '.';
-  if (repository === null) return { ok: false, reason: 'invalid-repository' };
-  let open = null;
-  if (hasOpen) {
-    open = relativeField(j.open);
-    if (open === null || open === '.') return { ok: false, reason: 'invalid-open' };
-  }
-  return { ok: true, empty: false, repository, open };
-}
+// The entry rules live once, in shared/links.js (this app's copy: ./links).
+const { ENTRY_EXT, MAX_ENTRY_BYTES, isEntryName, parseEntry } = require('./links');
 
 // ---------------------------------------------------------------------------
 // Paths.
@@ -99,10 +64,13 @@ function toBackendPath(native, platform = process.platform) {
 function pathsFromArgv(argv, { isPackaged, cwd, platform = process.platform }) {
   const P = pathFor(platform);
   const out = [];
+  // Copy WebAiTeX Link (the file manager): the paths after it are not opened.
+  if ((argv || []).includes('--copy-webaitex-link')) return [];
   let skipApp = !isPackaged; // `electron . --edition=…`: the app directory comes first
   for (const a of (argv || []).slice(1)) {
     if (typeof a !== 'string' || !a) continue;
     if (a.startsWith('-')) continue; // switches, also macOS's -psn_…
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(a)) { if (skipApp) skipApp = false; continue; } // links (webaitex://) are not paths
     if (skipApp) { skipApp = false; continue; }
     out.push(P.resolve(cwd || '.', a));
   }
@@ -110,18 +78,18 @@ function pathsFromArgv(argv, { isPackaged, cwd, platform = process.platform }) {
 }
 
 // ---------------------------------------------------------------------------
-// The Remote edition: a local folder paired with the server's starting
-// directory (the folders are kept in sync by some other tool).
+// The Remote edition: the local root, the folder on this computer that holds
+// the same tree as the server root (kept in sync by some other tool).
 
 /**
  * What to open on the server for a local folder or entry:
- *   { ok: true, rel, open, localRepo }  rel: the repository relative to the paired local folder ('.' for itself)
- *   { ok: false, reason, localRepo? }   reason: no-mapping, outside-mapping, or an entry error
+ *   { ok: true, rel, open, localRepo }  rel: the repository relative to the local root ('.' for itself)
+ *   { ok: false, reason, localRepo? }   reason: no-root, outside-root, or an entry error
  * `entry`: the parsed entry when target is an entry file.
  */
-function mappedTarget({ target, entry = null, mapping, platform = process.platform }) {
+function localTarget({ target, entry = null, localRoot, platform = process.platform }) {
   const P = pathFor(platform);
-  if (!mapping || !mapping.localRoot || !mapping.remoteRoot) return { ok: false, reason: 'no-mapping' };
+  if (!localRoot) return { ok: false, reason: 'no-root' };
   let localRepo = target;
   let open = null;
   if (entry) {
@@ -129,9 +97,32 @@ function mappedTarget({ target, entry = null, mapping, platform = process.platfo
     localRepo = P.resolve(P.dirname(target), entry.empty ? '.' : entry.repository.split('/').join(P.sep));
     open = entry.open;
   }
-  if (!within(mapping.localRoot, localRepo, platform)) return { ok: false, reason: 'outside-mapping', localRepo };
-  const rel = P.relative(P.resolve(mapping.localRoot), P.resolve(localRepo)).split(P.sep).filter(Boolean).join('/') || '.';
+  if (!within(localRoot, localRepo, platform)) return { ok: false, reason: 'outside-root', localRepo };
+  const rel = P.relative(P.resolve(localRoot), P.resolve(localRepo)).split(P.sep).filter(Boolean).join('/') || '.';
   return { ok: true, rel, open, localRepo };
+}
+
+/**
+ * Copy WebAiTeX Link for a file or folder on this computer: its repository
+ * (the nearest folder with .git, else the folder itself) and the file within
+ * it, both relative to `root` (the local root, or for Local the server root
+ * as a path of this computer). null outside the root.
+ *   isRepo(dir): whether dir is a Git repository (has .git).
+ */
+function linkTargetFor({ native, isDir, root, isRepo, platform = process.platform }) {
+  const P = pathFor(platform);
+  if (!root || !within(root, native, platform)) return null;
+  const rootAbs = P.resolve(root);
+  let dir = isDir ? P.resolve(native) : P.dirname(P.resolve(native));
+  let repo = null;
+  for (let d = dir; ; d = P.dirname(d)) {
+    if (isRepo(d)) { repo = d; break; }
+    if (!within(rootAbs, P.dirname(d), platform) || P.dirname(d) === d || d === rootAbs) break;
+  }
+  if (!repo) repo = dir;
+  const rel = (from, to) => P.relative(from, to).split(P.sep).filter(Boolean).join('/');
+  const file = rel(repo, P.resolve(native));
+  return { repo: rel(rootAbs, repo) || '.', file: file || '' };
 }
 
 /** Menu labels for recent repositories: the folder name, with its parent where two names collide. */
@@ -147,5 +138,5 @@ function recentLabels(paths) {
 }
 
 module.exports = {
-  ENTRY_EXT, MAX_ENTRY_BYTES, isEntryName, parseEntry, within, windowsToWsl, toBackendPath, pathsFromArgv, mappedTarget, recentLabels,
+  ENTRY_EXT, MAX_ENTRY_BYTES, isEntryName, parseEntry, within, windowsToWsl, toBackendPath, pathsFromArgv, localTarget, linkTargetFor, recentLabels,
 };

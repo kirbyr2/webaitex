@@ -85,6 +85,33 @@
     if (e.key === 'Escape' && state.canCancel) { e.preventDefault(); api.cancel(); }
   });
 
+  // The two roots (read-only here), each with a button to the place where it is set.
+  const R = state.roots;
+  const fill = (key, vars) => Object.entries(vars || {}).reduce((s, [k, v]) => s.split(`{${k}}`).join(String(v)), S[key] || key);
+  if (R) {
+    const rootText = { 'l-server-root': 'serverRootLabel', 'l-local-root': 'localRootLabel', 'refresh-root': 'refresh', 'open-server-root': 'openServerRootSetting', 'set-local-root': 'setLocalRoot', 'server-root-hint': 'serverRootHint', 'local-root-hint': 'localRootHint' };
+    for (const [id, key] of Object.entries(rootText)) $(id).textContent = S[key];
+    const showServerRoot = (v) => { $('server-root').textContent = v || S.rootUnknown; };
+    showServerRoot(R.serverRoot);
+    $('local-root').textContent = R.localRoot || S.rootNotSet;
+    $('open-server-root').disabled = !R.current;
+    const note = (text) => { $('root-note').hidden = !text; $('root-note').textContent = text || ''; };
+    if (R.rootChange) note(fill('rootChanged', R.rootChange));
+    $('refresh-root').addEventListener('click', async () => {
+      $('refresh-root').disabled = true;
+      const r = await api.refreshRoot();
+      $('refresh-root').disabled = false;
+      if (r.ok) { showServerRoot(r.serverRoot); note(r.changed ? fill('rootChanged', r.changed) : ''); } else note(r.message);
+    });
+    $('open-server-root').addEventListener('click', () => api.openServerRoot());
+    $('set-local-root').addEventListener('click', async () => {
+      await api.rootDialog();
+      const s2 = await api.state();
+      $('local-root').textContent = (s2.roots && s2.roots.localRoot) || S.rootNotSet;
+    });
+    $('roots').hidden = false;
+  }
+
   document.querySelector('main').hidden = false;
   await preview(false);
   if (state.error) showError(state.error);

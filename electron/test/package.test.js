@@ -8,8 +8,39 @@ const { decodePng, encodePng, halve, pngSizes, makeIco, makeIcns } = require('..
 const root = path.join(__dirname, '..');
 const read = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 
-test('the desktop editions have the version of WebAiTeX', () => {
-  assert.equal(read(path.join(root, 'package.json')).version, read(path.join(root, '..', 'package.json')).version);
+/**
+ * The last release: the newest tag, else the newest commit named "Release …".
+ * null outside a Git checkout (a source archive), where the check is skipped.
+ */
+function lastRelease() {
+  const { execFileSync } = require('node:child_process');
+  const git = (...a) => execFileSync('git', a, { cwd: path.join(root, '..'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  try {
+    try { return git('describe', '--tags', '--abbrev=0'); } catch { /* no tags */ }
+    return git('log', '-n', '1', '--format=%H', '--grep=^Release ', '--extended-regexp') || null;
+  } catch { return null; }
+}
+
+test('the desktop version is bumped whenever electron/ changed since the last release', (t) => {
+  const { execFileSync } = require('node:child_process');
+  const ref = lastRelease();
+  if (!ref) { t.skip('not a Git checkout'); return; }
+  const git = (...a) => execFileSync('git', a, { cwd: path.join(root, '..'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  // Committed and uncommitted changes, and new files, under electron/.
+  const changed = git('diff', '--name-only', ref, '--', 'electron/').trim()
+    || git('ls-files', '--others', '--exclude-standard', '--', 'electron/').trim();
+  if (!changed) return;
+  const then = JSON.parse(git('show', `${ref}:electron/package.json`)).version;
+  const now = read(path.join(root, 'package.json')).version;
+  assert.notEqual(now, then, `electron/ changed since ${ref.slice(0, 12)} (${changed.split('\n')[0]} …): bump electron/package.json`);
+});
+
+test('compat.json: both minimums are versions no newer than their own side', () => {
+  const compat = read(path.join(root, '..', 'shared', 'compat.json'));
+  const { compareVersions } = require('../src/shared/versions');
+  assert.ok(compareVersions(compat.desktopMin, read(path.join(root, 'package.json')).version) <= 0, 'desktopMin is at most this desktop version');
+  assert.ok(compareVersions(compat.serverMin, read(path.join(root, '..', 'package.json')).version) <= 0, 'serverMin is at most this server version');
+  for (const f of compat.desktopFeatures || []) assert.ok(f.label && f.since && compareVersions(f.since, '0.0.0') === 1, JSON.stringify(f));
 });
 
 test('Electron stays out of the core project', () => {

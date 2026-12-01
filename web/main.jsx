@@ -16,6 +16,9 @@ import { MobileApp, watchMobile } from './mobile/MobileApp.jsx';
 import { NotificationPopups, PauseLinkDialog, handleNotification, handleNotifyLink, loadNotifications } from './components/Notifications.jsx';
 import { TaskSettingsDialog } from './components/GoalTask.jsx';
 import { DesktopProjects, startDesktopProjects } from './components/Projects.jsx';
+import { PasskeyHandoffPage } from './components/Passkeys.jsx';
+import { startDesktopMenu } from './desktopmenu.js';
+import { OpenInAppPrompt, decideOpenInApp } from './components/OpenInApp.jsx';
 
 initState({
   auth: null, settings: { language: 'en' }, repo: null, tabs: [], activeTabId: null, activity: 'files',
@@ -25,10 +28,15 @@ initState({
 initLayoutModes();
 
 async function boot() {
+  decideOpenInApp(); // a direct link opened from outside: offered to the desktop app (before its target opens here)
   // Local mode has no sign-in (and no outbound IP lookup). Otherwise one visit
   // per page load restores access (renewing the session and the cookie) or
   // reports that this browser must verify first.
+  // A page on a non-loopback host cannot be local mode (local mode answers
+  // loopback hosts only): its IP lookup starts alongside /api/auth.
+  if (!/^(localhost|127\.[\d.]+|\[.*\])$/i.test(location.hostname)) pageOutboundIp();
   const mode = await api.get('/api/auth');
+  setState({ authInfo: mode });
   const a = mode.mode === 'local' ? mode : await api.post('/api/session/visit', { browserIp: await pageOutboundIp() });
   // The server's version, shown before sign-in too (kept when a later 401 replaces auth).
   setState({ auth: a, serverVersion: mode.version || a.version || getState().serverVersion || null, settings: { ...getState().settings, language: browserLanguage() } });
@@ -43,6 +51,11 @@ async function boot() {
   // Desktop apps: folders and project entries opened from the system (pending ones arrive now).
   startDesktopProjects().catch((e) => console.error(e));
 }
+
+// Desktop apps: the menu bar shows this window's shortcuts and enabled items (also before sign-in).
+startDesktopMenu();
+
+window.addEventListener('webaitex:origin-rejected', (e) => setState({ originRejected: e.detail }));
 
 // A 401 from a background request: show the sign-in (or verification) page without renewing anything.
 setUnauthorizedHandler((data) => {
@@ -84,7 +97,7 @@ function App() {
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   if (!auth) return <div class="boot">WebAiTeX</div>;
-  if (!auth.authenticated) return <><Login onDone={() => { setState({ revoked: false }); boot(); }} /><Toasts /></>;
+  if (!auth.authenticated) return <><Login onDone={() => { setState({ revoked: false }); boot(); }} /><Toasts /><OpenInAppPrompt /></>;
   return (
     <>
       {mobile ? <MobileApp /> : <Workbench />}
@@ -95,6 +108,7 @@ function App() {
       <PauseLinkDialog />
       <TaskSettingsDialog />
       <DesktopProjects />
+      <OpenInAppPrompt />
     </>
   );
 }
@@ -102,8 +116,13 @@ function App() {
 // A share link (/s/<uuid>) opens the guest reader: no workbench, no sign-in.
 watchMobile();
 const shareMatch = /^\/s\/([0-9a-fA-F-]{36})\/?$/.exec(location.pathname);
+// The browser page of Electron Remote's passkey sign-in (no workbench, no sign-in of its own).
+const handoffId = new URLSearchParams(location.search).get('passkey-handoff');
 if (shareMatch) {
   render(<><ShareApp id={shareMatch[1].toLowerCase()} /><Toasts /></>, document.getElementById('app'));
+} else if (handoffId && /^[A-Za-z0-9_-]{10,64}$/.test(handoffId)) {
+  setState({ settings: { ...getState().settings, language: browserLanguage() } });
+  render(<><PasskeyHandoffPage id={handoffId} /><Toasts /></>, document.getElementById('app'));
 } else {
   render(<App />, document.getElementById('app'));
   boot().catch((e) => { console.error(e); setState({ auth: { authenticated: false } }); });

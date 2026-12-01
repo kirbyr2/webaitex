@@ -7,8 +7,11 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath, openDirectoryWorkspace, saveSettings } from '../actions.js';
 import { IconFiles, IconSearch, IconWarning, IconCodex, IconClaude, IconGit, IconSettings, IconTerminal, IconTrash, IconRecent } from './icons.jsx';
+import { openContextMenu } from './ContextMenu.jsx';
 import { RecentPanel } from '../repository-browser/RecentPanel.jsx';
 import { matchesKey, keyBinding } from '../prefs.js';
+import { registerKeyAction, runKeyAction, availableActions } from '../keyactions.js';
+import { noteKeyAction } from '../desktopmenu.js';
 import { tabViewShortcut, returnSwapShortcut, undoShortcut } from '../shortcuts.js';
 import { syncOpenTabs } from '../edithistory.js';
 import { toggleSidebarPin, setSidebarAutoHide, toggleDocFullscreen, toggleFocus, setDocHidden } from '../layoutmodes.js';
@@ -55,18 +58,9 @@ function SidebarEdgeStrip({ onMoveStart }) {
 
 function ActivityBar({ onMoveStart }) {
   const visible = useStore((s) => visibleActivities(s.settings?.activityIcons));
-  const [menu, setMenu] = useState(null);
   const [drag, setDrag] = useState(null); // { id, at: insertion index | null, trash: bool }
   const scrollRef = useRef();
   const [overflow, setOverflow] = useState(false);
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('click', close);
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', onKey); };
-  }, [menu]);
   // The row scrolls only when its icons overflow: recompute on resize and when the icon list changes.
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -129,7 +123,9 @@ function ActivityBar({ onMoveStart }) {
   // The repository picker (and a folder workspace) shows only the tools it can use.
   const shown = visible.map((id) => items.find((item) => item.id === id)).filter((it) => it && !(home && (it.id === 'files' || isDisabled(it))));
   // The Repositories screen's own panel: recently opened repositories and the folder tree.
-  if (!repo) shown.unshift({ id: 'recent', icon: <IconRecent size={20} />, label: t('Recently opened Git repositories'), fixed: true });
+  // Also in a folder workspace (an agent started from the picker): the same panel, so the
+  // picker's folders stay at hand while the agent works in its own directory.
+  if (home) shown.unshift({ id: 'recent', icon: <IconRecent size={20} />, label: t('Recently opened Git repositories'), fixed: true });
 
   // Drag an icon along the row to reorder it, or onto the trash to hide it.
   const insertionAt = (e) => {
@@ -172,12 +168,9 @@ function ActivityBar({ onMoveStart }) {
         onMoveStart(e);
       }}
       onContextMenu={(e) => {
-      e.preventDefault();
-      setMenu({ x: Math.max(0, Math.min(e.clientX, window.innerWidth - 210)), y: Math.min(e.clientY, window.innerHeight - 52) });
-    }}>
-      {menu && <div class="menu ctx activity-context" style={{ left: menu.x, top: menu.y }}>
-        <button class="menu-item" onClick={() => openSettingsAt('ui', 'activity-layout')}>{t('Panel icon layout')}</button>
-      </div>}
+        e.preventDefault();
+        openContextMenu(e, [{ label: t('Panel icon layout'), onClick: () => openSettingsAt('ui', 'activity-layout') }], { className: 'activity-context' });
+      }}>
       <div class={`activity-scroll ${overflow ? 'overflowing' : ''}`} ref={scrollRef}
         onDragOver={(e) => { if (!e.dataTransfer.types.includes(ACTIVITY_MIME)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const at = insertionAt(e); setDrag((d) => (d && d.at === at && !d.trash ? d : { ...(d || {}), at, trash: false })); }}
         onDrop={dropOnRow}>
@@ -214,7 +207,7 @@ function SidebarPanel() {
   const activity = useStore((s) => s.activity || 'files');
   const repo = useStore((s) => s.repo);
   if (activity === 'terminal') return null; // TerminalPanel stays mounted beside this
-  if (!repo && (activity === 'recent' || activity === 'files')) return <RecentPanel />;
+  if ((!repo || repo.directoryOnly) && (activity === 'recent' || activity === 'files')) return <RecentPanel />;
   if (!repo && activity !== 'settings') return <HomeTools />;
   switch (activity) {
     case 'files': return repo.directoryOnly ? <HomeTools /> : <FileTree />;
@@ -343,28 +336,21 @@ export function Workbench() {
       const mod = e.metaKey || e.ctrlKey;
       const zone = lastZone();
       if (mod && !e.altKey && !e.shiftKey && (e.key === 'f' || e.key === 'F') && zone.kind !== 'chat') {
-        // The last clicked document pane (a pane of a split view) gets the find bar.
-        const tab = (zone.tabId && (getState().tabs || []).find((x) => x.id === zone.tabId)) || activeTab();
-        if (tab && ['paper', 'pdf', 'markdown', 'html', 'djvu'].includes(tab.type)) {
-          e.preventDefault();
-          window.dispatchEvent(new CustomEvent('webaitex:find', { detail: tab.id }));
-        } else if (repo && !repo.directoryOnly) {
-          e.preventDefault();
-          setState({ activity: 'search' });
-        }
+        if (findInDocument()) { e.preventDefault(); noteKeyAction('find'); }
       }
       // On a hovered or focused word of a Note quotation the shortcut belongs to that quotation (Edit code here).
       const onQuoteWord = !!document.querySelector('.note-quote[data-source=yes] .quote-word:hover')
         || !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.note-quote .quote-word'));
       if (returnSwapShortcut(e)) return;
       if (undoShortcut(e)) return;
-      // Sidebar pinning, document full screen and Focus: each chord acts once (no repeats, not while composing).
-      for (const [id, run, needsDoc] of [['toggleSidebar', toggleSidebarPin, false], ['docFullscreen', toggleDocFullscreen, true], ['focusMode', toggleFocus, true]]) {
+      // Sidebar pinning, document full screen, Focus and Open Settings: each chord acts once
+      // (no repeats, not while composing), through the same entry as the desktop menu bar.
+      for (const id of ['toggleSidebar', 'docFullscreen', 'focusMode', 'openSettings']) {
         if (e.isComposing || !matchesKey(e, keyBinding(id))) continue;
-        if (needsDoc && !(repo && !repo.directoryOnly)) continue;
+        if (!availableActions()[id]) continue;
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) run();
+        if (!e.repeat) { noteKeyAction(id); runKeyAction(id); }
         return;
       }
       if (matchesKey(e, keyBinding('sync')) && !onQuoteWord) {
@@ -374,8 +360,28 @@ export function Workbench() {
       if (e.key === 'Escape' && getState().popupNoteId && !e.defaultPrevented) setState({ popupNoteId: null });
       tabViewShortcut(e);
     };
+    // Find (Mod+F, and Edit → Find in the desktop apps): the last clicked document pane
+    // (a pane of a split view) gets the find bar; elsewhere the Search panel opens.
+    const findInDocument = () => {
+      const zone = lastZone();
+      const tab = (zone.tabId && (getState().tabs || []).find((x) => x.id === zone.tabId)) || activeTab();
+      if (tab && ['paper', 'pdf', 'markdown', 'html', 'djvu'].includes(tab.type)) {
+        window.dispatchEvent(new CustomEvent('webaitex:find', { detail: tab.id }));
+        return true;
+      }
+      if (repo && !repo.directoryOnly) { setState({ activity: 'search' }); return true; }
+      return false;
+    };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    const off = [
+      registerKeyAction('find', findInDocument),
+      registerKeyAction('toggleSidebar', toggleSidebarPin),
+      registerKeyAction('docFullscreen', toggleDocFullscreen),
+      registerKeyAction('focusMode', toggleFocus),
+      registerKeyAction('sync', syncShortcut),
+      registerKeyAction('openSettings', () => setState({ activity: 'settings' })),
+    ];
+    return () => { window.removeEventListener('keydown', onKey, true); for (const f of off) f(); };
   }, [repo]);
 
   const size = layout.sidebarSize || 400;

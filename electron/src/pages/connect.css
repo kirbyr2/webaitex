@@ -44,3 +44,13 @@ input[aria-invalid="true"] { border-color: var(--error); }
 button { font: inherit; padding: 7px 16px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 button:disabled { opacity: 0.6; cursor: default; }
+.roots { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 14px; }
+.root-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; }
+.root-value { overflow-wrap: anywhere; }
+.root-value span { color: var(--muted); }
+.root-value code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.root-buttons { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.root-buttons button { padding: 4px 10px; font-size: 13px; }
+.hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12.5px; }
+.note { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); overflow-wrap: anywhere; }
+@media (max-width: 520px) { .root-row { grid-template-columns: 1fr; } .root-buttons { justify-content: flex-start; } }

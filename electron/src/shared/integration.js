@@ -1,11 +1,16 @@
-// "Open in WebAiTeX" in the system file manager, installed and removed on
-// request (File menu) for the packaged app of this edition. Nothing here
-// changes how folders open by default:
-//   macOS    a Finder Quick Action (~/Library/Services/<Label>.workflow)
-//   Windows  folder context-menu commands and an "Open with" handler for
-//            .webaitex files under HKEY_CURRENT_USER\Software\Classes
-//   Linux    a Nautilus script, a Dolphin service menu, a Nemo action, and a
-//            hidden .desktop file with a MIME type for .webaitex files
+// "Open in WebAiTeX" and "Copy WebAiTeX Link" in the system file manager,
+// and the webaitex:// link handler, installed and removed on request (File
+// menu) for the packaged app of this edition. Nothing here changes how
+// folders open by default, and the link handler never replaces another
+// program that is already the default for webaitex:// (the same rule as for
+// .webaitex files):
+//   macOS    Finder Quick Actions (~/Library/Services/<Label>.workflow); the
+//            app declares webaitex:// in its Info.plist (CFBundleURLTypes)
+//   Windows  context-menu commands, an "Open with" handler for .webaitex
+//            files and the webaitex URL protocol under HKEY_CURRENT_USER\Software\Classes
+//   Linux    Nautilus scripts, a Dolphin service menu, Nemo actions, and a
+//            hidden .desktop file with the MIME types of .webaitex files and
+//            x-scheme-handler/webaitex
 // The builders are pure (tested anywhere); apply() writes the files or runs reg.exe.
 'use strict';
 
@@ -17,6 +22,7 @@ const EDITIONS = {
   remote: { id: 'webaitex-remote', key: 'WebAiTeXRemote', progId: 'WebAiTeXRemote.Entry', app: 'WebAiTeX Remote' },
 };
 const MIME = 'application/x-webaitex-entry';
+const SCHEME_MIME = 'x-scheme-handler/webaitex';
 
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** A command-line word for a .desktop file's Exec key. */
@@ -27,15 +33,19 @@ const shWord = (s) => `"${String(s).replace(/(["`$\\])/g, '\\$1')}"`;
 // ---------------------------------------------------------------------------
 // Windows
 
-function windowsPlan({ edition, exe, label, entryLabel }) {
+function windowsPlan({ edition, exe, label, copyLabel = 'Copy WebAiTeX Link', entryLabel }) {
   const e = EDITIONS[edition];
   const C = 'HKCU\\Software\\Classes';
   const add = (key, value, data, type = 'REG_SZ') => ['add', key, ...(value === null ? ['/ve'] : ['/v', value]), '/t', type, '/d', data, '/f'];
-  const keys = [`${C}\\Directory\\shell\\${e.key}`, `${C}\\Directory\\Background\\shell\\${e.key}`, `${C}\\${e.progId}`];
+  const keys = [`${C}\\Directory\\shell\\${e.key}`, `${C}\\Directory\\Background\\shell\\${e.key}`, `${C}\\${e.progId}`,
+    `${C}\\Directory\\shell\\${e.key}CopyLink`, `${C}\\*\\shell\\${e.key}CopyLink`];
+  const copy = `"${exe}" --copy-webaitex-link "%1"`;
   const install = [
     add(keys[0], null, label), add(keys[0], 'Icon', `"${exe}",0`), add(`${keys[0]}\\command`, null, `"${exe}" "%V"`),
     add(keys[1], null, label), add(keys[1], 'Icon', `"${exe}",0`), add(`${keys[1]}\\command`, null, `"${exe}" "%V"`),
     add(keys[2], null, entryLabel), add(`${keys[2]}\\DefaultIcon`, null, `"${exe}",0`), add(`${keys[2]}\\shell\\open\\command`, null, `"${exe}" "%1"`),
+    add(keys[3], null, copyLabel), add(`${keys[3]}\\command`, null, copy),
+    add(keys[4], null, copyLabel), add(`${keys[4]}\\command`, null, copy),
     // Offered in "Open with"; the default stays whatever the user chose.
     ['add', `${C}\\.webaitex\\OpenWithProgids`, '/v', e.progId, '/t', 'REG_NONE', '/f'],
   ];
@@ -43,6 +53,15 @@ function windowsPlan({ edition, exe, label, entryLabel }) {
     ...keys.map((k) => ['delete', k, '/f']),
     ['delete', `${C}\\.webaitex\\OpenWithProgids`, '/v', e.progId, '/f'],
   ];
+  // webaitex:// — written only when no program has it yet; removed only when it is this edition's.
+  const P = `${C}\\webaitex`;
+  const protocol = {
+    query: ['query', `${P}\\shell\\open\\command`, '/ve'],
+    owner: ['query', P, '/v', 'WebAiTeXEdition'],
+    install: [add(P, null, 'URL:WebAiTeX Link'), add(P, 'URL Protocol', ''), add(P, 'WebAiTeXEdition', e.key), add(`${P}\\DefaultIcon`, null, `"${exe}",0`), add(`${P}\\shell\\open\\command`, null, `"${exe}" "%1"`)],
+    remove: ['delete', P, '/f'],
+    key: e.key,
+  };
   return {
     install,
     remove,
@@ -52,6 +71,7 @@ function windowsPlan({ edition, exe, label, entryLabel }) {
     setDefault: add(`${C}\\.webaitex`, null, e.progId),
     clearDefault: ['delete', `${C}\\.webaitex`, '/ve', '/f'],
     progId: e.progId,
+    protocol,
   };
 }
 
@@ -59,7 +79,7 @@ function windowsPlan({ edition, exe, label, entryLabel }) {
 // macOS
 
 /** The Quick Action bundle's files: { 'Contents/Info.plist': text, 'Contents/document.wflow': text }. */
-function macWorkflow({ appBundle, label, uti }) {
+function macWorkflow({ appBundle, label, uti, command = null, fileTypes = null }) {
   const info = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -85,15 +105,14 @@ function macWorkflow({ appBundle, label, uti }) {
 			</dict>
 			<key>NSSendFileTypes</key>
 			<array>
-				<string>public.folder</string>
-				<string>${xml(uti)}</string>
+${(fileTypes || ['public.folder', uti]).map((x) => `				<string>${xml(x)}</string>`).join('\n')}
 			</array>
 		</dict>
 	</array>
 </dict>
 </plist>
 `;
-  const command = `open -a ${shWord(appBundle)} "$@"`;
+  const cmd = command || `open -a ${shWord(appBundle)} "$@"`;
   const wflow = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -155,7 +174,7 @@ function macWorkflow({ appBundle, label, uti }) {
 				<key>ActionParameters</key>
 				<dict>
 					<key>COMMAND_STRING</key>
-					<string>${xml(command)}</string>
+					<string>${xml(cmd)}</string>
 					<key>CheckedForUserDefaultShell</key>
 					<true/>
 					<key>inputMethod</key>
@@ -240,15 +259,25 @@ function macWorkflow({ appBundle, label, uti }) {
 // Linux
 
 /** Files to write, relative to the home directory: [{ file, text, mode }]. */
-function linuxFiles({ edition, exe, icon, label, entryLabel }) {
+function linuxFiles({ edition, exe, icon, label, copyLabel = 'Copy WebAiTeX Link', entryLabel }) {
   const e = EDITIONS[edition];
   const exec = `${execWord(exe)} %F`;
+  const copyExec = `${execWord(exe)} --copy-webaitex-link %F`;
   const iconLine = icon ? `Icon=${icon}\n` : '';
   return [
     {
-      // Hidden from menus; double-clicking a .webaitex file can use it (when the user picks it).
+      // Hidden from menus; double-clicking a .webaitex file can use it (when the user picks it),
+      // and webaitex:// links (%U) when no other program is their default.
       file: `.local/share/applications/${e.id}-open.desktop`, mode: 0o644,
-      text: `[Desktop Entry]\nType=Application\nName=${e.app}\nComment=${entryLabel}\nExec=${exec}\n${iconLine}Terminal=false\nNoDisplay=true\nMimeType=${MIME};\nStartupWMClass=${e.app}\n`,
+      text: `[Desktop Entry]\nType=Application\nName=${e.app}\nComment=${entryLabel}\nExec=${execWord(exe)} %U\n${iconLine}Terminal=false\nNoDisplay=true\nMimeType=${MIME};${SCHEME_MIME};\nStartupWMClass=${e.app}\n`,
+    },
+    {
+      file: `.local/share/nautilus/scripts/${copyLabel}${edition === 'remote' ? ' (Remote)' : ''}`, mode: 0o755,
+      text: `#!/bin/sh\n# Installed by ${e.app} (remove it from the app's File menu).\n[ $# -eq 0 ] && set -- "$PWD"\nexec ${shWord(exe)} --copy-webaitex-link "$@"\n`,
+    },
+    {
+      file: `.local/share/nemo/actions/${e.id}-copy-link.nemo_action`, mode: 0o644,
+      text: `[Nemo Action]\nName=${copyLabel}\nComment=${copyLabel}\nExec=${copyExec}\nSelection=s\nExtensions=any;\n`,
     },
     {
       file: `.local/share/mime/packages/${e.id}-entry.xml`, mode: 0o644,
@@ -262,7 +291,7 @@ function linuxFiles({ edition, exe, icon, label, entryLabel }) {
     {
       // Dolphin (KDE): a service menu, which must be executable.
       file: `.local/share/kio/servicemenus/${e.id}.desktop`, mode: 0o755,
-      text: `[Desktop Entry]\nType=Service\nMimeType=inode/directory;${MIME};\nActions=open\nX-KDE-ServiceTypes=KonqPopupMenu/Plugin\n\n[Desktop Action open]\nName=${label}\n${iconLine}Exec=${exec}\n`,
+      text: `[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=open;copylink\nX-KDE-ServiceTypes=KonqPopupMenu/Plugin\n\n[Desktop Action open]\nName=${label}\n${iconLine}Exec=${exec}\n\n[Desktop Action copylink]\nName=${copyLabel}\nExec=${copyExec}\n`,
     },
     {
       // Nemo (Cinnamon).
@@ -290,29 +319,43 @@ function integration(o) {
         for (const args of plan.install) { const r = await run('reg.exe', args); if (r.code !== 0) throw new Error(`reg.exe ${args[0]} ${args[1]} failed`); }
         const cur = await run('reg.exe', plan.defaultQuery);
         if (cur.code !== 0 || !/REG_SZ\s+\S/.test(cur.stdout || '')) await run('reg.exe', plan.setDefault);
+        // webaitex://: only when no program handles it yet.
+        if ((await run('reg.exe', plan.protocol.query)).code !== 0) for (const args of plan.protocol.install) await run('reg.exe', args);
       },
       async remove() {
         const cur = await run('reg.exe', plan.defaultQuery);
         if (cur.code === 0 && new RegExp(`REG_SZ\\s+${plan.progId.replace('.', '\\.')}\\s*$`, 'm').test(cur.stdout || '')) await run('reg.exe', plan.clearDefault);
         for (const args of plan.remove) await run('reg.exe', args);
+        const owner = await run('reg.exe', plan.protocol.owner);
+        if (owner.code === 0 && new RegExp(`REG_SZ\\s+${plan.protocol.key}\\s*$`, 'm').test(owner.stdout || '')) await run('reg.exe', plan.protocol.remove);
       },
     };
   }
   if (platform === 'darwin') {
     const dir = path.join(home, 'Library', 'Services', `${o.label}.workflow`);
+    const copyName = `${o.copyLabel || 'Copy WebAiTeX Link'}${edition === 'remote' ? ' (Remote)' : ''}`;
+    const copyDir = path.join(home, 'Library', 'Services', `${copyName}.workflow`);
+    const write = (d, files) => {
+      for (const [rel, text] of Object.entries(files)) {
+        const f = path.join(d, rel);
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, text);
+      }
+    };
     return {
       supported: true,
       installed: async () => fs.existsSync(dir),
       async install() {
-        for (const [rel, text] of Object.entries(macWorkflow({ appBundle: o.appBundle, label: o.label, uti: 'io.github.kirbyr2.webaitex.entry' }))) {
-          const f = path.join(dir, rel);
-          fs.mkdirSync(path.dirname(f), { recursive: true });
-          fs.writeFileSync(f, text);
-        }
+        write(dir, macWorkflow({ appBundle: o.appBundle, label: o.label, uti: 'io.github.kirbyr2.webaitex.entry' }));
+        // The executable itself: a second launch hands its arguments to the running app.
+        write(copyDir, macWorkflow({ appBundle: o.appBundle, label: copyName, uti: '', command: `${shWord(o.exe)} --copy-webaitex-link "$@"`, fileTypes: ['public.item'] }));
         await run('/System/Library/CoreServices/pbs', ['-update']);
+        // webaitex://: declared in Info.plist; made the default only when no other program is.
+        if (o.protocol && !o.protocol.hasOther()) o.protocol.set();
       },
       async remove() {
         fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(copyDir, { recursive: true, force: true });
         await run('/System/Library/CoreServices/pbs', ['-update']);
       },
     };
@@ -330,9 +373,11 @@ function integration(o) {
       }
       await run('update-mime-database', [path.join(home, '.local/share/mime')]);
       await run('update-desktop-database', [path.join(home, '.local/share/applications')]);
-      // .webaitex files open with this app only when no other default is set.
-      const cur = await run('xdg-mime', ['query', 'default', MIME]);
-      if (cur.code === 0 && !String(cur.stdout || '').trim()) await run('xdg-mime', ['default', path.basename(list[0].file), MIME]);
+      // .webaitex files and webaitex:// links open with this app only when no other default is set.
+      for (const type of [MIME, SCHEME_MIME]) {
+        const cur = await run('xdg-mime', ['query', 'default', type]);
+        if (cur.code === 0 && !String(cur.stdout || '').trim()) await run('xdg-mime', ['default', path.basename(list[0].file), type]);
+      }
     },
     async remove() {
       for (const f of list) fs.rmSync(abs(f), { force: true });
@@ -342,4 +387,4 @@ function integration(o) {
   };
 }
 
-module.exports = { EDITIONS, MIME, windowsPlan, macWorkflow, linuxFiles, integration, execWord };
+module.exports = { EDITIONS, MIME, SCHEME_MIME, windowsPlan, macWorkflow, linuxFiles, integration, execWord };

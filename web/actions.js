@@ -6,6 +6,8 @@ import { filesChanged as historyFilesChanged, tabSourceFile } from './edithistor
 import { clearDirectoryCache } from './repository-browser/core.js';
 import { cyclicIndex } from './tabstrip.js';
 import { clearReturn } from './returnpos.js';
+import { rememberRootState, urlRepo } from './links.js';
+import { encodePath, parseDirectLink } from '../shared/links.js';
 import { api, live } from './api.js';
 import { getState, setState, updateIn } from './store.js';
 import { t, browserLanguage, saveLanguage, clearSavedLanguage } from './i18n.js';
@@ -75,38 +77,67 @@ export function repoFromUrl() {
   return new URLSearchParams(location.search).get('repo');
 }
 
-/** The address bar names the open repository (absolute path) only; a one-time file= goes. */
+/**
+ * The address bar names the open repository only (a one-time file= goes):
+ * relative to the root inside it, as links are written; absolute outside it.
+ */
 function setUrlRepo(repo) {
   const u = new URL(location.href);
   u.searchParams.delete('file');
   u.searchParams.delete('repo');
   const rest = u.searchParams.toString();
-  const enc = (v) => encodeURIComponent(v).replace(/%2F/gi, '/');
-  history.replaceState(null, '', `${u.pathname}${repo ? `?repo=${enc(repo)}${rest ? `&${rest}` : ''}` : (rest ? `?${rest}` : '')}${u.hash}`);
+  const where = repo ? urlRepo(repo) : null;
+  history.replaceState(null, '', `${u.pathname}${where ? `?repo=${encodePath(where)}${rest ? `&${rest}` : ''}` : (rest ? `?${rest}` : '')}${u.hash}`);
+}
+
+/** A link's problem, in words (shared/links.js reasons). */
+export function linkProblem(reason, extra = {}) {
+  return {
+    'not-a-link': t('This is not a WebAiTeX link. A direct link looks like https://server/?repo=papers/algebra&file=main.tex.'),
+    'share-link': t('This is a share link: it lets anyone read one file. Open it in a browser.'),
+    'too-long': t('This link is too long.'),
+    'bad-host': t('The server in this link is not a valid host name or address.'),
+    'bad-port': t('The port in this link is not valid (1–65535).'),
+    'unknown-action': t('This link asks for something other than opening a repository; WebAiTeX links only open things.'),
+    'unknown-parameter': t('This link has a parameter WebAiTeX does not know: {p}', { p: extra.parameter || '' }),
+    'no-repo': extra.file ? t('This link names the file {f} but no repository. Choose the repository that contains it.', { f: extra.file }) : t('This link names no repository.'),
+    'bad-repo': t('The repository path in this link is not valid.'),
+    'bad-file': t('The file in a link must be a path relative to the repository.'),
+  }[reason] || t('This link cannot be opened.');
 }
 
 /**
- * Open the destination of a direct link: ?repo= (absolute with a leading /,
- * else relative to the file browser starting directory) and an optional
- * repository-relative &file=. Unavailable targets show a message.
+ * Open a link's target on this server: `repo` relative to the root (or
+ * absolute, from an older link) and an optional repository-relative file.
+ * Direct links, webaitex:// links handed over by a desktop app and the
+ * desktop apps' File → Open Link… all end here. Unavailable targets show a
+ * message.
  */
-export async function openFromUrl() {
-  const u = new URLSearchParams(location.search);
-  const repo = u.get('repo');
-  const file = u.get('file');
-  if (!repo && !file) return;
-  if (!repo) {
-    setState({ deepLinkError: t('This link names the file {f} but no repository. Choose the repository that contains it.', { f: file }) });
-    return;
-  }
+export async function openTarget(repo, file = null) {
   let r;
   try { r = await api.get('/api/fs/resolve', file ? { repo, file } : { repo }); } catch (e) {
     const p = e.data && e.data.path;
     setState({ deepLinkError: e.message, ...(p ? { browserPath: p.slice(0, p.lastIndexOf('/')) || '/' } : {}) });
     setUrlRepo(null);
-    return;
+    return false;
   }
-  await openResolved(r);
+  rememberRootState(r.repo, r);
+  return openResolved(r);
+}
+
+/**
+ * Open the destination of a direct link (this page's address): ?repo=
+ * (relative to the root, or absolute in an older link) and an optional
+ * repository-relative &file=.
+ */
+export async function openFromUrl() {
+  const u = new URLSearchParams(location.search);
+  if (!u.get('repo') && !u.get('file')) return;
+  if (u.has('notify')) return; // a notification's link: handleNotifyLink opens it
+  if (getState().handoff) return; // handed to the desktop app; Stay in the browser opens it here
+  const p = parseDirectLink(location.href);
+  if (!p.ok) { setState({ deepLinkError: linkProblem(p.reason, p) }); setUrlRepo(null); return; }
+  await openTarget(p.repo, p.file || null);
 }
 
 /**
@@ -120,6 +151,14 @@ export async function openResolved(r) {
   await openRepo(r.repo);
   if (!getState().repo || getState().repo.path !== r.repo) return false;
   if (!r.file) return true;
+  if (r.fileStatus === 'dir') {
+    // A folder's link: the repository with the folder expanded and selected in its tree.
+    const parts = r.file.split('/');
+    const expanded = {};
+    for (let i = 1; i <= parts.length; i++) expanded[parts.slice(0, i).join('/')] = true;
+    setState((s) => ({ expandedDirs: { ...s.expandedDirs, ...expanded }, selectedDir: r.file, activity: 'files' }));
+    return true;
+  }
   if (r.fileStatus !== 'ok') {
     setState({ missingFile: r.file, missingFileNote: r.fileStatus === 'outside' ? t('The document {p} is outside this repository, so only the repository was opened.', { p: r.file }) : null });
     return true;
@@ -135,7 +174,7 @@ export async function openResolved(r) {
 export async function loadSettings() {
   const r = await api.get('/api/settings');
   // The interface language is per browser: a saved choice, else the device preferences.
-  setState({ settings: { ...r.settings, language: browserLanguage() }, ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
+  setState({ settings: { ...r.settings, language: browserLanguage() }, ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, desktopVersion: r.desktopVersion, desktopMin: r.desktopMin, desktopFeatures: r.desktopFeatures || [], checkout: r.checkout, listen: r.listen || null, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
 }
 
 /** Download a URL with the browser's normal download flow (its save location preferences apply). */
@@ -302,6 +341,7 @@ export async function openRepo(repo) {
     clearTimeout(saveTimer);
     lastSaved = '';
     savedParts = Object.fromEntries(WS_KEYS.map((k) => [k, JSON.stringify((r.workspace || {})[k] ?? null)]));
+    rememberRootState(r.repo, r);
     setUrlRepo(r.repo);
     setState({ deepLinkError: null, missingFile: null, missingFileNote: null });
     document.title = `${r.name} — WebAiTeX`;
@@ -911,7 +951,8 @@ export function handleLive(msg) {
       if (s.repo?.path === msg.repo) updateIn('repo', 'settings', () => msg.settings);
       break;
     case 'settings':
-      setState({ settings: msg.settings });
+      // The interface language stays this browser's own; the server root goes to the desktop app's cache.
+      setState({ settings: { ...msg.settings, language: (s.settings || {}).language || msg.settings.language }, ...(msg.root ? { serverRoot: msg.root } : {}) });
       break;
     case 'subscribed':
       for (const r of msg.running || []) markRunning(r);

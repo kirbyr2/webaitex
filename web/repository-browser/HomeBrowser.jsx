@@ -12,6 +12,7 @@ import {
   crumbs, fmtSize, fmtTime, previewable, useSortRule, sortEntries, sortLabel, openSortMenu, isArchive, useDirectory, useDirScroll, recentOf, openGesture, copyDirectLink, directLink,
   downloadPaths, repoRootOf, confirmDeletePaths, undoLast, recordRename, recordBlocked,
 } from './core.js';
+import { rootCheck, rootState, linkItems, linkable, linksFor, outsideTip } from '../links.js';
 import { UploadPanel, MoveDialog, extractArchive, droppedItems } from './transfer.jsx';
 import { FilePreview } from './preview.jsx';
 import { startMoveDrag, endMoveDrag, dropTargetProps } from './dragmove.js';
@@ -104,6 +105,10 @@ export function HomeBrowser({ workspace = null }) {
   const oneRepo = selEntries.length === 1 && selEntries[0].isRepo ? selEntries[0].path : null;
   const openTarget = oneRepo || (!sel.length && listing.isRepo ? listing.path : null);
   const linkTarget = openTarget;
+  // Whether the selected repository is inside the root (asked once per repository).
+  const [, setChecked] = useState(0);
+  useEffect(() => { if (linkTarget && !rootState(linkTarget)) rootCheck([linkTarget]).then(() => setChecked((n) => n + 1)); }, [linkTarget]);
+  const targetLinkable = !!linkTarget && linkable(linkTarget);
   const oneArchive = selEntries.length === 1 && !selEntries[0].isDir && isArchive(selEntries[0].name) ? selEntries[0].path : null;
   const repoRoot = repoRootOf(listing);
   // A selected project entry (.webaitex) opens with the toolbar's Open button too.
@@ -167,26 +172,29 @@ export function HomeBrowser({ workspace = null }) {
     const items = await droppedItems(ev.dataTransfer);
     if (items.length) setUploading({ initial: items });
   };
-  const rowMenu = (ev, e) => {
+  const rowMenu = async (ev, e) => {
     ev.preventDefault();
+    // Links, sharing and entries need the repository inside the root (the server decides).
+    await rootCheck([e.isRepo ? e.path : repoRoot].filter(Boolean));
+    const fileOff = repoRoot && !linkable(repoRoot) ? { disabled: true, title: outsideTip() } : {};
     if (!sel.includes(e.path)) select(e, null);
     const targets = sel.includes(e.path) ? sel : [e.path];
     const items = [];
     if (e.isRepo) {
       items.push({ label: t('Open'), onClick: () => openGesture(e.path).onClick({ button: 0, stopPropagation() {}, preventDefault() {} }) });
       items.push({ label: t('Open in new window'), onClick: () => window.open(directLink(e.path), '_blank', 'noopener') });
-      items.push({ label: t('Copy direct link'), action: 'copy-direct-link', onClick: () => copyDirectLink(e.path) });
-      items.push({ label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: e.path }) });
+      items.push({ sep: true });
+      items.push(...linkItems(e.path, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: e.path }) } }));
       items.push({ sep: true });
     }
     if (!e.isDir && isEntryName(e.name)) items.push({ label: t('Open'), action: 'open-entry', onClick: () => openEntryFile(e.path) }, { sep: true });
-    if (entryFor(e)) items.push({ label: t('Create WebAiTeX Entry for This File…'), action: 'create-file-entry', onClick: () => openEntryDialog({ repo: repoRoot, file: entryFor(e) }) }, { sep: true });
+    if (entryFor(e)) items.push({ label: t('Create WebAiTeX Entry for This File…'), action: 'create-file-entry', ...fileOff, onClick: () => openEntryDialog({ repo: repoRoot, file: entryFor(e) }) }, { sep: true });
     // Search results: the same reveal as the row's own button.
     if (searching) items.push({ label: t('Reveal in containing folder'), action: 'reveal', onClick: () => revealInFolder(e) }, { sep: true });
     if (e.isDir) items.push({ label: t('Browse'), onClick: () => browse(e.path) });
     if (!e.isDir && previewable(e.name)) items.push({ label: t('Preview'), onClick: () => setPreview(e.path) });
     items.push({ label: targets.length > 1 ? t('Download {n} items', { n: targets.length }) : t('Download'), onClick: () => downloadPaths(targets) });
-    if (!e.isDir && repoRoot) items.push({ label: t('Share file…'), action: 'share-file', onClick: () => openShareDialog({ absPath: e.path }) });
+    if (!e.isDir && repoRoot) items.push({ label: t('Share file…'), action: 'share-file', ...fileOff, onClick: () => openShareDialog({ absPath: e.path }) });
     if (!e.isDir && isArchive(e.name)) items.push({ label: t('Extract here'), onClick: () => doExtract(e.path) });
     items.push({ label: t('Rename…'), action: 'rename', onClick: () => doRename(e) });
     items.push({ label: t('Move to…'), onClick: () => setMoving(targets) });
@@ -225,7 +233,7 @@ export function HomeBrowser({ workspace = null }) {
         <span class="tb-sep" />
         <button class="btn small" data-action="upload" onClick={() => setUploading(true)}><IconUpload size={15} /> {t('Upload')}</button>
         <button class="btn small" data-action="download" disabled={!sel.length} onClick={() => downloadPaths(sel)}><IconDownload size={15} /> {t('Download')}</button>
-        <button class="btn small" data-action="copy-direct-link" disabled={!linkTarget} title={linkTarget ? directLink(linkTarget) : t('Select a Git repository')} onClick={() => copyDirectLink(linkTarget)}><IconLink size={15} /> {t('Copy direct link')}</button>
+        <button class="btn small" data-action="copy-direct-link" disabled={!linkTarget || !targetLinkable} title={!linkTarget ? t('Select a Git repository') : targetLinkable ? linksFor(linkTarget).direct : outsideTip()} onClick={() => copyDirectLink(linkTarget)}><IconLink size={15} /> {t('Copy direct link')}</button>
         <button class="btn small" data-action="move" disabled={!sel.length} onClick={() => setMoving(sel)}><IconMove size={15} /> {t('Move files')}</button>
         <button class="btn small" data-action="copy-to" disabled={!sel.length} onClick={() => setCopying(sel)}><IconCopy size={15} /> {t('Copy to…')}</button>
         <button class="btn small" data-action="extract" disabled={!oneArchive} title={oneArchive ? undefined : t('Select one ZIP, 7z, RAR or tar.gz archive')} onClick={() => doExtract(oneArchive)}><IconArchive size={15} /> {t('Extract')}</button>
@@ -233,7 +241,7 @@ export function HomeBrowser({ workspace = null }) {
         <button class="btn small" data-action="undo" disabled={!undoEntry || !!undoEntry.blocked} title={undoTitle} onClick={doUndo}><IconUndo size={15} /> {t('Undo')}</button>
         <span class="spacer" />
         <button class="btn icon" data-action="sort" aria-haspopup="menu" title={`${t('Sort')}: ${sortLabel(rule)}`} aria-label={`${t('Sort')}: ${sortLabel(rule)}`}
-          onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); openSortMenu({ x: r.left, y: r.bottom + 4 }, 'picker', openContextMenu); }}><IconSort size={15} /></button>
+          onClick={(ev) => openSortMenu(ev.currentTarget, 'picker', openContextMenu)}><IconSort size={15} /></button>
         <button class="btn icon" title={t('Refresh')} aria-label={t('Refresh')} onClick={refresh}><IconRefresh size={15} /></button>
         {oneEntry
           ? <button class="btn primary small open-repo-btn toolbar-open" data-open-entry={oneEntry} onClick={() => openEntryFile(oneEntry)}>{t('Open')}</button>

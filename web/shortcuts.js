@@ -9,6 +9,7 @@ import { stepDocumentTab, switchView } from './actions.js';
 import { hasReturn, swapReturn } from './returnpos.js';
 import { stepDraftTab } from './drafts.js';
 import { tabSourceFile, undoFile, redoFile } from './edithistory.js';
+import { noteKeyAction } from './desktopmenu.js';
 
 /** The strip the previous / next tab shortcuts move in: drafts while the agent panel has focus. */
 export function shortcutStrip(zone = lastZone()) {
@@ -37,7 +38,7 @@ export function tabViewShortcut(e) {
     if (!matchesKey(e, keyBinding(id))) continue;
     e.preventDefault();
     e.stopPropagation();
-    if (!e.repeat) run();
+    if (!e.repeat) { noteKeyAction(id); run(); }
     return true;
   }
   return false;

@@ -1,5 +1,4 @@
 // HTTP and WebSocket server.
-import { validActivityLayout } from '../shared/activity.js';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -13,12 +12,15 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import * as auth from './auth.js';
 import * as passkeys from './passkeys.js';
+import * as handoff from './handoff.js';
 import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
-import { isSingleEmoji } from '../shared/emoji.js';
+import { compareHost } from '../shared/hostcheck.js';
+import { relativeTo, completeRepo } from '../shared/links.js';
+import { checkSettings, applySettings } from './settings.js';
 import * as files from './files.js';
 import { HttpError, assertRepo, repoPath, relPath, canWrite, LOCAL_DIR } from './files.js';
 import { findRoot, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs, resetTexInstallRoot } from './papers.js';
-import { texStatus, checkTexBinDir } from './texenv.js';
+import { texStatus } from './texenv.js';
 import { getRepoContext, allContexts } from './repos.js';
 import * as git from './git.js';
 import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './search.js';
@@ -46,13 +48,18 @@ import { localDenial, isLoopbackHost } from './localmode.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+// The lowest desktop app this server and its web app support, and the web
+// features that need a newer one (shared/compat.json, read once at start).
+const COMPAT = JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'compat.json'), 'utf8'));
+const DESKTOP_VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'electron', 'package.json'), 'utf8')).version; } catch { return null; } })();
 
 // 'auth' (browser sign-in, for remote use) or 'local' (no sign-in, this computer only); set by startServer.
 let MODE = 'auth';
 const LOCAL = () => MODE === 'local';
 // Routes of the sign-in flow, which local mode does not have.
 const SIGN_IN_ROUTES = new Set(['/api/login/request', '/api/login/status', '/api/login', '/api/session/verify/start', '/api/session/verify', '/api/logout',
-  '/api/passkey/status', '/api/passkey/login/options', '/api/passkey/login']);
+  '/api/passkey/status', '/api/passkey/login/options', '/api/passkey/login',
+  '/api/passkey/handoff', '/api/passkey/handoff/view', '/api/passkey/handoff/options', '/api/passkey/handoff/approve', '/api/passkey/handoff/poll', '/api/passkey/handoff/cancel']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -134,13 +141,27 @@ async function readBody(req, limit = 64 * 1024 * 1024) {
   try { return JSON.parse(raw); } catch { throw new HttpError(400, 'Invalid JSON'); }
 }
 
-function sameOrigin(req) {
+/**
+ * Why a request's Origin does not match the address it arrived at (the Host
+ * header and the protocol): null when it matches or has no Origin, else
+ * { reason: 'host-port-mismatch' | 'origin-mismatch', origin, host }.
+ */
+function originMismatch(req) {
   const origin = req.headers.origin;
-  if (!origin) return true;
-  try {
-    const o = new URL(origin);
-    return o.host === req.headers.host && o.protocol === (isHttps(req) ? 'https:' : 'http:');
-  } catch { return false; }
+  if (!origin) return null;
+  return compareHost({ origin, host: req.headers.host, protocol: isHttps(req) ? 'https:' : 'http:' });
+}
+const sameOrigin = (req) => !originMismatch(req);
+
+// Each distinct Origin and Host pair is logged once (a misconfigured proxy fails every request).
+const loggedMismatches = new Set();
+function logMismatch(m) {
+  const key = `${m.origin} ${m.host}`;
+  if (loggedMismatches.has(key) || loggedMismatches.size > 200) return;
+  loggedMismatches.add(key);
+  console.error(m.reason === 'host-port-mismatch'
+    ? `Cross-origin request rejected: the browser uses ${m.expected}, but the Host header is ${m.host || '(none)'}. The reverse proxy drops the port; in nginx use "proxy_set_header Host $http_host;".`
+    : `Cross-origin request rejected: Origin ${m.origin}, Host ${m.host || '(none)'}. The reverse proxy must forward the public host name and port unchanged.`);
 }
 
 async function streamFile(req, res, abs, { contentType, download = false } = {}) {
@@ -171,81 +192,18 @@ async function streamFile(req, res, abs, { contentType, download = false } = {})
   fs.createReadStream(abs).pipe(res);
 }
 
+/** The server root in effect (Settings → Root, or the home directory), as a real path. */
+function effectiveRoot() {
+  const r = fileBrowserRoot();
+  try { return fs.realpathSync(r); } catch { return r; }
+}
+
 function settingsView() {
   const c = loadConfig();
   const keys = Object.keys(DEFAULTS);
   const out = {};
   for (const k of keys) out[k] = c[k];
   return out;
-}
-
-const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSplit', 'language', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
-  'predictNext', 'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings',
-  'reverseTrackpadTabs', 'reverseWheelTabs', 'userEmoji']);
-
-const plainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-
-/** Validate (and merge into the saved values) the nested preference groups. */
-function checkPreferences(patch) {
-  const cur = loadConfig();
-  if ('predictNext' in patch) {
-    const v = patch.predictNext;
-    if (!plainObject(v) || !Object.entries(v).every(([k, x]) => ['codex', 'claude'].includes(k) && typeof x === 'boolean')) throw new HttpError(400, 'Invalid prediction setting');
-    patch.predictNext = { ...cur.predictNext, ...v };
-  }
-  if ('readerDefaults' in patch) {
-    const v = patch.readerDefaults;
-    const ok = plainObject(v) && Object.entries(v).every(([k, x]) => {
-      if (k === 'pdfZoom') return ['fit-width', 'fit-page'].includes(x);
-      if (k === 'mdZoom') return typeof x === 'number' && x >= 0.5 && x <= 3;
-      return ['showLineNumbers', 'wordWrap', 'showStatusBar', 'syncScroll', 'showPdfNav'].includes(k) && typeof x === 'boolean';
-    });
-    if (!ok) throw new HttpError(400, 'Invalid reader defaults');
-    patch.readerDefaults = { ...cur.readerDefaults, ...v };
-  }
-  if ('editorDefaults' in patch) {
-    const v = patch.editorDefaults;
-    const ok = plainObject(v) && Object.entries(v).every(([k, x]) => (k === 'fontSize' ? Number.isInteger(x) && x >= 8 && x <= 40
-      : k === 'tabWidth' ? Number.isInteger(x) && x >= 1 && x <= 16 : k === 'indentWithTabs' && typeof x === 'boolean'));
-    if (!ok) throw new HttpError(400, 'Invalid editor defaults');
-    patch.editorDefaults = { ...cur.editorDefaults, ...v };
-  }
-  for (const k of ['gitignoreTemplate', 'latexmkrcTemplate']) {
-    if (k in patch && (typeof patch[k] !== 'string' || patch[k].length > 200000)) throw new HttpError(400, 'Invalid template');
-  }
-  if ('newTexDefaults' in patch) {
-    const v = patch.newTexDefaults;
-    const ok = plainObject(v) && Object.entries(v).every(([k, x]) => (k === 'encoding' ? !!normalizeEncoding(x) : k === 'engine' && ['project', 'pdflatex', 'xelatex', 'lualatex'].includes(x)));
-    if (!ok) throw new HttpError(400, 'Invalid new TeX file defaults');
-    patch.newTexDefaults = { ...cur.newTexDefaults, ...v, ...(v.encoding ? { encoding: normalizeEncoding(v.encoding) } : {}) };
-  }
-  if ('mdEncoding' in patch) {
-    if (!normalizeEncoding(patch.mdEncoding)) throw new HttpError(400, 'Unsupported encoding');
-    patch.mdEncoding = normalizeEncoding(patch.mdEncoding);
-  }
-  if ('gestures' in patch) {
-    const v = patch.gestures;
-    const binding = (b) => b === null || (plainObject(b) && Object.entries(b).every(([k, x]) => (['mouse', 'key'].includes(k) && (x === null || (typeof x === 'string' && x.length < 40)))
-      || (['shiftClick', 'dblClick'].includes(k) && typeof x === 'boolean')));
-    if (!plainObject(v) || ('enabled' in v && typeof v.enabled !== 'boolean') || ('bindings' in v && !(plainObject(v.bindings) && Object.values(v.bindings).every(binding)))) throw new HttpError(400, 'Invalid gesture settings');
-    patch.gestures = { ...cur.gestures, ...v };
-  }
-  if ('keyBindings' in patch) {
-    const v = patch.keyBindings;
-    if (!plainObject(v) || !Object.values(v).every((x) => x === null || (typeof x === 'string' && x.length < 40))) throw new HttpError(400, 'Invalid keyboard shortcuts');
-  }
-  for (const k of ['reverseTrackpadTabs', 'reverseWheelTabs']) if (k in patch && typeof patch[k] !== 'boolean') throw new HttpError(400, 'Invalid tab-switching direction');
-  if ('userEmoji' in patch) {
-    if (patch.userEmoji === null) patch.userEmoji = DEFAULTS.userEmoji;
-    else if (!isSingleEmoji(patch.userEmoji)) throw new HttpError(400, 'Paste a single emoji');
-  }
-}
-
-function validAgentDefaults(v) {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  const value = (x) => x === null || (typeof x === 'string' && x.length > 0 && x.length < 200);
-  return Object.entries(v).every(([agent, d]) => ['codex', 'claude'].includes(agent) && d && typeof d === 'object'
-    && Object.entries(d).every(([k, x]) => (k === 'at' ? x == null || Number.isFinite(x) : ['model', 'effort', 'speed'].includes(k) && value(x))));
 }
 
 // ---------------------------------------------------------------------------
@@ -259,10 +217,14 @@ function route(method, pattern, handler, { public: isPublic = false, rawBody = f
 const q = (url, k) => url.searchParams.get(k);
 const repoOf = (v) => assertRepo(v);
 
+// Before sign-in too: the version and the desktop app minimum (for the desktop
+// apps), and the Host header as received, so that the sign-in screen can warn
+// when a reverse proxy drops the port before any sign-in is attempted.
 route('GET', '/api/auth', async ({ session, req }) => {
-  if (LOCAL()) return { mode: 'local', authenticated: true, verify: false, sessionId: session.id, version: VERSION, language: loadConfig().language };
+  const common = { version: VERSION, desktopMin: COMPAT.desktopMin, desktopFeatures: COMPAT.desktopFeatures, host: req.headers.host || '', language: loadConfig().language, passkeyHandoff: true };
+  if (LOCAL()) return { mode: 'local', authenticated: true, verify: false, sessionId: session.id, ...common };
   const stale = !session && auth.lookupAny(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
-  return { mode: 'auth', authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, version: VERSION, language: loadConfig().language };
+  return { mode: 'auth', authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, ...common };
 }, { public: true });
 
 /** A login event (sign-in or restoration) for the notification channels; never blocks the login. */
@@ -398,6 +360,65 @@ route('POST', '/api/passkey/login', async ({ req, res, body }) => {
   return { ok: true, sessionId: r.session.id };
 }, { public: true });
 
+// ---------------------------------------------------------------------------
+// Electron Remote: passkey sign-in through the system browser (handoff.js).
+// The app starts and polls a transaction; the browser page (/?passkey-handoff=<id>)
+// approves it with a fresh passkey without touching the browser's own session.
+
+const handoffOrigin = (o) => (typeof o === 'string' && passkeys.originAllowed(o) && o.startsWith('https://') ? o : null);
+
+route('POST', '/api/passkey/handoff', async ({ req, body }) => {
+  noLocalPasskeys();
+  if (auth.rateLimited(clientIp(req), 'start')) throw new HttpError(429, 'Too many sign-in requests. Try again in a minute.');
+  const origin = handoffOrigin(body?.origin);
+  if (!origin) throw new HttpError(400, 'Passkeys are not set up for this address.', { reason: 'origin' });
+  try { return handoff.start({ challenge: body?.challenge, origin }); } catch (e) { throw handoffHttp(e); }
+}, { public: true });
+
+route('GET', '/api/passkey/handoff/view', async ({ url }) => {
+  noLocalPasskeys();
+  const v = handoff.view(q(url, 'id'));
+  if (!v) throw new HttpError(404, 'This sign-in request is no longer valid. Start again in the app.', { reason: 'unknown' });
+  return v;
+}, { public: true });
+
+route('POST', '/api/passkey/handoff/options', async ({ req, body }) => {
+  noLocalPasskeys();
+  if (auth.rateLimited(clientIp(req), 'start')) throw new HttpError(429, 'Too many sign-in requests. Try again in a minute.');
+  const v = handoff.view(body?.id);
+  if (!v || v.state !== 'pending') throw new HttpError(410, 'This sign-in request is no longer valid. Start again in the app.', { reason: 'gone' });
+  if (pageOrigin(req) !== v.origin) throw new HttpError(403, 'This sign-in request belongs to another address.', { reason: 'origin' });
+  // A fresh approval, bound to this transaction (whatever session the browser has).
+  return passkeys.authenticationOptions({ origin: pageOrigin(req), kind: 'handoff', sessionId: body.id });
+}, { public: true });
+
+route('POST', '/api/passkey/handoff/approve', async ({ req, body }) => {
+  noLocalPasskeys();
+  if (auth.rateLimited(clientIp(req), 'redeem')) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
+  const cred = await passkeys.verifyAuthentication({ origin: pageOrigin(req), challengeId: body?.challengeId, response: body?.response, kind: 'handoff', sessionId: body?.id });
+  try { handoff.approve(body?.id, { origin: pageOrigin(req), passkeyId: cred.id, passkeyName: cred.name }); } catch (e) { throw handoffHttp(e); }
+  return { ok: true };
+}, { public: true });
+
+route('POST', '/api/passkey/handoff/poll', async ({ req, res, body }) => {
+  noLocalPasskeys();
+  let r;
+  try { r = handoff.poll(body?.id, { verifier: body?.verifier, origin: body?.origin }); } catch (e) { throw handoffHttp(e); }
+  if (r.state !== 'approved') return { state: r.state };
+  // A separate session for the app, linked to the passkey (revoking the passkey ends it).
+  const s = auth.issueSession({ ip: clientIp(req), userAgent: req.headers['user-agent'] }, 'Passkey', { passkeyId: r.passkeyId });
+  s.session.activity[0] = { ...s.session.activity[0], what: `Signed in with passkey “${r.passkeyName}” through the browser (desktop app)` };
+  setSessionCookie(req, res, s.token, s.session);
+  loginEvent(s.session, req, 'Passkey (desktop app, through the browser)');
+  return { state: 'signed-in', sessionId: s.session.id };
+}, { public: true });
+
+route('POST', '/api/passkey/handoff/cancel', async ({ body }) => ({ ok: handoff.cancel(body?.id, { verifier: body?.verifier }) }), { public: true });
+
+function handoffHttp(e) {
+  return e instanceof handoff.HandoffError ? new HttpError(e.status, e.message, { reason: e.reason }) : e;
+}
+
 function passkeyView(req, session) {
   const cfg = passkeys.rpConfig();
   const sessions = auth.listSessions();
@@ -500,38 +521,12 @@ route('POST', '/api/logout', async ({ req, res, session }) => {
   return { ok: true };
 });
 
-route('GET', '/api/settings', async () => ({ settings: settingsView(), texTools: texStatus(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, home: process.env.HOME, encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
+route('GET', '/api/settings', async () => ({ settings: settingsView(), root: effectiveRoot(), texTools: texStatus(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, desktopVersion: DESKTOP_VERSION, desktopMin: COMPAT.desktopMin, desktopFeatures: COMPAT.desktopFeatures, checkout: ROOT, listen: listening && { host: listening.host, port: listening.port, overrides: listening.overrides }, home: process.env.HOME, encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
 route('PUT', '/api/settings', async ({ body }) => {
-  const patch = {};
-  for (const [k, v] of Object.entries(body || {})) if (EDITABLE_SETTINGS.has(k)) patch[k] = v;
-  if ('activityIcons' in patch && patch.activityIcons !== null && !validActivityLayout(patch.activityIcons)) throw new HttpError(400, 'Invalid activity icon layout');
-  if ('swapPanels' in patch && typeof patch.swapPanels !== 'boolean') throw new HttpError(400, 'Invalid panel position');
-  if ('swapSplit' in patch && typeof patch.swapSplit !== 'boolean') throw new HttpError(400, 'Invalid split order');
-  if ('language' in patch && !['en', 'zh', 'ja', 'zh-Hant', 'fr', 'de'].includes(patch.language)) throw new HttpError(400, 'Unsupported language');
-  if ('sessionDays' in patch && !(Number.isInteger(Number(patch.sessionDays)) && Number(patch.sessionDays) >= 1 && Number(patch.sessionDays) <= 3650)) throw new HttpError(400, 'Session lifetime must be 1–3650 days');
-  if ('sessionDays' in patch) patch.sessionDays = Number(patch.sessionDays);
-  checkPreferences(patch);
-  if (patch.fileBrowserRoot && !fs.existsSync(patch.fileBrowserRoot)) throw new HttpError(400, 'Directory does not exist');
-  if (patch.reviewMode && !['direct', 'review'].includes(patch.reviewMode)) throw new HttpError(400, 'Invalid review mode');
-  if ('agentDefaults' in patch) {
-    if (!validAgentDefaults(patch.agentDefaults)) throw new HttpError(400, 'Invalid agent defaults');
-    const cur = loadConfig().agentDefaults || DEFAULTS.agentDefaults;
-    // `at`: when the defaults were last chosen; a repository's own model
-    // preferences apply only when they were chosen later.
-    const stamp = (agent) => (patch.agentDefaults[agent] ? { at: Date.now() } : {});
-    patch.agentDefaults = { codex: { ...DEFAULTS.agentDefaults.codex, ...cur.codex, ...patch.agentDefaults.codex, ...stamp('codex') }, claude: { ...DEFAULTS.agentDefaults.claude, ...cur.claude, ...patch.agentDefaults.claude, ...stamp('claude') } };
-  }
-  if ('host' in patch && (typeof patch.host !== 'string' || !patch.host.trim() || /[\s/]/.test(patch.host.trim()))) throw new HttpError(400, 'Invalid host');
-  if ('host' in patch) patch.host = patch.host.trim();
-  if ('host' in patch && LOCAL() && !isLoopbackHost(patch.host)) throw new HttpError(400, 'Local mode listens on this computer only (127.0.0.1, ::1 or localhost). Use authenticated mode for remote access.');
-  if ('port' in patch && !(Number.isInteger(Number(patch.port)) && Number(patch.port) >= 1 && Number(patch.port) <= 65535)) throw new HttpError(400, 'Invalid port');
-  if ('port' in patch) patch.port = Number(patch.port);
-  if ('texBinDir' in patch) {
-    try { patch.texBinDir = checkTexBinDir(patch.texBinDir); } catch (e) { throw new HttpError(400, e.message); }
-  }
+  const patch = await checkSettings(body, { local: LOCAL() });
   const prev = { ...loadConfig() };
   saveConfig(patch);
-  broadcastAll({ type: 'settings', settings: settingsView() });
+  broadcastAll({ type: 'settings', settings: settingsView(), root: effectiveRoot() });
   // A different TeX environment can change the output without any source
   // change: mark open papers stale and force latexmk to rerun.
   if ('texBinDir' in patch && patch.texBinDir !== prev.texBinDir) resetTexInstallRoot();
@@ -555,7 +550,7 @@ route('POST', '/api/settings/restore-defaults', async () => {
   const patch = {};
   for (const k of PREFERENCE_KEYS) if (k in DEFAULTS) patch[k] = structuredClone(DEFAULTS[k]);
   saveConfig(patch);
-  broadcastAll({ type: 'settings', settings: settingsView() });
+  broadcastAll({ type: 'settings', settings: settingsView(), root: effectiveRoot() });
   return { settings: settingsView(), keys: Object.keys(patch) };
 });
 
@@ -624,8 +619,35 @@ route('POST', '/api/fs/git-init', async ({ body }) => {
   const entry = body.entry === true ? await entries.createDefaultEntry(p) : false;
   return { path: p, entry };
 });
-// The repository browser's starting directory (the paired server root of Electron Remote).
+// The server root (web Settings → Root): where the repository browser starts,
+// and what links and entries are relative to.
 route('GET', '/api/fs/root', async () => ({ root: fileBrowserRoot(), home: os.homedir(), wslDistro: process.env.WSL_DISTRO_NAME || null }));
+
+/** A path's real location: symbolic links resolved; for a missing path, its nearest existing parent's, plus the rest. */
+function realLocation(p) {
+  const abs = path.resolve(p);
+  const rest = [];
+  for (let d = abs; ; d = path.dirname(d)) {
+    try { return path.join(fs.realpathSync(d), ...rest.reverse()); } catch { /* go up */ }
+    if (d === path.dirname(d)) return abs;
+    rest.push(path.basename(d));
+  }
+}
+
+/**
+ * Whether a path is inside the server root, decided after resolving `.`,
+ * `..` and symbolic links (a link that leads out of the root counts as
+ * outside): { inRoot, rel } with `rel` relative to the root (null outside).
+ * The root is a convention for links and entries, not a security boundary.
+ */
+function rootRelation(p) {
+  const rel = relativeTo(realLocation(fileBrowserRoot()), realLocation(p));
+  return { inRoot: rel !== null, rel };
+}
+route('POST', '/api/fs/root-check', async ({ body }) => {
+  const list = (Array.isArray(body.paths) ? body.paths : []).slice(0, 200).map(absPath);
+  return { root: fileBrowserRoot(), results: Object.fromEntries(list.map((p) => [p, rootRelation(p)])) };
+});
 /**
  * A directory chosen on this computer (Electron Local): whether it exists, is
  * accessible and is (or is inside) a Git repository. `distro`: the WSL
@@ -664,9 +686,10 @@ route('GET', '/api/entry/resolve', async ({ url }) => {
   const parsed = await entries.readEntry(entry);
   const target = entries.entryTarget(entry, parsed);
   entries.checkRepository(target.repo, entry);
-  if (!target.file) return { entry, repo: target.repo, file: null };
-  if (target.fileError) return { entry, repo: target.repo, file: target.file, fileStatus: 'outside' };
-  return { entry, ...(await resolveRepoFile(target.repo, target.file)) };
+  const where = rootRelation(target.repo);
+  if (!target.file) return { entry, repo: target.repo, file: null, ...where };
+  if (target.fileError) return { entry, repo: target.repo, file: target.file, fileStatus: 'outside', ...where };
+  return { entry, ...(await resolveRepoFile(target.repo, target.file)), ...where };
 });
 route('POST', '/api/entry/preview', async ({ body }) => entries.planEntry({ repo: body.repo, file: body.file || null, dir: body.dir || null, name: body.name || null }));
 route('POST', '/api/entry/create', async ({ body }) => {
@@ -732,12 +755,14 @@ route('GET', '/api/fs/resolve', async ({ url }) => {
   const raw = q(url, 'repo') || '';
   if (!raw) throw new HttpError(400, 'Choose a repository');
   const base = q(url, 'base') ? absPath(q(url, 'base')) : null;
-  const p = raw.startsWith('/') ? path.resolve(raw) : path.resolve(base || fileBrowserRoot(), raw);
-  if (base && p !== base && !p.startsWith(base === '/' ? '/' : `${base}${path.sep}`)) throw new HttpError(400, `${p} is outside ${base}`, { reason: 'outside-base', path: p });
+  const p = completeRepo(raw, base || fileBrowserRoot());
+  if (base && relativeTo(base, p) === null) throw new HttpError(400, `${p} is outside ${base}`, { reason: 'outside-base', path: p });
   entries.checkRepository(p);
+  // Inside the root, the target can be written back as a (relative) link.
+  const where = rootRelation(p);
   const file = q(url, 'file');
-  if (!file) return { repo: p, file: null };
-  return resolveRepoFile(p, file);
+  if (!file) return { repo: p, file: null, ...where };
+  return { ...(await resolveRepoFile(p, file)), ...where };
 });
 
 /** A document of a repository for a link or entry: { repo, file, fileStatus (ok, missing or outside), paperRoot }. */
@@ -753,7 +778,8 @@ async function resolveRepoFile(p, file) {
       try { if ((await ctx.getPaper(root)).pdfPath === path.join(p, rel)) { paperRoot = root; break; } } catch { /* skip */ }
     }
   }
-  return { repo: p, file: rel, fileStatus: fst && fst.isFile() ? 'ok' : 'missing', paperRoot };
+  // A folder of the repository (a folder's link): the repository opens with the folder shown in its tree.
+  return { repo: p, file: rel, fileStatus: fst && fst.isFile() ? 'ok' : fst && fst.isDirectory() ? 'dir' : 'missing', paperRoot };
 }
 
 // Share links. Signed-in routes manage them; /api/share/* are public and
@@ -839,7 +865,7 @@ route('POST', '/api/repo/open', async ({ body, session, req }) => {
   auth.touch(session, clientIp(req), `Opened ${path.basename(repo)}`);
   // In-flight drafts come back as tabs before unreferenced attachments are removed.
   const { workspace } = openWorkspace(localDir(repo, false));
-  return { repo, name: path.basename(repo), workspace, settings: ctx.settings, papers: await listPapers(repo) };
+  return { repo, name: path.basename(repo), workspace, settings: ctx.settings, papers: await listPapers(repo), ...rootRelation(repo) };
 });
 route('PUT', '/api/repo/settings', async ({ body }) => ({
   settings: getRepoContext(repoOf(body.repo)).updateSettings(body),
@@ -1459,7 +1485,10 @@ async function handle(req, res) {
     const stale = cookies[auth.COOKIE_NAME] && auth.lookupAny(cookies[auth.COOKIE_NAME]);
     return send(res, 401, stale ? { error: 'Verification required', verify: true } : { error: 'Sign-in required' });
   }
-  if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req)) return send(res, 403, { error: 'Cross-origin request rejected' });
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const m = originMismatch(req);
+    if (m) { logMismatch(m); return send(res, 403, { error: 'Cross-origin request rejected', reason: m.reason, origin: m.origin, host: m.host }); }
+  }
   if (session) auth.touch(session, clientIp(req));
   try {
     const body = r.handler.length && ['POST', 'PUT', 'DELETE'].includes(req.method) && !r.rawBody ? await readBody(req, r.isPublic ? 4096 : 32 * 1024 * 1024) : {};
@@ -1570,7 +1599,7 @@ route('POST', '/api/html/token', async ({ body, session }) => {
 let listening = null; // { host, port, proto, overrides, startedAt }
 
 function statusReport() {
-  return { running: true, pid: process.pid, version: VERSION, mode: MODE, ...listening };
+  return { running: true, pid: process.pid, version: VERSION, desktopVersion: DESKTOP_VERSION, desktopMin: COMPAT.desktopMin, serverMin: COMPAT.serverMin, checkout: ROOT, mode: MODE, ...listening };
 }
 
 function startControlSocket() {
@@ -1584,8 +1613,29 @@ function startControlSocket() {
       if (i < 0) return;
       let cmd;
       try { cmd = JSON.parse(buf.slice(0, i)); } catch { c.end('{"error":"bad request"}\n'); return; }
-      let result;
-      if (cmd.op === 'list') result = { sessions: auth.listSessions() };
+      handleControl(cmd).then((result) => c.end(`${JSON.stringify(result)}\n`), (e) => c.end(`${JSON.stringify({ error: e.message, status: e.status || 500 })}\n`));
+    });
+  });
+  srv.listen(sock, () => { try { fs.chmodSync(sock, 0o600); } catch { /* ignore */ } });
+  // Without it, `webaitex status`, `sessions` and `revoke` cannot reach this process (e.g. a configuration path longer than a socket path may be).
+  srv.on('error', (e) => console.error(`Control socket ${sock} unavailable: ${e.message}`));
+  return srv;
+}
+
+/**
+ * `webaitex config set/unset` while the server runs: the running process
+ * applies the change, so its own copy of the settings stays current, and
+ * open pages receive it (web Settings update at once).
+ */
+async function applyConfig(cmd) {
+  const r = await applySettings({ set: cmd.set || {}, unset: cmd.unset || [] }, { local: LOCAL() });
+  broadcastAll({ type: 'settings', settings: settingsView(), root: effectiveRoot() });
+  return r;
+}
+
+async function handleControl(cmd) {
+  let result;
+  if (cmd.op === 'list') result = { sessions: auth.listSessions() };
       else if (cmd.op === 'status') result = statusReport();
       else if (cmd.op === 'revoke') result = { removed: cmd.all ? auth.revokeAll() : auth.revoke(cmd.ids || []) };
       else if (cmd.op === 'passkeys') result = { passkeys: passkeys.list(), config: passkeys.rpConfig() };
@@ -1593,14 +1643,9 @@ function startControlSocket() {
         const removed = passkeys.remove(cmd.all ? passkeys.list().map((p) => p.id) : cmd.ids || []);
         result = { removed, sessions: auth.revokeByPasskey(removed) };
       }
+      else if (cmd.op === 'config-set') result = await applyConfig(cmd);
       else result = { error: 'unknown op' };
-      c.end(`${JSON.stringify(result)}\n`);
-    });
-  });
-  srv.listen(sock, () => { try { fs.chmodSync(sock, 0o600); } catch { /* ignore */ } });
-  // Without it, `webaitex status`, `sessions` and `revoke` cannot reach this process (e.g. a configuration path longer than a socket path may be).
-  srv.on('error', (e) => console.error(`Control socket ${sock} unavailable: ${e.message}`));
-  return srv;
+      return result;
 }
 
 export async function startServer({ host, port, local = false } = {}) {

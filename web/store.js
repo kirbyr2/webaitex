@@ -24,6 +24,9 @@ export function updateIn(field, key, patch) {
 
 export function initState(initial) { state = initial; }
 
+/** Call fn after every change (outside components); returns the unsubscribe function. */
+export function subscribe(fn) { subs.add(fn); return () => subs.delete(fn); }
+
 function shallowEqual(a, b) {
   if (Object.is(a, b)) return true;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => Object.is(x, b[i]));

@@ -20,6 +20,8 @@ async function request(method, url, body, { raw = false, headers = {} } = {}) {
   else data = await res.text();
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith('/api/login') && !url.startsWith('/api/session/')) onUnauthorized(data);
+    // A reverse proxy that drops the port (or the host) from Host: the sign-in screen explains it.
+    if (res.status === 403 && data && /mismatch$/.test(data.reason || '') && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('webaitex:origin-rejected', { detail: data }));
     throw new ApiError(res.status, (data && data.error) || res.statusText, data);
   }
   return data;

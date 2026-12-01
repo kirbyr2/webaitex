@@ -446,7 +446,7 @@ The server side:
 - Over a network, put the server behind HTTPS with a certificate that the operating system trusts, for example a reverse proxy with a public certificate (see the README's *Remote access*). Electron Remote never accepts an untrusted certificate. For a private certificate authority, add it to the system's trust store (Linux: the NSS database `~/.pki/nssdb`, with `certutil`; macOS: Keychain Access; Windows: the user's *Trusted Root Certification Authorities*).
 - Without a public HTTPS address, use an SSH tunnel to a server that listens on loopback: `ssh -N -L 9328:127.0.0.1:9328 user@server`, then connect to HTTP, `127.0.0.1`, port `9328`.
 
-Settings: `~/.config/webaitex-remote/` on Linux and macOS, `%APPDATA%\webaitex-remote\` on Windows. `state.json` holds the address, the language, the window position and the paired folders. `electron/` holds the browser data, including the session cookie. The user can sign out on the server's page as usual.
+Settings: `~/.config/webaitex-remote/` on Linux and macOS, `%APPDATA%\webaitex-remote\` on Windows. `state.json` holds the address, the language, the windows, and per server the local root and the cached server root. `electron/` holds the browser data, including the session cookie. The user can sign out on the server's page as usual.
 
 **Paired folders (optional).** If the user keeps the server's files in sync with a folder on this computer, Electron Remote offers after the first sign-in to pair the server's starting directory (`fileBrowserRoot`, or the service user's home directory) with that local folder; then local folders and synced `.webaitex` entries open the same project on the server (README, *Desktop apps*). Leave the choice to the user; WebAiTeX does not sync files, and you do not need to set up syncing.
 
@@ -483,6 +483,11 @@ Exec="$DIR/app/$EXE" %F
 Icon=$DIR/app/icon.png
 Terminal=false
 Categories=Office;Publishing;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec="$DIR/app/$EXE" --new-window
 EOF
 ```
 
@@ -530,15 +535,17 @@ $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Micros
 $lnk.TargetPath = "$dest\$exe.exe"; $lnk.WorkingDirectory = $dest; $lnk.Save()
 ```
 
-The `%F` lets a dock or launcher pass a dropped folder or `.webaitex` entry to the app; the entry declares no MIME types, so it changes no default application.
+The `%F` lets a dock or launcher pass a dropped folder or `.webaitex` entry to the app; the entry declares no MIME types, so it changes no default application. The *New Window* action appears in the launcher's or dock's right-click menu (on macOS the Dock menu, on Windows the taskbar's jump list offer it by themselves).
 
-**Opening from the file manager (optional, ask the user).** The installed app can add an explicit “Open in WebAiTeX” action for folders and `.webaitex` entries: **File → Show “Open in WebAiTeX” in Finder / File Explorer / the File Manager**, or Settings → Desktop app. Do not turn it on without the user's consent, and do not register WebAiTeX as the default application for folders by other means. The app writes:
+**Opening from the file manager and links (optional, ask the user).** The installed app can add explicit **Open in WebAiTeX** and **Copy WebAiTeX Link** actions to the file manager and register the `webaitex://` link handler: **File → Show “Open in WebAiTeX” in Finder / File Explorer / the File Manager**. Do not turn it on without the user's consent, and do not register WebAiTeX as the default application for folders by other means. The link handler is registered only when no other program is the default for `webaitex://`; it never replaces one. The app writes:
 
 | | Files or keys |
 | --- | --- |
-| macOS | `~/Library/Services/Open in WebAiTeX.workflow` (Electron Remote: `Open in WebAiTeX Remote.workflow`), a Finder Quick Action |
-| Windows | `HKCU\Software\Classes\Directory\shell\WebAiTeX`, `…\Directory\Background\shell\WebAiTeX`, the ProgID `WebAiTeX.Entry` and `.webaitex\OpenWithProgids` (Remote: `WebAiTeXRemote`, `WebAiTeXRemote.Entry`); `.webaitex`'s default only if it had none |
-| Linux | `~/.local/share/applications/<exe>-open.desktop` (hidden), `~/.local/share/mime/packages/<exe>-entry.xml`, `~/.local/share/nautilus/scripts/Open in WebAiTeX`, `~/.local/share/kio/servicemenus/<exe>.desktop`, `~/.local/share/nemo/actions/<exe>.nemo_action` |
+| macOS | `~/Library/Services/Open in WebAiTeX.workflow` and `Copy WebAiTeX Link.workflow` (Electron Remote: `Open in WebAiTeX Remote.workflow`, `Copy WebAiTeX Link (Remote).workflow`), Finder Quick Actions; `webaitex://` is declared in the app's `Info.plist` and made the default only if no other app is |
+| Windows | `HKCU\Software\Classes\Directory\shell\WebAiTeX`, `…\Directory\Background\shell\WebAiTeX`, `…\Directory\shell\WebAiTeXCopyLink`, `…\*\shell\WebAiTeXCopyLink`, the ProgID `WebAiTeX.Entry` and `.webaitex\OpenWithProgids` (Remote: `WebAiTeXRemote…`); `.webaitex`'s default only if it had none; `HKCU\Software\Classes\webaitex` only if it did not exist (removed only if it names this edition) |
+| Linux | `~/.local/share/applications/<exe>-open.desktop` (hidden; MIME types `application/x-webaitex-entry` and `x-scheme-handler/webaitex`, each made the default with `xdg-mime` only if none is set), `~/.local/share/mime/packages/<exe>-entry.xml`, `~/.local/share/nautilus/scripts/Open in WebAiTeX` and `Copy WebAiTeX Link`, `~/.local/share/kio/servicemenus/<exe>.desktop`, `~/.local/share/nemo/actions/<exe>.nemo_action` and `<exe>-copy-link.nemo_action` |
+
+Check the link handler with a link to the user's server, for example `webaitex://latex.example.org:443/open?repo=papers%2Falgebra`: `open '<link>'` on macOS, `start "" "<link>"` in a Windows command prompt, `xdg-open '<link>'` on Linux (`xdg-mime query default x-scheme-handler/webaitex` names the handler). The app comes to the front and opens the repository, or offers *Open in Browser* for another server.
 
 Turning the item off removes them. They point at the installed executable, so after moving the app, turn the item off and on again. The item is disabled when the app runs from source (`npm run start:*`).
 
@@ -582,7 +589,7 @@ Run the checks for the installed option and report each result.
 
    The version that `status` reports must match `--version`. If it does not, the server still runs old code: restart the service, or quit and reopen the app. The web interface shows the running server's version beside the logo on the sign-in screen, in the repository overview (with the sidebar and the document workspace hidden) and, on a phone, at the bottom of the drawer.
 
-   The desktop apps' About (**Help → About** on Windows and Linux, the app menu on macOS) names two versions: *Desktop app* (the WebAiTeX version the app was built from) and *Connected server* (the version the server reports; *not available* while it does not answer). The two are upgraded separately. When they differ, the app warns once per server and version pair in a session, with both numbers and a **Continue** button: update the older one (rebuild the desktop app, or update the server) so that both match.
+   The desktop apps' About (**Help → About** on Windows and Linux, the app menu on macOS) names two versions: *Desktop app* (the WebAiTeX version the app was built from) and *Connected server* (the version the server reports; *not available* while it does not answer). The two have separate versions, and About says whether they are compatible. Each side states the lowest version it needs from the other (`shared/compat.json`); only when one is below the other's minimum does the app show an update dialog with the commands for this computer ([section 9](#9-update)). Different but compatible versions are normal.
 
 2. **Mode** (Browser, Electron Local):
 
@@ -598,12 +605,13 @@ Run the checks for the installed option and report each result.
 
 4. **Electron Local lifecycle:** with the app open, `webaitex status` reports a running server. After the user quits the app, it reports "Not running" within a few seconds, and `pgrep -f 'webaitex.js serve'` prints nothing (Windows: run both inside WSL). There is no File → Change Server Address… item.
 
-5. **Electron Remote:** on first launch the connection dialog appears. After the user connects and signs in, quitting and reopening the app goes straight to the server, still signed in. File → Change Server Address… shows the saved address. A wrong port shows an error with Retry. No WebAiTeX server, TeX, Python or AI CLI was installed for it. Whether the system's passkeys work inside the app has not been verified; the one-time code always does.
+5. **Electron Remote:** on first launch the connection dialog appears. After the user connects and signs in, quitting and reopening the app goes straight to the server, still signed in. File → Change Server Address… shows the saved address, the cached server root and this computer's root. A wrong port shows an error with Retry. No WebAiTeX server, TeX, Python or AI CLI was installed for it. With passkeys set up on the server, **Use a passkey in your browser** on the sign-in page opens the default browser; both show the same code, and approving there signs the app in. The one-time code always works.
 
    **Opening projects (both desktop apps):** ask the user to try these, and report what they observed (these could not be tested in Electron on real desktops when WebAiTeX was developed; only with unit tests and a simulated bridge in a browser):
    - Electron Local: the home screen shows *Open a project*, without a file browser. **File → Open Repository or Folder…** opens the system's folder dialog; **Cancel** does nothing; choosing a repository opens it. **File → New Git Repository…** on an empty folder, with *Create .latexmkrc* checked, creates `.git`, `.gitignore`, `.latexmkrc` and an empty `.webaitex`, and opens the repository. **File → Open Recent** lists it. On Windows, try one folder on a drive and one under `\\wsl.localhost\<distribution>`.
-   - Electron Remote: after signing in, the app offers to pair the server's starting directory with a local folder (the user may choose *Not now*). With a pair, double-clicking a synced `.webaitex` (or **File → Open Synced Folder…**) opens the same project on the server.
-   - With the file-manager item on, the file manager offers “Open in WebAiTeX” for a folder.
+   - Electron Remote: **File → Root…** sets this computer's root (the synced folder that holds the same tree as the server root). Then double-clicking a synced `.webaitex` (or **File → Open Synced Folder…**) opens the same project on the server. An upgrade from 0.2.6 turns the paired folder into the local root.
+   - With the file-manager item on, the file manager offers “Open in WebAiTeX” for a folder and “Copy WebAiTeX Link” for files and folders inside the root.
+   - **Multiple windows:** **File → New Window** opens a second window; opening a project already shown in one window focuses that window; quitting and reopening restores the windows. In Electron Remote, all windows show the same server and sign-in.
 
    **Notifications (both desktop apps, optional):** ask the user to minimize the window and send a short task to an agent, or wait for an approval request. A system notification should appear; clicking it should bring the window back to that conversation. On macOS the first notification may first need permission in System Settings → Notifications. Report what the user observed: notification delivery could not be tested when WebAiTeX was developed, except with stand-ins for Electron.
 
@@ -622,6 +630,8 @@ Run the checks for the installed option and report each result.
    - Electron Local and Electron Remote: quit and reopen the app.
 
 ## 9. Update
+
+The server and the desktop apps have separate versions. Rebuild a desktop app only when the release notes say so or the app shows its update dialog; most server updates need no desktop rebuild. The dialog names the side to update and gives these steps with this computer's paths, and suggests handing them to a coding agent with “Update WebAiTeX following INSTALL_AGENT.md section 9”.
 
 Updates keep the authentication mode and all settings. Do not pass `--local` or `--auth`, and do not change `mode` in `desktop.json`, unless the user asks for a different mode.
 
@@ -647,7 +657,7 @@ Electron's version is pinned in `electron/package.json` and `electron/package-lo
 3. macOS: delete `~/.local/share/webaitex-desktop` (the old wrapper project), then build and install Electron Local. `~/Applications/WebAiTeX.app` is replaced.
 4. Windows: the 0.2.1 wrapper ran inside WSL (WSLg). Remove it inside WSL as on Linux, then build the native Windows app as in [6B](#6b-electron-local). Write the Windows settings with `node electron/scripts/desktop-config.js --windows` inside WSL; add `--mode auth` if the old `desktop.json` said `"mode": "auth"`.
 
-The update keeps settings, sessions, passkeys, notification channels, share links, repositories, `.webaitex-local/` state, `.webaitex` project entries, the desktop apps' settings (including Electron Remote's paired folders and the recent list) and the CLIs' credentials. A file-manager integration the user turned on stays; if the app moved to another folder, turn the item off and on again. In authenticated mode, browsers and Electron Remote stay signed in, but pending sign-in requests are discarded by the server's restart.
+The update keeps settings, sessions, passkeys, notification channels, share links, repositories, `.webaitex-local/` state, `.webaitex` project entries, the desktop apps' settings (including Electron Remote's local root, which replaces the paired folders, the recent list and the open windows) and the CLIs' credentials. A file-manager integration the user turned on stays; if the app moved to another folder, turn the item off and on again. In authenticated mode, browsers and Electron Remote stay signed in, but pending sign-in requests are discarded by the server's restart.
 
 ## 10. Uninstall
 
@@ -722,6 +732,12 @@ Repositories keep WebAiTeX's state in `.webaitex-local/`, which Git ignores. Rem
 | Electron Remote: "runs in local mode" | The server accepts only its own computer. Switch it to authenticated mode, or use an SSH tunnel and connect to `127.0.0.1`. |
 | Electron Remote: "not a WebAiTeX server (HTTP 301/302/404)" | The address points to something else, such as a reverse proxy that redirects HTTP to HTTPS (choose HTTPS and port 443), or another site on that port. |
 | macOS: the app does not open after installing | Sign it again ad hoc (`codesign --force --deep --sign - ~/Applications/WebAiTeX.app`), and check that it was built on this Mac for its own architecture. |
+| 403 `Cross-origin request rejected` when signing in or saving, behind a proxy on a port other than 443 | The proxy drops the port from `Host` (nginx's `$host` does). Use `proxy_set_header Host $http_host;` and reload the proxy. The sign-in page names the mismatch. |
+| Locked out after changing the host, port, proxy, cookie or passkey settings in web Settings | Over SSH, restore the value with `webaitex config set <key> <value>` (or `webaitex config unset <key>` for the default), for example `webaitex config set port 9328`, then `scripts/service.sh restart`. `webaitex config get <key>` shows the saved value. |
+| A `webaitex://` link opens the wrong edition | Both editions register the scheme and the system picks one; that app hands a link for the other edition's server over to it, if the other edition has run once since it was installed. Start the other edition once, or make the right one the default (Linux: `xdg-mime default <exe>-open.desktop x-scheme-handler/webaitex`). |
+| A `webaitex://` link does nothing | Another program owns the scheme (the app never replaces it), or the file-manager item is off. Check with `xdg-mime query default x-scheme-handler/webaitex` (Linux), `HKCU\Software\Classes\webaitex` (Windows), or turn the item off and on (macOS). |
+| A link for an unknown server | The app offers *Open in Browser*, and Electron Remote *Connect to This Server…* after a confirmation that shows the address. It never switches servers silently. |
+| The browser no longer hands links to the app | The user chose *Stop opening links in the app*, or the browser's “always allow” was revoked. Open a direct link and choose *Always open in the app* again. |
 | Papers do not build | TeX is not on the server's `PATH`. Set Settings → LaTeX → LaTeX environment → TeX bin directory, or fix `PATH` and set up again (Browser: rerun `scripts/install.sh --service`; Electron Local: `desktop-config.js --refresh`). |
 | An AI CLI is "not found" | It was installed after setup. Set up again as above, or set `claudePath` or `codexPath` in the configuration. |
 | Apple Silicon is slow, or esbuild fails | Node.js is an x64 build under Rosetta. Install arm64 Node.js, delete `node_modules`, and rerun the installer. |

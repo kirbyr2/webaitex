@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { closeAction, cleanNotification, trayMenuTemplate, defaultKeepInBackground, windowsAumidCommands } = require('../src/shared/background');
+const { closeAction, cleanNotification, clickTarget, trayMenuTemplate, defaultKeepInBackground, windowsAumidCommands } = require('../src/shared/background');
 const { buildMenuTemplate } = require('../src/shared/menu');
 const { LANGUAGES, translate } = require('../src/shared/i18n');
 
@@ -15,7 +15,13 @@ test('closing the window hides it only when the app keeps running and is not qui
 });
 
 test('notification requests from pages are checked and trimmed', () => {
-  assert.deepEqual(cleanNotification({ id: 'n1', title: 'Claude Code finished', body: 'paper', silent: true, extra: 1 }), { id: 'n1', title: 'Claude Code finished', body: 'paper', silent: true });
+  assert.deepEqual(cleanNotification({ id: 'n1', title: 'Claude Code finished', body: 'paper', silent: true, extra: 1 }), { id: 'n1', title: 'Claude Code finished', body: 'paper', silent: true, repo: null, event: null });
+  // The repository (absolute on the server) and the event the click opens: plain JSON, small.
+  const withRepo = cleanNotification({ id: 'n3', title: 'x', repo: '/home/u/papers/a', event: { kind: 'agent', sessionId: 's1', fn: () => 1 } });
+  assert.equal(withRepo.repo, '/home/u/papers/a');
+  assert.deepEqual(withRepo.event, { kind: 'agent', sessionId: 's1' });
+  assert.equal(cleanNotification({ id: 'n4', title: 'x', repo: 'relative/path' }).repo, null);
+  assert.equal(cleanNotification({ id: 'n5', title: 'x', event: { big: 'y'.repeat(5000) } }).event, null);
   assert.equal(cleanNotification({ id: 'n1', title: '' }), null);
   assert.equal(cleanNotification({ id: '../x y', title: 'x' }), null);
   assert.equal(cleanNotification(null), null);
@@ -25,6 +31,14 @@ test('notification requests from pages are checked and trimmed', () => {
   assert.equal(long.body.length, 600);
   assert.ok(long.body.startsWith('a b'));
   assert.equal(long.silent, false);
+});
+
+test('a notification click goes to the window that shows its repository, else the one that showed it', () => {
+  const windows = [{ id: 1, repo: '/p/a', lastUsed: 5 }, { id: 2, repo: '/p/b', lastUsed: 9 }, { id: 3, repo: '/p/a', lastUsed: 7 }];
+  assert.equal(clickTarget({ windows, repo: '/p/a', sourceId: 2 }), 3, 'the last used of the windows showing it');
+  assert.equal(clickTarget({ windows, repo: '/p/c', sourceId: 1 }), 1, 'no window shows it: the source window');
+  assert.equal(clickTarget({ windows, repo: null, sourceId: 4 }), 2, 'the source closed: the last used window');
+  assert.equal(clickTarget({ windows: [], repo: '/p/a', sourceId: 1 }), null);
 });
 
 test('tray menu and the File menu item are translated', () => {
@@ -68,7 +82,8 @@ function fakeElectron() {
   const nativeImage = { createFromPath: () => ({ isEmpty: () => false, resize: () => ({}) }) };
   const Menu = { buildFromTemplate: (t) => t };
   const ipcMain = { handle: (ch, fn) => { handlers[ch] = fn; } };
-  return { electron: { app, ipcMain, Notification, Tray, Menu, nativeImage }, handlers, shown, trays, app };
+  const BrowserWindow = { fromWebContents: (wc) => wc.owner };
+  return { electron: { app, ipcMain, Notification, Tray, Menu, nativeImage, BrowserWindow }, handlers, shown, trays, app };
 }
 
 function fakeWindow() {
@@ -76,63 +91,95 @@ function fakeWindow() {
   const sent = [];
   const w = Object.assign(new EventEmitter(), {
     visible: true, minimized: false, focused: false, sent,
-    isDestroyed: () => false, isMinimized: () => w.minimized, restore() { w.minimized = false; }, isVisible: () => w.visible,
+    isDestroyed: () => false, isMinimized: () => w.minimized, restore() { w.minimized = false; }, isVisible: () => w.visible, isFocused: () => w.focused,
     show() { w.visible = true; }, hide() { w.visible = false; }, focus() { w.focused = true; }, isFullScreen: () => false,
     webContents: { send: (ch, ...a) => sent.push([ch, ...a]) },
   });
+  w.webContents.owner = w;
   return w;
 }
 
-test('background: bridge for the server origin only, click restores the window, close hides until Quit', async () => {
+test('background: bridge for the server origin only, clicks go to the right window, the last window hides until Quit', async () => {
   const { setupBackground } = require('../src/shared/background');
   const f = fakeElectron();
   const data = {};
   const store = { get: (k) => data[k], set: (k, v) => { data[k] = v; } };
-  const win = fakeWindow();
+  const w1 = fakeWindow();
+  const w2 = fakeWindow();
+  const entries = [{ id: 1, win: w1, repo: '/p/a', lastUsed: 1 }, { id: 2, win: w2, repo: '/p/b', lastUsed: 2 }];
+  const showEntry = (e) => { if (e.win.isMinimized()) e.win.restore(); e.win.show(); e.win.focus(); };
+  let changed = 0;
   const bg = setupBackground(f.electron, {
-    store, t: (k, v) => translate('en', k, v), icon: '/icon.png', edition: 'remote', window: win,
-    isAppUrl: (u) => u.startsWith('https://tex.example.com/'), appName: () => 'WebAiTeX Remote',
+    store, t: (k, v) => translate('en', k, v), icon: '/icon.png', edition: 'remote',
+    entries: () => entries.filter((e) => !e.closed), lastEntry: () => entries.filter((e) => !e.closed).sort((a, b) => b.lastUsed - a.lastUsed)[0], showEntry,
+    entryOf: (win) => entries.find((e) => e.win === win) || null,
+    isAppUrl: (u) => u.startsWith('https://tex.example.com/'), appName: () => 'WebAiTeX Remote', onChange: () => { changed += 1; },
   });
   const mainFrame = { url: 'https://tex.example.com/' };
+  const from = (win) => ({ senderFrame: mainFrame, sender: { mainFrame, owner: win } });
   const ev = (url, frame = { url }) => ({ senderFrame: frame, sender: { mainFrame: url === mainFrame.url ? mainFrame : frame } });
   // Other origins and subframes are refused.
   await assert.throws(() => f.handlers['desktop:notify'](ev('https://evil.example/'), { id: 'n1', title: 'x' }), /not allowed/);
   await assert.throws(() => f.handlers['desktop:notify']({ senderFrame: { url: 'https://tex.example.com/frame' }, sender: { mainFrame } }, { id: 'n1', title: 'x' }), /not allowed/);
-  const state = f.handlers['desktop:state']({ senderFrame: mainFrame, sender: { mainFrame } });
+  const state = f.handlers['desktop:state'](from(w1));
   assert.equal(state.notifications, true);
+  assert.equal(state.systemNotifications, true);
   assert.equal(state.keepInBackground, defaultKeepInBackground(process.platform));
-  // A notification from the app; clicking it restores the window and reports the id to the page.
-  win.minimized = true;
-  win.visible = false;
-  assert.equal(f.handlers['desktop:notify']({ senderFrame: mainFrame, sender: { mainFrame } }, { id: 'n7', title: 'Claude Code is waiting for you', body: 'Approval', silent: true }), true);
+  // A focused WebAiTeX window shows its own popup: no native notification.
+  w1.focused = true;
+  assert.equal(f.handlers['desktop:notify'](from(w1), { id: 'n0', title: 'x' }), false);
+  w1.focused = false;
+  // From window 2, about repository /p/a: the click goes to window 1, which shows /p/a.
+  w1.minimized = true;
+  w1.visible = false;
+  assert.equal(f.handlers['desktop:notify'](from(w2), { id: 'n7', title: 'Claude Code is waiting for you', body: 'Approval', silent: true, repo: '/p/a', event: { kind: 'agent' } }), true);
   const n = f.shown.at(-1);
   assert.equal(n.o.title, 'Claude Code is waiting for you');
   assert.equal(n.o.silent, true);
   n.emit('click');
-  assert.equal(win.minimized, false);
-  assert.equal(win.visible, true);
-  assert.equal(win.focused, true);
-  assert.deepEqual(win.sent, [['desktop:notification-click', 'n7']]);
-  // Keep running in the background: close hides (once announcing it), Quit closes.
-  f.handlers['desktop:set-keep-in-background']({ senderFrame: mainFrame, sender: { mainFrame } }, true);
+  assert.equal(w1.minimized, false);
+  assert.equal(w1.visible, true);
+  assert.equal(w1.focused, true);
+  assert.deepEqual(w1.sent, [['desktop:notification-click', 'n7', { kind: 'agent' }]]);
+  assert.deepEqual(w2.sent, []);
+  w1.focused = false;
+  // No window shows the repository: the window that sent it.
+  f.handlers['desktop:notify'](from(w2), { id: 'n8', title: 'x', repo: '/p/zzz' });
+  f.shown.at(-1).emit('click');
+  assert.deepEqual(w2.sent.at(-1), ['desktop:notification-click', 'n8', null]);
+  w2.focused = false;
+  // Show System Notifications off: none, from any window.
+  bg.setSystemNotifications(false);
+  assert.ok(changed > 0);
+  assert.equal(f.handlers['desktop:notify'](from(w2), { id: 'n9', title: 'x' }), false);
+  // The page's old choice is carried over once.
+  assert.equal(await f.handlers['desktop:adopt-system-notifications'](from(w1), true), true);
+  assert.equal(await f.handlers['desktop:adopt-system-notifications'](from(w1), false), true, 'only the first time');
+  // Keep running in the background: closing a window closes it while another is open;
+  // the last one hides (once announcing it); Quit closes.
+  f.handlers['desktop:set-keep-in-background'](from(w1), true);
   assert.equal(data.keepInBackground, true);
   bg.updateTray();
   assert.ok(f.trays.length && !f.trays.at(-1).destroyed, 'tray icon shown');
-  bg.attach(win);
+  bg.attach(w1);
+  bg.attach(w2);
   let prevented = false;
-  win.emit('close', { preventDefault: () => { prevented = true; } });
+  w2.emit('close', { preventDefault: () => { prevented = true; } });
+  assert.ok(!prevented, 'another window is open: this one closes');
+  entries[1].closed = true;
+  w1.emit('close', { preventDefault: () => { prevented = true; } });
   assert.ok(prevented);
-  assert.equal(win.visible, false);
+  assert.equal(w1.visible, false);
   assert.equal(f.shown.at(-1).o.title, 'WebAiTeX Remote is still running');
   assert.equal(data.backgroundHintShown, true);
   f.app.quit();
   prevented = false;
-  win.emit('close', { preventDefault: () => { prevented = true; } });
+  w1.emit('close', { preventDefault: () => { prevented = true; } });
   assert.ok(!prevented, 'Quit closes the window');
   // Turning it off removes the tray icon.
-  f.handlers['desktop:set-keep-in-background']({ senderFrame: mainFrame, sender: { mainFrame } }, false);
+  f.handlers['desktop:set-keep-in-background'](from(w1), false);
   assert.ok(f.trays.at(-1).destroyed);
-  assert.throws(() => f.handlers['desktop:set-keep-in-background']({ senderFrame: mainFrame, sender: { mainFrame } }, 'yes'), /not allowed/);
+  assert.throws(() => f.handlers['desktop:set-keep-in-background'](from(w1), 'yes'), /not allowed/);
 });
 
 test('Windows: the notification identity is registered for this user only', () => {

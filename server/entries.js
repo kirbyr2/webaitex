@@ -6,64 +6,22 @@
 //   {"repository": "..", "open": "Algebra/main.tex"}
 // `repository` is resolved from the directory containing the entry, then
 // `open` from that repository's root. An entry that names `open` must also
-// name `repository`. The same rules apply in Electron (electron/src/shared/
-// entry.js, which the tests compare with this file).
+// name `repository`. The rules live in shared/links.js (with links), which
+// the desktop apps use too.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError, isGitRepo, validName } from './files.js';
+import { ENTRY_EXT, MAX_ENTRY_BYTES, isEntryName, parseEntry, insideRepo, entryRelative, entryTarget as sharedEntryTarget, entryContent as sharedEntryContent } from '../shared/links.js';
 
-export const ENTRY_EXT = '.webaitex';
-export const MAX_ENTRY_BYTES = 64 * 1024;
-
-export const isEntryName = (name) => typeof name === 'string' && name.toLowerCase().endsWith(ENTRY_EXT);
-
-const isAbsoluteAnywhere = (p) => p.startsWith('/') || p.startsWith('\\') || /^[A-Za-z]:/.test(p);
-
-/** A relative path from an entry, with / separators; null when it is not a usable relative path. */
-function relativeField(v) {
-  if (typeof v !== 'string') return null;
-  const s = v.trim().replace(/\\/g, '/');
-  if (!s) return '.';
-  if (isAbsoluteAnywhere(s) || s.includes('\0')) return null;
-  return path.posix.normalize(s).replace(/\/+$/, '') || '.';
-}
-
-/**
- * Parse an entry's text. Returns { ok: true, empty, repository, open } or
- * { ok: false, reason, message } (reason: invalid-json, not-object,
- * open-without-repository, invalid-repository, invalid-open).
- */
-export function parseEntry(text) {
-  const s = String(text == null ? '' : text).replace(/^﻿/, '');
-  if (!s.trim()) return { ok: true, empty: true, repository: null, open: null };
-  let j;
-  try { j = JSON.parse(s); } catch { return { ok: false, reason: 'invalid-json', message: 'The entry is neither empty nor valid JSON.' }; }
-  if (!j || typeof j !== 'object' || Array.isArray(j)) return { ok: false, reason: 'not-object', message: 'The entry must be empty or a JSON object.' };
-  const hasRepo = j.repository !== undefined && j.repository !== null;
-  const hasOpen = j.open !== undefined && j.open !== null && j.open !== '';
-  if (hasOpen && !hasRepo) return { ok: false, reason: 'open-without-repository', message: 'The entry names a document ("open") but no "repository".' };
-  const repository = hasRepo ? relativeField(j.repository) : '.';
-  if (repository === null) return { ok: false, reason: 'invalid-repository', message: '"repository" must be a relative path.' };
-  let open = null;
-  if (hasOpen) {
-    open = relativeField(j.open);
-    if (open === null || open === '.') return { ok: false, reason: 'invalid-open', message: '"open" must be a relative path to a file.' };
-  }
-  return { ok: true, empty: false, repository, open };
-}
-
-/** Whether a repository-relative path stays inside the repository (lexically). */
-export const insideRepo = (rel) => rel !== '..' && !rel.startsWith('../');
+export { ENTRY_EXT, MAX_ENTRY_BYTES, isEntryName, parseEntry, insideRepo } from '../shared/links.js';
 
 /**
  * Where a parsed entry at `entryAbs` points: { repo (absolute), file
  * (repository-relative or null), fileError ('outside' or null) }.
  */
 export function entryTarget(entryAbs, parsed) {
-  const repo = path.resolve(path.dirname(entryAbs), parsed.empty ? '.' : parsed.repository);
-  if (!parsed.open) return { repo, file: null, fileError: null };
-  return insideRepo(parsed.open) ? { repo, file: parsed.open, fileError: null } : { repo, file: parsed.open, fileError: 'outside' };
+  return sharedEntryTarget(path.dirname(entryAbs), parsed, (d, r) => path.resolve(d, r));
 }
 
 /** Read and parse the entry file at an absolute path (errors as HttpError with { reason, entry }). */
@@ -123,10 +81,7 @@ export function uniqueEntryName(dir, name, exists = (p) => fs.existsSync(p)) {
  * itself saved at its root, else JSON with `repository` relative to `dir`.
  */
 export function entryContent(dir, repo, file = null) {
-  const repository = path.relative(dir, repo).split(path.sep).join('/') || '.';
-  if (!file && repository === '.') return { content: '', repository: null, open: null };
-  const obj = file ? { repository, open: file } : { repository };
-  return { content: `${JSON.stringify(obj)}\n`, repository, open: file || null };
+  return sharedEntryContent(dir.split(path.sep).join('/'), repo.split(path.sep).join('/'), file);
 }
 
 /**
@@ -140,7 +95,7 @@ export async function planEntry({ repo, file = null, dir = null, name = null }) 
   let rel = null;
   let fileStatus = null;
   if (file) {
-    rel = relativeField(file);
+    rel = entryRelative(file);
     if (rel === null || rel === '.' || !insideRepo(rel)) throw new HttpError(400, 'The document must be inside the repository', { reason: 'outside' });
     let st = null;
     try { st = await fsp.stat(path.join(repo, rel)); } catch { /* missing */ }

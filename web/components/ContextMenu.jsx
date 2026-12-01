@@ -3,6 +3,7 @@
 // history entries and document content.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useStore, setState, getState } from '../store.js';
+import { placeMenu, visibleView } from '../menuplace.js';
 
 /**
  * Open a menu at the pointer. items: [{ label, onClick, disabled, title, danger }
@@ -10,10 +11,16 @@ import { useStore, setState, getState } from '../store.js';
  * | { checkbox: true, checked, label, onClick, disabled, title } | { note }], or
  * a function returning them: the menu then follows the store while it is open.
  */
-export function openContextMenu(at, items, { label = '', className = '' } = {}) {
+export function openContextMenu(at, items, { label = '', className = '', anchor = null } = {}) {
   const x = at.clientX ?? at.x ?? 0;
   const y = at.clientY ?? at.y ?? 0;
-  setState({ contextMenu: { x, y, items: typeof items === 'function' ? items : items.filter(Boolean), label, className, at: Date.now() } });
+  // From a button, or from the keyboard (the context-menu key reports no pointer
+  // position): placed relative to the element instead of a point.
+  const el = anchor || (typeof Element !== 'undefined' && at instanceof Element ? at : null)
+    || (at && at.type === 'contextmenu' && at.clientX === 0 && at.clientY === 0 && at.target instanceof Element ? at.target : null);
+  const r = el && el.getBoundingClientRect();
+  const rect = r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null;
+  setState({ contextMenu: { x: rect ? rect.left : x, y: rect ? rect.bottom : y, rect, items: typeof items === 'function' ? items : items.filter(Boolean), label, className, at: Date.now() } });
 }
 
 export function closeContextMenu() { if (getState().contextMenu) setState({ contextMenu: null }); }
@@ -28,7 +35,7 @@ export function ContextMenuHost() {
   useLayoutEffect(() => {
     if (!menu || !ref.current) { setPos(null); return; }
     const r = ref.current.getBoundingClientRect();
-    setPos({ left: Math.max(4, Math.min(menu.x, window.innerWidth - r.width - 4)), top: Math.max(4, Math.min(menu.y, window.innerHeight - r.height - 4)) });
+    setPos(placeMenu(menu.rect ? { rect: menu.rect } : { x: menu.x, y: menu.y }, { width: r.width, height: r.height }, visibleView()));
   }, [menu && menu.at]);
   useEffect(() => {
     if (!menu) return undefined;
@@ -47,7 +54,7 @@ export function ContextMenuHost() {
   const items = (typeof menu.items === 'function' ? menu.items() : menu.items).filter(Boolean);
   return (
     <div class={`menu ctx context-menu ${menu.className || ''}`} role="menu" aria-label={menu.label || undefined} ref={ref}
-      style={pos ? { left: `${pos.left}px`, top: `${pos.top}px` } : { left: `${menu.x}px`, top: `${menu.y}px`, visibility: 'hidden' }}
+      style={pos ? { left: `${pos.left}px`, top: `${pos.top}px`, maxHeight: `min(${pos.maxHeight}px, 80vh, 640px)` } : { left: `${menu.x}px`, top: `${menu.y}px`, visibility: 'hidden' }}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;

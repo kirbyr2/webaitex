@@ -9,6 +9,8 @@ import { api } from '../api.js';
 import { t } from '../i18n.js';
 import { errorToast, toast, confirmDialog, promptText, copyText } from '../actions.js';
 import { pageOutboundIp } from './Chrome.jsx';
+import { confirmRisky, cliValue } from './risky.jsx';
+import { desktop, desktopEdition, hasDesktop } from '../desktop.js';
 
 /** Whether this browser can use passkeys on this page (a secure context with WebAuthn). */
 export const passkeysSupported = () => typeof window !== 'undefined' && !!window.isSecureContext && browserSupportsWebAuthn();
@@ -32,7 +34,7 @@ function signalRemoved(rpId, credentialId) {
 }
 
 /** The login page's "Sign in with a passkey" (shown only where it can work). */
-export function PasskeySignIn({ onDone }) {
+export function PasskeySignIn({ onDone, blocked = false }) {
   const [available, setAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -55,9 +57,115 @@ export function PasskeySignIn({ onDone }) {
   };
   return (
     <div class="passkey-signin" data-passkey-signin>
-      <button type="button" class="btn primary big" data-action="passkey-sign-in" disabled={busy} onClick={signIn}>{busy ? t('Waiting for the passkey…') : t('Sign in with a passkey')}</button>
+      <button type="button" class="btn primary big" data-action="passkey-sign-in" disabled={busy || blocked} onClick={signIn}>{busy ? t('Waiting for the passkey…') : t('Sign in with a passkey')}</button>
       {error && <div class="error small" role="alert">{error}</div>}
       <div class="login-or"><span>{t('or use a one-time code')}</span></div>
+    </div>
+  );
+}
+
+/**
+ * Electron Remote: sign in with a passkey in the system browser. The app
+ * starts a transaction (its secret stays in the app), shows a matching code,
+ * opens the browser at this server's address and waits; once the passkey is
+ * approved there, the app receives its own session and reloads its windows.
+ * Shown on HTTPS servers that support it, beside the one-time code.
+ */
+export function BrowserPasskeySignIn({ blocked = false, info = null }) {
+  const [phase, setPhase] = useState(null); // null | { state: 'waiting', code } | { state: 'error', message }
+  const offered = !!(desktop && desktopEdition === 'remote' && hasDesktop('browserPasskeyStart') && info && info.passkeyHandoff && location.protocol === 'https:');
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    if (!offered) return undefined;
+    api.get('/api/passkey/status', { origin: location.origin }).then((r) => setAvailable(!!r.available)).catch(() => {});
+    if (!hasDesktop('onBrowserPasskey')) return undefined;
+    return desktop.onBrowserPasskey((ev) => {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.state === 'waiting') setPhase({ state: 'waiting', code: String(ev.code || '') });
+      else if (ev.state === 'signed-in') setPhase({ state: 'done' });
+      else if (ev.state === 'cancelled') setPhase(null);
+      else if (ev.state === 'error') setPhase({ state: 'error', message: handoffMessage(ev.reason, ev.message) });
+    });
+  }, [offered]);
+  if (!offered || !available) return null;
+  const start = async () => {
+    setPhase({ state: 'starting' });
+    try {
+      const r = await desktop.browserPasskeyStart();
+      if (r && r.code) setPhase({ state: 'waiting', code: r.code });
+    } catch (e) { setPhase({ state: 'error', message: handoffMessage(null, e.message) }); }
+  };
+  const waiting = phase && (phase.state === 'waiting' || phase.state === 'starting');
+  return (
+    <div class="passkey-signin browser-passkey" data-browser-passkey={phase ? phase.state : 'idle'}>
+      {!waiting && <button type="button" class="btn big" data-action="browser-passkey" disabled={blocked} onClick={start}>{t('Use a passkey in your browser')}</button>}
+      {waiting && (
+        <div class="handoff-wait" role="status">
+          <div>{t('Continue in your browser. Check that it shows the same code:')}</div>
+          <div class="handoff-code" data-handoff-code>{phase.code || '…'}</div>
+          <div class="muted small">{t('Waiting for the passkey approval in the browser…')}</div>
+          <button type="button" class="btn small" data-action="browser-passkey-cancel" onClick={() => { desktop.browserPasskeyCancel(); setPhase(null); }}>{t('Cancel')}</button>
+        </div>
+      )}
+      {phase && phase.state === 'done' && <div class="small" role="status">{t('Signed in. Opening WebAiTeX…')}</div>}
+      {phase && phase.state === 'error' && <div class="error small" role="alert">{phase.message}</div>}
+    </div>
+  );
+}
+
+function handoffMessage(reason, fallback) {
+  return {
+    expired: t('The sign-in request expired. Try again.'),
+    gone: t('The sign-in request is no longer valid. Try again.'),
+    invalid: t('The sign-in request is no longer valid. Try again.'),
+    origin: t('Passkeys are not set up for this address. Use the one-time code.'),
+    network: t('The server could not be reached. Try again.'),
+  }[reason] || fallback || t('The passkey sign-in did not complete. Try again or use the one-time code.');
+}
+
+/**
+ * The browser page of that sign-in (/?passkey-handoff=<id>): the server, the
+ * matching code and Sign in to WebAiTeX Remote. A fresh passkey approval marks
+ * only this request; this browser's own session stays as it is.
+ */
+export function PasskeyHandoffPage({ id }) {
+  const [v, setV] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  useEffect(() => { api.get('/api/passkey/handoff/view', { id }).then(setV).catch((e) => setError(e.message)); }, [id]);
+  const approve = async () => {
+    setBusy(true); setError(null);
+    try {
+      const o = await api.post('/api/passkey/handoff/options', { id });
+      let response;
+      try { response = await startAuthentication({ optionsJSON: o.options }); } catch (e) { throw new Error(ceremonyError(e)); }
+      await api.post('/api/passkey/handoff/approve', { id, challengeId: o.challengeId, response });
+      setDone(true);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const wrongPlace = v && v.origin !== location.origin;
+  const stateText = v && { expired: t('This sign-in request expired. Start again in the app.'), used: t('This sign-in request was already used.'), cancelled: t('This sign-in request was cancelled in the app.'), approved: t('Approved. You can switch back to the app.') }[v.state];
+  return (
+    <div class="login handoff-page">
+      <div class="login-card">
+        <h1>{t('Sign in to WebAiTeX Remote')}</h1>
+        {!v && !error && <p class="muted">{t('Loading…')}</p>}
+        {v && <>
+          <p>{t('The WebAiTeX Remote app on this computer asks to sign in to this server:')}</p>
+          <p><code data-handoff-origin>{v.origin}</code></p>
+          <p>{t('Check that the app shows the same code:')}</p>
+          <div class="handoff-code" data-handoff-code>{v.code}</div>
+          {done || v.state === 'approved'
+            ? <p class="ok-text" role="status">{t('Approved. You can switch back to the app.')}</p>
+            : stateText ? <p class="warn-text">{stateText}</p>
+              : wrongPlace ? <p class="warn-text">{t('Open this page at {o} to approve it.', { o: v.origin })}</p>
+                : <button type="button" class="btn primary big" data-action="approve-handoff" disabled={busy || !passkeysSupported()} onClick={approve}>{busy ? t('Waiting for the passkey…') : t('Sign in to WebAiTeX Remote')}</button>}
+          <p class="muted small">{t('This approves only the app’s sign-in. This browser stays signed in or out as it is. If you did not start this in the app, close this page.')}</p>
+        </>}
+        {error && <div class="error small" role="alert">{error}</div>}
+      </div>
     </div>
   );
 }
@@ -86,8 +194,15 @@ function RpConfig({ view, onSaved }) {
   const [origins, setOrigins] = useState(initial.origins);
   const [editing, setEditing] = useState(!view.configured);
   const save = async () => {
+    const next = { rpId: rpId.trim(), origins: origins.split(/[\s,]+/).filter(Boolean) };
+    const ok = await confirmRisky({
+      title: t('Change the passkey domain and origins?'),
+      what: t('Passkeys will work only on {o}. Passkeys registered for another domain stop working, and a page at another address cannot use passkeys.', { o: next.origins.join(', ') || next.rpId }),
+      undo: [view.configured ? `webaitex config set passkey ${cliValue({ rpId: view.config.rpId, origins: view.config.origins })}` : 'webaitex config unset passkey'],
+    });
+    if (!ok) return;
     try {
-      const v = await api.put('/api/passkeys/config', { rpId: rpId.trim(), origins: origins.split(/[\s,]+/).filter(Boolean) });
+      const v = await api.put('/api/passkeys/config', next);
       onSaved(v); setEditing(false); toast(t('Saved'));
     } catch (e) { errorToast(e); }
   };
