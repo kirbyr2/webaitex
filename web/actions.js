@@ -135,7 +135,7 @@ export async function openResolved(r) {
 export async function loadSettings() {
   const r = await api.get('/api/settings');
   // The interface language is per browser: a saved choice, else the device preferences.
-  setState({ settings: { ...r.settings, language: browserLanguage() }, serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
+  setState({ settings: { ...r.settings, language: browserLanguage() }, ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
 }
 
 /** Download a URL with the browser's normal download flow (its save location preferences apply). */

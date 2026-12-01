@@ -9,6 +9,7 @@ import { t } from '../i18n.js';
 import { closeRepo, resetWorkspace, signOut, errorToast, localMode } from '../actions.js';
 import { setSidebarAutoHide, setDocHidden } from '../layoutmodes.js';
 import { fmtSize } from '../repository-browser/core.js';
+import { ServerVersion } from './Chrome.jsx';
 
 export function RepoOverview() {
   const repo = useStore((s) => s.repo);
@@ -43,6 +44,7 @@ export function RepoOverview() {
   return (
     <div class="repo-overview" data-overview>
       <img class="overview-logo" src="/logo.svg" alt="WebAiTeX" width="236" height="58" />
+      <ServerVersion class="overview-version" />
       <h2 class="overview-name" title={path}>{repo.name || path.split('/').pop()}</h2>
       <div class="overview-details">
         <div data-overview-git>{gitLine || <span class="muted">{t('Loading…')}</span>}</div>

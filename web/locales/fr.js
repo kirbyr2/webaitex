@@ -1503,4 +1503,5 @@ export default {
   "A .webaitex file that opens {n}": "Un fichier .webaitex qui ouvre {n}",
   "An empty .webaitex file at the repository root opens the repository: double-click it on a desktop with a WebAiTeX app, or use Open in the repository browser. An existing one is kept.": "Un fichier .webaitex vide à la racine du dépôt ouvre ce dépôt : double-cliquez dessus sur un bureau où une application WebAiTeX est installée, ou utilisez Ouvrir dans le navigateur de dépôts. Un fichier existant est conservé.",
   "Create a project entry (.webaitex)": "Créer une entrée de projet (.webaitex)",
+  "WebAiTeX server version {v}": "Version du serveur WebAiTeX : {v}",
 };

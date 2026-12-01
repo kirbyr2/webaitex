@@ -170,6 +170,24 @@ export function LanguageSwitcher({ onChange = null }) {
   );
 }
 
+/**
+ * The running server's version, compact ("v0.2.5"): on the sign-in screen and
+ * in the document workspace's frame. Asks the server (GET /api/auth, before
+ * sign-in too) when it is not known yet.
+ */
+export function ServerVersion({ class: cls = '' }) {
+  const version = useStore((s) => s.serverVersion || (s.auth && s.auth.version) || null);
+  useEffect(() => {
+    if (version) return undefined;
+    let live = true;
+    api.get('/api/auth').then((r) => { if (live && r && r.version) setState({ serverVersion: r.version }); }).catch(() => { /* unknown: nothing shown */ });
+    return () => { live = false; };
+  }, [version]);
+  if (!version) return null;
+  const label = t('WebAiTeX server version {v}', { v: version });
+  return <span class={`server-version ${cls}`} data-server-version={version} title={label} aria-label={label}>v{version}</span>;
+}
+
 export function Login({ onDone }) {
   const revoked = useStore((s) => s.revoked);
   const verify = useStore((s) => s.auth && s.auth.verify);
@@ -178,7 +196,7 @@ export function Login({ onDone }) {
     <div class="login">
       <LanguageSwitcher />
       <div class="login-card">
-        <h1 class="login-logo"><img src="/logo.svg" alt="WebAiTeX" width="236" height="58" /></h1>
+        <h1 class="login-logo"><img src="/logo.svg" alt="WebAiTeX" width="236" height="58" /><ServerVersion class="login-version" /></h1>
         {revoked && <div class="file-banner warn">{t('This session was revoked. Sign in again.')}</div>}
         {verify ? (
           <>

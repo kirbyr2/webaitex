@@ -12,6 +12,7 @@ const { createStore } = require('./store');
 const { desktopConfigDir } = require('./paths');
 const { setupBackground } = require('./background');
 const { setupProjects } = require('./projects');
+const { createVersionTracker, aboutLines, mismatchText } = require('./versions');
 
 const REPO_URL = 'https://github.com/kirbyr2/webaitex';
 const CONNECT_PAGE = path.join(__dirname, '..', 'pages', 'connect.html');
@@ -60,7 +61,10 @@ function createShell({ edition }) {
     get window() { return mainWindow; },
     get origin() { return appOrigin; },
     /** The server origin the window may show (null: none, e.g. on the connection page). */
-    setOrigin(origin) { appOrigin = origin ? new URL(origin).origin : null; },
+    setOrigin(origin) {
+      appOrigin = origin ? new URL(origin).origin : null;
+      versions.setOrigin(appOrigin); // another server: its version is asked for again
+    },
     /** Menu click handlers specific to an edition (changeServer, showServerLog, reopen: open the window again). */
     setMenuActions(actions) { Object.assign(menuActions, actions); rebuildMenu(); },
     setLanguage,
@@ -100,8 +104,34 @@ function createShell({ edition }) {
   });
   shellApi.projects = projects;
 
-  function about() {
-    const detail = t('aboutDetail', { version: app.getVersion() });
+  // The connected server's version, beside the desktop app's (About), and a
+  // warning when they differ: once per server and version pair in this session.
+  const versions = createVersionTracker({
+    appVersion: app.getVersion(),
+    fetchImpl: (...a) => electron.net.fetch(...a),
+    onChange: () => rebuildMenu(),
+    onMismatch: (pair) => warnMismatch(pair),
+  });
+  shellApi.versions = versions;
+  /** Description and copyright (the lines of aboutDetail after its version line). */
+  const aboutTail = () => t('aboutDetail', { version: app.getVersion() }).split('\n').slice(1);
+
+  function warnMismatch(pair) {
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    // Hidden in the background: say it when the window is shown again.
+    if (win && !win.isVisible()) { win.once('show', () => warnMismatch(pair)); return; }
+    const text = mismatchText(t, pair);
+    dialog.showMessageBox(win || undefined, {
+      type: 'warning', title: text.title, message: text.message, detail: text.detail,
+      buttons: [t('continue')], defaultId: 0, cancelId: 0, noLink: true, ...(icon ? { icon } : {}),
+    }).catch(() => { /* the window closed */ });
+  }
+
+  async function about() {
+    // A version not known yet (or unavailable): ask the server, briefly, before showing it.
+    if (versions.snapshot().status === 'unavailable') versions.refresh();
+    const state = await versions.settled(3000);
+    const detail = [...aboutLines(t, state), '', ...aboutTail()].join('\n');
     dialog.showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, {
       type: 'info', title: t('about', { app: app.getName() }), message: app.getName(), detail, buttons: [t('ok')], ...(icon ? { icon } : {}),
     });
@@ -138,7 +168,9 @@ function createShell({ edition }) {
         applicationName: app.getName(),
         applicationVersion: app.getVersion(),
         version: '',
-        copyright: t('aboutDetail', { version: app.getVersion() }).split('\n').slice(1).join('\n'),
+        // The standard panel (role: about): both versions, labeled, as credits.
+        credits: aboutLines(t, versions.snapshot()).join('\n'),
+        copyright: aboutTail().join('\n'),
         ...(icon ? { iconPath: icon } : {}),
       });
     }
@@ -263,6 +295,15 @@ function createShell({ edition }) {
       const main = e && typeof e.isMainFrame === 'boolean' ? e.isMainFrame : isMainFrame;
       const same = e && typeof e.isSameDocument === 'boolean' ? e.isSameDocument : isSameDocument;
       if (main && !same) projects.pageReset();
+    });
+    // Each page of the server asks for its version again (a restarted or upgraded server);
+    // a page that does not load leaves the version unknown until the server answers.
+    mainWindow.webContents.on('did-finish-load', () => {
+      const w = mainWindow;
+      if (w && !w.isDestroyed() && isAppUrl(w.webContents.getURL())) versions.refresh();
+    });
+    mainWindow.webContents.on('did-fail-load', (_e, code, _description, url, isMainFrame) => {
+      if (isMainFrame && code !== -3 && isAppUrl(url)) versions.unavailable();
     });
     mainWindow.on('closed', () => { mainWindow = null; });
     return mainWindow;

@@ -1730,3 +1730,10 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .desktop-recent-main { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px; border: 0; background: none; text-align: left; cursor: pointer; color: inherit; font: inherit; }
 .desktop-recent-main .tree-name { font-weight: 600; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desktop-settings section { margin-bottom: 14px; }
+
+/* The running server's version: beside the logo on the sign-in screen, in the document workspace's frame. */
+.server-version { font-size: 11px; line-height: 1; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; user-select: text; }
+.login-card .login-logo { align-items: flex-end; gap: 8px; }
+.login-card .login-logo .login-version { font-size: 12px; font-weight: 500; padding-bottom: 6px; }
+.workspace-lights .frame-version { padding: 0 6px 0 2px; }
+.repo-overview .overview-version { margin-top: -8px; font-size: 12px; }

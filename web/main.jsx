@@ -30,7 +30,8 @@ async function boot() {
   // reports that this browser must verify first.
   const mode = await api.get('/api/auth');
   const a = mode.mode === 'local' ? mode : await api.post('/api/session/visit', { browserIp: await pageOutboundIp() });
-  setState({ auth: a, settings: { ...getState().settings, language: browserLanguage() } });
+  // The server's version, shown before sign-in too (kept when a later 401 replaces auth).
+  setState({ auth: a, serverVersion: mode.version || a.version || getState().serverVersion || null, settings: { ...getState().settings, language: browserLanguage() } });
   if (!a.authenticated) return;
   await loadSettings();
   live.connect();

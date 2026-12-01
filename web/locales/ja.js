@@ -1503,4 +1503,5 @@ export default {
   "A .webaitex file that opens {n}": "{n} を開く .webaitex ファイル",
   "An empty .webaitex file at the repository root opens the repository: double-click it on a desktop with a WebAiTeX app, or use Open in the repository browser. An existing one is kept.": "リポジトリのルートにある空の .webaitex ファイルはそのリポジトリを開きます。WebAiTeX アプリのあるデスクトップでダブルクリックするか、リポジトリブラウザの「開く」を使います。既存のファイルはそのまま残されます。",
   "Create a project entry (.webaitex)": "プロジェクトエントリ（.webaitex）を作成",
+  "WebAiTeX server version {v}": "WebAiTeX サーバーのバージョン {v}",
 };

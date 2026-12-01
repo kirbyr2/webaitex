@@ -19,6 +19,7 @@ import { AgentPanel } from '../components/AgentPanel.jsx';
 import { SettingsPanel } from '../components/Settings.jsx';
 import { TabContent } from '../components/DocumentArea.jsx';
 import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconCodex, IconClaude, IconSettings, IconHome } from '../components/icons.jsx';
+import { ServerVersion } from '../components/Chrome.jsx';
 
 const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
 
@@ -232,6 +233,7 @@ function MobileDrawer({ repo, onClose }) {
         <div class="m-drawer-foot">
           <button class="btn small" data-action="back-to-repositories" onClick={() => { onClose(); closeRepo(); }}><IconHome size={14} /> {t('Back to repositories')}</button>
           <span class="spacer" />
+          <ServerVersion class="m-version" />
           <button class="btn icon" aria-label={t('Settings')} title={t('Settings')} onClick={() => setState({ mobileSheet: 'settings' })}><IconSettings size={16} /></button>
         </div>
       </aside>
