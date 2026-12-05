@@ -362,6 +362,20 @@ export function markMarkdownSeen(rel) {
   api.post('/api/markdown/seen', { repo: s.repo.path, path: rel, id: s.markdownCounts.id }).catch(() => {});
 }
 
+/**
+ * The saved tabs, the active one and the split. They are saved together
+ * (TAB_KEYS), but a tab id that names no tab never stays: the last tab is
+ * shown instead of an empty document area, and such a split is dropped.
+ */
+export function restoredTabs(ws) {
+  // A restored tab selects its pinned tool; tabs saved without a pin keep their tool.
+  const tabs = (Array.isArray(ws.tabs) ? ws.tabs : []).filter((x) => x && x.id).map((x) => (x.pinnedTool ? { ...x, tool: x.pinnedTool } : x));
+  const has = (id) => tabs.some((x) => x.id === id);
+  const split = ws.docSplit && has(ws.docSplit.left) && has(ws.docSplit.right) ? ws.docSplit : null;
+  const activeTabId = has(ws.activeTabId) ? ws.activeTabId : tabs.length ? tabs[tabs.length - 1].id : null;
+  return { tabs, activeTabId, docSplit: split };
+}
+
 export async function openRepo(repo) {
   const previous = getState().repo;
   if (previous && previous.path !== repo) dismissPopupsOf(previous.path);
@@ -376,12 +390,10 @@ export async function openRepo(repo) {
     setState({ deepLinkError: null, missingFile: null, missingFileNote: null });
     document.title = `${r.name} — WebAiTeX`;
     const ws = r.workspace || {};
+    const tabs = restoredTabs(ws);
     setState({
       repo: { path: r.repo, name: r.name, papers: r.papers, settings: r.settings },
-      // A restored tab selects its pinned tool; tabs saved without a pin keep their tool.
-      tabs: (ws.tabs || []).filter((x) => x && x.id).map((x) => (x.pinnedTool ? { ...x, tool: x.pinnedTool } : x)),
-      activeTabId: ws.activeTabId || null,
-      docSplit: ws.docSplit || null,
+      ...tabs,
       layout: { sidebarSize: 400, ...(ws.layout || {}) },
       // (the sidebar side chosen by dragging stays for this browser session, across repositories)
       activity: ws.activity || 'files',
@@ -393,6 +405,8 @@ export async function openRepo(repo) {
       draftStore: normalizeStore(ws.draftStore), suggestions: ws.suggestions || {}, chats: {}, reviews: {}, paperStatus: {},
       readingPositions: ws.readingPositions && typeof ws.readingPositions === 'object' ? ws.readingPositions : {},
     });
+    // The drafts as loaded (normalized) are this page's saved state: another page's drafts may replace them.
+    savedParts.draftStore = JSON.stringify(getState().draftStore ?? null);
     live.subscribe(r.repo);
     // Re-open paper tabs to get build status.
     for (const tab of getState().tabs) if (tab.type === 'paper') refreshPaper(tab.root);
@@ -431,6 +445,16 @@ let saveTimer = null;
 const WS_KEYS = ['tabs', 'activeTabId', 'docSplit', 'layout', 'activity', 'conversations', 'agentSettings', 'expandedDirs', 'selectedDir', 'draftStore', 'suggestions', 'readingPositions'];
 // A folder without a repository keeps only its drafts.
 const FOLDER_KEYS = ['draftStore'];
+// Saved together: the active tab and the split name tabs by id, and each page
+// has its own ids, so a patch with only one of them from one page would pair
+// with another page's tabs (no tab shown after a reload).
+const TAB_KEYS = ['tabs', 'activeTabId', 'docSplit'];
+// This page, in its saves: the server's 'drafts' event names the page that saved.
+const PAGE_ID = uuid();
+/** The changed keys, with all of TAB_KEYS when one of them changed. */
+export function keysToSave(changed) {
+  return changed.some((k) => TAB_KEYS.includes(k)) ? [...new Set([...changed, ...TAB_KEYS])] : changed;
+}
 let lastSaved = '';
 let savedParts = {}; // key -> JSON of the last workspace sent in full
 const KEEPALIVE_BUDGET = 60000;
@@ -448,18 +472,21 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   if (json === lastSaved) return pendingSave || Promise.resolve();
   lastSaved = json;
   const parts = Object.fromEntries(keys.map((k) => [k, JSON.stringify(ws[k] ?? null)]));
-  const where = { repo: s.repo.path, directoryOnly: folder || undefined };
+  const where = { repo: s.repo.path, directoryOnly: folder || undefined, page: PAGE_ID };
   if (keepalive) {
     // The page is going away: the request must outlive it, and a keepalive
     // body is limited to 64 KB. Send only the changed keys, smallest first
     // (model preferences, layout, …), so large drafts cannot crowd them out.
-    const changed = keys.filter((k) => parts[k] !== savedParts[k]).sort((a, b) => parts[a].length - parts[b].length);
+    // The tab keys go as one group (or not at all).
+    const changed = keysToSave(keys.filter((k) => parts[k] !== savedParts[k]));
+    const groups = [...changed.filter((k) => !TAB_KEYS.includes(k)).map((k) => [k]), ...(changed.includes('tabs') ? [TAB_KEYS] : [])]
+      .map((g) => ({ g, n: g.reduce((n, k) => n + parts[k].length + k.length + 4, 0) })).sort((a, b) => a.n - b.n);
     const patch = {};
     let size = 200 + s.repo.path.length;
-    for (const k of changed) {
-      if (size + parts[k].length + k.length + 4 > KEEPALIVE_BUDGET) continue;
-      patch[k] = ws[k];
-      size += parts[k].length + k.length + 4;
+    for (const { g, n } of groups) {
+      if (size + n > KEEPALIVE_BUDGET) continue;
+      for (const k of g) patch[k] = ws[k];
+      size += n;
     }
     if (!Object.keys(patch).length) return Promise.resolve();
     fetch('/api/repo/workspace/patch', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...where, patch }) }).catch(() => {});
@@ -468,7 +495,7 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   // After one full save, later saves send only the keys that changed (a tab
   // switch sends activeTabId, not every tab and draft).
   const prev = savedParts;
-  const changed = keys.filter((k) => parts[k] !== prev[k]);
+  const changed = keysToSave(keys.filter((k) => parts[k] !== prev[k]));
   const full = !Object.keys(prev).length || changed.length === keys.length;
   savedParts = parts;
   // Saves reach the server in order (a patch never overtakes the full save before it).
@@ -479,6 +506,22 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   const tracked = p.then(() => {}, () => {}).then(() => { if (pendingSave === tracked) pendingSave = null; });
   pendingSave = tracked;
   return p;
+}
+/**
+ * Another page saved the drafts: take them, so Notes written or deleted there
+ * appear or go here too. Unsaved draft edits of this page win instead (its
+ * own save follows and reaches the other pages the same way).
+ */
+function applyRemoteDrafts(msg) {
+  const s = getState();
+  if (!s.repo || msg.page === PAGE_ID || msg.repo !== s.repo.path) return;
+  const mine = JSON.stringify(s.draftStore ?? null);
+  if (savedParts.draftStore !== undefined && mine !== savedParts.draftStore) return;
+  const store = normalizeStore(msg.draftStore);
+  const json = JSON.stringify(store);
+  if (json === mine) return;
+  savedParts = { ...savedParts, draftStore: json };
+  setState({ draftStore: store });
 }
 let pendingSave = null;
 
@@ -963,6 +1006,9 @@ export function handleLive(msg) {
       break;
     case 'markdown-seen':
       clearMarkdownCount(msg.path);
+      break;
+    case 'drafts':
+      applyRemoteDrafts(msg);
       break;
     case 'task-end':
       onTaskEnd(msg);

@@ -644,4 +644,4 @@ function createShell({ edition }) {
   return shellApi;
 }
 
-module.exports = { WINDOW_BG, createShell, desktopConfigDir, REPO_URL, CONNECT_PAGE, PERMISSIONS, readCompat };
+module.exports = { WINDOW_BG, createShell, desktopConfigDir, REPO_URL, CONNECT_PAGE, PERMISSIONS };

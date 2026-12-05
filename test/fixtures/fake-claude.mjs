@@ -10,6 +10,10 @@
 // resetsAt (Unix s), type }. 'after' writes a reply before the limit.
 // { write: { "path": "content" } } writes files (relative to the working
 // directory) during the turn, as an agent's edits.
+// { blocks: [{ type: 'thinking', thinking } | { type: 'text', text } |
+// { type: 'tool_use', name, input }], pause: ms } answers like Claude Code
+// with --include-partial-messages: stream events for each block, then each
+// block as its own assistant event (one message id), pausing after each.
 // With $CLAUDE_CONFIG_DIR set (never the real ~/.claude), each user message is
 // also appended to the session's transcript there, as Claude Code does, so the
 // conversation reloads with it. FAKE_CLAUDE_SESSION=unique: each new
@@ -67,6 +71,37 @@ function endTurnIfDone() {
   out({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: sessionId });
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** One assistant message, block by block (see the header). */
+async function reply(blocks, pause) {
+  const id = `msg_fake_${turn}_${Date.now().toString(36)}`;
+  const stream = (event) => out({ type: 'stream_event', event, session_id: sessionId, parent_tool_use_id: null });
+  stream({ type: 'message_start', message: { id, role: 'assistant', model: 'fake', content: [], usage: { input_tokens: 1, output_tokens: 0 } } });
+  for (const [index, b0] of blocks.entries()) {
+    const b = b0.type === 'tool_use' ? { id: `toolu_fake_${turn}_${index}`, input: {}, ...b0 } : b0.type === 'thinking' ? { signature: 'fake', ...b0 } : b0;
+    stream({ type: 'content_block_start', index, content_block: b.type === 'text' ? { type: 'text', text: '' } : b.type === 'thinking' ? { type: 'thinking', thinking: '' } : { ...b, input: {} } });
+    if (b.type === 'text') {
+      // In two pieces, as streamed text arrives.
+      const half = Math.ceil(b.text.length / 2);
+      for (const piece of [b.text.slice(0, half), b.text.slice(half)]) stream({ type: 'content_block_delta', index, delta: { type: 'text_delta', text: piece } });
+    } else if (b.type === 'thinking') stream({ type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking: b.thinking } });
+    stream({ type: 'content_block_stop', index });
+    if (pause) await sleep(pause / 2);
+    const message = { id, type: 'message', role: 'assistant', model: 'fake', content: [b], usage: { input_tokens: 1, output_tokens: 1 } };
+    out({ type: 'assistant', message, session_id: sessionId, parent_tool_use_id: null });
+    record({ type: 'assistant', message });
+    if (b.type === 'tool_use') {
+      const content = [{ type: 'tool_result', tool_use_id: b.id, content: 'ok' }];
+      out({ type: 'user', message: { role: 'user', content }, session_id: sessionId, parent_tool_use_id: null });
+      record({ type: 'user', message: { role: 'user', content } });
+    }
+    if (pause) await sleep(pause / 2);
+  }
+  stream({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 3 } });
+  stream({ type: 'message_stop' });
+}
+
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
@@ -99,6 +134,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     const script = nextScript();
     if (script && script.write) {
       for (const [rel, content] of Object.entries(script.write)) fs.writeFileSync(rel, content);
+    }
+    if (script && script.blocks) {
+      reply(script.blocks, script.pause || 0).then(endTurnIfDone);
+      return;
     }
     if (script && script.limit) {
       if (script.limit === 'after') out({ type: 'assistant', message: { id: `msg-${turn}`, role: 'assistant', model: 'fake', content: [{ type: 'text', text: 'Started on it.' }] }, session_id: sessionId });

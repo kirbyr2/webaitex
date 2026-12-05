@@ -48,7 +48,7 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 - Mouse and trackpad shortcuts create Notes without changing tools, for example a middle-drag, a right-drag, or Shift and Space with the left button. Every gesture can be rebound in Settings.
 - A rectangle over a displayed formula quotes the whole display from the source.
 - Each Note is sent with its source location from SyncTeX (`File: path:line`) and the quoted passage.
-- Notes are numbered and can carry screenshots and images. They live in **drafts**: one draft per message, with tabs, drag-and-drop between drafts, and **Preview & edit message** to see exactly what will be sent.
+- Notes are numbered and can carry screenshots and images. They live in **drafts**: one draft per message, with tabs, drag-and-drop between drafts, and **Preview & edit message** to see exactly what will be sent. Every window and device open on the repository shows the same drafts: a Note written or deleted in one appears or goes in the others at once.
 - From a Note's quotation, **Edit code here** opens the TeX source at that word.
 
 ### Agents
@@ -518,7 +518,7 @@ Use a separate `WEBAITEX_CONFIG_DIR` for a development server, so that its sessi
 npm test                                       # tests (node:test): operating modes, environment file, desktop apps
 ```
 
-The desktop apps' tests (`electron/test/`) need no Electron. To run the apps from the source tree:
+The desktop apps' tests (`electron/test/`) need no Electron; `smoke.test.js` loads both apps' main process with a stand-in `electron` module, so a broken import or a missing name fails there. `test/e2e.test.js` drives the web interface in headless Chrome or Chromium from the system (`$CHROME`, else found on `PATH`; skipped without one) against a local server and a stand-in Claude Code. To run the apps from the source tree:
 
 ```sh
 cd electron && npm ci

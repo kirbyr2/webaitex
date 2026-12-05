@@ -10,7 +10,11 @@ export function setState(patch) {
   const next = typeof patch === 'function' ? patch(state) : patch;
   if (!next) return;
   state = { ...state, ...next };
-  for (const s of subs) s();
+  // A subscriber that throws is reported, but neither stops the others nor
+  // fails the caller's update (a broken selector froze unrelated UI).
+  for (const s of subs) {
+    try { s(); } catch (e) { setTimeout(() => { throw e; }); }
+  }
 }
 
 /** Update a nested map entry: update('chats', key, fn | patch). */

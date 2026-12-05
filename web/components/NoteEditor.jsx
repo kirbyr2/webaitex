@@ -178,8 +178,8 @@ export function noteSendControls(s) {
   const agents = visibleAgents(s.settings?.activityIcons);
   if (!agents.length) return { controls: [], enter: null };
   if (agents.length === 1) return { controls: [{ agent: agents[0], primary: true }], enter: agents[0] };
-  // The open agent panel, else the leftmost visible agent, has the full Send button and takes Enter.
-  const main = agents.includes(s.activity) ? s.activity : vis.find((id) => agents.includes(id));
+  // The open agent panel, else the leftmost visible agent (agents are in sidebar order), has the full Send button and takes Enter.
+  const main = agents.includes(s.activity) ? s.activity : agents[0];
   const other = agents.find((a) => a !== main);
   return { controls: [{ agent: other, primary: false }, { agent: main, primary: true }], enter: main };
 }

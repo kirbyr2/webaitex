@@ -51,10 +51,14 @@ export async function launchBrowser(exe = findChrome()) {
     ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
 
-  async function newPage(url) {
+  /** A page at url; platform: 'mac' emulates macOS (navigator.platform MacIntel). */
+  let current = null; // the session of the page in front
+  async function newPage(url, { platform = null } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
+    // Input goes to the front page: a background page gets it only at its (throttled) next frame.
+    const toFront = async () => { if (current !== sessionId) { await call('Page.bringToFront'); current = sessionId; } };
     const errors = [];
     listeners.add((m) => {
       if (m.sessionId !== sessionId) return;
@@ -63,8 +67,10 @@ export async function launchBrowser(exe = findChrome()) {
     await call('Runtime.enable');
     await call('Page.enable');
     await call('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+    if (platform === 'mac') await call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', platform: 'MacIntel' });
     const page = {
       errors,
+      async close() { await send('Target.closeTarget', { targetId }).catch(() => {}); },
       async goto(u) {
         await call('Page.navigate', { url: u });
         await page.waitFor('document.readyState === "complete"');
@@ -89,21 +95,32 @@ export async function launchBrowser(exe = findChrome()) {
       async center(selector) {
         return page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       },
-      /** A real mouse click: button 'left' | 'middle'; modifiers: 2 Ctrl, 4 Meta, 8 Shift. */
+      /** A real mouse click: button 'left' | 'middle' | 'right' (opens the context menu); modifiers: 2 Ctrl, 4 Meta, 8 Shift. */
       async click(selector, { button = 'left', modifiers = 0 } = {}) {
+        await toFront();
         const c = await page.waitFor(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el; })()`) && await page.center(selector);
         await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x, y: c.y, modifiers });
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: c.x, y: c.y, button, buttons: button === 'middle' ? 4 : 1, clickCount: 1, modifiers });
+        await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: c.x, y: c.y, button, buttons: { left: 1, right: 2, middle: 4 }[button], clickCount: 1, modifiers });
         await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c.x, y: c.y, button, buttons: 0, clickCount: 1, modifiers });
       },
+      /** Press at (x1, y1), move to (x2, y2) in steps and release (a text selection or a box). */
+      async drag(x1, y1, x2, y2, steps = 8) {
+        await toFront();
+        await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x1, y: y1 });
+        await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: x1, y: y1, button: 'left', buttons: 1, clickCount: 1 });
+        for (let i = 1; i <= steps; i++) await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps, button: 'left', buttons: 1 });
+        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', buttons: 0, clickCount: 1 });
+      },
       async hover(selector) {
+        await toFront();
         const c = await page.center(selector);
         await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x - 1, y: c.y - 1 });
         await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x, y: c.y });
       },
       /** Type text into the focused element. */
-      async type(text) { await call('Input.insertText', { text }); },
+      async type(text) { await toFront(); await call('Input.insertText', { text }); },
       async key(key, code = key, keyCode = 0) {
+        await toFront();
         await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode });
         await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
       },

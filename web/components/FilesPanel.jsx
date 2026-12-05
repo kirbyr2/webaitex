@@ -12,6 +12,7 @@ import { useStore, setState, getState } from '../store.js';
 import { visibleAgents } from '../../shared/activity.js';
 import { sendToAgent } from '../sendtoagent.js';
 import { t, fmtAgo } from '../i18n.js';
+import { isMac } from '../prefs.js';
 import { openRepo, openDirectoryWorkspace, closeRepo, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, REPO_FILES_MIME } from '../actions.js';
 import {
   IconFolder, IconFile, IconChevronRight, IconChevronDown, IconChevronLeft, IconUpload, IconSort, IconNewFolder, IconRefresh, IconRepo, IconPdf, IconLink, IconPlus, IconCodex, IconClaude,
@@ -31,7 +32,10 @@ const uploadFiles = (dir, files) => uploadAll(files, (p, file) => api.upload({ r
 // Memory only; a plain click starts over.
 const pickedOf = (s = getState()) => s.treePicked || [];
 function pickClick(ev, e) {
-  const mod = ev.metaKey || ev.ctrlKey;
+  // Picking uses Cmd on the Mac (Ctrl+click is a right click there and never
+  // changes the pick), Ctrl elsewhere; Shift picks a range everywhere.
+  if (isMac && ev.ctrlKey && !ev.metaKey && !ev.shiftKey) { ev.preventDefault(); return true; }
+  const mod = isMac ? ev.metaKey : ev.ctrlKey;
   if (!mod && !ev.shiftKey) { if (pickedOf().length) setState({ treePicked: [] }); return false; }
   ev.preventDefault();
   ev.stopPropagation();
@@ -228,6 +232,12 @@ export function FileTree() {
   const fileRef = useRef();
   const reveal = useStore((s) => s.revealFile);
   const treeRef = useRef();
+  // Esc clears the pick (unless a menu or dialog takes it first).
+  useEffect(() => {
+    const key = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && pickedOf().length && !getState().contextMenu) setState({ treePicked: [] }); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
   // "Reveal in file tree": scroll to the row once its folders have loaded.
   useEffect(() => {
     if (!reveal) return undefined;

@@ -9,7 +9,7 @@
 //     in replies (click, middle click, Ctrl click, hover excerpt).
 //   - Agent lists follow the sidebar's order and hiding.
 // Run with `npm test`.
-import { test, before, after } from 'node:test';
+import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -64,11 +64,33 @@ after(async () => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+// Each test's pages close after it, and its drafts (Notes, composer text) are cleared.
+const opened = [];
+async function newPage(url, opts) {
+  const page = await browser.newPage(url, opts);
+  opened.push(page);
+  return page;
+}
+afterEach(async () => {
+  if (skip) return;
+  for (const p of opened.splice(0)) await p.close();
+  // A closing page saves its workspace as it goes: clear the drafts after those saves.
+  const saved = async () => (await (await fetch(`${base}/api/repo/workspace?repo=${encodeURIComponent(repo)}`)).json()).workspace.draftStore;
+  for (let i = 0; i < 10; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    const r = await fetch(`${base}/api/repo/workspace/patch`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, patch: { draftStore: null } }) });
+    assert.ok(r.ok, `clearing the drafts: ${r.status}`);
+    await new Promise((r) => setTimeout(r, 300));
+    if ((await saved()) == null) return;
+  }
+  assert.fail('the drafts did not stay cleared');
+});
+
 const workbench = () => `${base}/?repo=${encodeURIComponent(repo)}`;
 const q = JSON.stringify;
 /** Open a page on the repository with these files open (the last one active). */
-async function openPage(files) {
-  const page = await browser.newPage(workbench());
+async function openPage(files, opts) {
+  const page = await newPage(workbench(), opts);
   await page.waitFor('!!document.querySelector("[data-activity=files]")');
   if (!(await page.eval('!!document.querySelector(".panel-body.tree")'))) await page.click('[data-activity=files]');
   await page.waitFor('!!document.querySelector(".panel-body.tree .tree-row[data-path]")');
@@ -122,9 +144,160 @@ test('an agent changes two passages of a Markdown file: its tab shows 2 at once 
   await c.waitFor(`!document.querySelector('.md-tab .changes-btn .badge')`);
   // A reload still has it cleared (the server keeps "seen").
   await b.goto(workbench());
-  await b.waitFor('!!document.querySelector(".md-tab .changes-btn")');
+  await b.waitFor(`(() => { const t = document.querySelector('[role=tab][data-tab-id][aria-selected=true]'); return t && t.textContent.includes('notes.md') && !!document.querySelector('.md-tab .changes-btn'); })()`);
   assert.equal(await badge(b), null);
   for (const p of [a, b, c]) assert.deepEqual(p.errors, []);
+});
+
+test('two pages: a reload still shows a document (tabs, active tab and split are saved together)', { skip }, async () => {
+  // Pages share the repository's saved workspace but each changes its own tabs.
+  // Page b closes a tab; page a then selects that tab. Saved separately, the
+  // active tab (a's) would name a tab missing from the tabs (b's): a reload
+  // showed no document.
+  const saved = async () => (await (await fetch(`${base}/api/repo/workspace?repo=${encodeURIComponent(repo)}`)).json()).workspace;
+  const settle = () => new Promise((r) => setTimeout(r, 1200)); // the workspace saves 0.5 s after a change
+  const a = await openPage(['other.md', 'notes.md']);
+  await settle();
+  const b = await openPage(['notes.md']); // restores other.md and notes.md
+  await b.click(`[role=tab][data-tab-id]:not([aria-selected=true]) .tab-close`);
+  await b.waitFor(`document.querySelectorAll('[role=tab][data-tab-id]').length === 1`);
+  await settle();
+  await a.click('[role=tab][data-tab-id]:not([aria-selected=true])');
+  await a.waitFor(`(document.querySelector('[role=tab][data-tab-id][aria-selected=true]') || {}).textContent?.includes('other.md')`);
+  await settle();
+  const ws = await saved();
+  assert.ok(ws.tabs.some((t) => t.id === ws.activeTabId), `the saved active tab ${ws.activeTabId} is one of the saved tabs ${ws.tabs.map((t) => t.id)}`);
+  const c = await newPage(workbench());
+  await c.waitFor(`!!document.querySelector('[role=tab][data-tab-id][aria-selected=true]') && !!document.querySelector('[data-tab-pane]')`);
+  for (const p of [a, b, c]) assert.deepEqual(p.errors, []);
+});
+
+/** Write a Text Note over a preview paragraph of the active Markdown tab; its editor opens. */
+async function writeNote(page, paragraph) {
+  await page.click('.md-tab [data-tool="text"]');
+  await page.waitFor(`[...document.querySelectorAll('.md-tab .md-doc p')].some((x) => x.textContent.includes(${q(paragraph)}))`);
+  const r = await page.eval(`(() => { const p = [...document.querySelectorAll('.md-tab .md-doc p')].find((x) => x.textContent.includes(${q(paragraph)})); p.scrollIntoView({ block: 'center' }); const range = document.createRange(); range.selectNodeContents(p); const b = range.getBoundingClientRect(); return { x1: b.left + 2, y: b.top + b.height / 2, x2: b.right - 2 }; })()`);
+  await page.drag(r.x1, r.y, r.x2, r.y);
+  await page.waitFor(`!!document.querySelector('.note-card.popup') && !!document.querySelector('.md-tab .md-marker')`, 5000);
+}
+
+test('Note mode in a Markdown tab: a right-click on a file opens its menu at once and Send to Claude works', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  const menuFor = async (file) => {
+    await page.click(`.panel-body.tree .tree-row[data-path=${q(file)}]`, { button: 'right' });
+    await page.waitFor(`!!document.querySelector('.context-menu [data-action="send-to-claude"]')`, 3000);
+  };
+  // Before Note mode.
+  await menuFor('other.md');
+  await page.key('Escape');
+  await page.waitFor(`!document.querySelector('.context-menu')`);
+  // Write a Note (its editor stays open).
+  await writeNote(page, 'Third paragraph');
+  // A Note tool shows the main agent's panel; back to the file tree, Note mode still on.
+  await page.click('[data-activity=files]');
+  await page.waitFor('!!document.querySelector(".panel-body.tree .tree-row[data-path]")');
+  assert.ok(await page.eval(`!!document.querySelector('.note-card.popup')`), 'the Note stays open');
+  await menuFor('third.md');
+  await page.click('.context-menu [data-action="send-to-claude"]');
+  await page.waitFor(`(() => { const ta = document.querySelector('.agent-panel[data-agent=claude] textarea.general-input'); return ta && ta.value.includes('third.md'); })()`);
+  assert.equal(await page.eval(`document.querySelectorAll('.tree-row.picked').length`), 0, 'nothing picked');
+  assert.deepEqual(page.errors, []);
+});
+
+test('a Note deleted from the agent panel leaves the document at once, on every open page', { skip }, async () => {
+  const a = await openPage(['notes.md']);
+  const b = await openPage(['notes.md']);
+  await writeNote(a, 'Fourth paragraph');
+  await a.type('Check this.');
+  // The other page gets the Note at once: in its agent panel, and in the document once shown there.
+  await b.click('[data-activity=codex]');
+  await b.waitFor(`!!document.querySelector('.agent-panel .note-card.card .note-num')`, 8000);
+  await b.click('.agent-panel .note-card.card .note-num');
+  await b.waitFor(`!!document.querySelector('.md-tab .md-marker')`);
+  // As reported: the Note open, the file tree's menu, then back to the agent panel.
+  await a.click('[data-activity=files]');
+  await a.waitFor('!!document.querySelector(".panel-body.tree .tree-row[data-path]")');
+  await a.click('.panel-body.tree .tree-row[data-path="third.md"]', { button: 'right' });
+  await a.waitFor(`!!document.querySelector('.context-menu')`, 3000);
+  await a.key('Escape');
+  await a.click('[data-activity=codex]');
+  await a.click('.agent-panel .note-card.card [aria-label="Delete note"]');
+  await a.waitFor(`[...document.querySelectorAll('.modal button')].some((b) => /Confirm deletion/.test(b.textContent))`);
+  await a.eval(`[...document.querySelectorAll('.modal button')].find((b) => /Confirm deletion/.test(b.textContent)).click()`);
+  for (const p of [a, b]) {
+    await p.waitFor(`!document.querySelector('.md-tab .md-marker') && !document.querySelector('.note-card.popup') && !document.querySelector('.agent-panel .note-card.card')`, 5000);
+  }
+  for (const p of [a, b]) assert.deepEqual(p.errors, []);
+});
+
+test('picking files: Cmd/Ctrl+click and Shift+click pick, Ctrl+click on the Mac never does; Esc, a plain click or a right-click elsewhere clears', { skip }, async () => {
+  const picked = (page) => page.eval(`[...document.querySelectorAll('.tree-row.picked')].map((r) => r.dataset.path).sort()`);
+  const row = (f) => `.panel-body.tree .tree-row[data-path=${q(f)}]`;
+  const CTRL = 2; const META = 4; const SHIFT = 8;
+  // macOS.
+  const mac = await openPage([], { platform: 'mac' });
+  assert.equal(await mac.eval('navigator.platform'), 'MacIntel');
+  await mac.click(row('other.md'), { modifiers: CTRL });
+  await mac.click(row('third.md'), { modifiers: CTRL });
+  assert.deepEqual(await picked(mac), [], 'Ctrl+click on the Mac picks nothing');
+  await mac.click(row('other.md'), { modifiers: META });
+  await mac.click(row('third.md'), { modifiers: META });
+  await mac.waitFor(`document.querySelectorAll('.tree-row.picked').length === 2`);
+  assert.deepEqual(await picked(mac), ['other.md', 'third.md']);
+  await mac.key('Escape');
+  await mac.waitFor(`document.querySelectorAll('.tree-row.picked').length === 0`);
+  await mac.click(row('fifth.md'), { modifiers: META });
+  await mac.click(row('fourth.md'), { modifiers: SHIFT });
+  await mac.waitFor(`document.querySelectorAll('.tree-row.picked').length >= 2`);
+  // A right-click on a row that is not picked clears the pick and acts on that row.
+  await mac.click(row('notes.md'), { button: 'right' });
+  await mac.waitFor(`!!document.querySelector('.context-menu')`);
+  assert.equal(await mac.eval(`document.querySelector('.context-menu').getAttribute('aria-label')`), 'notes.md');
+  assert.deepEqual(await picked(mac), []);
+  await mac.key('Escape');
+  // A plain click clears it too.
+  await mac.click(row('other.md'), { modifiers: META });
+  await mac.waitFor(`document.querySelectorAll('.tree-row.picked').length >= 1`);
+  await mac.click(row('third.md'));
+  await mac.waitFor(`document.querySelectorAll('.tree-row.picked').length === 0`);
+  // Elsewhere Ctrl+click picks.
+  const pc = await openPage([]);
+  await pc.click(row('other.md'), { modifiers: CTRL });
+  await pc.click(row('third.md'), { modifiers: CTRL });
+  await pc.waitFor(`document.querySelectorAll('.tree-row.picked').length >= 2`);
+  assert.ok((await picked(pc)).includes('third.md'));
+  for (const p of [mac, pc]) assert.deepEqual(p.errors, []);
+});
+
+test("Claude's text after thinking appears once while it works, its streaming ends, and the live ids are the history's", { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  fs.writeFileSync(scripts, JSON.stringify([{ pause: 1600, blocks: [
+    { type: 'thinking', thinking: 'Let me think.' },
+    { type: 'text', text: 'First paragraph after thinking.' },
+    { type: 'tool_use', name: 'Read', input: { file_path: 'notes.md' } },
+    { type: 'text', text: 'Second paragraph after the tool.' },
+  ] }]));
+  await sendToClaude(page, 'Think, then answer.');
+  const items = (p) => p.eval(`[...document.querySelectorAll('.agent-panel[data-agent=claude] [data-item-id]')].filter((e) => /paragraph after/.test(e.textContent)).map((e) => ({ id: e.dataset.itemId, text: e.textContent.trim(), streaming: !!e.querySelector('.streaming') }))`);
+  // While running: the first paragraph once, finished (no cursor), before the turn ends.
+  await page.waitFor(`!!document.querySelector('.agent-panel .running-line') && [...document.querySelectorAll('.agent-panel[data-agent=claude] [data-item-id]')].some((e) => e.textContent.includes('First paragraph after thinking') && !e.querySelector('.streaming'))`, 10000);
+  let live = await items(page);
+  assert.equal(live.filter((x) => x.text.includes('First paragraph')).length, 1, JSON.stringify(live));
+  assert.ok(await page.eval(`!!document.querySelector('.agent-panel .running-line')`), 'still working');
+  await idle(page);
+  live = await items(page);
+  assert.deepEqual(live.map((x) => x.text), ['First paragraph after thinking.', 'Second paragraph after the tool.']);
+  assert.ok(live.every((x) => !x.streaming));
+  // The ids the live stream gave are the ones the history gives (a reload loads it).
+  assert.match(live[0].id, /:1$/, 'the text after thinking is block 1 of the message');
+  assert.match(live[1].id, /:3$/);
+  await page.goto(workbench());
+  await page.waitFor('!!document.querySelector("[data-activity=claude]")');
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] [data-item-id]')].filter((e) => /paragraph after/.test(e.textContent)).length >= 2`);
+  const history = await items(page);
+  assert.deepEqual(history.map((x) => x.id), live.map((x) => x.id));
+  assert.deepEqual(page.errors, []);
 });
 
 test('paper review rounds do not feed the Markdown count', { skip }, () => {
@@ -202,7 +375,7 @@ test('Send to and the folder buttons follow the sidebar order; a hidden agent is
   await page.waitFor(`document.body.textContent.includes('Claude Code') && document.body.textContent.includes('Codex')`);
   // The buttons of an empty folder (no repository open) follow the same order.
   const emptyFolder = async () => {
-    const p = await browser.newPage(`${base}/`);
+    const p = await newPage(`${base}/`);
     await p.click(`.hb-row[data-path=${q(path.join(tmp, 'empty'))}] .hb-name-btn, [data-path=${q(path.join(tmp, 'empty'))}] .hb-name-btn`);
     await p.waitFor(`document.querySelectorAll('.browser-actions [data-agent]').length > 0`);
     return p;

@@ -938,8 +938,17 @@ route('PUT', '/api/repo/workspace', async ({ body }) => {
   if (directoryOnly) writeWorkspace(local, { draftStore: ws.draftStore || null });
   else getRepoContext(dir).saveWorkspace(ws);
   afterSave(local, ws);
+  if ('draftStore' in ws) broadcastDrafts(dir, ws.draftStore, body.page);
   return { ok: true };
 });
+/**
+ * The drafts (and so the Notes shown in documents) changed on one page: the
+ * other pages of the repository or folder take them at once (a Note deleted
+ * anywhere goes everywhere). `page` names the sender, which ignores it.
+ */
+function broadcastDrafts(dir, draftStore, page) {
+  broadcastRepo(dir, { type: 'drafts', repo: dir, page: typeof page === 'string' ? page.slice(0, 64) : null, draftStore: draftStore || null });
+}
 // A page that is closing sends only its changed top-level keys (a keepalive
 // request is limited to 64 KB); they replace those keys of the saved workspace.
 route('POST', '/api/repo/workspace/patch', async ({ body }) => {
@@ -954,6 +963,7 @@ route('POST', '/api/repo/workspace/patch', async ({ body }) => {
   if (ws.draftStore) ws.draftStore = withoutDrafts(ws.draftStore, queues.sentDrafts(dir));
   if (directoryOnly) writeWorkspace(local, ws); else getRepoContext(dir).saveWorkspace(ws);
   afterSave(local, ws);
+  if (keys.includes('draftStore')) broadcastDrafts(dir, ws.draftStore, body.page);
   return { ok: true };
 });
 

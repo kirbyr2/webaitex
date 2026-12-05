@@ -18,6 +18,21 @@ import { claudeLimit, claudeResultLimit } from './ratelimit.js';
 
 const PROJECTS = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
 
+/**
+ * Item ids of a message's blocks are `${message id}:${the block's index in the
+ * whole message}` (thinking blocks count): the index stream events give.
+ * Claude Code sends, and its transcript stores, each block as its own
+ * assistant event, so the index is the number of blocks already seen for that
+ * message plus the block's position in this event. The live conversation and
+ * the history must agree: reply Notes and reading positions anchor to ids.
+ * Returns the index of this event's first block.
+ */
+export function blockOffset(seen, msgId, count) {
+  const base = seen.get(msgId) || 0;
+  seen.set(msgId, base + count);
+  return base;
+}
+
 export function projectSlug(cwd) {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-');
 }
@@ -227,6 +242,7 @@ export class ClaudeSession extends EventEmitter {
     this.pendingControl = new Map();
     this.permissionRequests = new Map();
     this.turnItems = new Map();
+    this.blocksSeen = new Map(); // message id -> blocks seen (blockOffset)
     this.spawnArgs = null;
     this.tmpDir = null;
     // Follow-ups written to the CLI during a turn, by message uuid, until it takes them.
@@ -466,8 +482,9 @@ export class ClaudeSession extends EventEmitter {
           // The turn did work before any limit: its continuation is queued, not the message again.
           if ((msg.content || []).some((b) => (b.type === 'text' && b.text && b.text.trim()) || b.type === 'tool_use')) this.turnWork = true;
         }
-        (msg.content || []).forEach((block, idx) => {
-          if (block.type === 'text') this.emit('event', { type: 'item', item: { id: `${msg.id}:${idx}`, kind: 'assistant', text: block.text } });
+        const first = blockOffset(this.blocksSeen, msg.id, (msg.content || []).length);
+        (msg.content || []).forEach((block, i) => {
+          if (block.type === 'text') this.emit('event', { type: 'item', item: { id: `${msg.id}:${first + i}`, kind: 'assistant', text: block.text } });
           else if (block.type === 'tool_use') {
             this.turnItems.set(block.id, block);
             this.emit('event', { type: 'item', item: { id: block.id, kind: 'tool', title: toolTitle(block.name, block.input), detail: JSON.stringify(block.input, null, 2), status: 'running' } });
@@ -513,6 +530,7 @@ export class ClaudeSession extends EventEmitter {
         break;
       case 'result': {
         this.turnOpen = false;
+        this.blocksSeen.clear();
         // A follow-up the CLI has not taken yet starts the next turn by itself: the conversation stays busy.
         const continues = this.pendingSteers.size > 0;
         this.running = continues;
@@ -1036,6 +1054,7 @@ export async function readSession(id) {
   const abandoned = abandonedEntries(entries);
   const messages = [];
   const byMsgId = new Map();
+  const blocksSeen = new Map();
   const tools = new Map();
   const toolOwners = new Map();
   let cwd = null;
@@ -1095,8 +1114,9 @@ export async function readSession(id) {
         byMsgId.set(msg.id, entry);
         messages.push(entry);
       }
-      for (const [idx, b] of (msg.content || []).entries()) {
-        if (b.type === 'text' && b.text) entry.items.push({ id: `${msg.id || e.uuid}:${idx}`, kind: 'assistant', text: b.text, uuid: e.uuid });
+      const first = blockOffset(blocksSeen, msg.id || e.uuid, (msg.content || []).length);
+      for (const [i, b] of (msg.content || []).entries()) {
+        if (b.type === 'text' && b.text) entry.items.push({ id: `${msg.id || e.uuid}:${first + i}`, kind: 'assistant', text: b.text, uuid: e.uuid });
         else if (b.type === 'tool_use') {
           const item = { id: b.id, kind: 'tool', title: toolTitle(b.name, b.input), detail: JSON.stringify(b.input, null, 2), status: 'completed' };
           Object.defineProperty(item, 'toolName', { value: b.name, enumerable: false });
