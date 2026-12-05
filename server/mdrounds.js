@@ -5,6 +5,9 @@
 // before and after, and one modification time per side) for the Changes view
 // of Markdown tabs and the source comparison tab. A task that changed no
 // Markdown file, or failed, leaves the previous record as it is.
+// Markdown has no accept/reject review: a file's changes count as pending (the
+// number on its tab's changes button) until its comparison has been opened
+// once (`seen`, per file, in the same record, so every device agrees).
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -14,7 +17,7 @@ import { writeJsonAtomic } from './config.js';
 import { hunks } from './review.js';
 import { readStateFile, isObject } from './localstate.js';
 
-const ROUND_FIELDS = ['id', 'agent', 'startedAt', 'endedAt', 'files'];
+const ROUND_FIELDS = ['id', 'agent', 'startedAt', 'endedAt', 'files', 'seen'];
 const validRound = (v) => isObject(v) && isObject(v.files) && Object.values(v.files).every(isObject);
 const readRound = (repo) => readStateFile(roundFile(repo), { validate: validRound, fields: ROUND_FIELDS, localDir: path.join(repo, LOCAL_DIR) });
 
@@ -126,6 +129,39 @@ function diffOf(h) {
     ...h.oldLines.map((text, i) => ({ type: 'del', line: h.oldStart + i + 1, text })),
     ...h.newLines.map((text, i) => ({ type: 'ins', line: h.newStart + i + 1, text })),
   ];
+}
+
+/** The number on a file's changes button: its changed passages (a created or deleted file: 1). */
+function changeCount(c) {
+  if (c.before == null || c.after == null) return 1;
+  return passages(c.before, c.after).length;
+}
+
+/**
+ * The latest round's counts of files whose comparison has not been opened yet:
+ * { id, counts: { path: n } } (id null without a round).
+ */
+export function markdownCounts(repo) {
+  const round = readRound(repo);
+  if (!round) return { id: null, counts: {} };
+  const seen = isObject(round.seen) ? round.seen : {};
+  const counts = {};
+  for (const [rel, c] of Object.entries(round.files || {})) {
+    if (seen[rel]) continue;
+    const n = changeCount(c);
+    if (n > 0) counts[rel] = n;
+  }
+  return { id: round.id, counts };
+}
+
+/** The comparison of a file was opened: its count is cleared until a new round changes it. Returns whether it changed. */
+export function markMarkdownSeen(repo, rel, id = null) {
+  const round = readRound(repo);
+  if (!round || !(round.files || {})[rel] || (id && round.id !== id)) return false;
+  const seen = isObject(round.seen) ? round.seen : {};
+  if (seen[rel]) return false;
+  try { writeJsonAtomic(roundFile(repo), { ...round, seen: { ...seen, [rel]: true } }, 0o644); } catch (e) { console.error('markdown round', e); return false; }
+  return true;
 }
 
 /** The latest round and this file's change in it (null when that round left the file unchanged). */

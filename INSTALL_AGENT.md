@@ -590,7 +590,9 @@ Run the checks for the installed option and report each result.
 
    The version that `status` reports must match `--version`. If it does not, the server still runs old code: restart the service, or quit and reopen the app. The web interface shows the running server's version beside the logo on the sign-in screen, in the repository overview (with the sidebar and the document workspace hidden) and, on a phone, at the bottom of the drawer.
 
-   The desktop apps' About (**Help → About** on Windows and Linux, the app menu on macOS) names two versions: *Desktop app* (the WebAiTeX version the app was built from) and *Connected server* (the version the server reports; *not available* while it does not answer). The two have separate versions, and About says whether they are compatible. They are compatible when the server is at least as new as the desktop app and the desktop app is at least the server's `desktopMin` (`shared/compat.json`); only otherwise does the app show an update dialog with the commands for this computer ([section 9](#9-update)): update the server when it is older than the app, rebuild the app when it is below `desktopMin`. A server newer than the desktop app is normal.
+   `status` also prints the *Required desktop app version*: each server requires exactly one desktop app version, `electron/package.json`'s version in the server's own release (also `desktopVersion` in `GET /api/auth`, before sign-in). It is often older than the server version, because a release that changes only the server keeps it.
+
+   The desktop apps' About (**Help → About** on Windows and Linux, the app menu on macOS) shows *Desktop app* (the version the app was built from), *Connected server* (the version the server reports; *not available* while it does not answer), the required desktop app version, and whether the app matches it. Only the exact version matches, older or newer. On a mismatch the app shows one dialog per launch with the commands for this computer ([section 9](#9-update)): build the app from the server's release.
 
 2. **Mode** (Browser, Electron Local):
 
@@ -632,7 +634,9 @@ Run the checks for the installed option and report each result.
 
 ## 9. Update
 
-The server and the desktop apps have separate versions. Rebuild a desktop app only when the release notes say so or the app shows its update dialog; most server updates need no desktop rebuild. The dialog names the side to update and gives these steps with this computer's paths, and suggests handing them to a coding agent with “Update WebAiTeX following INSTALL_AGENT.md section 9”.
+The server and the desktop apps have separate versions, and each server requires exactly one desktop app version: `electron/package.json`'s version in the server's own release. Find it with `webaitex status` (*Required desktop app version*) on the server's machine, in the desktop app's About, or in `GET /api/auth` (`desktopVersion`). A server release that changes only the server keeps the previous desktop version, so the app needs no rebuild; a release that changes `electron/` sets it to the new server version, so every desktop app must be rebuilt. When they don't match, the app shows a dialog once per launch with these steps for this computer, and suggests handing them to a coding agent with “Update WebAiTeX following INSTALL_AGENT.md section 9”.
+
+**Install the exact desktop release a server requires.** Build the app from the server's own release, the tag `v<server version>` (for example `v0.2.10`): its `electron/` is exactly the version that server requires, even when the installed app is newer than the server. Electron Local builds from the checkout that runs its server, which is that release once the server is updated. Electron Remote builds in its source clone: `git fetch --tags && git checkout --detach v<server version>`, then `npm ci && npm run package:remote` in `electron/`, and install it as in [6D](#6d-install-the-built-desktop-app).
 
 WebAiTeX doesn't migrate data from older versions. If something left by an older version misbehaves after an update, reinstall and delete the `.webaitex-local/` folder in each repository (the user's tabs, drafts and per-repository settings start fresh). `.webaitex` project entries are the user's own files: leave them.
 
@@ -647,8 +651,8 @@ Updates keep the authentication mode and all settings. Do not pass `--local` or 
 4. Rebuild and restart:
    - **Browser:** `scripts/install.sh --service`. It rebuilds, keeps the existing mode and port, and restarts the service.
    - **Electron Local:** ask the user to quit the app. Run `scripts/install.sh` (without `--service`; on Windows, inside WSL). Then rebuild the app (`cd electron && npm ci && npm run package:local`, on Windows from the Windows-side clone) and install it again as in [6D](#6d-install-the-built-desktop-app). `desktop.json`, including its mode, is untouched. Reopen the app.
-   - **Electron Remote:** ask the user to quit the app. Run `npm ci && npm run package:remote` in `electron/`, and install it again as in [6D](#6d-install-the-built-desktop-app). The server address and the sign-in session are kept.
-5. Verify as in [section 8](#8-verify). For Browser and Electron Local, the running version from `webaitex status` must be the new one.
+   - **Electron Remote:** ask the user to quit the app. In its source clone, check out the connected server's release (`git fetch --tags && git checkout --detach v<server version>`; `webaitex status` on the server prints the version), run `npm ci && npm run package:remote` in `electron/`, and install it again as in [6D](#6d-install-the-built-desktop-app). The server address and the sign-in session are kept.
+5. Verify as in [section 8](#8-verify). For Browser and Electron Local, the running version from `webaitex status` must be the new one. For a desktop app, About must say it matches the server.
 6. If the update fails, check out the previous commit (recorded in step 2) and rebuild as in step 4.
 
 Electron's version is pinned in `electron/package.json` and `electron/package-lock.json`. It changes with WebAiTeX releases: do not upgrade it on your own.

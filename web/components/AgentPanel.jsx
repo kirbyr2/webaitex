@@ -919,7 +919,7 @@ export function AgentPanel({ agent }) {
           if (note) return <AutoNote key={note.id} agent={agent} note={note} />;
           const k = msgs.indexOf(m);
           return m.role === 'user'
-            ? <UserMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} />
+            ? <UserMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} />
             : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />;
         })}
         {chat && (chat.approvals || []).map((a) => <ApprovalCard key={a.requestId} agent={agent} sessionId={sessionId} req={a} />)}
@@ -981,10 +981,10 @@ export function AgentPanel({ agent }) {
           </div>
         </div>
       </div>
-      {preview && <PreviewDialog agent={agent} onClose={() => setPreview(false)}
+      {preview && <PreviewDialog agent={agent} cwd={(chat && chat.cwd) || repo.path} onClose={() => setPreview(false)}
         onSend={() => { setPreview(false); doSend(); }}
         onDelete={async (id) => { if (await confirmRemoveDraft(id)) setPreview(false); }} />}
-      {closing && closing.id === draftId && <PreviewDialog key={closing.at} agent={agent} title={t('Close this draft?')}
+      {closing && closing.id === draftId && <PreviewDialog key={closing.at} agent={agent} cwd={(chat && chat.cwd) || repo.path} title={t('Close this draft?')}
         onClose={() => setState({ draftClose: null })}
         onDelete={(id) => removeDraft(id)}
         onSend={(id) => { setState({ draftClose: null }); doSend(id); }} />}

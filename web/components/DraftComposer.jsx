@@ -9,10 +9,10 @@ import { isMac } from '../prefs.js';
 import { getDraft, activeDraftId, setPromptText, addImages, draftMessagePreview, draftBinding, setDraftBinding, attachmentUrl } from '../actions.js';
 import { currentSelection, clearElementSelection, effectiveSelection } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
-import { renderMarkdown } from '../markdown.js';
 import { NoteEditor, sendKeyHandler, imageDropProps, pasteImagesInto } from './NoteEditor.jsx';
 import { AttachmentChips, selectionClick, elementContextMenu, confirmDeleteElements } from './DraftElements.jsx';
 import { openLightbox } from './Chrome.jsx';
+import { FileRefMarkdown } from './ChatMessages.jsx';
 import { restoreNoteSelection, locateNote, screenshotNote } from '../notes.js';
 import { openReplyAnnotation } from '../replynotes.jsx';
 import { IconClose, IconEdit } from './icons.jsx';
@@ -178,7 +178,7 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
  * the enlarged editor of the same draft; "Send preview" shows the Markdown
  * that Send submits, with the images below in submission order.
  */
-export function PreviewDialog({ agent, title = null, onClose, onSend, onDelete }) {
+export function PreviewDialog({ agent, title = null, cwd = null, onClose, onSend, onDelete }) {
   const [view, setView] = useState('editor');
   const draftId = useStore((s) => activeDraftId(s));
   useStore((s) => getDraft(s)); // re-render with the draft
@@ -195,7 +195,8 @@ export function PreviewDialog({ agent, title = null, onClose, onSend, onDelete }
         {view === 'editor' && <div class="preview-editor"><DraftComposer agent={agent} big onSend={null} /></div>}
         {view === 'preview' && (
           <div class="preview-parts send-preview" tabIndex={0}>
-            {msg.text != null && <div class="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.text) }} />}
+            {/* File links work as in the sent message; opening one in the foreground closes the preview. */}
+            {msg.text != null && <FileRefMarkdown text={msg.text} cwd={cwd} onOpen={onClose} />}
             {msg.images.length > 0 && (
               <div class="msg-images">
                 {msg.images.map((img, i) => <img key={img.id} src={img.url || attachmentUrl(img.id)} alt={img.name} title={img.name} onClick={() => openLightbox(gallery, i)} />)}

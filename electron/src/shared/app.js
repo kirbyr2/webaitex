@@ -21,8 +21,8 @@ const { createStore } = require('./store');
 const { desktopConfigDir } = require('./paths');
 const { setupBackground } = require('./background');
 const { setupProjects } = require('./projects');
-const { createVersionTracker, aboutLines, compareVersions } = require('./versions');
-const { compatDialog, compatAboutLine, GUIDE_URL } = require('./compat');
+const { createVersionTracker, aboutLines } = require('./versions');
+const { compatDialog, compatAboutLines, GUIDE_URL } = require('./compat');
 const { createRegistry, chooseForActivate, offsetFrom, restorePlan } = require('./windows');
 const { parseLink, serverOrigin, writeDirectLink, writeWebaitexLink } = require('./links');
 const { routeLink } = require('./linkroute');
@@ -46,14 +46,6 @@ function appIcon() {
   return candidates.find((f) => fs.existsSync(f));
 }
 
-/** shared/compat.json: copied into the packaged app, read from the checkout otherwise. */
-function readCompat() {
-  for (const f of [path.join(__dirname, 'compat.json'), path.join(__dirname, '..', '..', '..', 'shared', 'compat.json')]) {
-    try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* next */ }
-  }
-  return { desktopMin: null, desktopFeatures: [] };
-}
-
 /**
  * Set up the app; returns the shell, or null when another instance of this
  * edition is running (it gets this launch's arguments). Call before app is ready.
@@ -71,7 +63,6 @@ function createShell({ edition }) {
   }
   const store = createStore(path.join(configDir, 'state.json'));
   const icon = appIcon();
-  const compat = readCompat();
   let language = normalizeLanguage(store.get('language'));
   let appOrigin = null; // the WebAiTeX server's origin
   let homeUrl = null; // what a new window loads (the server's start page), set by the edition
@@ -117,7 +108,6 @@ function createShell({ edition }) {
     store,
     icon,
     t,
-    compat,
     registry,
     get language() { return language; },
     /** The focused window, else the last used one (menu actions, About, dialogs). */
@@ -227,8 +217,8 @@ function createShell({ edition }) {
   shellApi.projects = projects;
 
   // The connected server's version beside the desktop app's (About), and the
-  // update dialog when the server is older than the app or the app is below
-  // the server's minimum (compat.js).
+  // mismatch notice when this app is not exactly the desktop version the
+  // server requires (compat.js).
   const versions = createVersionTracker({
     appVersion: app.getVersion(),
     fetchImpl: (...a) => electron.net.fetch(...a),
@@ -239,16 +229,16 @@ function createShell({ edition }) {
   /** Description and copyright (the lines of aboutDetail after its version line). */
   const aboutTail = () => t('aboutDetail', { version: app.getVersion() }).split('\n').slice(1);
 
+  // One notice for the whole app, once per launch (every window shares it).
+  let noticeShown = false;
   async function warnIncompatible(pair) {
-    // Later: not again until one of the versions changes.
-    const later = (store.get('compatLater') || {})[pair.origin];
-    if (later === `${pair.desktop} ${pair.server}`) return;
+    if (noticeShown) return;
     const win = focusedWin();
     // Hidden in the background: say it when a window is shown again.
     if (win && !win.isVisible()) { win.once('show', () => warnIncompatible(pair)); return; }
-    const page = (focusedEntry() && reports.get(focusedEntry().id)) || {};
-    const d = compatDialog(t, { edition, platform: process.platform, ...pair, checkout: edition === 'local' ? checkout : page.checkout || null });
+    const d = compatDialog(t, { edition, platform: process.platform, ...pair, checkout });
     if (!d) return;
+    noticeShown = true;
     let r;
     try {
       r = await dialog.showMessageBox(win || undefined, {
@@ -258,22 +248,11 @@ function createShell({ edition }) {
     } catch { return; /* the window closed */ }
     if (r.response === 0) clipboard.writeText(d.commands);
     else if (r.response === 1) shell.openExternal(GUIDE_URL);
-    else store.set('compatLater', { ...(store.get('compatLater') || {}), [pair.origin]: `${pair.desktop} ${pair.server}` });
   }
 
-  /** Features of the server's web app that need a newer desktop app (one line, or null). */
-  function missingLine(s) {
-    const list = (s.features || []).filter((f) => f && f.since && compareVersions(app.getVersion(), f.since) === -1);
-    if (!list.length) return null;
-    const since = list.map((f) => f.since).sort((a, b) => compareVersions(a, b)).pop();
-    return t('aboutMissing', { features: list.map((f) => f.label).join(', '), version: since });
-  }
   function aboutAll(s) {
     const lines = aboutLines(t, s);
-    const c = s.status === 'known' ? compatAboutLine(t, s) : null;
-    if (c) lines.push(c);
-    const m = s.status === 'known' ? missingLine(s) : null;
-    if (m) lines.push(m);
+    if (s.status === 'known') lines.push(...compatAboutLines(t, s));
     return lines;
   }
 

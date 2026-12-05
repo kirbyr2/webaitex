@@ -22,7 +22,7 @@
   --yellow: #f5b800;
   --shadow: 0 6px 24px rgba(15, 23, 42, .14);
   --switch-off: #c4c9d1;
-  --switch-on: #34a853;
+  --switch-on: var(--accent-fill);
   --switch-knob: #ffffff;
   --switch-knob-shadow: rgba(15, 23, 42, .3);
   --focus-ring: #1a5ff0;
@@ -261,7 +261,7 @@
     --yellow: #e0ac12;
     --shadow: 0 6px 24px rgba(0, 0, 0, .5);
     --switch-off: #4a4f59;
-    --switch-on: #30a14e;
+    --switch-on: var(--accent-fill);
     --switch-knob: #f2f4f7;
     --switch-knob-shadow: rgba(0, 0, 0, .5);
     --focus-ring: #6c9cf6;
@@ -1172,7 +1172,7 @@ code, pre { font-family: var(--mono); }
 .perm-help { display: block; line-height: 1.35; white-space: normal; }
 .perm-pending { margin: 2px 8px 4px; padding: 4px 8px; border-radius: 6px; background: var(--amber-soft); color: var(--amber); }
 .switch-item { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
-.switch-item input { margin-top: 2px; flex: none; }
+.switch-item input { flex: none; }
 .switch-item.na { cursor: default; opacity: .7; }
 .switch-item .check-body { display: flex; flex-direction: column; gap: 1px; }
 .chat-perm-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
@@ -2240,22 +2240,28 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 
 /* Switches: every on/off setting that applies at once (a native checkbox with
    role="switch"). Checkboxes stay for items picked and then confirmed. */
+/* One size everywhere, in em of the label's font: 28×16 with a 12 px knob at
+   14 px text (2 px inset, 12 px travel), so a switch is never taller than
+   its label's line. It sits on the label's first line. The whole label row
+   stays the tap target. */
 input[type="checkbox"][role="switch"] {
   appearance: none; -webkit-appearance: none; position: relative; flex: none; box-sizing: border-box;
-  width: 34px; height: 20px; margin: 0; border: 0; border-radius: 999px; vertical-align: middle;
+  font-size: inherit; line-height: inherit;
+  width: 2em; height: 1.1429em; margin: 0; border: 0; border-radius: 999px; vertical-align: middle;
   background: var(--switch-off); cursor: pointer; transition: background-color .18s ease;
 }
 input[type="checkbox"][role="switch"]::before {
-  content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  content: ''; position: absolute; top: .1429em; left: .1429em; width: .8571em; height: .8571em; border-radius: 50%;
   background: var(--switch-knob); box-shadow: 0 1px 2px var(--switch-knob-shadow); transition: transform .18s ease;
 }
 input[type="checkbox"][role="switch"]:checked { background: var(--switch-on); }
-input[type="checkbox"][role="switch"]:checked::before { transform: translateX(14px); }
+input[type="checkbox"][role="switch"]:checked::before { transform: translateX(.8571em); }
 input[type="checkbox"][role="switch"]:disabled { opacity: .5; cursor: not-allowed; }
 input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.event-cell input[type="checkbox"][role="switch"] { width: 30px; height: 18px; }
-.event-cell input[type="checkbox"][role="switch"]::before { width: 14px; height: 14px; }
-.event-cell input[type="checkbox"][role="switch"]:checked::before { transform: translateX(12px); }
+/* Centered on the first line of a label that wraps (1lh: the label's line height). */
+.switch-item > input[type="checkbox"][role="switch"], .check > input[type="checkbox"][role="switch"] {
+  align-self: flex-start; margin-top: calc((1lh - 1.1429em) / 2);
+}
 @media (prefers-reduced-motion: reduce) {
   input[type="checkbox"][role="switch"], input[type="checkbox"][role="switch"]::before { transition: none; }
 }

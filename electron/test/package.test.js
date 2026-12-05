@@ -54,12 +54,22 @@ test('electron/test/ does not count as a change of the desktop app', () => {
   assert.equal(shipsInApp('web/actions.js'), false);
 });
 
-test('compat.json: one minimum, desktopMin, no newer than this desktop version', () => {
-  const compat = read(path.join(root, '..', 'shared', 'compat.json'));
+test('the desktop version is never greater than the server version (the server requires exactly it)', () => {
   const { compareVersions } = require('../src/shared/versions');
-  assert.ok(compareVersions(compat.desktopMin, read(path.join(root, 'package.json')).version) <= 0, 'desktopMin is at most this desktop version');
-  assert.deepEqual(Object.keys(compat).sort(), ['desktopFeatures', 'desktopMin']);
-  for (const f of compat.desktopFeatures || []) assert.ok(f.label && f.since && compareVersions(f.since, '0.0.0') === 1, JSON.stringify(f));
+  const desktop = read(path.join(root, 'package.json')).version;
+  const server = read(path.join(root, '..', 'package.json')).version;
+  assert.notEqual(compareVersions(desktop, server), 1, `electron/package.json ${desktop} is greater than package.json ${server}`);
+  assert.notEqual(compareVersions(desktop, server), null);
+  assert.ok(!fs.existsSync(path.join(root, '..', 'shared', 'compat.json')), 'no separate declaration');
+});
+
+test('no minimum or feature list is left anywhere', () => {
+  const { execFileSync } = require('node:child_process');
+  let hits = '';
+  try {
+    hits = execFileSync('git', ['grep', '--untracked', '-l', '-E', 'desktopMin|desktopFeatures|missingFeaturesLine|hasDesktop', '--', '.', ':!update*.md', ':!electron/test/package.test.js', ':!test/modes.test.js'], { cwd: path.join(root, '..'), encoding: 'utf8' }).trim();
+  } catch (e) { if (e.status !== 1) throw e; }
+  assert.equal(hits, '');
 });
 
 test('no serverMin is left anywhere', () => {

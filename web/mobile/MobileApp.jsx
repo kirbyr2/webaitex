@@ -9,7 +9,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace } from '../actions.js';
+import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace, firstVisibleAgent } from '../actions.js';
+import { visibleAgents, AGENT_IDS } from '../../shared/activity.js';
 import { isEntryName, openEntryFile } from '../components/Projects.jsx';
 import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf } from '../repository-browser/core.js';
 import { rootCheck, linkable, outsideTip, copyLink, sharingAvailable } from '../links.js';
@@ -70,6 +71,18 @@ async function entryMenu(ev, entry, listing) {
     !entry.isDir && rel && { label: t('Copy WebAiTeX link'), ...off, onClick: () => copyLink('webaitex', repoRoot, rel) },
     !entry.isDir && rel && sharingAvailable() && { label: t('Share file…'), ...off, onClick: () => openShareDialog({ repo: repoRoot, path: rel, name: entry.name }) },
   ], { label: entry.name });
+}
+
+
+/**
+ * The agent the phone opens when none is chosen: the last one used while it
+ * is visible, else the main agent (the sidebar's leftmost); with every agent
+ * hidden, Codex (a folder workspace still needs a chat).
+ */
+function fallbackAgent(s = getState()) {
+  const vis = visibleAgents(s.settings?.activityIcons);
+  if (s.lastAgent && vis.includes(s.lastAgent)) return s.lastAgent;
+  return firstVisibleAgent(s) || 'codex';
 }
 
 function MobilePicker() {
@@ -136,7 +149,7 @@ function MobilePicker() {
           <section class="m-section m-folder-chat">
             <div class="muted small">{t('Ask an agent to work in this folder (no Git repository needed):')}</div>
             <div class="m-agent-buttons">
-              {['codex', 'claude'].map((a) => <button key={a} class="btn" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {AGENT_NAME[a]}</button>)}
+              {visibleAgents(getState().settings?.activityIcons).map((a) => <button key={a} class="btn" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {AGENT_NAME[a]}</button>)}
             </div>
           </section>
         )}
@@ -168,11 +181,12 @@ function MobileWorkbench({ repo }) {
   // The drawer starts collapsed; a folder without Git starts in its agent chat.
   useEffect(() => {
     setState({ mobileDrawer: false, mobilePane: repo.directoryOnly ? 'agent' : 'files', mobileFilesDir: null });
-    if (repo.directoryOnly && !['codex', 'claude'].includes(getState().activity)) setState({ activity: 'codex' });
+    if (repo.directoryOnly && !AGENT_IDS.includes(getState().activity)) setState({ activity: fallbackAgent() });
   }, [repo.path]);
   useEffect(() => { const v = tab && readingView(tab); if (v) updateTab(tab.id, { view: v }); }, [tab && tab.id, tab && tab.view]);
-  const agent = ['codex', 'claude'].includes(activity) ? activity : null;
+  const agent = AGENT_IDS.includes(activity) ? activity : null;
   const open = (pane) => setState({ mobileDrawer: true, mobilePane: pane });
+  const shown = agent || fallbackAgent();
   return (
     <div class="m-workbench" data-repo={repo.path}>
       <div class="m-bar m-topbar">
@@ -180,15 +194,15 @@ function MobileWorkbench({ repo }) {
         <b class="m-title" title={tab ? tab.path || tab.root : repo.path}>{tab ? tab.title : repo.name}</b>
         <span class="spacer" />
         {!repo.directoryOnly && (
-          <button class="btn icon" data-action="open-agent" aria-label={t('Open {a}', { a: AGENT_NAME[agent || getState().lastAgent || 'codex'] })} title={AGENT_NAME[agent || getState().lastAgent || 'codex']}
-            onClick={() => { const a = agent || getState().lastAgent || 'codex'; setState({ activity: a }); open('agent'); }}>
-            {(agent || getState().lastAgent) === 'claude' ? <IconClaude size={18} /> : <IconCodex size={18} />}
+          <button class="btn icon" data-action="open-agent" data-agent={shown} aria-label={t('Open {a}', { a: AGENT_NAME[shown] })} title={AGENT_NAME[shown]}
+            onClick={() => { setState({ activity: shown }); open('agent'); }}>
+            {shown === 'claude' ? <IconClaude size={18} /> : <IconCodex size={18} />}
           </button>
         )}
       </div>
       {missingFile && <div class="file-banner warn missing-file" role="alert">{missingNote || t('File not found in this repository: {p}', { p: missingFile })}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setState({ missingFile: null })}><IconClose size={12} /></button></div>}
       <main class="m-doc">
-        {repo.directoryOnly ? <AgentPanel key={agent || 'codex'} agent={agent || 'codex'} />
+        {repo.directoryOnly ? <AgentPanel key={shown} agent={shown} />
           : tab ? (readingView(tab) ? null : <TabContent key={tab.id} tab={tab} />)
             : (
               <div class="m-empty">
@@ -205,11 +219,11 @@ function MobileWorkbench({ repo }) {
 function MobileDrawer({ repo, onClose }) {
   const pane = useStore((s) => s.mobilePane || 'files');
   const activity = useStore((s) => s.activity);
-  const agent = ['codex', 'claude'].includes(activity) ? activity : (getState().lastAgent || 'codex');
+  const agent = AGENT_IDS.includes(activity) ? activity : fallbackAgent();
+  // The agents in the sidebar's order, without a hidden agent.
   const panes = [
     !repo.directoryOnly && ['files', t('Files')],
-    ['codex', 'Codex'],
-    ['claude', 'Claude Code'],
+    ...visibleAgents(getState().settings?.activityIcons).map((a) => [a, AGENT_NAME[a]]),
   ].filter(Boolean);
   const current = pane === 'agent' ? agent : pane;
   const pick = (p) => {

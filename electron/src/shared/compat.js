@@ -1,102 +1,57 @@
-// Whether this desktop app and the connected server work together (pure).
-// A desktop version names the release whose electron/ code it is, so the app
-// needs a server at least as new as itself; the server declares the one
-// minimum, `desktopMin` (shared/compat.json, in GET /api/auth), raised only for
-// a breaking change. Compatible means server >= desktop and desktop >=
-// desktopMin; only a shortfall shows the update dialog, with the commands for
-// this computer. Nothing here runs an update.
+// Whether this desktop app matches the connected server, and how to fix it
+// (pure). Each server requires exactly one desktop version: electron/
+// package.json's version in its own release (`desktopVersion` in GET
+// /api/auth, before sign-in). The installed app must be that version; nothing
+// else is compared. The one fix, whichever side is newer, is to build the app
+// from the server's release, which always produces the required version.
+// Nothing here runs an update.
 'use strict';
-
-const { compareVersions } = require('./versions');
 
 const GUIDE_URL = 'https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md#9-update';
 const AGENT_PROMPT = 'Update WebAiTeX following INSTALL_AGENT.md section 9';
 
-/**
- * { status: 'unknown' | 'compatible' | 'desktop-too-old' | 'server-too-old', desktopTooOld, serverTooOld }
- * desktop: this app's version; server: the server's version (null: unknown);
- * desktopMin: the server's minimum desktop app.
- */
-function compatStatus({ desktop, server, desktopMin = null }) {
-  if (!server) return { status: 'unknown', desktopTooOld: false, serverTooOld: false };
-  const serverTooOld = compareVersions(server, desktop) === -1;
-  const desktopTooOld = !!desktopMin && compareVersions(desktop, desktopMin) === -1;
-  const status = desktopTooOld ? 'desktop-too-old' : serverTooOld ? 'server-too-old' : 'compatible';
-  return { status, desktopTooOld, serverTooOld };
-}
+/** The one comparison: the installed desktop version is the server's required one. */
+const matches = ({ desktop, required }) => !!required && desktop === required;
 
 /**
- * The update commands for this computer: { side, commands: [..], afterward: key, note: key | null }.
- *   edition: 'local' | 'remote'; platform: process.platform
- *   side: 'desktop' | 'server'
- *   checkout: Local: the checkout in desktop.json; Remote: the server's checkout (signed in only), else null
+ * Build the desktop app from the server's release: { commands: [..], note: key | null }.
+ *   edition: 'local' | 'remote'; platform: process.platform; server: the server's version
+ *   checkout: Local: the checkout in desktop.json (the server's own checkout)
+ * Electron Local builds from the checkout that runs its server; Remote checks
+ * out the server's tag v<server> in its source clone.
  */
-function updateSteps({ edition, platform, side, checkout = null }) {
+function updateSteps({ edition, platform, server, checkout = null }) {
   const win = platform === 'win32';
   if (edition === 'local') {
-    const dir = checkout || '<checkout>';
-    return {
-      side,
-      commands: [`cd ${dir} && git pull --ff-only && scripts/install.sh`, 'cd electron && npm ci && npm run package:local'],
-      afterward: 'compatInstall6D',
-      note: win ? 'compatLocalWindows' : null,
-      quitFirst: true,
-    };
+    return { commands: [`cd ${checkout || '<checkout>'} && cd electron && npm ci && npm run package:local`], note: win ? 'compatLocalWindows' : null };
   }
-  if (side === 'desktop') {
-    const src = win ? '%LOCALAPPDATA%\\WebAiTeX\\src' : '~/.local/share/webaitex-remote/src';
-    return {
-      side,
-      commands: [`cd ${src} && git pull --ff-only && cd electron && npm ci && npm run package:remote`],
-      afterward: 'compatInstall6D',
-      note: null,
-      quitFirst: true,
-    };
-  }
-  return {
-    side,
-    commands: [`cd ${checkout || '<server checkout>'} && git pull --ff-only && scripts/install.sh --service`],
-    afterward: null,
-    note: checkout ? 'compatOnServer' : 'compatCheckoutUnknown',
-    quitFirst: false,
-  };
+  const src = win ? '%LOCALAPPDATA%\\WebAiTeX\\src' : '~/.local/share/webaitex-remote/src';
+  return { commands: [`cd ${src} && git fetch --tags && git checkout --detach v${server} && cd electron && npm ci && npm run package:remote`], note: null };
 }
 
-/** The dialog's text: { title, message, detail, commands } (t: the shell's translate). */
-function compatDialog(t, { edition, platform, desktop, server, desktopMin, checkout }) {
-  const st = compatStatus({ desktop, server, desktopMin });
-  if (st.status !== 'desktop-too-old' && st.status !== 'server-too-old') return null;
-  const side = st.status === 'desktop-too-old' ? 'desktop' : 'server';
-  const steps = updateSteps({ edition, platform, side, checkout });
+/** The mismatch sentence (the notice and About say the same). */
+const mismatchText = (t, { desktop, server, required }) => t('compatMismatch', { desktop, server, required });
+
+/** The notice: { title, message, detail, commands }, or null when the versions match (t: the shell's translate). */
+function compatDialog(t, { edition, platform, desktop, server, required, checkout }) {
+  if (matches({ desktop, required })) return null;
+  const steps = updateSteps({ edition, platform, server, checkout });
   const commands = steps.commands.join('\n');
-  const lines = [
-    t('aboutDesktop', { version: desktop }),
-    t('aboutServer', { version: server }),
-    side === 'desktop' ? t('compatNeedsDesktop', { min: desktopMin }) : t('compatNeedsServer', { min: desktop }),
-    '',
-    ...(steps.quitFirst ? [t('compatQuitFirst')] : []),
+  const detail = [
+    t(edition === 'local' ? 'compatBuildLocal' : 'compatBuild', { server, required }),
+    t('compatQuitFirst'),
     ...(steps.note ? [t(steps.note)] : []),
     commands,
-    ...(steps.afterward ? [t(steps.afterward)] : []),
+    t('compatInstall6D'),
     '',
     t('compatAgent', { prompt: AGENT_PROMPT }),
-  ];
-  return {
-    side,
-    title: t(side === 'desktop' ? 'compatDesktopTitle' : 'compatServerTitle'),
-    message: t(side === 'desktop' ? 'compatDesktopTitle' : 'compatServerTitle'),
-    detail: lines.join('\n'),
-    commands,
-  };
+  ].join('\n');
+  return { title: t('compatMismatchTitle'), message: mismatchText(t, { desktop, server, required }), detail, commands };
 }
 
-/** The About lines after the two versions: "Compatible", or which side to update. */
-function compatAboutLine(t, s) {
-  const st = compatStatus(s);
-  if (st.status === 'compatible') return t('compatOk');
-  if (st.status === 'desktop-too-old') return t('compatNeedsDesktop', { min: s.desktopMin });
-  if (st.status === 'server-too-old') return t('compatNeedsServer', { min: s.desktop });
-  return null;
+/** About's lines after "Desktop app" and "Connected server": the required version and the result. */
+function compatAboutLines(t, s) {
+  return [t('compatRequired', { version: s.required || '—' }), matches(s) ? t('compatMatch') : mismatchText(t, { ...s, required: s.required || '—' })];
 }
 
-module.exports = { compatStatus, updateSteps, compatDialog, compatAboutLine, GUIDE_URL, AGENT_PROMPT };
+module.exports = { matches, updateSteps, compatDialog, compatAboutLines, GUIDE_URL, AGENT_PROMPT };

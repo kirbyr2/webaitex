@@ -12,3 +12,20 @@ export function visibleActivities(saved) {
   if (!Array.isArray(saved)) return activityIds;
   return saved.filter((id, i) => activityIds.includes(id) && saved.indexOf(id) === i);
 }
+
+export const AGENT_IDS = ['codex', 'claude'];
+
+/**
+ * The visible agents in the sidebar's order: the leftmost is the main agent.
+ * Every list that offers the agents side by side uses it (a hidden agent is
+ * left out; with every agent hidden the list is empty).
+ */
+export function visibleAgents(saved) {
+  return visibleActivities(saved).filter((id) => AGENT_IDS.includes(id));
+}
+
+/** Every agent, visible ones first in the sidebar's order, then hidden ones (Settings keeps them all). */
+export function allAgentsOrdered(saved) {
+  const vis = visibleAgents(saved);
+  return [...vis, ...AGENT_IDS.filter((a) => !vis.includes(a))];
+}

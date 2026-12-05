@@ -255,7 +255,7 @@ function BuildButton({ tab, status }) {
  * kind: 'paper' | 'pdf' | 'markdown'. Views: paper tex/pdf/split, markdown
  * source/preview/split.
  */
-export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round }) {
+export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, count = null }) {
   const settings = useStore((s) => s.repo?.settings || {});
   const swapped = useStore((s) => splitSwapped(tab, s));
   const reader = useStore((s) => readerDefaults(s));
@@ -271,7 +271,8 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round }) 
   const sourceOnly = showSource && !showRendered;
   const split = showSource && showRendered;
   const level = useOverflowLevel(ref, [kind, view, isPaper && !!(status && status.pending)]);
-  const pending = pendingCount(round);
+  // A paper counts its round's pending items; a Markdown tab passes its file's count.
+  const pending = count != null ? count : pendingCount(round);
   const goPage = (p) => updateTab(tab.id, { scrollRequest: { page: p, y: 0, top: true, at: Date.now() } });
   const pref = (k) => (tab[k] !== undefined && tab[k] !== null ? tab[k] : reader[k]);
   // Source files with an edit history: TeX, Markdown and HTML (disabled for standalone read-only documents; none for guests).

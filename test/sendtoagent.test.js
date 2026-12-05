@@ -51,8 +51,9 @@ test('the remembered field: Prompt or a Note card of this agent and draft; the o
 
 test('the menu, the panel switch and the focus; nothing is sent', () => {
   const files = read('web/components/FilesPanel.jsx');
-  assert.match(files, /\['claude', t\('Send to Claude'\)\], \['codex', t\('Send to Codex'\)\]/);
-  assert.match(files, /\.filter\(\(\[a\]\) => vis\.includes\(a\)\)/, 'only available agents');
+  // The sidebar's order and logos, without a hidden agent (the page itself: test/e2e.test.js).
+  assert.match(files, /return visibleAgents\(\(getState\(\)\.settings \|\| \{\}\)\.activityIcons\)/, 'only visible agents, in sidebar order');
+  assert.match(files, /icon: icon\[a\]/, 'each with its logo');
   assert.match(files, /picked\.length > 1 && picked\.some/, 'several picked items together');
   const send = read('web/sendtoagent.js');
   assert.match(send, /setState\(\{ activity: agent, lastAgent: agent \}\)/);

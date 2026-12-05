@@ -10,7 +10,7 @@ import { t } from '../i18n.js';
 import { errorToast, toast, confirmDialog, promptText, copyText } from '../actions.js';
 import { pageOutboundIp } from './Chrome.jsx';
 import { confirmRisky, cliValue } from './risky.jsx';
-import { desktop, desktopEdition, hasDesktop } from '../desktop.js';
+import { desktop, desktopEdition } from '../desktop.js';
 
 /** Whether this browser can use passkeys on this page (a secure context with WebAuthn). */
 export const passkeysSupported = () => typeof window !== 'undefined' && !!window.isSecureContext && browserSupportsWebAuthn();
@@ -73,12 +73,11 @@ export function PasskeySignIn({ onDone, blocked = false }) {
  */
 export function BrowserPasskeySignIn({ blocked = false, info = null }) {
   const [phase, setPhase] = useState(null); // null | { state: 'waiting', code } | { state: 'error', message }
-  const offered = !!(desktop && desktopEdition === 'remote' && hasDesktop('browserPasskeyStart') && info && info.passkeyHandoff && location.protocol === 'https:');
+  const offered = !!(desktop && desktopEdition === 'remote' && info && info.passkeyHandoff && location.protocol === 'https:');
   const [available, setAvailable] = useState(false);
   useEffect(() => {
     if (!offered) return undefined;
     api.get('/api/passkey/status', { origin: location.origin }).then((r) => setAvailable(!!r.available)).catch(() => {});
-    if (!hasDesktop('onBrowserPasskey')) return undefined;
     return desktop.onBrowserPasskey((ev) => {
       if (!ev || typeof ev !== 'object') return;
       if (ev.state === 'waiting') setPhase({ state: 'waiting', code: String(ev.code || '') });

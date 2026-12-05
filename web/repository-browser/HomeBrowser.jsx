@@ -3,6 +3,7 @@
 // actions) that opens Git repositories into the editing workbench.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
+import { visibleAgents } from '../../shared/activity.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { promptText, errorToast, closeRepo, openDirectoryWorkspace } from '../actions.js';
@@ -304,8 +305,8 @@ export function HomeBrowser({ workspace = null }) {
               <p class="muted small">{t('You can also drop files here to upload them.')}</p>
               <div class="browser-actions">
                 <button class="btn small" onClick={() => setUploading(true)}><IconUpload size={15} /> {t('Upload')}</button>
-                {['codex', 'claude'].map((a) => (
-                  <button key={a} class="btn small" onClick={() => openDirectoryWorkspace(listing.path, a)}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {a === 'codex' ? 'Codex' : 'Claude Code'}</button>
+                {visibleAgents(getState().settings?.activityIcons).map((a) => (
+                  <button key={a} class="btn small" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {a === 'codex' ? 'Codex' : 'Claude Code'}</button>
                 ))}
               </div>
             </div>

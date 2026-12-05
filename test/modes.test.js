@@ -84,6 +84,11 @@ test('authenticated mode requires sign-in', async () => {
   const auth = await (await get(`${base}/api/auth`)).json();
   assert.equal(auth.mode, 'auth');
   assert.equal(auth.authenticated, false);
+  // Before sign-in: the server's version and the one desktop version it requires.
+  const required = JSON.parse(fs.readFileSync(new URL('../electron/package.json', import.meta.url), 'utf8')).version;
+  assert.equal(auth.version, JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
+  assert.equal(auth.desktopVersion, required);
+  assert.ok(!('desktopMin' in auth) && !('desktopFeatures' in auth));
   assert.equal((await get(`${base}/api/settings`)).status, 401);
   const visit = await (await fetch(`${base}/api/session/visit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
   assert.equal(visit.authenticated, false);
@@ -100,6 +105,7 @@ test('local mode: no sign-in from this computer', async () => {
   const auth = await (await get(`${base}/api/auth`)).json();
   assert.equal(auth.mode, 'local');
   assert.equal(auth.authenticated, true);
+  assert.equal(auth.desktopVersion, JSON.parse(fs.readFileSync(new URL('../electron/package.json', import.meta.url), 'utf8')).version);
   const settings = await get(`${base}/api/settings`);
   assert.equal(settings.status, 200);
   assert.equal((await settings.json()).configDir, cfg);

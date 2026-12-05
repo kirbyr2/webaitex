@@ -12,6 +12,7 @@ import { redact } from '../../shared/message.js';
 import { openLightbox } from './Chrome.jsx';
 import { renderMarkdown, codeBlockText } from '../markdown.js';
 import { fileRefClick } from '../filerefs.js';
+import { isMac } from '../prefs.js';
 import { replyBase } from '../replynotes.jsx';
 import { effortLabel } from './AgentPanel.jsx';
 import { IconCopy, IconInfo, IconImage, IconEdit, IconRefresh, IconCodex, IconClaude } from './icons.jsx';
@@ -51,14 +52,32 @@ export function messageImages(msg) {
 }
 
 /**
+ * Markdown with file links that work like a reply's (filerefs.js): left click
+ * opens and focuses, middle or Cmd/Ctrl click opens in the background, Shift
+ * focuses, hovering shows the excerpt, Back returns here. Links resolve
+ * against the repository and the conversation's working directory.
+ * onOpen: called after a left click opened a link in the foreground.
+ */
+export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null }) {
+  const repo = getState().repo && getState().repo.path;
+  return (
+    <div class={className} data-chat-cwd={cwd || repo || undefined}
+      onClick={(e) => { if (fileRefClick(e) && onOpen && e.button === 0 && !(isMac ? e.metaKey : e.ctrlKey)) onOpen(); }}
+      onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
+      onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref')) e.preventDefault(); }}
+      dangerouslySetInnerHTML={{ __html: renderMarkdown(text, { roots: [repo, cwd] }) }} />
+  );
+}
+
+/**
  * A user message as Markdown with its images below (an image-only message
  * shows just the images, with no text container).
  */
-export function UserMessageBody({ text, images }) {
+export function UserMessageBody({ text, images, cwd = null }) {
   const gallery = images.map((im) => ({ src: imageSrc(im), name: im.name })).filter((x) => x.src);
   return (
     <>
-      {(text || '').trim() && <div class="md user-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(text, { roots: [getState().repo && getState().repo.path] }) }} />}
+      {(text || '').trim() && <FileRefMarkdown className="md user-md" text={text} cwd={cwd} />}
       {images.length > 0 && (
         <div class="msg-images">
           {images.map((im, i) => {
@@ -71,14 +90,14 @@ export function UserMessageBody({ text, images }) {
   );
 }
 
-export function UserMessage({ msg, agent, sessionId }) {
+export function UserMessage({ msg, agent, sessionId, cwd = null }) {
   const [showDetails, setShowDetails] = useState(false);
   const images = messageImages(msg);
   const copy = () => copyText(msg.text || '');
   return (
     <div class={`msg user ${msg.pending ? 'pending' : ''} ${images.length && !(msg.text || '').trim() ? 'image-only' : ''}`} data-msg-id={msg.id}>
       <UserMark />
-      <UserMessageBody text={msg.text} images={images} />
+      <UserMessageBody text={msg.text} images={images} cwd={cwd} />
       <div class="msg-actions" data-ui>
         {sessionId && !msg.pending && (
           <button class="btn icon tiny" data-action="edit-message" title={t('Edit message')} aria-label={t('Edit message')}

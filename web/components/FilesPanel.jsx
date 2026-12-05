@@ -9,7 +9,7 @@ import { openShareDialog } from './ShareDialog.jsx';
 import { rootCheck, linkItems, rootState, outsideTip } from '../links.js';
 import { openEntryDialog, isEntryName, openEntryFile, moveIntoRoot } from './Projects.jsx';
 import { useStore, setState, getState } from '../store.js';
-import { visibleActivities } from '../../shared/activity.js';
+import { visibleAgents } from '../../shared/activity.js';
 import { sendToAgent } from '../sendtoagent.js';
 import { t, fmtAgo } from '../i18n.js';
 import { openRepo, openDirectoryWorkspace, closeRepo, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, REPO_FILES_MIME } from '../actions.js';
@@ -136,10 +136,11 @@ export async function openRepoMenu(ev, repo) {
 
 /** Send to Claude / Send to Codex for the items, one per available agent. */
 function sendItems(items) {
-  const vis = visibleActivities((getState().settings || {}).activityIcons);
-  return [['claude', t('Send to Claude')], ['codex', t('Send to Codex')]]
-    .filter(([a]) => vis.includes(a))
-    .map(([a, label]) => ({ label, action: `send-to-${a}`, onClick: () => { setState({ treePicked: [] }); sendToAgent(a, items); } }));
+  const label = { claude: t('Send to Claude'), codex: t('Send to Codex') };
+  // The sidebar's logos, in its order, without a hidden agent.
+  const icon = { claude: <IconClaude size={15} />, codex: <IconCodex size={15} /> };
+  return visibleAgents((getState().settings || {}).activityIcons)
+    .map((a) => ({ label: label[a], icon: icon[a], action: `send-to-${a}`, onClick: () => { setState({ treePicked: [] }); sendToAgent(a, items); } }));
 }
 
 async function openTreeMenu(ev, e) {

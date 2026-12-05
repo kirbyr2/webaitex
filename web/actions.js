@@ -15,7 +15,7 @@ import { t, browserLanguage, saveLanguage, clearSavedLanguage } from './i18n.js'
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { newViewPrefs } from './prefs.js';
-import { visibleActivities } from '../shared/activity.js';
+import { visibleActivities, visibleAgents } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
 
@@ -177,7 +177,7 @@ export async function openResolved(r) {
 export async function loadSettings() {
   const r = await api.get('/api/settings');
   // The interface language is per browser: a saved choice, else the device preferences.
-  setState({ settings: { ...r.settings, language: browserLanguage() }, ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, desktopVersion: r.desktopVersion, desktopMin: r.desktopMin, desktopFeatures: r.desktopFeatures || [], checkout: r.checkout, listen: r.listen || null, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
+  setState({ settings: { ...r.settings, language: browserLanguage() }, ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, checkout: r.checkout, listen: r.listen || null, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
 }
 
 /** Download a URL with the browser's normal download flow (its save location preferences apply). */
@@ -333,6 +333,33 @@ export function flushWorkspaceSave() {
 /** Switching repositories closes the previous repository's notification popups (sign-in alerts stay). */
 function dismissPopupsOf(repoPath) {
   if (repoPath) setState((s) => ({ popups: (s.popups || []).filter((ev) => !ev.repo || ev.repo !== repoPath) }));
+}
+
+/**
+ * The counts on Markdown tabs' changes buttons: each file's changed passages
+ * in the latest Markdown round, until its comparison is opened (server/mdrounds.js).
+ */
+export async function loadMarkdownCounts() {
+  const repo = getState().repo;
+  if (!repo || repo.directoryOnly) return;
+  try {
+    const r = await api.get('/api/markdown/counts', { repo: repo.path });
+    if (getState().repo?.path === repo.path) setState({ markdownCounts: r });
+  } catch { /* signed out or gone */ }
+}
+function clearMarkdownCount(rel) {
+  const c = getState().markdownCounts;
+  if (!c || !c.counts || !(rel in c.counts)) return;
+  const counts = { ...c.counts };
+  delete counts[rel];
+  setState({ markdownCounts: { ...c, counts } });
+}
+/** The comparison of a Markdown file was opened: its count clears here and on every device. */
+export function markMarkdownSeen(rel) {
+  const s = getState();
+  if (!s.repo || !(s.markdownCounts?.counts || {})[rel]) return;
+  clearMarkdownCount(rel);
+  api.post('/api/markdown/seen', { repo: s.repo.path, path: rel, id: s.markdownCounts.id }).catch(() => {});
 }
 
 export async function openRepo(repo) {
@@ -518,7 +545,7 @@ export async function applyStateReset(repoPath) {
   lastSaved = '';
   savedParts = {};
   setState({
-    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, paperStatus: {},
+    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, paperStatus: {},
     elementSelection: null, elementDrag: null, draftClose: null, activeNoteId: null, popupNoteId: null,
   });
   await openRepo(repoPath);
@@ -932,7 +959,10 @@ export function handleLive(msg) {
       if (msg.event) onAgentEvent(msg.event);
       break;
     case 'markdown-round':
-      setState({ markdownRound: { id: msg.id, changed: msg.changed, at: Date.now() } });
+      setState({ markdownRound: { id: msg.id, changed: msg.changed, at: Date.now() }, markdownCounts: { id: msg.id, counts: msg.counts || {} } });
+      break;
+    case 'markdown-seen':
+      clearMarkdownCount(msg.path);
       break;
     case 'task-end':
       onTaskEnd(msg);
@@ -974,6 +1004,7 @@ export function handleLive(msg) {
       setState({ tasks: {} });
       for (const task of msg.tasks || []) onTaskState(task, {});
       for (const conv of msg.queues || []) applyQueue(conv);
+      loadMarkdownCounts();
       break;
     case 'revoked':
       clearDirectoryCache();
@@ -1680,7 +1711,7 @@ export function newConversation(agent, tab) {
 
 /** The leftmost agent shown in the sidebar icon row (Settings → UI → Panel icon layout), or null. */
 export function firstVisibleAgent(s = getState()) {
-  return visibleActivities(s.settings?.activityIcons).find((id) => id === 'codex' || id === 'claude') || null;
+  return visibleAgents(s.settings?.activityIcons)[0] || null;
 }
 
 /**

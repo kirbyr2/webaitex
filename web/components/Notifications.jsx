@@ -2,6 +2,7 @@
 // workbench popups in the upper right, desktop system notifications for
 // background tabs, and the links in Telegram / email messages.
 import { holdClock, holdDuration } from '../holdui.js';
+import { desktop } from '../desktop.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
@@ -38,7 +39,7 @@ const SYSTEM_KEY = 'webaitex-system-notifications';
  * minimized, hidden in the background or not focused; a click restores the
  * window and calls back with the notification's id.
  */
-export const desktopApp = typeof window !== 'undefined' && window.webaitexDesktop && typeof window.webaitexDesktop.notify === 'function' ? window.webaitexDesktop : null;
+export const desktopApp = desktop;
 const desktopEvents = new Map(); // native notification id -> event
 let desktopSeq = 0;
 // The part of an event a notification's click needs (the app hands it to the
@@ -56,11 +57,10 @@ if (desktopApp) {
   });
 }
 
-// A browser asks first (this browser's switch). A desktop app with a menu bar
-// has the switch there (Show System Notifications), and notify() answers false when it is off.
-const desktopDecides = () => !!desktopApp && typeof desktopApp.reportState === 'function';
+// A browser asks first (this browser's switch). The desktop app has the switch
+// in its menu bar (Show System Notifications), and notify() answers false when it is off.
 const systemEnabled = () => {
-  if (desktopDecides()) return true;
+  if (desktopApp) return true;
   try { const v = localStorage.getItem(SYSTEM_KEY); return v === '1' || (v === null && !!desktopApp); } catch { return !!desktopApp; }
 };
 const systemUsable = () => systemEnabled() && typeof Notification !== 'undefined' && Notification.permission === 'granted';
@@ -214,9 +214,6 @@ function fmtUntil(ms) { return new Date(ms).toLocaleTimeString([], { hour: '2-di
 function EventTable({ view }) {
   const [system, setSystem] = useState(systemEnabled);
   const [perm, setPerm] = useState(typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
-  const [desk, setDesk] = useState(null); // the desktop app's state: { notifications, keepInBackground, platform }
-  useEffect(() => { if (desktopApp) desktopApp.state().then(setDesk).catch(() => {}); }, []);
-  const setKeep = async (on) => { try { const v = await desktopApp.setKeepInBackground(on); setDesk({ ...desk, keepInBackground: v }); } catch (e) { errorToast(e); } };
   const put = async (events, extra = {}) => {
     try { setState({ notifications: await api.put('/api/notifications/events', { events, linkBase: location.origin, ...extra }) }); } catch (e) { errorToast(e); }
   };
@@ -268,15 +265,8 @@ function EventTable({ view }) {
         <div key={c} class="channel-result bad small" data-delivery-error={c} role="alert">{c === 'telegram' ? 'Telegram' : t('Email')} · {new Date(view.lastErrors[c].at).toLocaleString()}: {view.lastErrors[c].message}</div>
       ))}
       <label class="check"><input type="checkbox" role="switch" data-setting="sound" checked={view.sound} onChange={(e) => put({}, { sound: e.currentTarget.checked })} /> {t('Play a sound with workbench popups')}</label>
-      {/* Desktop apps from 0.2.7 keep these in their menu bar (File menu): nothing desktop-only here. */}
-      {desktopDecides() ? null : desktopApp ? (
-        <div class="desktop-notify" data-desktop-notifications>
-          <label class="check"><input type="checkbox" role="switch" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('System notifications when the window is minimized, in the background or not in focus (this app)')}</label>
-          {desk && !desk.notifications && <div class="muted small">{t('This system does not support notifications for this app; workbench popups are shown instead.')}</div>}
-          {desk && <label class="check"><input type="checkbox" role="switch" data-setting="keep-in-background" checked={desk.keepInBackground} onChange={(e) => setKeep(e.currentTarget.checked)} /> {t(desk.platform === 'darwin' ? 'Keep running when the window is closed (menu bar icon)' : 'Keep running when the window is closed (tray icon)')}</label>}
-          <div class="muted small">{t('Native notifications use this app’s connection to the server: they stop when you quit the app. The event selection, pauses and the sound setting above apply; Telegram and email are not affected.')}</div>
-        </div>
-      ) : <label class="check"><input type="checkbox" role="switch" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('Desktop notifications when this tab is in the background (this browser)')}</label>}
+      {/* The desktop app keeps these in its menu bar (File menu): nothing desktop-only here. */}
+      {!desktopApp && <label class="check"><input type="checkbox" role="switch" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('Desktop notifications when this tab is in the background (this browser)')}</label>}
       {!desktopApp && system && perm !== 'granted' && <div class="muted small">{perm === 'denied' ? t('The browser blocked notifications for this site; workbench popups are shown instead.') : t('The browser has not allowed notifications yet; workbench popups are shown instead.')}</div>}
       {view.linkBase && <div class="muted small">{t('Links in messages open {u}', { u: view.linkBase })}</div>}
     </section>

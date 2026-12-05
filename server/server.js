@@ -34,7 +34,7 @@ import { paperCompletions, mathPreview, resolveGraphic } from './texassist.js';
 import { conversationMeta, setConversationMeta } from './conversations.js';
 import * as notify from './notify.js';
 import { watchAgents } from './notify-agents.js';
-import { startMarkdownRound, endMarkdownRound, markdownChange, markdownSources } from './mdrounds.js';
+import { startMarkdownRound, endMarkdownRound, markdownChange, markdownSources, markdownCounts, markMarkdownSeen } from './mdrounds.js';
 import { refPreview, linePreview } from './texrefpreview.js';
 import { lockOwner, releaseLock } from './codexlock.js';
 import * as fsops from './fsops.js';
@@ -52,10 +52,10 @@ import { localDenial, isLoopbackHost } from './localmode.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-// The lowest desktop app this server and its web app support, and the web
-// features that need a newer one (shared/compat.json, read once at start).
-const COMPAT = JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'compat.json'), 'utf8'));
-const DESKTOP_VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'electron', 'package.json'), 'utf8')).version; } catch { return null; } })();
+// The one desktop version this release works with: electron/package.json's
+// in this checkout (a release check keeps it at most the server version, and
+// equal to it when electron/ changed). Reported before sign-in in both modes.
+const DESKTOP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'electron', 'package.json'), 'utf8')).version;
 
 // 'auth' (browser sign-in, for remote use) or 'local' (no sign-in, this computer only); set by startServer.
 let MODE = 'auth';
@@ -225,7 +225,7 @@ const repoOf = (v) => assertRepo(v);
 // apps), and the Host header as received, so that the sign-in screen can warn
 // when a reverse proxy drops the port before any sign-in is attempted.
 route('GET', '/api/auth', async ({ session, req }) => {
-  const common = { version: VERSION, desktopMin: COMPAT.desktopMin, desktopFeatures: COMPAT.desktopFeatures, host: req.headers.host || '', language: loadConfig().language, passkeyHandoff: true };
+  const common = { version: VERSION, desktopVersion: DESKTOP_VERSION, host: req.headers.host || '', language: loadConfig().language, passkeyHandoff: true };
   if (LOCAL()) return { mode: 'local', authenticated: true, verify: false, sessionId: session.id, ...common };
   const stale = !session && auth.lookupAny(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
   return { mode: 'auth', authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, ...common };
@@ -525,7 +525,7 @@ route('POST', '/api/logout', async ({ req, res, session }) => {
   return { ok: true };
 });
 
-route('GET', '/api/settings', async () => ({ settings: settingsView(), root: effectiveRoot(), texTools: texStatus(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, desktopVersion: DESKTOP_VERSION, desktopMin: COMPAT.desktopMin, desktopFeatures: COMPAT.desktopFeatures, checkout: ROOT, listen: listening && { host: listening.host, port: listening.port, overrides: listening.overrides }, home: process.env.HOME, encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
+route('GET', '/api/settings', async () => ({ settings: settingsView(), root: effectiveRoot(), texTools: texStatus(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, checkout: ROOT, listen: listening && { host: listening.host, port: listening.port, overrides: listening.overrides }, home: process.env.HOME, encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
 route('PUT', '/api/settings', async ({ body }) => {
   const patch = await checkSettings(body, { local: LOCAL() });
   const prev = { ...loadConfig() };
@@ -920,6 +920,14 @@ route('POST', '/api/repo/delete', async ({ body }) => {
 });
 route('PUT', '/api/repo/upload', async ({ url, req }) => files.saveUpload(repoOf(q(url, 'repo')), q(url, 'dir') || '.', q(url, 'name'), q(url, 'conflict') || 'fail', req), { rawBody: true });
 route('GET', '/api/markdown/changes', async ({ url }) => markdownChange(repoOf(q(url, 'repo')), String(q(url, 'path') || '')));
+// The counts on Markdown tabs' changes buttons, and clearing one when its comparison is opened (every device).
+route('GET', '/api/markdown/counts', async ({ url }) => markdownCounts(repoOf(q(url, 'repo'))));
+route('POST', '/api/markdown/seen', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  const rel = String(body.path || '');
+  if (markMarkdownSeen(repo, rel, typeof body.id === 'string' ? body.id : null)) broadcastRepo(repo, { type: 'markdown-seen', path: rel });
+  return { ok: true };
+});
 route('GET', '/api/repo/workspace', async ({ url }) => ({ workspace: getRepoContext(repoOf(q(url, 'repo'))).loadWorkspace() }));
 route('PUT', '/api/repo/workspace', async ({ body }) => {
   const ws = body.workspace && typeof body.workspace === 'object' && !Array.isArray(body.workspace) ? body.workspace : {};
@@ -1437,7 +1445,7 @@ agents.on('taskEnd', async ({ repo, agent, sessionId, task, status, stopReason }
   broadcastRepo(repo, { type: 'task-end', agent, sessionId, task, status, stopReason: stopReason || null });
   // One net comparison per task, recorded when it finished or was stopped (not when it failed).
   const record = status !== 'failed';
-  endMarkdownRound(repo, task, { record }).then((changed) => { if (changed && changed.length) broadcastRepo(repo, { type: 'markdown-round', id: task.id, changed }); }).catch((e) => console.error('markdown round', e));
+  endMarkdownRound(repo, task, { record }).then((changed) => { if (changed && changed.length) broadcastRepo(repo, { type: 'markdown-round', id: task.id, changed, counts: markdownCounts(repo).counts }); }).catch((e) => console.error('markdown round', e));
   if (task && task.roundId) {
     try { await getRepoContext(repo).review.endRound(task.roundId, { record }); } catch (e) { console.error('review', e); }
   }
@@ -1703,7 +1711,7 @@ route('POST', '/api/html/token', async ({ body, session }) => {
 let listening = null; // { host, port, proto, overrides, startedAt }
 
 function statusReport() {
-  return { running: true, pid: process.pid, version: VERSION, desktopVersion: DESKTOP_VERSION, desktopMin: COMPAT.desktopMin, checkout: ROOT, mode: MODE, ...listening };
+  return { running: true, pid: process.pid, version: VERSION, desktopVersion: DESKTOP_VERSION, checkout: ROOT, mode: MODE, ...listening };
 }
 
 function startControlSocket() {

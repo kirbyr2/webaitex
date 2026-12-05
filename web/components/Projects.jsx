@@ -16,12 +16,12 @@ import { openRepo, openResolved, openTarget, openDirectoryWorkspace, closeRepo, 
 import { MoveDialog } from '../repository-browser/transfer.jsx';
 import { NewRepoScreen } from '../repository-browser/NewRepo.jsx';
 import { refreshBrowser } from '../repository-browser/core.js';
+import { desktop, desktopEdition } from '../desktop.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { IconRepo, IconFolder, IconFile, IconPlus, IconRecent, IconMore } from './icons.jsx';
 
-const bridge = typeof window !== 'undefined' && window.webaitexDesktop && typeof window.webaitexDesktop.onProjects === 'function' ? window.webaitexDesktop : null;
-/** 'local' or 'remote' in a desktop app, else null. */
-export const desktopEdition = bridge ? bridge.edition : null;
+const bridge = desktop;
+export { desktopEdition };
 /** Electron Local: projects are chosen with the system's dialogs (the server's files are this computer's). */
 export const nativeProjects = desktopEdition === 'local';
 

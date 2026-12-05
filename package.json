@@ -1,6 +1,6 @@
 {
   "name": "webaitex",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "private": true,
   "description": "PDF-first LaTeX workbench for mathematics researchers, with native Codex and Claude Code agents",
   "license": "MIT",
@@ -53,6 +53,7 @@
     "bin",
     "server",
     "shared",
+    "electron/package.json",
     "dist",
     "README.md",
     "LICENSE"

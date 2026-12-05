@@ -10,7 +10,7 @@ import { useStore, setState, getState } from '../store.js';
 import { updateNote, deleteNote, errorToast, findNote, attachmentUrl, addImages, droppedImages, unreadableImageToast } from '../actions.js';
 import { noteUsesCapture } from '../../shared/draftmodel.js';
 import { captureNote, noteHasText } from '../notes.js';
-import { visibleActivities } from '../../shared/activity.js';
+import { visibleAgents } from '../../shared/activity.js';
 import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { api } from '../api.js';
 import { wordAtOffset } from '../../shared/texlocate.js';
@@ -175,8 +175,7 @@ const QUOTE_TIP_DELAY = 350;
  * the selected sidebar panel): { controls: [{ agent, primary }], enter }.
  */
 export function noteSendControls(s) {
-  const vis = visibleActivities(s.settings?.activityIcons);
-  const agents = ['codex', 'claude'].filter((a) => vis.includes(a));
+  const agents = visibleAgents(s.settings?.activityIcons);
   if (!agents.length) return { controls: [], enter: null };
   if (agents.length === 1) return { controls: [{ agent: agents[0], primary: true }], enter: agents[0] };
   // The open agent panel, else the leftmost visible agent, has the full Send button and takes Enter.

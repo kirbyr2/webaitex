@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { clearDirectoryCache } from '../repository-browser/core.js';
 import { useStore, setState, getState } from '../store.js';
+import { allAgentsOrdered } from '../../shared/activity.js';
 import { t, LANGUAGES } from '../i18n.js';
 import { shareUrl } from './ShareDialog.jsx';
 import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode } from '../actions.js';
@@ -17,7 +18,7 @@ import {
 import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
 import { confirmRisky, cliText, cliValue } from './risky.jsx';
-import { desktop, hasDesktop, desktopEdition, desktopVersion, missingFeaturesLine } from '../desktop.js';
+import { desktop, desktopEdition, desktopVersion } from '../desktop.js';
 import { isSingleEmoji, DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
 
 const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
@@ -77,7 +78,7 @@ function TextSetting({ k, label, help, placeholder, type = 'text', settings, min
  */
 function RootSetting({ settings, info }) {
   const [local, setLocal] = useState(null);
-  const remote = desktopEdition === 'remote' && hasDesktop('localRoot');
+  const remote = desktopEdition === 'remote';
   useEffect(() => {
     if (!remote) return undefined;
     let live = true;
@@ -151,7 +152,7 @@ function CategoryList() {
       {cats.map((c) => (
         <button key={c.id} role="listitem" class="settings-cat" data-page={c.id} onClick={() => go(c.id)} title={t('Open {x} settings', { x: c.label })}>
           <span class="settings-cat-text"><b>{c.label}</b><span class="muted small">{c.help}</span></span>
-          {c.id === 'agents' && agentAuth && <span class="settings-cat-badges">{['codex', 'claude'].map((a) => <span key={a} class={`dot ${agentAuth[a] && agentAuth[a].signedIn ? 'ok' : 'bad'}`} title={`${AGENT_NAME[a]}: ${agentAuth[a] && agentAuth[a].signedIn ? t('Signed in') : t('Not signed in')}`} />)}</span>}
+          {c.id === 'agents' && agentAuth && <span class="settings-cat-badges">{allAgentsOrdered(getState().settings?.activityIcons).map((a) => <span key={a} class={`dot ${agentAuth[a] && agentAuth[a].signedIn ? 'ok' : 'bad'}`} title={`${AGENT_NAME[a]}: ${agentAuth[a] && agentAuth[a].signedIn ? t('Signed in') : t('Not signed in')}`} />)}</span>}
           <IconChevronRight size={14} />
         </button>
       ))}
@@ -441,7 +442,8 @@ function AgentList() {
   useEffect(() => { loadCapabilities(); }, []); // sign-in state only; the model list is not refreshed here
   return (
     <section>
-      {['codex', 'claude'].map((a) => {
+      {/* Both agents, also a hidden one (it can still be signed in and configured), in the sidebar's order. */}
+      {allAgentsOrdered(getState().settings?.activityIcons).map((a) => {
         const st = agentAuth && agentAuth[a];
         const Icon = a === 'codex' ? IconCodex : IconClaude;
         return (
@@ -861,14 +863,12 @@ function SharingPage() {
 /** Settings → About: the server's version and, in a desktop app, the app's. */
 function AboutPage() {
   const info = useStore((s) => s.serverInfo || {});
-  const line = missingFeaturesLine(info.desktopFeatures);
   return (
     <section class="about-page" data-about>
       <h4>WebAiTeX</h4>
       <div class="problem-path"><span class="muted small">{t('Server')}</span><code data-about-server>{info.version || '—'}</code></div>
-      {desktop && <div class="problem-path"><span class="muted small">{desktopEdition === 'remote' ? t('Desktop app (Electron Remote)') : t('Desktop app (Electron Local)')}</span><code data-about-desktop>{desktopVersion || t('older than 0.2.7')}</code></div>}
-      {line && <p class="muted small" data-missing-features>{line}</p>}
-      <p class="muted small">{t('The server and the desktop app have separate versions. Each states the lowest version it needs from the other, so most server updates need no desktop rebuild.')}</p>
+      {desktop && <div class="problem-path"><span class="muted small">{desktopEdition === 'remote' ? t('Desktop app (Electron Remote)') : t('Desktop app (Electron Local)')}</span><code data-about-desktop>{desktopVersion}</code></div>}
+      <p class="muted small">{t('Each server release requires exactly one desktop app version, the one included in that release. The desktop app checks it when it connects; its About shows the result.')}</p>
       <div class="muted small">{t('Configuration')}: <code>{info.configDir}</code></div>
     </section>
   );

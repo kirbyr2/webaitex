@@ -10,7 +10,7 @@ import { api } from '../api.js';
 import { loadText } from '../doccache.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { updateTab, sendDraft, targetAgent, openPath, openIndependentPreview, updateNote, getDraft } from '../actions.js';
+import { updateTab, sendDraft, targetAgent, openPath, openIndependentPreview, updateNote, getDraft, markMarkdownSeen } from '../actions.js';
 import { ReturnControl } from './ReturnControl.jsx';
 import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
 import { editorApis, previewApis } from '../panes.js';
@@ -24,7 +24,6 @@ import { quoteInRect } from '../rectquote.js';
 import { copyMathSource } from '../math.js';
 import { NoteEditor } from './NoteEditor.jsx';
 import { Toolbar, SplitBody } from './DocToolbar.jsx';
-import { latestRound } from '../reviews.js';
 import { DocFind } from './DocFind.jsx';
 import { lastZone } from '../focuszone.js';
 import { toggleElementSelection } from '../drafts.js';
@@ -616,8 +615,8 @@ function MdSource({ tab, onText, onUserScroll }) {
 
 export function MarkdownTab({ tab }) {
   const repo = useStore((s) => s.repo);
-  // The changes button counts the repository's latest round, as in a paper tab.
-  const round = useStore((s) => latestRound(s.reviews));
+  // The changes button: this file's changed passages in the latest Markdown round, until its comparison is opened.
+  const count = useStore((s) => (s.markdownCounts?.counts || {})[tab.path] || 0);
   const fsChange = useStore((s) => s.fsChange);
   const [text, setText] = useState(null);
   const [error, setError] = useState(null);
@@ -666,7 +665,7 @@ export function MarkdownTab({ tab }) {
 
   return (
     <div class="paper-tab md-tab" data-tab-pane={tab.id}>
-      <Toolbar tab={tab} kind="markdown" pageInfo={{}} onFind={openFind} round={round} />
+      <Toolbar tab={tab} kind="markdown" pageInfo={{}} onFind={openFind} count={count} />
       {find && <DocFind pane={find.pane} focusAt={find.at} version={text} onClose={() => setFind(null)}
         source={{ editor: () => editorApis.get(tab.id)?.current?.editor?.() }}
         preview={{ root: () => previewApis.get(tab.id)?.current?.findRoot(), scroller: () => previewApis.get(tab.id)?.current?.scroller(), win: () => window }} />}
@@ -706,7 +705,12 @@ function MarkdownChanges({ tab }) {
   const [error, setError] = useState(null);
   const [showSource, setShowSource] = useState(tab.reviewFirst === 'source');
   useEffect(() => {
-    api.get('/api/markdown/changes', { repo: repo.path, path: tab.path }).then((r) => { setData(r); setError(null); }).catch((e) => setError(e.message));
+    api.get('/api/markdown/changes', { repo: repo.path, path: tab.path }).then((r) => {
+      setData(r);
+      setError(null);
+      // Seen: the count on the changes button clears (every device) until a new round changes the file.
+      if (r && r.change) markMarkdownSeen(tab.path);
+    }).catch((e) => setError(e.message));
   }, [tab.path, round && round.at]);
   const resolveImage = (u) => {
     if (!u) return '';

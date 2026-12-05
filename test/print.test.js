@@ -53,7 +53,7 @@ test('PDF opens the original file: a new browser tab, or the system app in the d
   assert.equal(lastBuiltOnly({ state: 'idle', pending: true }), true);
   assert.equal(lastBuiltOnly({ state: 'idle', queued: false, pending: false }), false);
   const src = read('web/print.js');
-  assert.match(src, /hasDesktop\('openPdf'\)/);
+  assert.match(src, /if \(desktop\) \{[\s\S]*desktop\.openPdf\(/);
   assert.match(src, /window\.open\(url, '_blank', 'noopener'\)/);
   assert.match(src, /A build is running: the last built PDF is opened\./);
 });

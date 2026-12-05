@@ -5,7 +5,7 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { openPath, errorToast, toast, confirmDialog, promptText, buildPaper, activeTab, copyText, appendToDraft } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
-import { visibleActivities } from '../../shared/activity.js';
+import { visibleAgents } from '../../shared/activity.js';
 
 /** Text of a diagnostic for copying or quoting to an agent. */
 export function diagnosticText(d) {
@@ -16,8 +16,7 @@ export function diagnosticText(d) {
 function diagnosticMenu(e, d, root) {
   e.preventDefault();
   const s = getState();
-  const vis = visibleActivities(s.settings?.activityIcons);
-  const agents = ['codex', 'claude'].filter((a) => vis.includes(a));
+  const agents = visibleAgents(s.settings?.activityIcons);
   const tab = (s.tabs || []).find((x) => x.type === 'paper' && x.root === root) || activeTab();
   const text = `${t('Fix this LaTeX build problem:')}\n\n\`\`\`\n${diagnosticText(d)}\n\`\`\``;
   const name = { codex: 'Codex', claude: 'Claude Code' };

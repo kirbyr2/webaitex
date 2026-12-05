@@ -8,7 +8,7 @@
 import { getState, setState, subscribe } from './store.js';
 import { keyBindings } from './prefs.js';
 import { availableActions, runKeyAction } from './keyactions.js';
-import { desktop, hasDesktop } from './desktop.js';
+import { desktop } from './desktop.js';
 import { flushPendingSaves } from './components/TextFilePane.jsx';
 import { promptText } from './actions.js';
 import { t } from './i18n.js';
@@ -31,7 +31,7 @@ extra.set('save', saveFromMenu);
 // File → Open Link…: the link is asked for here, then opened by the app (one path for every link).
 extra.set('openLink', async () => {
   const url = await promptText(t('Open Link'), '', { placeholder: 'https://…/?repo=…  or  webaitex://…' });
-  if (url && url.trim() && hasDesktop('openLink')) desktop.openLink(url.trim());
+  if (url && url.trim() && desktop) desktop.openLink(url.trim());
 });
 // Root… and Change Server Address… → Open the server root setting: web Settings at that field.
 extra.set('openRootSetting', () => setState({ activity: 'settings', settingsPage: 'ui', settingsAnchor: { id: 'root-setting', at: Date.now() } }));
@@ -57,7 +57,7 @@ function menuState(s = getState()) {
 }
 
 export function startDesktopMenu() {
-  if (!hasDesktop('reportState')) return;
+  if (!desktop) return;
   let last = '';
   let timer = null;
   const report = (force = false) => {
@@ -74,7 +74,7 @@ export function startDesktopMenu() {
   // Focus moves between windows: the menu follows the focused one.
   window.addEventListener('focus', () => report(true));
   report(true);
-  if (hasDesktop('onMenuAction')) {
+  if (desktop) {
     desktop.onMenuAction((id) => {
       if (typeof id !== 'string') return;
       if (Date.now() - (lastKey.get(id) || 0) < 300) return;
@@ -82,7 +82,7 @@ export function startDesktopMenu() {
       runKeyAction(id);
     });
   }
-  if (hasDesktop('menuShortcuts')) {
+  if (desktop) {
     Promise.resolve(desktop.menuShortcuts()).then((list) => { if (Array.isArray(list)) setState({ nativeShortcuts: list }); }).catch(() => {});
   }
 }

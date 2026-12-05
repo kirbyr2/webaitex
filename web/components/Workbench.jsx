@@ -2,7 +2,7 @@
 // document area, resizable side by side or vertically; global shortcuts.
 import { lastZone } from '../focuszone.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { visibleActivities, activityIds } from '../../shared/activity.js';
+import { visibleActivities, visibleAgents, activityIds } from '../../shared/activity.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath, openDirectoryWorkspace, saveSettings } from '../actions.js';
@@ -229,6 +229,8 @@ function SidebarPanel() {
 function HomeTools() {
   const repo = useStore((s) => s.repo);
   const dir = useStore((s) => (s.repo && s.repo.directoryOnly ? s.repo.path : s.browserPath) || '');
+  // The agents' buttons in the sidebar's order, without a hidden agent.
+  const agents = useStore((s) => visibleAgents(s.settings?.activityIcons).join(',')).split(',').filter(Boolean);
   return (
     <div class="panel home-tools">
       <div class="panel-title">{t('Repositories')}</div>
@@ -238,7 +240,7 @@ function HomeTools() {
         <code class="home-dir" title={dir}>{dir}</code>
         <p class="muted small">{t('Codex, Claude Code and the terminal start in this folder.')}</p>
         <div class="browser-actions">
-          {['codex', 'claude'].map((a) => (
+          {agents.map((a) => (
             <button key={a} class="btn small" data-agent={a} disabled={!dir} onClick={() => {
               if (repo && repo.directoryOnly) setState({ activity: a, lastAgent: a });
               else openDirectoryWorkspace(dir, a);

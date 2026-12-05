@@ -94,8 +94,8 @@ async function status() {
   const ov = s.overrides || {};
   const next = hostPort(ov.host ? ov.host.value : saved.host, ov.port ? ov.port.value : saved.port);
   console.log(`WebAiTeX ${s.version} is running (pid ${s.pid}, since ${new Date(s.startedAt).toLocaleString()})`);
-  if (s.checkout) console.log(`Server version: ${s.version}   Desktop app version in this checkout: ${s.desktopVersion || 'unknown'}   (${s.checkout})`);
-  if (s.desktopMin) console.log(`Supports desktop apps from ${s.desktopMin} up to its own version (a desktop app needs a server at least as new as itself)`);
+  if (s.checkout) console.log(`Server version: ${s.version}   (${s.checkout})`);
+  console.log(`Required desktop app version: ${s.desktopVersion} (exactly; build the app from this server's release, tag v${s.version})`);
   console.log(`Currently listening on ${live}  (${s.proto})`);
   console.log(s.mode === 'local' ? 'Mode: local (no sign-in; this computer only)' : 'Mode: authenticated (browser sign-in approved with webaitex login)');
   const notes = [ov.host && `host from the ${ov.host.from}: ${ov.host.value}`, ov.port && `port from the ${ov.port.from}: ${ov.port.value}`].filter(Boolean);

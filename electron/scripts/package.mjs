@@ -70,8 +70,6 @@ async function main() {
   // Only this edition's code: the Remote app has no backend code at all.
   const parts = ['main.js', 'shared', o.edition, ...(o.edition === 'remote' ? ['pages'] : [])];
   for (const part of parts) copyDir(path.join(root, 'src', part), path.join(app, 'src', part));
-  // The lowest server version this app needs (and the server's features list), read at run time.
-  fs.copyFileSync(path.join(root, '..', 'shared', 'compat.json'), path.join(app, 'src', 'shared', 'compat.json'));
   fs.writeFileSync(path.join(app, 'edition.json'), `${JSON.stringify({ edition: o.edition })}\n`);
   fs.writeFileSync(path.join(app, 'package.json'), `${JSON.stringify({
     name: `webaitex-${o.edition}`, productName: ed.productName, version: pkg.version, description: ed.description,

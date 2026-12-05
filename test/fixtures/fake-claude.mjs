@@ -8,7 +8,14 @@
 // Usage limits: $FAKE_CLAUDE_LIMITS names a JSON file with a list of turn
 // scripts, one taken per user message: { limit: 'before' | 'after' | 'notime',
 // resetsAt (Unix s), type }. 'after' writes a reply before the limit.
+// { write: { "path": "content" } } writes files (relative to the working
+// directory) during the turn, as an agent's edits.
+// With $CLAUDE_CONFIG_DIR set (never the real ~/.claude), each user message is
+// also appended to the session's transcript there, as Claude Code does, so the
+// conversation reloads with it. FAKE_CLAUDE_SESSION=unique: each new
+// conversation gets its own id.
 import fs from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline';
 
 const log = (obj) => { if (process.env.FAKE_CLAUDE_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify(obj)}\n`); };
@@ -28,7 +35,18 @@ let mode = at >= 0 ? args[at + 1] : 'default';
 const launchedBypass = mode === 'bypassPermissions';
 const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null;
 // FAKE_CLAUDE_SESSION=cwd: a new conversation's id names its folder (several repositories in one test).
-const sessionId = resume || (process.env.FAKE_CLAUDE_SESSION === 'cwd' ? `fake-${process.cwd().split('/').pop()}` : 'fake-session-1');
+const sessionId = resume || (process.env.FAKE_CLAUDE_SESSION === 'cwd' ? `fake-${process.cwd().split('/').pop()}`
+  : process.env.FAKE_CLAUDE_SESSION === 'unique' ? `fake-${process.pid}-${Date.now().toString(36)}` : 'fake-session-1');
+let lastUuid = null;
+/** Append an entry to the transcript (only with $CLAUDE_CONFIG_DIR). */
+function record(entry) {
+  if (!process.env.CLAUDE_CONFIG_DIR) return;
+  const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const uuid = `${sessionId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  fs.appendFileSync(path.join(dir, `${sessionId}.jsonl`), `${JSON.stringify({ ...entry, uuid, parentUuid: lastUuid, sessionId, cwd: process.cwd(), timestamp: new Date().toISOString() })}\n`);
+  lastUuid = uuid;
+}
 const open = new Map(); // request id -> tool
 let turn = 0;
 
@@ -77,7 +95,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     turn += 1;
     out({ type: 'system', subtype: 'init', session_id: sessionId, permissionMode: mode });
     const text = (m.message.content || []).map((c) => c.text || '').join(' ');
+    record({ type: 'user', message: { role: 'user', content: m.message.content } });
     const script = nextScript();
+    if (script && script.write) {
+      for (const [rel, content] of Object.entries(script.write)) fs.writeFileSync(rel, content);
+    }
     if (script && script.limit) {
       if (script.limit === 'after') out({ type: 'assistant', message: { id: `msg-${turn}`, role: 'assistant', model: 'fake', content: [{ type: 'text', text: 'Started on it.' }] }, session_id: sessionId });
       if (script.limit !== 'notime') out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: script.resetsAt, rateLimitType: script.type || 'five_hour' }, session_id: sessionId });
