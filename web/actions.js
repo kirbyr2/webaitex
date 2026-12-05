@@ -15,6 +15,7 @@ import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { newViewPrefs } from './prefs.js';
 import { visibleActivities } from '../shared/activity.js';
+import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 
 let uid = 0;
 export const newId = (p = 'id') => `${p}${Date.now().toString(36)}${(uid++).toString(36)}`;
@@ -358,7 +359,6 @@ export async function openRepo(repo) {
       activity: ws.activity || 'files',
       conversations: migrateConversations(ws.conversations, ws.tabs, ws.activeTabId),
       agentSettings: ws.agentSettings || {},
-      agentPrefs: ws.agentPrefs || {},
       treeVersion: 1,
       expandedDirs: ws.expandedDirs || {},
       selectedDir: ws.selectedDir || '.',
@@ -396,7 +396,7 @@ export function closeRepo() {
 
 let workspaceReady = false;
 let saveTimer = null;
-const WS_KEYS = ['tabs', 'activeTabId', 'docSplit', 'layout', 'activity', 'conversations', 'agentSettings', 'agentPrefs', 'expandedDirs', 'selectedDir', 'draftStore', 'suggestions', 'readingPositions'];
+const WS_KEYS = ['tabs', 'activeTabId', 'docSplit', 'layout', 'activity', 'conversations', 'agentSettings', 'expandedDirs', 'selectedDir', 'draftStore', 'suggestions', 'readingPositions'];
 // A folder without a repository keeps only its drafts.
 const FOLDER_KEYS = ['draftStore'];
 let lastSaved = '';
@@ -1361,6 +1361,8 @@ export async function loadChat(agent, sessionId, { silent = false } = {}) {
       // native history may not hold its message yet.
       messages: cur && cur.running && (silent || (cur.messages || []).length) ? cur.messages : r.messages.map((m) => (m.role === 'user' && details[m.text] ? { ...m, details: details[m.text] } : m)),
       live: cur && cur.running ? cur.live : null,
+      autoNotes: mergeNotes((cur && cur.autoNotes) || [], r.autoNotes || []),
+      permState: r.permState || (cur && cur.permState) || null,
       // The goal as the native record holds it (live goal events update it).
       goal: r.goal !== undefined && !(cur && cur.running && cur.goal !== undefined) ? r.goal : cur && cur.goal,
     }));
@@ -1506,6 +1508,17 @@ function onAgentEvent(msg) {
     case 'native_settings':
       updateIn('chats', key, (cur) => ({ ...(cur || {}), native: msg.settings }));
       break;
+    case 'permission_state':
+      updateIn('chats', key, (cur) => ({ ...(cur || {}), permState: msg.state }));
+      break;
+    case 'auto_answer':
+    case 'permission_error': {
+      // A line in the chat: what WebAiTeX answered on the conversation's behalf, or a mode it could not use.
+      const note = { id: msg.noteId || msg.id || newId('n'), at: msg.at || Date.now(), type: msg.type, decision: msg.decision, tool: msg.tool, mode: msg.mode, reason: msg.reason, effective: msg.effective };
+      updateIn('chats', key, (cur) => ({ ...(cur || {}), autoNotes: mergeNotes((cur && cur.autoNotes) || [], [note]) }));
+      if (msg.type === 'auto_answer') withdrawWaitPopups((ev) => ev.agent === msg.agent && ev.requestId === msg.requestId);
+      break;
+    }
     case 'goal':
       updateIn('chats', key, (cur) => ({ ...(cur || {}), goal: msg.goal || null }));
       break;
@@ -1603,28 +1616,13 @@ function onTaskEnd(msg) {
   refreshFolderListing();
 }
 
-// The agent preferences a repository remembers (model, speed, effort, work
-// and permission mode), separately for Codex and Claude Code. New
-// conversations in the repository start from them.
-const PREF_KEYS = ['model', 'effort', 'speed', 'workMode', 'permissionMode'];
+// Every agent setting belongs to one conversation (see agentsettings.js): a
+// new conversation starts from Settings → Agent defaults, and nothing carries
+// over from other conversations.
 
-/** Defaults for new conversations: the repository's last choices, else the global defaults (null = the CLI's own default). */
-export function agentDefaults(agent) {
-  const d = ((getState().settings || {}).agentDefaults || {})[agent] || {};
-  const base = { model: d.model || null, effort: d.effort || null, speed: d.speed || null };
-  const repoPrefs = (getState().agentPrefs || {})[agent];
-  if (!repoPrefs) return base;
-  // The later choice wins: model, effort and speed set in Settings → Agent
-  // defaults after the repository's last choice apply to its new conversations too.
-  const defaultsNewer = !!d.at && (repoPrefs.at || 0) < d.at;
-  const out = { ...base };
-  for (const k of PREF_KEYS) if (k in repoPrefs && !(defaultsNewer && k in base)) out[k] = repoPrefs[k];
-  return out;
-}
-
+/** Settings → Agent defaults (null = the CLI's own default). */
 export function globalAgentDefaults(agent) {
-  const d = ((getState().settings || {}).agentDefaults || {})[agent] || {};
-  return { model: d.model || null, effort: d.effort || null, speed: d.speed || null };
+  return newConversationSettings(((getState().settings || {}).agentDefaults || {})[agent] || {});
 }
 
 /**
@@ -1633,21 +1631,25 @@ export function globalAgentDefaults(agent) {
  * WebAiTeX overrides keeps its own settings.
  */
 export function agentSettingsFor(agent, sessionId) {
-  const own = (getState().agentSettings || {})[chatKey(agent, sessionId)];
-  if (own) return own;
-  return sessionId ? {} : agentDefaults(agent);
+  return conversationSettings(getState().agentSettings, chatKey(agent, sessionId), !sessionId, ((getState().settings || {}).agentDefaults || {})[agent] || {});
 }
 
+/**
+ * Change settings of one conversation. A running conversation follows at
+ * once where it can (permission mode); the rest applies from its next turn.
+ */
 export function setAgentSettings(agent, sessionId, patch) {
   const k = chatKey(agent, sessionId);
   const base = agentSettingsFor(agent, sessionId);
-  const prefPatch = Object.fromEntries(Object.entries(patch).filter(([key]) => PREF_KEYS.includes(key)));
-  setState((s) => ({
-    agentSettings: { ...s.agentSettings, [k]: { ...base, ...patch } },
-    // The repository remembers the choice for its next conversations.
-    agentPrefs: Object.keys(prefPatch).length ? { ...(s.agentPrefs || {}), [agent]: { ...((s.agentPrefs || {})[agent] || {}), ...prefPatch, at: Date.now() } } : s.agentPrefs,
-  }));
+  setState((s) => ({ agentSettings: withSettingsPatch(s.agentSettings, k, base, patch) }));
   scheduleWorkspaceSave();
+  const chat = getState().chats[k] || {};
+  const taskId = chat.task && chat.task.id;
+  if (sessionId || taskId) {
+    api.post('/api/agents/settings', { agent, sessionId, taskId, settings: getState().agentSettings[k] })
+      .then((r) => { if (r && r.state) updateIn('chats', k, (c) => ({ ...(c || {}), permState: r.state })); })
+      .catch((e) => errorToast(e));
+  }
 }
 
 /** "Set default": the session's model, effort and speed go back to the global defaults. */

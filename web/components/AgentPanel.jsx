@@ -23,7 +23,10 @@ import { UserMessage, AssistantMessage, RetryDialog, messageImages } from './Cha
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
 import { useReplyGestures, ReplyMarkers } from '../replynotes.jsx';
 import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
-import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconCodex, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose } from './icons.jsx';
+import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconCodex, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
+  IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning } from './icons.jsx';
+import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
+import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';
 
 const AGENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
 
@@ -117,8 +120,9 @@ function ApprovalCard({ agent, sessionId, req }) {
       {(req.detail || req.input) && <pre class="approval-detail">{req.detail || JSON.stringify(req.input, null, 2)}</pre>}
       <div class="approval-actions">
         {req.options.map((o) => (
-          <button key={o.id} class={`btn ${['allow', 'accept'].includes(o.id) ? 'primary' : ''}`} onClick={() => respondApproval(agent, sessionId, req.requestId, o.id)}>{t(o.label)}</button>
+          <button key={o.id} class={`btn ${['allow', 'accept'].includes(o.id) ? 'primary' : ''}`} data-option={o.id} onClick={() => respondApproval(agent, sessionId, req.requestId, o.id)}>{t(o.label)}</button>
         ))}
+        <PermissionsMenu agent={agent} sessionId={sessionId} variant="card" />
       </div>
     </div>
   );
@@ -198,7 +202,6 @@ function ModelSelector({ agent, sessionId }) {
   const caps = useStore((s) => s.caps);
   const own = useStore((s) => (s.agentSettings || {})[chatKey(agent, sessionId)]);
   useStore((s) => JSON.stringify(((s.settings || {}).agentDefaults || {})[agent] || {})); // re-render when defaults change
-  useStore((s) => JSON.stringify((s.agentPrefs || {})[agent] || {})); // and when this repository's preferences change
   const native = useStore((s) => ((s.chats || {})[chatKey(agent, sessionId)] || {}).native || null);
   const [open, setOpen] = useState(false);
   const [list, setList] = useState(false);
@@ -278,80 +281,204 @@ function ModelSelector({ agent, sessionId }) {
   );
 }
 
-const PERMISSION_LABELS = {
-  default: 'Default', manual: 'Ask before actions', acceptEdits: 'Accept edits', auto: 'Auto', bypassPermissions: 'Bypass permissions', dontAsk: "Don't ask (deny unapproved)", plan: 'Plan (read-only)',
-  untrusted: 'Ask for untrusted commands', 'on-request': 'Ask when needed', never: 'Never ask',
-};
+// ---------------------------------------------------------------------------
+// The chat's permission mode: one menu, opened from the composer's icon or
+// from a permission card's "Chat permissions" trigger. Both change the same
+// per-conversation setting (shared/permission-modes.js lists the modes).
 
-function CheckItem({ on, onClick, children, role = 'menuitemradio' }) {
-  return <button role={role} aria-checked={on} class={`pop-item check-item ${on ? 'sel' : ''}`} onClick={onClick}><span class="menu-check">{on && <IconCheck size={14} />}</span><span>{children}</span></button>;
+const MODE_ICONS = { ask: IconShield, acceptEdits: IconShieldPencil, auto: IconShieldSparkle, plan: IconClipboardPlan, deny: IconShieldSlash, allow: IconShieldCheck, full: IconWarning };
+
+/** The icon of a permission mode: gray, Allow all amber, Full access red, Plan in its own color. */
+export function ModeIcon({ kind, size = 17 }) {
+  const I = MODE_ICONS[kind] || IconShield;
+  return <I size={size} class={`mode-icon mode-${kind}`} />;
 }
 
-function PermissionsMenu({ agent, sessionId }) {
+/** One line explaining how a level works. */
+function levelHelp(agent, level) {
+  if (level === 'allow') {
+    return agent === 'codex'
+      ? t('Codex stays in its workspace-write sandbox and WebAiTeX approves every request without asking. Codex’s requests are mostly sandbox escalations, so an approved command runs outside the sandbox.')
+      : t('Claude Code stays in WebAiTeX’s sandbox (it writes only inside this folder) and its tool requests are approved without asking.');
+  }
+  if (level === 'full') return t('No sandbox at all: the agent can read and write anything this account can. From the next turn.');
+  if (level === 'deny') {
+    return agent === 'codex'
+      ? t('Codex never asks: anything that needs approval fails and goes back to Codex. Requests still open in this turn are denied.')
+      : t('Anything your Claude Code settings do not already allow is denied without asking. Open requests are denied.');
+  }
+  return '';
+}
+
+const ALLOW_ALL_UNAVAILABLE = {
+  'no-sandbox': 'Unavailable: WebAiTeX’s sandbox (bubblewrap) is not available on this server.',
+  policy: 'Unavailable: a Claude Code policy turns off bypassPermissions.',
+};
+
+const modeText = (agent, value) => t(modeLabel(agent, value));
+
+/** The label of the selected mode: its own, or the native session setting with its value. */
+function selectedText(agent, view) {
+  if (view.selected) return modeText(agent, view.selected);
+  return view.nativeMode ? `${t('Native session setting')} (${modeText(agent, view.nativeMode)})` : t('Native session setting');
+}
+
+function CheckItem({ on, onClick, children, role = 'menuitemradio', disabled = false, title }) {
+  return <button role={role} aria-checked={on} disabled={disabled} title={title} class={`pop-item check-item ${on ? 'sel' : ''}`} onClick={onClick}><span class="menu-check">{on && <IconCheck size={14} />}</span><span class="check-body">{children}</span></button>;
+}
+
+function NetworkSwitch({ agent, settings, selected, workMode, onChange }) {
+  const on = networkOn(settings, agent);
+  const key = agent === 'codex' ? 'networkAccess' : 'webTools';
+  const na = agent === 'codex' && selected === FULL_ACCESS;
+  const note = agent === 'codex'
+    ? (na ? t('Not applicable: Full access always has network access.') : workMode === 'plan' ? t('Plan’s read-only sandbox stays offline either way.') : t('Codex’s sandbox may use the network. Applies from the next turn.'))
+    : t('Turning this off only disables these two tools. Shell commands can still reach the network: Claude Code itself needs it for its API calls. Applies from the next turn.');
+  return (
+    <label class={`pop-item switch-item ${na ? 'na' : ''}`} data-network={key}>
+      <input type="checkbox" role="switch" checked={na || on} disabled={na} aria-checked={na || on} onChange={() => onChange({ [key]: !on })} />
+      <span class="check-body">{t(agent === 'codex' ? 'Allow network access' : 'Web tools (WebFetch, WebSearch)')}<span class="perm-help muted small">{note}</span></span>
+    </label>
+  );
+}
+
+function PermissionsMenu({ agent, sessionId, variant = 'composer' }) {
   const caps = useStore((s) => s.caps);
   const own = useStore((s) => (s.agentSettings || {})[chatKey(agent, sessionId)]);
-  const native = useStore((s) => ((s.chats || {})[chatKey(agent, sessionId)] || {}).native || null);
+  const chat = useStore((s) => (s.chats || {})[chatKey(agent, sessionId)] || null);
   const sandbox = useStore((s) => (s.serverInfo || {}).sandbox || null);
   const folder = useStore((s) => (s.repo ? s.repo.path : ''));
   const [open, setOpen] = useState(false);
-  const [approvals, setApprovals] = useState(false);
   const settings = own || agentSettingsFor(agent, sessionId);
-  const modes = (caps && caps[agent] && caps[agent].permissionModes) || [];
-  const legacyPlan = agent === 'codex' && settings.permissionMode === 'plan';
-  const cur = legacyPlan ? null : settings.permissionMode || null;
-  const workMode = settings.workMode || (legacyPlan ? 'plan' : 'default');
-  const nativeMode = agent === 'claude' ? ((native && native.permissionMode) || (caps && caps.claude && caps.claude.nativePermissionMode)) : ((native && native.approvalPolicy) || (caps && caps.codex && caps.codex.nativeDefaults && caps.codex.nativeDefaults.approvalPolicy));
+  const view = permissionView(agent, settings, chat, caps);
+  const { selected, workMode } = view;
+  const native = (caps && caps[agent] && caps[agent].permissionModes) || [];
+  const modes = menuModes(agent, native);
+  const allowAll = agent === 'claude' ? (caps && caps.claude && caps.claude.allowAll) || 'ok' : 'ok';
   const setMode = (patch) => setAgentSettings(agent, sessionId, patch);
-  const active = agent === 'codex' ? workMode === 'plan' || !!cur : !!cur;
-  const summary = agent === 'codex' ? `${t(workMode === 'plan' ? 'Plan' : 'Default')} · ${cur ? t(PERMISSION_LABELS[cur] || cur) : t('Native session setting')}` : (cur ? t(PERMISSION_LABELS[cur] || cur) : t('Native session setting'));
+  const choose = async (value) => {
+    setOpen(false);
+    const keep = agent === 'codex' ? { workMode } : {};
+    if (needsFullAccessConfirm(settings, value)) {
+      const ok = await confirmDialog(t('Full access (no sandbox)'), t('With Full access the agent runs without any sandbox. It can change files anywhere in this account, including WebAiTeX’s own settings, its service (restarting it ends this session) and ~/.claude. It applies to this conversation only, from its next turn.'), { okLabel: t('Allow full access') });
+      if (ok !== true) return;
+      setMode({ ...keep, permissionMode: value, fullAccessConfirmed: true });
+      return;
+    }
+    setMode({ ...keep, permissionMode: value });
+  };
+  const title = agent === 'codex' ? t('Work mode and execution approval') : t('Permission mode');
+  const summary = agent === 'codex' ? `${t(workMode === 'plan' ? 'Plan' : 'Default')} · ${selectedText(agent, view)}` : selectedText(agent, view);
+  const pendingText = view.pending ? t('This turn: {a}. From the next turn: {b}.', { a: modeText(agent, view.active), b: modeText(agent, selected) }) : '';
+  const tip = `${title}: ${summary}${pendingText ? `\n${pendingText}` : ''}`;
+  const items = modes.map((m) => {
+    const unavailable = agent === 'claude' && (m.level === 'allow' || m.level === 'full') && allowAll !== 'ok' && (m.level === 'allow' || allowAll === 'policy');
+    return (
+      <CheckItem key={m.value} on={selected === m.value} disabled={unavailable} title={unavailable ? t(ALLOW_ALL_UNAVAILABLE[allowAll]) : undefined} onClick={() => choose(m.value)}>
+        <span class="mode-line"><ModeIcon kind={m.kind} size={14} />{t(m.label)}<span class="muted small"> {m.hint}</span></span>
+        {m.level && <span class="perm-help muted small">{unavailable ? t(ALLOW_ALL_UNAVAILABLE[allowAll]) : levelHelp(agent, m.level)}</span>}
+      </CheckItem>
+    );
+  });
+  const nativeItem = (
+    <CheckItem on={!selected} onClick={() => choose(null)}>
+      <span class="mode-line"><ModeIcon kind={modeKind(agent, view.nativeMode)} size={14} />{t('Native session setting')}{view.nativeMode ? <span class="muted small"> ({view.nativeMode})</span> : ''}</span>
+    </CheckItem>
+  );
   return (
-    <div class="picker">
-      <button class={`btn icon shield-btn ${active ? 'on' : ''} ${workMode === 'plan' || cur === 'plan' ? 'plan-on' : ''}`} title={`${t(agent === 'codex' ? 'Work mode and execution approval' : 'Permission mode')}: ${summary}`}
-        aria-label={`${t(agent === 'codex' ? 'Work mode and execution approval' : 'Permission mode')}: ${summary}`} aria-haspopup="menu" aria-expanded={open} onClick={() => { setOpen(!open); setApprovals(false); }}>
-        <IconShield size={17} />
-      </button>
-      <Popover open={open} onClose={() => setOpen(false)} className={`perm-pop agent-${agent}`} width={330}>
-        {agent === 'codex' ? (
-          <div role="menu">
+    <div class={`picker perm-picker ${variant}`}>
+      {variant === 'card'
+        ? <button class="btn chat-perm-btn" data-action="chat-permissions" title={tip} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{t('Chat permissions')} <IconChevronDown size={12} /></button>
+        : (
+          <button class={`btn icon shield-btn mode-${view.kind} ${selected || workMode === 'plan' ? 'on' : ''} ${view.kind === 'plan' ? 'plan-on' : ''}`} data-mode-kind={view.kind} title={tip} aria-label={tip}
+            aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <ModeIcon kind={view.kind} />
+          </button>
+        )}
+      <Popover open={open} onClose={() => setOpen(false)} className={`perm-pop agent-${agent}`} width={360}>
+        <div role="menu" aria-label={title}>
+          {agent === 'codex' && <>
             <div class="pop-title">{t('Working mode')}</div>
             <div class="perm-row">
-              {['default', 'plan'].map((m) => <CheckItem key={m} on={workMode === m} onClick={() => setMode({ workMode: m, permissionMode: cur })}>{t(m === 'plan' ? 'Plan' : 'Default')}</CheckItem>)}
+              {['default', 'plan'].map((m) => <CheckItem key={m} on={workMode === m} onClick={() => setMode({ workMode: m, permissionMode: selected })}>{t(m === 'plan' ? 'Plan' : 'Default')}</CheckItem>)}
             </div>
             <div class="pop-sep" />
-            <div class="pop-title">{t('Execution approval')}</div>
-            <button class="pop-item disclosure" aria-expanded={approvals} onClick={() => setApprovals(!approvals)}>
-              {cur ? t(PERMISSION_LABELS[cur] || cur) : t('Native session setting')}{!cur && nativeMode ? <span class="muted small"> ({t(PERMISSION_LABELS[nativeMode] || nativeMode)})</span> : ''} <IconChevronDown size={12} />
-            </button>
-            {approvals && <div class="perm-list">
-              <CheckItem on={!cur} onClick={() => { setMode({ permissionMode: null, workMode }); setApprovals(false); }}>{t('Native session setting')}{nativeMode ? <span class="muted small"> ({nativeMode})</span> : ''}</CheckItem>
-              {modes.filter((m) => m !== 'plan').map((m) => <CheckItem key={m} on={cur === m} onClick={() => { setMode({ permissionMode: m, workMode }); setApprovals(false); }}>{t(PERMISSION_LABELS[m] || m)}<span class="muted small"> {m}</span></CheckItem>)}
-            </div>}
-            <div class="muted small pad perm-note">
-              {workMode === 'plan'
+          </>}
+          <div class="pop-title">{agent === 'codex' ? t('Execution approval') : t('Permission mode')}</div>
+          {pendingText && <div class="perm-pending small" role="status">{pendingText}</div>}
+          <div class="perm-list">
+            {nativeItem}
+            {items}
+          </div>
+          <div class="pop-sep" />
+          <NetworkSwitch agent={agent} settings={settings} selected={selected} workMode={workMode} onChange={setMode} />
+          <div class="muted small pad perm-note">
+            {t('These settings apply to this conversation only.')}{' '}
+            {agent === 'codex'
+              ? <>{workMode === 'plan'
                 ? t('Plan: Codex plans without editing. WebAiTeX runs the turn in Codex’s read-only sandbox under every approval policy.')
-                : t('Default: Codex runs in its workspace-write sandbox. It can write only inside {f} and a private temporary directory, and has no network access.', { f: folder })}
-              {' '}{t('Execution approval decides when Codex asks you before it runs a command or makes a change outside the sandbox; requests appear in this chat.')}
-            </div>
+                : t('Default: Codex runs in its workspace-write sandbox. It can write only inside {f} and a private temporary directory.', { f: folder })}
+                {' '}{t('Execution approval decides when Codex asks you before it runs a command or makes a change outside the sandbox; requests appear in this chat.')}</>
+              : <>{t('Modes supported by the installed Claude Code CLI, passed as --permission-mode.')}{' '}
+                {sandbox && sandbox.claude === 'bubblewrap'
+                  ? t('WebAiTeX runs Claude Code in a bubblewrap sandbox: it can write only inside {f}, its own state directories and a private temporary directory, except in Full access.', { f: folder })
+                  : t('No sandbox is available on this server: the permission mode is the only limit on what Claude Code may do.')}
+                {' '}{t('Permission requests appear in this chat for you to allow or deny.')}</>}
           </div>
-        ) : (
-          <div role="menu">
-            <div class="pop-title">{t('Permission mode')}</div>
-            <CheckItem on={!cur} onClick={() => { setMode({ permissionMode: null }); setOpen(false); }}>{t('Native session setting')}{nativeMode ? <span class="muted small"> ({t(PERMISSION_LABELS[nativeMode] || nativeMode)})</span> : ''}</CheckItem>
-            {modes.map((m) => <CheckItem key={m} on={cur === m} onClick={() => { setMode({ permissionMode: m }); setOpen(false); }}>{t(PERMISSION_LABELS[m] || m)}<span class="muted small"> {m}</span></CheckItem>)}
-            <div class="muted small pad perm-note">
-              {t('Modes supported by the installed Claude Code CLI, passed as --permission-mode.')}{' '}
-              {sandbox && sandbox.claude === 'bubblewrap'
-                ? t('WebAiTeX runs Claude Code in a bubblewrap sandbox: it can write only inside {f}, its own state directories and a private temporary directory, whatever the mode.', { f: folder })
-                : t('No sandbox is available on this server: the permission mode is the only limit on what Claude Code may do.')}
-              {' '}{t('Permission requests appear in this chat for you to allow or deny.')}
-            </div>
-          </div>
-        )}
+        </div>
       </Popover>
     </div>
   );
 }
 
+/** A line in the chat: a request WebAiTeX answered on the conversation's behalf, or a mode it could not use. */
+function AutoNote({ agent, note }) {
+  if (note.type === 'permission_error') {
+    const why = ALLOW_ALL_UNAVAILABLE[note.reason] ? t(ALLOW_ALL_UNAVAILABLE[note.reason]) : note.reason;
+    return <div class="msg-note-line auto-note error" data-note={note.id}>{t('Could not switch to {m}: {e} In effect: {x}.', { m: modeText(agent, note.mode), e: why, x: note.effective ? modeText(agent, note.effective) : t('Native session setting') })}</div>;
+  }
+  const label = t(note.decision === 'allow' ? 'Allowed automatically: {tool} · {mode}' : 'Denied automatically: {tool} · {mode}', { tool: t(note.tool || ''), mode: modeText(agent, note.mode) });
+  return <div class={`msg-note-line auto-note ${note.decision}`} data-note={note.id}>{label}</div>;
+}
+
+/**
+ * The empty conversation's settings: a notice (not a message) with the
+ * values this conversation will use, so they can be set before the first
+ * message. Not interactive; announced once.
+ */
+function SettingsNotice({ agent, sessionId, chat }) {
+  const caps = useStore((s) => s.caps);
+  const own = useStore((s) => (s.agentSettings || {})[chatKey(agent, sessionId)]);
+  useStore((s) => JSON.stringify(((s.settings || {}).agentDefaults || {})[agent] || {}));
+  const key = chatKey(agent, sessionId);
+  const announced = useRef(!!(chat && chat.noticeAnnounced));
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    setReady(true);
+    if (announced.current) return undefined;
+    const id = setTimeout(() => updateIn('chats', key, (c) => ({ ...(c || {}), noticeAnnounced: true })), 3000);
+    return () => clearTimeout(id);
+  }, [key]);
+  const settings = own || agentSettingsFor(agent, sessionId);
+  const r = resolveAgentSettings(agent, caps, settings, chat && chat.native);
+  const view = permissionView(agent, settings, chat, caps);
+  const speedLabel = t('Speed: {s}', { s: speedText(r) });
+  const net = networkOn(settings, agent);
+  const netText = agent === 'codex'
+    ? (view.selected === FULL_ACCESS ? t('Network access: on (Full access)') : view.workMode === 'plan' ? t('Network access: off (Plan is read-only)') : net ? t('Network access: on') : t('Network access: off'))
+    : (net ? t('Web tools: on') : t('Web tools: off'));
+  return (
+    <div class="settings-notice" data-settings-notice aria-live={announced.current ? 'off' : 'polite'} tabIndex={-1}>
+      {ready && <>
+        <div class="settings-notice-head"><IconInfo size={14} /> {t('This conversation’s settings')}</div>
+        <div class="settings-notice-row" data-row="model">{r.modelName} · {effortLabel(r.effort)} · <span class={`speed-mark ${r.fast ? 'on' : 'off'}`}><IconBolt size={13} filled={r.fast} /><span class="sr-only">{speedLabel}</span></span></div>
+        <div class="settings-notice-row" data-row="permission"><ModeIcon kind={view.kind} size={14} /> {agent === 'codex' ? `${t(view.workMode === 'plan' ? 'Plan' : 'Default')} · ${selectedText(agent, view)}` : selectedText(agent, view)}</div>
+        <div class="settings-notice-row" data-row="network">{netText}</div>
+        <div class="settings-notice-foot muted">{t('They apply to this conversation only.')}</div>
+      </>}
+    </div>
+  );
+}
 // ---------------------------------------------------------------------------
 // Conversation titles: the same presentation in the title bar, the history
 // and the recent list. The title truncates with an ellipsis (full text in a
@@ -581,7 +708,7 @@ export function AgentPanel({ agent }) {
   const recentListed = sortConversations((recent || []).filter((x) => !x.hidden)).slice(0, 12);
   useEffect(() => { if (showSessions) loadSessions(); }, [showSessions, scope, agent]);
 
-  const historyVersion = `${(chat && chat.messages && chat.messages.length) || 0}:${chat && chat.messages && chat.messages.length ? JSON.stringify(chat.messages[chat.messages.length - 1]).length : 0}:${((chat && chat.approvals) || []).length}:${chat && chat.running ? 1 : 0}`;
+  const historyVersion = `${(chat && chat.autoNotes && chat.autoNotes.length) || 0}:${(chat && chat.messages && chat.messages.length) || 0}:${chat && chat.messages && chat.messages.length ? JSON.stringify(chat.messages[chat.messages.length - 1]).length : 0}:${((chat && chat.approvals) || []).length}:${chat && chat.running ? 1 : 0}`;
 
   const running = !!(chat && chat.running);
   const queue = (chat && chat.queue) || [];
@@ -721,9 +848,14 @@ export function AgentPanel({ agent }) {
             <p class="muted small">{t('Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds no prompt.', { a: AGENT_NAMES[agent] })}</p>
           </div>
         )}
-        {chat && msgs.map((m, k) => (m.role === 'user'
-          ? <UserMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} />
-          : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />))}
+        {settingsNoticeVisible(chat) && <SettingsNotice agent={agent} sessionId={sessionId} chat={chat} />}
+        {chat && interleaveNotes(msgs, chat.autoNotes).map(({ msg: m, note }) => {
+          if (note) return <AutoNote key={note.id} agent={agent} note={note} />;
+          const k = msgs.indexOf(m);
+          return m.role === 'user'
+            ? <UserMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} />
+            : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />;
+        })}
         {chat && (chat.approvals || []).map((a) => <ApprovalCard key={a.requestId} agent={agent} sessionId={sessionId} req={a} />)}
         {running && <div class="running-line"><span class="spinner" /> {t('{a} is working…', { a: AGENT_NAMES[agent] })} {chat.task && chat.task.paper ? <span class="muted small">({chat.task.paper})</span> : ''}</div>}
         {sessionId && <ReplyMarkers listRef={listRef} agent={agent} sessionId={sessionId} version={historyVersion} />}

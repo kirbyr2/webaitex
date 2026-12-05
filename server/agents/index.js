@@ -46,6 +46,8 @@ class AgentService extends EventEmitter {
         models: this.models.claude.models || [], error: this.models.claude.error || null, fetchedAt: this.models.claude.fetchedAt,
         nativeDefaults: this.models.claude.nativeDefaults || null,
         nativePermissionMode: this.models.claude.permissionMode, permissionModes: this.permissionModes.claude,
+        // Allow all (in sandbox) needs WebAiTeX's sandbox and a policy that permits bypassPermissions.
+        allowAll: !claude.deps.bwrapAvailable() ? 'no-sandbox' : this.models.claude.bypassDisabled ? 'policy' : 'ok',
         plan: this.permissionModes.claude.includes('plan'), goal: true,
       },
       codex: {
@@ -278,6 +280,18 @@ class AgentService extends EventEmitter {
     }
   }
 
+  /**
+   * A conversation's settings changed (the menus, a permission card): the
+   * live session follows at once where it can (see changeSettings of each
+   * driver). A new conversation is found by its running task.
+   */
+  async changeSettings({ agent, sessionId, taskId, settings }) {
+    const e = (sessionId && this.find(agent, sessionId))
+      || (taskId ? [...this.sessions.values()].find((x) => x.agent === agent && x.task && x.task.id === taskId) : null);
+    if (!e) return { live: false };
+    return { live: true, state: await e.session.changeSettings(settings) };
+  }
+
   respondApproval(agent, sessionId, requestId, decision, answers) {
     const e = this.find(agent, sessionId);
     return e ? e.session.respondApproval(requestId, decision, answers) : false;
@@ -293,8 +307,12 @@ class AgentService extends EventEmitter {
   }
 
   async readSession(agent, id) {
-    if (agent === 'claude') return claude.readSession(id);
-    return codex.readSession(id);
+    const r = agent === 'claude' ? await claude.readSession(id) : await codex.readSession(id);
+    // Automatic answers of the live session: the chat shows them after a reload too.
+    const e = this.find(agent, id);
+    if (e && e.session.autoLog && e.session.autoLog.length && r) r.autoNotes = e.session.autoLog;
+    if (e && e.session.permState && r) r.permState = e.session.permState();
+    return r;
   }
 
   shutdown() {

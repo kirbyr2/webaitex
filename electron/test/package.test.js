@@ -21,18 +21,37 @@ function lastRelease() {
   } catch { return null; }
 }
 
-test('the desktop version is bumped whenever electron/ changed since the last release', (t) => {
+/**
+ * Files under electron/ that count as a change of the desktop app: all but
+ * electron/test/, which does not ship in the app (a change to a test alone
+ * leaves the desktop version as it is).
+ */
+const shipsInApp = (f) => f.startsWith('electron/') && !f.startsWith('electron/test/');
+
+test('the desktop version is the release\'s server version whenever electron/ changed since the last release', (t) => {
   const { execFileSync } = require('node:child_process');
   const ref = lastRelease();
   if (!ref) { t.skip('not a Git checkout'); return; }
   const git = (...a) => execFileSync('git', a, { cwd: path.join(root, '..'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   // Committed and uncommitted changes, and new files, under electron/.
-  const changed = git('diff', '--name-only', ref, '--', 'electron/').trim()
-    || git('ls-files', '--others', '--exclude-standard', '--', 'electron/').trim();
-  if (!changed) return;
+  const changed = [
+    ...git('diff', '--name-only', ref, '--', 'electron/').split('\n'),
+    ...git('ls-files', '--others', '--exclude-standard', '--', 'electron/').split('\n'),
+  ].map((f) => f.trim()).filter(shipsInApp);
+  if (!changed.length) return;
   const then = JSON.parse(git('show', `${ref}:electron/package.json`)).version;
-  const now = read(path.join(root, 'package.json')).version;
-  assert.notEqual(now, then, `electron/ changed since ${ref.slice(0, 12)} (${changed.split('\n')[0]} …): bump electron/package.json`);
+  const desktop = read(path.join(root, 'package.json')).version;
+  const server = read(path.join(root, '..', 'package.json')).version;
+  const why = `electron/ changed since ${ref.slice(0, 12)} (${changed[0]} …)`;
+  assert.notEqual(desktop, then, `${why}: set electron/package.json to this release's server version`);
+  assert.equal(desktop, server, `${why}: electron/package.json must be this release's server version ${server}, not ${desktop}`);
+});
+
+test('electron/test/ does not count as a change of the desktop app', () => {
+  assert.equal(shipsInApp('electron/test/package.test.js'), false);
+  assert.equal(shipsInApp('electron/src/shared/menu.js'), true);
+  assert.equal(shipsInApp('electron/package.json'), true);
+  assert.equal(shipsInApp('web/actions.js'), false);
 });
 
 test('compat.json: both minimums are versions no newer than their own side', () => {

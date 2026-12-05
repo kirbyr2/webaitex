@@ -12,7 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { loadConfig } from '../config.js';
-import { wrapForRepo, CLAUDE_STATE_DIRS, sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
+import { wrapForRepo, bwrapAvailable, CLAUDE_STATE_DIRS, sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
+import { FULL_ACCESS, autoDecision, modeKind, networkOn } from '../../shared/permission-modes.js';
 
 const PROJECTS = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
 
@@ -21,6 +22,15 @@ export function projectSlug(cwd) {
 }
 
 function cli() { return loadConfig().claudePath || 'claude'; }
+
+// The sandbox, replaceable in tests (which run without bubblewrap).
+export const deps = { wrapForRepo, bwrapAvailable };
+
+/** Whether a managed or user policy turns bypassPermissions off (Claude Code's disableBypassPermissionsMode). */
+export function bypassDisabledBy(settings) {
+  const perms = ((settings && settings.effective) || {}).permissions || {};
+  return perms.disableBypassPermissionsMode === 'disable';
+}
 
 /** Image blocks of a tool result (for example Read on a PNG). */
 /**
@@ -42,7 +52,7 @@ function lineReader(stream, onLine) {
 // ---------------------------------------------------------------------------
 // Capabilities: models, permission modes, sign-in status.
 
-let modelCache = { models: [], fetchedAt: 0, permissionMode: null, account: null, error: null };
+let modelCache = { models: [], fetchedAt: 0, permissionMode: null, bypassDisabled: false, account: null, error: null };
 
 export async function fetchModels() {
   // One short-lived CLI process: its initialize response lists the models
@@ -80,6 +90,7 @@ export async function fetchModels() {
   modelCache = {
     models,
     permissionMode: res.current_permission_mode || null,
+    bypassDisabled: bypassDisabledBy(res.settings),
     nativeDefaults: nativeDefaults(models, res.settings, res.fast_mode_state),
     account: res.account || null,
     fetchedAt: Date.now(),
@@ -203,8 +214,9 @@ export function parseGoalStatus(text, prev = null) {
 // Live session process.
 
 export class ClaudeSession extends EventEmitter {
-  constructor({ repo, sessionId = null, settings = {} }) {
+  constructor({ repo, sessionId = null, settings = {}, cli: cliPath = null }) {
     super();
+    this.cliPath = cliPath; // tests: a stand-in for the CLI
     this.agent = 'claude';
     this.repo = repo;
     this.sessionId = sessionId;
@@ -220,6 +232,16 @@ export class ClaudeSession extends EventEmitter {
     this.pendingSteers = new Map();
     // Tokens reported per API message (the same message repeats its usage).
     this.usageSeen = new Map();
+    // The permission mode of the running process (as Claude Code reports
+    // it), whether it runs in the sandbox, and WebAiTeX's own answers to tool
+    // requests for the rest of the current turn ('allow' | 'deny' | null).
+    this.procMode = null;
+    this.procSandboxed = false;
+    this.procFull = false;
+    this.autoMode = null;
+    this.modeSeq = 0;
+    // Automatic decisions and refused mode changes, for the chat (newest last).
+    this.autoLog = [];
   }
 
   setGoal(goal) {
@@ -260,14 +282,39 @@ export class ClaudeSession extends EventEmitter {
     return p;
   }
 
-  buildArgs() {
+  /**
+   * How the next process starts: its --permission-mode and whether it runs
+   * in the sandbox. Full access is bypassPermissions without the sandbox;
+   * Allow all (in sandbox) is bypassPermissions inside it, and falls back to
+   * default (never to more) when the sandbox or the policy does not allow it.
+   */
+  launchPlan() {
+    const mode = this.settings.permissionMode || null;
+    if (mode === FULL_ACCESS) return { permissionMode: 'bypassPermissions', sandbox: false };
+    if (mode === 'bypassPermissions') {
+      const why = this.allowAllUnavailable();
+      if (why) return { permissionMode: 'default', sandbox: true, refused: why };
+    }
+    return { permissionMode: mode, sandbox: true };
+  }
+
+  /** Why Allow all (in sandbox) cannot be used here, or null: 'no-sandbox' | 'policy'. */
+  allowAllUnavailable() {
+    if (!deps.bwrapAvailable()) return 'no-sandbox';
+    if (modelCache.bypassDisabled || this.bypassDisabled) return 'policy';
+    return null;
+  }
+
+  buildArgs(launch = this.launchPlan()) {
     const a = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio'];
     if (this.sessionId) a.push('--resume', this.sessionId);
     // Branch conversation: the first process forks the source session at the selected reply.
     else if (this.forkFrom) a.push('--resume', this.forkFrom.sessionId, '--fork-session', '--resume-session-at', this.forkFrom.at);
     if (this.settings.model) a.push('--model', this.settings.model);
     if (this.settings.effort) a.push('--effort', this.settings.effort);
-    if (this.settings.permissionMode) a.push('--permission-mode', this.settings.permissionMode);
+    if (launch.permissionMode) a.push('--permission-mode', launch.permissionMode);
+    // Web tools off: the model does not get WebFetch and WebSearch, in every mode.
+    if (!networkOn(this.settings, 'claude')) a.push('--disallowedTools', 'WebFetch', 'WebSearch');
     // Fast mode is a setting; the flag settings layer is how a non-interactive
     // session opts in or out of it.
     if (this.settings.speed) a.push('--settings', JSON.stringify({ fastMode: this.settings.speed === 'fast' }));
@@ -280,14 +327,21 @@ export class ClaudeSession extends EventEmitter {
 
   start() {
     if (this.proc) return;
-    const args = this.buildArgs();
+    const launch = this.launchPlan();
+    const args = this.buildArgs(launch);
     if (!this.tmpDir) this.tmpDir = sessionTempDir('claude');
-    const wrapped = wrapForRepo(cli(), args, this.repo, { stateDirs: CLAUDE_STATE_DIRS, tmpDir: this.tmpDir });
+    const bin = this.cliPath || cli();
+    const wrapped = launch.sandbox ? deps.wrapForRepo(bin, args, this.repo, { stateDirs: CLAUDE_STATE_DIRS, tmpDir: this.tmpDir }) : { cmd: bin, args, sandboxed: false };
     this.sandboxed = wrapped.sandboxed;
-    this.spawnArgs = { command: [cli(), ...args].join(' '), sandboxed: wrapped.sandboxed, cwd: this.repo };
+    this.procSandboxed = wrapped.sandboxed;
+    this.procFull = !launch.sandbox;
+    this.procMode = launch.permissionMode || null;
+    this.autoMode = null;
+    this.spawnArgs = { command: [bin, ...args].join(' '), sandboxed: wrapped.sandboxed, cwd: this.repo };
     const p = spawn(wrapped.cmd, wrapped.args, { cwd: this.repo, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } });
     this.proc = p;
     this.spawnKey = this.settingsKey();
+    if (launch.refused) this.permissionError('bypassPermissions', launch.refused);
     let stderr = '';
     p.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
     p.on('error', (e) => { this.emit('event', { type: 'error', message: `Could not start Claude Code: ${e.message}` }); });
@@ -296,6 +350,7 @@ export class ClaudeSession extends EventEmitter {
       // touch the process (and turn) that replaced it.
       if (this.proc !== p) return;
       this.proc = null;
+      this.autoMode = null;
       for (const [, st] of this.pendingSteers) this.emit('event', { type: 'steer_failed', clientId: st.clientId, error: 'Claude Code exited before it took the message' });
       this.pendingSteers.clear();
       if (this.running) {
@@ -305,13 +360,20 @@ export class ClaudeSession extends EventEmitter {
       this.emit('exit', code);
     });
     lineReader(p.stdout, (l) => { if (this.proc === p) this.onLine(l); });
-    this.control({ subtype: 'initialize' }).then((r) => { this.initInfo = r; return this.reportSettings(); }).catch(() => {});
+    this.control({ subtype: 'initialize' }).then((r) => {
+      if (this.proc !== p) return undefined;
+      this.initInfo = r;
+      if (r && r.current_permission_mode) this.procMode = r.current_permission_mode;
+      this.emitPermState();
+      return this.reportSettings();
+    }).catch(() => {});
   }
 
   /** Tell the UI which model, effort, speed and permission mode this process actually uses. */
   async reportSettings() {
     const r = await this.control({ subtype: 'get_settings' });
     const applied = (r && r.applied) || {};
+    this.bypassDisabled = bypassDisabledBy(r);
     this.native = {
       model: applied.model || null, effort: applied.effort || null,
       speed: this.initInfo && this.initInfo.fast_mode_state === 'on' ? 'fast' : 'standard',
@@ -439,6 +501,8 @@ export class ClaudeSession extends EventEmitter {
         // A follow-up the CLI has not taken yet starts the next turn by itself: the conversation stays busy.
         const continues = this.pendingSteers.size > 0;
         this.running = continues;
+        // Automatic answers belong to the turn; the next one starts in the selected mode.
+        if (!continues && this.autoMode) { this.autoMode = null; this.emitPermState(); }
         this.emit('event', { type: 'turn_completed', status: m.is_error ? 'failed' : 'completed', error: m.is_error ? (m.result || m.subtype) : null, result: m.result, usage: m.usage, costUsd: m.total_cost_usd, continues, goalTurn: !!this.goal });
         // A goal that was met or found impossible is recorded in the transcript.
         if (this.goal && this.sessionId) transcriptGoal(this.sessionId).then((g) => { if (!this.running && g && g.condition === this.goal?.condition) this.setGoal(g.status === 'active' ? { ...this.goal, ...g, status: this.goal.status } : g); }).catch(() => {});
@@ -455,6 +519,9 @@ export class ClaudeSession extends EventEmitter {
       const requestId = m.request_id;
       this.permissionRequests.set(requestId, req);
       const isQuestion = req.tool_name === 'AskUserQuestion';
+      // The conversation switched to Allow all or Deny all during this turn: WebAiTeX answers.
+      const auto = this.autoFor(req);
+      if (auto) { this.answerAuto(requestId, auto); return; }
       this.emit('event', {
         type: 'approval_request', requestId,
         kind: isQuestion ? 'question' : 'tool',
@@ -465,7 +532,7 @@ export class ClaudeSession extends EventEmitter {
         questions: isQuestion ? (req.input && req.input.questions) || [] : null,
         options: isQuestion ? [] : [
           { id: 'allow', label: 'Allow' },
-          ...(req.permission_suggestions && req.permission_suggestions.length ? [{ id: 'always', label: 'Always allow' }] : []),
+          ...(req.permission_suggestions && req.permission_suggestions.length ? [{ id: 'always', label: 'Remember this rule' }] : []),
           { id: 'deny', label: 'Deny' },
         ],
       });
@@ -492,14 +559,144 @@ export class ClaudeSession extends EventEmitter {
 
   /** Apply settings; restarts the idle process with --resume when they change. */
   applySettings(settings) {
+    if (this.running && settings && 'permissionMode' in settings && (settings.permissionMode || null) !== (this.settings.permissionMode || null)) {
+      this.changeSettings(settings).catch(() => {});
+      return;
+    }
     this.settings = { ...this.settings, ...settings };
     if (this.proc && !this.running && this.spawnKey !== this.settingsKey()) this.stopProcess();
   }
 
   /** The settings that are command-line flags of the process. */
   settingsKey() {
-    return JSON.stringify([...['model', 'effort', 'speed', 'permissionMode'].map((k) => this.settings[k] || null), predictOn() && !!suggestionsFlag]);
+    return JSON.stringify([...['model', 'effort', 'speed', 'permissionMode'].map((k) => this.settings[k] || null), networkOn(this.settings, 'claude'), predictOn() && !!suggestionsFlag]);
   }
+
+  // -------------------------------------------------------------------------
+  // Permission mode changes.
+  //
+  // Idle: the next turn starts a process in the selected mode (--resume keeps
+  // the conversation). During a turn the process keeps running, so the task,
+  // its history and open requests stay:
+  // - Allow all (in sandbox): WebAiTeX allows the turn's open and later tool
+  //   requests, once each, if the process runs in the sandbox and policy
+  //   permits bypassPermissions. The CLI still applies its own deny rules
+  //   and Plan (a Plan process stays in Plan; ExitPlanMode is the user's).
+  // - Deny all: dontAsk, set live; WebAiTeX denies the open requests and any
+  //   later one for the rest of the turn.
+  // - Full access, or leaving it: from the next turn.
+  // - Any other mode: Claude Code's set_permission_mode, live.
+  // Questions (AskUserQuestion) are never answered automatically. Any change,
+  // the end of the turn, Stop or the process exiting ends automatic answers.
+
+  /** A settings change from the menu or a permission card (any time). */
+  async changeSettings(patch) {
+    const before = this.settings.permissionMode || null;
+    this.settings = { ...this.settings, ...patch };
+    const after = this.settings.permissionMode || null;
+    if (!this.proc || !this.running) {
+      this.autoMode = null;
+      if (this.proc && !this.running && this.spawnKey !== this.settingsKey()) this.stopProcess();
+      this.emitPermState();
+      return this.permState();
+    }
+    if (before !== after) {
+      this.autoMode = null;
+      const seq = ++this.modeSeq;
+      try { await this.applyLiveMode(after, seq); } finally { if (seq === this.modeSeq) this.emitPermState(); }
+    }
+    return this.permState();
+  }
+
+  async applyLiveMode(mode, seq) {
+    if (mode === FULL_ACCESS || this.procFull) return; // the next turn
+    const kind = modeKind('claude', mode);
+    if (kind === 'allow') {
+      const why = !this.procSandboxed ? 'no-sandbox' : this.allowAllUnavailable();
+      if (why) { this.permissionError(mode, why); return; }
+      // In dontAsk the CLI denies without asking: requests must reach WebAiTeX.
+      if (this.procMode === 'dontAsk' && !(await this.setLiveMode('default'))) return;
+      if (seq !== this.modeSeq || !this.running) return;
+      this.autoMode = 'allow';
+      this.answerPending();
+      return;
+    }
+    if (kind === 'deny') {
+      this.autoMode = 'deny';
+      this.answerPending();
+      await this.setLiveMode('dontAsk');
+      return;
+    }
+    await this.setLiveMode(mode || modelCache.permissionMode || 'default');
+  }
+
+  /** Claude Code's set_permission_mode on the running process; false (and an error in the chat) when it refuses. */
+  async setLiveMode(mode) {
+    try {
+      const r = await Promise.race([
+        this.control({ subtype: 'set_permission_mode', mode }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('Claude Code did not answer the permission mode change')), 10_000)),
+      ]);
+      this.procMode = (r && r.mode) || mode;
+      return true;
+    } catch (e) {
+      this.permissionError(mode, e.message);
+      return false;
+    }
+  }
+
+  /** WebAiTeX's answer to a tool request in the current turn, or null when it waits for the user. */
+  autoFor(req) {
+    if (!this.autoMode || !this.running) return null;
+    return autoDecision('claude', this.autoMode === 'allow' ? 'bypassPermissions' : 'dontAsk', { question: req.tool_name === 'AskUserQuestion', planExit: req.tool_name === 'ExitPlanMode' });
+  }
+
+  answerPending() {
+    for (const [id, req] of [...this.permissionRequests]) {
+      const d = this.autoFor(req);
+      if (d) this.answerAuto(id, d);
+    }
+  }
+
+  /** Answer a request on the conversation's behalf (once) and record it in the chat. */
+  answerAuto(requestId, decision) {
+    const req = this.permissionRequests.get(requestId);
+    if (!req) return;
+    this.permissionRequests.delete(requestId);
+    const response = decision === 'allow'
+      ? { behavior: 'allow', updatedInput: req.input }
+      : { behavior: 'deny', message: 'Denied automatically: this conversation\'s permission mode is Deny all.' };
+    this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
+    this.emit('event', { type: 'approval_resolved', requestId });
+    this.record({ type: 'auto_answer', requestId, decision, tool: req.tool_name, mode: decision === 'allow' ? 'bypassPermissions' : 'dontAsk' });
+  }
+
+  /** A mode the running process or the next one could not use; permissions stay as they were. */
+  permissionError(mode, reason) {
+    this.record({ type: 'permission_error', mode, reason, effective: this.activeMode() });
+  }
+
+  record(ev) {
+    const entry = { id: `auto-${crypto.randomBytes(5).toString('hex')}`, at: Date.now(), ...ev };
+    this.autoLog.push(entry);
+    if (this.autoLog.length > 200) this.autoLog.shift();
+    this.emit('event', { ...entry, noteId: entry.id, type: ev.type });
+  }
+
+  /** The mode the running process works in now, as a stored value (null: no process). */
+  activeMode() {
+    if (!this.proc) return null;
+    if (this.procFull) return FULL_ACCESS;
+    if (this.autoMode === 'allow') return 'bypassPermissions';
+    if (this.autoMode === 'deny') return 'dontAsk';
+    return this.procMode;
+  }
+
+  permState() {
+    return { running: !!this.running, active: this.activeMode(), sandboxed: !!this.procSandboxed, plan: this.procMode === 'plan', allowAll: this.allowAllUnavailable() || 'ok' };
+  }
+
+  emitPermState() { this.emit('event', { type: 'permission_state', state: this.permState() }); }
 
   stopProcess() {
     const p = this.proc;
@@ -570,6 +767,7 @@ export class ClaudeSession extends EventEmitter {
    * Confirmed once the query's result arrived and nothing started again.
    */
   async stop() {
+    if (this.autoMode) { this.autoMode = null; this.emitPermState(); }
     if (!this.running) return { stopped: true, goal: this.goal || null, already: true };
     if (this.stopping) return this.stopping;
     this.stopping = (async () => {

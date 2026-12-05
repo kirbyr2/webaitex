@@ -71,6 +71,13 @@ export const IconSidebar = (p) => <S {...p}><rect x="3" y="4" width="18" height=
 export const IconSplitPanes = (p) => <S {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" /></S>;
 export const IconEdit = (p) => <S {...p}><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></S>;
 export const IconShield = (p) => <S {...p}><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z" /><path d="M12 8v4.5" /><path d="M12 15.6v.3" /></S>;
+const SHIELD = 'M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z';
+export const IconShieldPencil = (p) => <S {...p}><path d={SHIELD} /><path d="M9 15.5l.6-2.3 4.2-4.2 1.7 1.7-4.2 4.2z" /></S>;
+export const IconShieldSparkle = (p) => <S {...p}><path d={SHIELD} /><path d="M12 7.8l1 2.6 2.6 1-2.6 1-1 2.6-1-2.6-2.6-1 2.6-1z" /></S>;
+export const IconShieldSlash = (p) => <S {...p}><path d={SHIELD} /><path d="M8.6 8.6l6.8 6.8" /></S>;
+export const IconShieldCheck = (p) => <S {...p}><path d={SHIELD} /><path d="M8.8 12.2l2.2 2.2 4.2-4.6" /></S>;
+/** Plan: a clipboard with a top clip and three lines, the last one shorter. */
+export const IconClipboardPlan = (p) => <S {...p}><rect x="5.5" y="4.5" width="13" height="16.5" rx="2" /><rect x="9" y="3" width="6" height="3.2" rx="1" /><path d="M8.8 10.5h6.4M8.8 13.8h6.4M8.8 17.1h3.8" /></S>;
 export const IconBell = (p) => <S {...p}><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20a2 2 0 0 0 4 0" /></S>;
 export const IconArrowDown = (p) => <S {...p}><path d="M12 5v14M6 13l6 6 6-6" /></S>;
 export const IconArrowUp = (p) => <S {...p}><path d="M12 19V5M6 11l6-6 6 6" /></S>;

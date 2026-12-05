@@ -176,12 +176,11 @@ code, pre { font-family: var(--mono); }
    enter/close animations run max-width from 0, so they lift the floor. */
 .tabbar > .tab { flex: 0 1 auto; min-width: 116px; }
 .tabbar > .tab.tab-entering, .tabbar > .tab.tab-closing { min-width: 0; }
-.tab > .tab-side, .tab > .tab-badge, .tab > .tab-close { flex: none; }
+.tab > .tab-side, .tab > .tab-close { flex: none; }
 .tab.active { background: var(--bg); box-shadow: inset 0 -3px 0 var(--accent); }
 .tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .tab-close { border: 0; background: none; cursor: pointer; padding: 2px; border-radius: 4px; display: grid; place-items: center; color: var(--muted); }
 .tab-close:hover { background: var(--bg-sunken); color: var(--text); }
-.tab-badge { background: var(--accent); color: #fff; font-size: 11px; border-radius: 9px; padding: 0 6px; line-height: 17px; }
 .toolbar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg); flex: none; min-height: 52px; flex-wrap: nowrap; }
 .tb-btn { position: relative; display: grid; place-items: center; width: 36px; height: 34px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); cursor: pointer; flex: none; }
 .tb-btn:hover:not(:disabled) { background: var(--bg-soft); }
@@ -698,6 +697,30 @@ code, pre { font-family: var(--mono); }
 .pop-item.disclosure { display: inline-flex; align-items: center; gap: 4px; width: auto; }
 .perm-list { margin-left: 8px; }
 .perm-note { line-height: 1.45; }
+/* Permission modes: gray icons; Allow all amber, Full access red, Plan in its own color. */
+:root { --amber: #b26b00; --amber-soft: #fff4e0; }
+.mode-icon { flex: none; color: var(--muted); }
+.mode-icon.mode-allow { color: var(--amber); }
+.mode-icon.mode-full { color: var(--red); }
+.mode-icon.mode-plan { color: #8a5a00; }
+.check-item .check-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.check-item:disabled { opacity: .55; cursor: not-allowed; }
+.mode-line { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.perm-help { display: block; line-height: 1.35; white-space: normal; }
+.perm-pending { margin: 2px 8px 4px; padding: 4px 8px; border-radius: 6px; background: var(--amber-soft); color: var(--amber); }
+.switch-item { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.switch-item input { margin-top: 2px; flex: none; }
+.switch-item.na { cursor: default; opacity: .7; }
+.switch-item .check-body { display: flex; flex-direction: column; gap: 1px; }
+.chat-perm-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.perm-picker.card { margin-left: auto; }
+.auto-note.error { color: var(--red); }
+/* The empty conversation's settings: a notice, not a message. */
+.settings-notice { pointer-events: none; user-select: none; margin: 12px auto; max-width: 340px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-soft); color: var(--text); padding: 8px 12px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
+.settings-notice:empty { display: none; }
+.settings-notice-head { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--muted); font-size: 11.5px; text-transform: none; }
+.settings-notice-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.settings-notice-foot { font-size: 11.5px; }
 .split-btn.send-claude .btn.primary { background: var(--claude); border-color: var(--claude); color: #fff; }
 .split-btn.send-claude .btn.primary:hover:not(:disabled) { background: var(--claude-dark); }
 .split-btn.send-codex .btn.primary { background: var(--codex); border-color: var(--codex); color: #fff; }

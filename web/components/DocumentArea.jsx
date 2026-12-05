@@ -94,7 +94,6 @@ export function TabBar() {
   const tabs = useStore((s) => s.tabs || []);
   const activeId = useStore((s) => s.activeTabId);
   const split = useStore((s) => validSplit(s));
-  const reviews = useStore((s) => s.reviews || {});
   const strip = useRef(null);
   // Swipes and wheel steps over the strip pan it or select the adjacent tab.
   useStripGestures(strip, stepDocumentTab);
@@ -109,8 +108,6 @@ export function TabBar() {
           const tab = entry.item;
           const a = animProps(entry, `tab ${tab.id === activeId && !entry.closing ? 'active' : ''}`);
           if (entry.closing) return <div key={`x${entry.key}`} {...a} role="presentation"><span class="tab-title">{tab.title}</span></div>;
-          const round = tab.type === 'paper' ? reviews[tab.root] : null;
-          const pending = round && round.status === 'ready' ? round.items.filter((i) => i.status === 'pending').length : 0;
           const side = split && (split.left === tab.id ? 'left' : split.right === tab.id ? 'right' : null);
           return (
             <div key={tab.id} {...a} role="tab" aria-selected={tab.id === activeId} data-tab-id={tab.id} class={`${a.class} ${side ? `in-pane pane-${side}` : ''}`} draggable
@@ -122,7 +119,6 @@ export function TabBar() {
               title={`${tab.root || tab.path}\n${clickTip(t('show this tab'), t('move, reveal, copy the path or close other tabs'))}`}>
               {side && <span class="tab-side" aria-label={side === 'left' ? t('Left pane') : t('Right pane')}>{side === 'left' ? '◧' : '◨'}</span>}
               <span class="tab-title">{tab.title}</span>
-              {pending > 0 && tab.id !== activeId && <span class="tab-badge" title={t('{n} changes to review', { n: pending })}>{pending}</span>}
               <button class="tab-close" title={t('Close {name}', { name: tab.title })} aria-label={t('Close {name}', { name: tab.title })} onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}><IconClose size={14} /></button>
             </div>
           );

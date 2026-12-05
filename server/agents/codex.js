@@ -3,13 +3,15 @@
 // One app-server process serves all repositories. Each conversation is a
 // native Codex thread whose cwd is the repository root. Writes are confined
 // with Codex's native workspace-write sandbox whose only writable root is the
-// repository; full access is not offered.
+// repository, unless the conversation chose Full access (danger-full-access).
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import crypto from 'node:crypto';
 import readline from 'node:readline';
 import fs from 'node:fs';
 import { loadConfig } from '../config.js';
 import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
+import { FULL_ACCESS, autoDecision, nativeValue, networkOn } from '../../shared/permission-modes.js';
 
 function cli() { return loadConfig().codexPath || 'codex'; }
 
@@ -217,12 +219,21 @@ export function codexNativeDefaults(models, config = {}) {
   };
 }
 
-export function sandboxPolicy(repo, plan, extraRoots = []) {
+/**
+ * The turn's sandbox: Plan is read-only and offline whatever else is set;
+ * Full access has no sandbox; otherwise workspace-write, with network access
+ * as the conversation's switch says (on unless turned off).
+ */
+export function sandboxPolicy(repo, plan, extraRoots = [], { fullAccess = false, network = true } = {}) {
   if (plan) return { type: 'readOnly', networkAccess: false };
+  if (fullAccess) return { type: 'dangerFullAccess' };
   let roots = [repo, ...extraRoots];
   try { const real = fs.realpathSync(repo); if (real !== repo) roots.push(real); } catch { /* keep */ }
-  return { type: 'workspaceWrite', writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true };
+  return { type: 'workspaceWrite', writableRoots: roots, networkAccess: !!network, excludeTmpdirEnvVar: true, excludeSlashTmp: true };
 }
+
+/** How a Codex request is named in an automatic-answer record. */
+const REQUEST_NAMES = { command: 'shell command', fileChange: 'file changes', permissions: 'additional permissions' };
 
 // ---------------------------------------------------------------------------
 
@@ -247,6 +258,9 @@ export class CodexSession extends EventEmitter {
     this.stopping = false;
     this.lastMode = null;
     this.overridden = {};
+    // Automatic decisions (Allow all / Deny all), for the chat (newest last).
+    this.autoLog = [];
+    this.turnMode = null;
     this.onNotif = (m) => this.handleNotification(m);
     this.onReq = (m) => this.handleServerRequest(m);
     this.server.on('notification', this.onNotif);
@@ -387,6 +401,51 @@ export class CodexSession extends EventEmitter {
   applySettings(settings) { this.settings = { ...this.settings, ...settings }; }
 
   /**
+   * A settings change from the menu or a permission card (any time). The
+   * approval policy, sandbox and network apply from the next turn; Allow all
+   * and Deny all are WebAiTeX's own answers and apply at once: to the
+   * requests open now and to every later one (switching away takes effect at
+   * the next request).
+   */
+  async changeSettings(patch) {
+    this.settings = { ...this.settings, ...patch };
+    for (const [id, m] of [...this.approvals]) {
+      const kind = this.requestKind(m.method);
+      const d = kind && autoDecision('codex', this.settings.permissionMode, { question: kind === 'question' });
+      if (d) this.answerAuto(id, kind, d);
+    }
+    this.emitPermState();
+    return this.permState();
+  }
+
+  requestKind(method) {
+    if (method === 'item/commandExecution/requestApproval' || method === 'execCommandApproval') return 'command';
+    if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') return 'fileChange';
+    if (method === 'item/permissions/requestApproval') return 'permissions';
+    if (method === 'item/tool/requestUserInput') return 'question';
+    return null;
+  }
+
+  answerAuto(requestId, kind, decision) {
+    if (!this.respondApproval(requestId, decision === 'allow' ? 'accept' : 'decline')) return;
+    const entry = { id: `auto-${crypto.randomBytes(5).toString('hex')}`, at: Date.now(), type: 'auto_answer', requestId, decision, tool: REQUEST_NAMES[kind] || kind, mode: this.settings.permissionMode };
+    this.autoLog.push(entry);
+    if (this.autoLog.length > 200) this.autoLog.shift();
+    this.emit('event', { ...entry, noteId: entry.id });
+  }
+
+  /** The mode in effect now: Allow all and Deny all at once, everything else as the running turn started. */
+  activeMode() {
+    const sel = this.settings.permissionMode || null;
+    if (sel === 'allowAll' || sel === 'never') return sel;
+    return this.running ? this.turnMode : sel;
+  }
+
+  permState() { return { running: !!this.running, active: this.activeMode(), sandboxed: this.turnMode !== FULL_ACCESS }; }
+
+  emitPermState() { this.emit('event', { type: 'permission_state', state: this.permState() }); }
+
+  /**
    * After a completed turn: ask the thread for a short next-user-message
    * suggestion with thread/sample (no visible turn, no tools), then release
    * the thread as usual. A new message cancels a sample still in flight.
@@ -456,7 +515,8 @@ export class CodexSession extends EventEmitter {
     }
     if (!input.length) input.push({ type: 'text', text: '', text_elements: [] });
     const plan = this.planMode();
-    const params = { threadId: this.sessionId, input, cwd: this.repo, sandboxPolicy: sandboxPolicy(this.repo, plan, [this.tmpDir]) };
+    const mode = this.settings.permissionMode === 'plan' ? null : (this.settings.permissionMode || null);
+    const params = { threadId: this.sessionId, input, cwd: this.repo, sandboxPolicy: sandboxPolicy(this.repo, plan, [this.tmpDir], { fullAccess: mode === FULL_ACCESS, network: networkOn(this.settings, 'codex') }) };
     // Model, effort and service tier are sticky on a thread. Values the user
     // set are sent; a value cleared after an override in this session goes
     // back to Codex's own default instead of keeping the old override.
@@ -478,13 +538,14 @@ export class CodexSession extends EventEmitter {
     if (effort) params.effort = effort;
     const speed = pick('speed', this.settings.speed, native.speed || 'standard');
     if (speed) params.serviceTier = speed === 'standard' ? null : speed;
-    if (this.settings.permissionMode && this.settings.permissionMode !== 'plan') params.approvalPolicy = this.settings.permissionMode;
+    if (mode) params.approvalPolicy = nativeValue('codex', mode);
+    this.turnMode = mode;
     // Native planning mode lasts for later turns, so leaving it is explicit.
-    const mode = plan ? 'plan' : (this.settings.workMode === 'default' && this.lastMode !== 'default' ? 'default' : null);
-    if (mode) {
+    const collab = plan ? 'plan' : (this.settings.workMode === 'default' && this.lastMode !== 'default' ? 'default' : null);
+    if (collab) {
       if (!this.settings.model && !codexServer.models.models.length) await codexServer.fetchModels();
       const model = this.settings.model || (codexServer.models.models.find((m) => m.isDefault) || {}).id;
-      if (model) params.collaborationMode = { mode, settings: { model, reasoning_effort: this.settings.effort || null, developer_instructions: null } };
+      if (model) params.collaborationMode = { mode: collab, settings: { model, reasoning_effort: this.settings.effort || null, developer_instructions: null } };
     }
     this.running = true;
     this.turnOpen = true;
@@ -740,6 +801,9 @@ export class CodexSession extends EventEmitter {
         this.approvals.delete(requestId);
         return;
     }
+    // Allow all / Deny all: WebAiTeX answers (never a question to the user).
+    const d = autoDecision('codex', this.settings.permissionMode, { question: ev.kind === 'question' });
+    if (d) { this.answerAuto(requestId, ev.kind, d); return; }
     this.emit('event', { type: 'approval_request', requestId, ...ev });
   }
 

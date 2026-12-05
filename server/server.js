@@ -1361,6 +1361,14 @@ route('PUT', '/api/agents/task', async ({ body }) => {
   try { return { task: taskMonitor.update(body.agent, body.sessionId || null, body.taskId || null, body.patch || {}) }; } catch (e) { throw new HttpError(409, e.message); }
 });
 route('POST', '/api/agents/task/dismiss-notice', async ({ body }) => ({ task: taskMonitor.dismissNotice(body.agent, body.sessionId || null, body.taskId || null) }));
+// A conversation's settings changed: the running session follows (permission mode, network switches).
+const SETTING_KEYS = ['model', 'effort', 'speed', 'workMode', 'permissionMode', 'networkAccess', 'webTools', 'useDefaults'];
+route('POST', '/api/agents/settings', async ({ body }) => {
+  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  const src = body.settings && typeof body.settings === 'object' ? body.settings : {};
+  const settings = Object.fromEntries(SETTING_KEYS.filter((k) => k in src).map((k) => [k, src[k] == null ? null : (typeof src[k] === 'boolean' ? src[k] : String(src[k]))]));
+  return agents.changeSettings({ agent: body.agent, sessionId: typeof body.sessionId === 'string' ? body.sessionId : null, taskId: typeof body.taskId === 'string' ? body.taskId : null, settings });
+});
 route('POST', '/api/agents/approval', async ({ body }) => ({ ok: agents.respondApproval(body.agent, body.sessionId, body.requestId, body.decision, body.answers) }));
 
 // ---------------------------------------------------------------------------
