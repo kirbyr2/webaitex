@@ -8,6 +8,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { IconRefresh } from './icons.jsx';
+import { terminalTheme, onSchemeChange } from '../colorscheme.js';
 
 /** The directory new shells start in for the current workspace. */
 export function terminalCwd(s) {
@@ -30,12 +31,13 @@ function Shell({ cwd, visible, onExit, command }) {
     else pendingCommand.current = command.text;
   }, [command && command.at]);
   useEffect(() => {
-    const dark = document.documentElement.dataset.theme === 'dark';
+    // The theme's terminal colors (light or dark with the device), switched live.
     const x = new Terminal({
       cursorBlink: true, fontSize: 13, scrollback: 5000, convertEol: false,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      theme: dark ? { background: '#14161a' } : { background: '#ffffff', foreground: '#1f2328', cursor: '#1f2328', selectionBackground: '#b6d3ff' },
+      theme: terminalTheme(),
     });
+    const offScheme = onSchemeChange(() => { x.options.theme = terminalTheme(); });
     const f = new FitAddon();
     x.loadAddon(f);
     x.open(host.current);
@@ -64,7 +66,7 @@ function Shell({ cwd, visible, onExit, command }) {
     const resize = x.onResize(({ rows, cols }) => send({ type: 'resize', rows, cols }));
     const ro = new ResizeObserver(() => { if (host.current && host.current.offsetParent) { try { f.fit(); } catch { /* hidden */ } } });
     ro.observe(host.current);
-    return () => { ro.disconnect(); input.dispose(); resize.dispose(); try { sock.close(1000); } catch { /* closed */ } x.dispose(); };
+    return () => { offScheme(); ro.disconnect(); input.dispose(); resize.dispose(); try { sock.close(1000); } catch { /* closed */ } x.dispose(); };
   }, [cwd]);
   useEffect(() => {
     if (!visible) return;

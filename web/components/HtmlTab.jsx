@@ -1,7 +1,8 @@
 // Static HTML files: Source, Preview and Split in one tab.
 //
 // The preview is the browser's own rendering of the file in a sandboxed frame
-// (no scripts; same origin so the reader can read selections and positions).
+// (no scripts; same origin so the reader can read selections and positions;
+// modals only so that Print… can print the frame's own document).
 // Every start tag carries its source line (data-wl), which Notes, navigation
 // in both directions and Find use. Relative images, styles and pages load
 // through signed /r/ links bound to this session and repository; "Open HTML
@@ -590,7 +591,7 @@ export function HtmlPreview({ tab, text }) {
     <div class={`md-preview html-preview tool-${tool}`} data-find-pane="preview">
       <div class="md-scroll html-scroll" ref={scrollRef} tabIndex={0} onScroll={() => { if (performance.now() > programmaticAt.current) restore.current.user = true; savePosition(); }}>
         <div class="html-page" style={{ height: `${height * zoom}px` }}>
-          {srcdoc && <iframe ref={frameRef} class="html-frame" title={tab.title} sandbox="allow-same-origin" srcdoc={srcdoc} onLoad={onLoad}
+          {srcdoc && <iframe ref={frameRef} class="html-frame" title={tab.title} sandbox="allow-same-origin allow-modals" srcdoc={srcdoc} onLoad={onLoad}
             style={{ width: `${100 / zoom}%`, height: `${height}px`, transform: `scale(${zoom})` }} />}
           {!srcdoc && <div class="pane-message">{t('Loading…')}</div>}
           {tool === 'rect' && <div class="html-capture" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}

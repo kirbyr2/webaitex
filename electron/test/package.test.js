@@ -54,12 +54,22 @@ test('electron/test/ does not count as a change of the desktop app', () => {
   assert.equal(shipsInApp('web/actions.js'), false);
 });
 
-test('compat.json: both minimums are versions no newer than their own side', () => {
+test('compat.json: one minimum, desktopMin, no newer than this desktop version', () => {
   const compat = read(path.join(root, '..', 'shared', 'compat.json'));
   const { compareVersions } = require('../src/shared/versions');
   assert.ok(compareVersions(compat.desktopMin, read(path.join(root, 'package.json')).version) <= 0, 'desktopMin is at most this desktop version');
-  assert.ok(compareVersions(compat.serverMin, read(path.join(root, '..', 'package.json')).version) <= 0, 'serverMin is at most this server version');
+  assert.deepEqual(Object.keys(compat).sort(), ['desktopFeatures', 'desktopMin']);
   for (const f of compat.desktopFeatures || []) assert.ok(f.label && f.since && compareVersions(f.since, '0.0.0') === 1, JSON.stringify(f));
+});
+
+test('no serverMin is left anywhere', () => {
+  const { execFileSync } = require('node:child_process');
+  let hits = '';
+  try {
+    // Tracked and new files (git grep exits with 1 when nothing matches).
+    hits = execFileSync('git', ['grep', '--untracked', '-l', 'serverMin', '--', '.', ':!update*.md', ':!electron/test/package.test.js'], { cwd: path.join(root, '..'), encoding: 'utf8' }).trim();
+  } catch (e) { if (e.status !== 1) throw e; }
+  assert.equal(hits, '');
 });
 
 test('Electron stays out of the core project', () => {

@@ -8,17 +8,21 @@
 //   loginLog   – a successful sign-in or restoration
 //   aiWaiting  – an agent still waits for an approval or an answer after a delay
 //   longTask   – a Codex / Claude Code task that ran at least the threshold finished
+//   usageLimit – an agent's usage limit holds a conversation's queue (agentqueue.js):
+//                limitHit (always), queueStarted and queuePaused
 // Running tasks also send, over the long-task route (its channels and pause;
 // they have no rows of their own in Settings):
 //   taskRunning    – a task is still running (its one-time running notification)
 //   taskStopFailed – an automatic stop condition was reached but stopping failed
+//   queueFinished  – a held queue was sent and its last reply finished
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { loadConfig, saveConfig, fileBrowserRoot } from './config.js';
 import { relativeTo } from '../shared/links.js';
 import { sendMail, SmtpError, TLS_MODES, redactSecrets } from './smtp.js';
+import { noticeTime } from '../shared/holdtime.js';
 
-export const EVENT_TYPES = ['loginCode', 'loginLog', 'aiWaiting', 'longTask'];
+export const EVENT_TYPES = ['loginCode', 'loginLog', 'aiWaiting', 'longTask', 'usageLimit'];
 export const CHANNELS = ['telegram', 'smtp'];
 
 export const MINUTE_MS = 60_000;
@@ -29,6 +33,8 @@ export const EVENT_DEFAULTS = {
   loginLog: { popup: false, telegram: false, smtp: false },
   aiWaiting: { popup: true, telegram: false, smtp: false, delaySec: 15 },
   longTask: { popup: true, telegram: false, smtp: false, thresholdMin: 10 },
+  // Telegram on by default: the point of a hold is that nobody needs to be watching.
+  usageLimit: { popup: true, telegram: true, smtp: false },
 };
 
 const MASK = '••••••••';
@@ -226,9 +232,15 @@ const TITLES = {
   longTask: 'WebAiTeX: a long task finished',
   taskRunning: 'WebAiTeX: a task is still running',
   taskStopFailed: 'WebAiTeX: a task could not be stopped',
+  limitHit: 'WebAiTeX: usage limit reached',
+  queueStarted: 'WebAiTeX: the held queue is being sent',
+  queuePaused: 'WebAiTeX: the held queue is paused',
+  queueFinished: 'WebAiTeX: the held queue finished',
 };
 /** The settings row whose route (channels, pause) an event follows. */
-const ROUTE_OF = { taskRunning: 'longTask', taskStopFailed: 'longTask' };
+const ROUTE_OF = { taskRunning: 'longTask', taskStopFailed: 'longTask', limitHit: 'usageLimit', queueStarted: 'usageLimit', queuePaused: 'usageLimit', queueFinished: 'longTask' };
+const LIMIT_TYPES = { five_hour: '5-hour limit', weekly: 'weekly limit', seven_day: 'weekly limit', seven_day_opus: 'weekly Opus limit', seven_day_sonnet: 'weekly Sonnet limit' };
+const limitName = (type) => LIMIT_TYPES[type] || 'usage limit';
 const STOP_REASONS = { duration: 'its automatic stop duration was reached', tokens: 'its token limit was reached' };
 const fmtActive = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${Math.round(min % 60)} min` : `${min} min`);
 
@@ -300,6 +312,15 @@ export function messageText(type, ev) {
   } else if (type === 'taskRunning') {
     lines.push(`${AGENT[ev.agent] || ev.agent} has been working for ${fmtActive(ev.activeMin)} in ${ev.repoName}.`);
     if (ev.title) lines.push(`Conversation: ${ev.title}`);
+  } else if (type === 'limitHit' || type === 'queueStarted' || type === 'queuePaused' || type === 'queueFinished') {
+    const who = AGENT[ev.agent] || ev.agent;
+    const at = ev.until ? noticeTime(ev.until, { timeZone: ev.timeZone || undefined }) : null;
+    if (type === 'limitHit') lines.push(`${who} reached its ${limitName(ev.limitType)} in ${ev.repoName}.`, at ? `The queue sends at ${at}.` : 'No reset time was reported; nothing is held.');
+    else if (type === 'queueStarted') lines.push(`${who}'s usage limit has reset: the held queue in ${ev.repoName} is being sent.`);
+    else if (type === 'queuePaused') lines.push(`${who} refused the queued message ${ev.rejections || 3} times in a row in ${ev.repoName}: the queue is paused.`, 'Open the conversation and use Force send now when the limit is gone.');
+    else lines.push(`${who} finished the held queue in ${ev.repoName}.`);
+    if (ev.title) lines.push(`Conversation: ${ev.title}`);
+    if (ev.first && type !== 'queueFinished') lines.push(`Next message: ${String(ev.first).slice(0, 200)}`);
   } else if (type === 'taskStopFailed') {
     lines.push(`${AGENT[ev.agent] || ev.agent} in ${ev.repoName} reached ${ev.reason === 'tokens' ? 'its token limit' : 'its automatic stop duration'}, but stopping it failed: ${ev.error}`, 'It may still be running.');
     if (ev.title) lines.push(`Conversation: ${ev.title}`);

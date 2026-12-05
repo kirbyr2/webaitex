@@ -152,9 +152,6 @@ test('background: bridge for the server origin only, clicks go to the right wind
   bg.setSystemNotifications(false);
   assert.ok(changed > 0);
   assert.equal(f.handlers['desktop:notify'](from(w2), { id: 'n9', title: 'x' }), false);
-  // The page's old choice is carried over once.
-  assert.equal(await f.handlers['desktop:adopt-system-notifications'](from(w1), true), true);
-  assert.equal(await f.handlers['desktop:adopt-system-notifications'](from(w1), false), true, 'only the first time');
   // Keep running in the background: closing a window closes it while another is open;
   // the last one hides (once announcing it); Quit closes.
   f.handlers['desktop:set-keep-in-background'](from(w1), true);

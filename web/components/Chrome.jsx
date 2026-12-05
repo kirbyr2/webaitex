@@ -200,7 +200,7 @@ export function hostProblem(info, rejected = null) {
     try { expected = new URL(rejected.origin).host; } catch { /* the page's own */ }
     return { reason: rejected.reason, expected, host: rejected.host || '' };
   }
-  if (!info || typeof info.host !== 'string' || !info.host) return null; // a server older than this check
+  if (!info || typeof info.host !== 'string' || !info.host) return null; // no Host header reported
   return compareHost({ origin: location.origin, host: info.host });
 }
 

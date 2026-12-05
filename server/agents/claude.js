@@ -14,6 +14,7 @@ import readline from 'node:readline';
 import { loadConfig } from '../config.js';
 import { wrapForRepo, bwrapAvailable, CLAUDE_STATE_DIRS, sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { FULL_ACCESS, autoDecision, modeKind, networkOn } from '../../shared/permission-modes.js';
+import { claudeLimit, claudeResultLimit } from './ratelimit.js';
 
 const PROJECTS = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
 
@@ -338,7 +339,11 @@ export class ClaudeSession extends EventEmitter {
     this.procMode = launch.permissionMode || null;
     this.autoMode = null;
     this.spawnArgs = { command: [bin, ...args].join(' '), sandboxed: wrapped.sandboxed, cwd: this.repo };
-    const p = spawn(wrapped.cmd, wrapped.args, { cwd: this.repo, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } });
+    // A usage limit ends the turn with its error (WebAiTeX holds the queue until the reset):
+    // the CLI's own retry watchdog would keep the request waiting instead.
+    const env = { ...process.env };
+    delete env.CLAUDE_CODE_RETRY_WATCHDOG;
+    const p = spawn(wrapped.cmd, wrapped.args, { cwd: this.repo, stdio: ['pipe', 'pipe', 'pipe'], env });
     this.proc = p;
     this.spawnKey = this.settingsKey();
     if (launch.refused) this.permissionError('bypassPermissions', launch.refused);
@@ -355,7 +360,7 @@ export class ClaudeSession extends EventEmitter {
       this.pendingSteers.clear();
       if (this.running) {
         this.running = false;
-        this.emit('event', { type: 'turn_completed', status: 'failed', error: `Claude Code exited (${code}). ${stderr.trim().split('\n').slice(-3).join(' ')}` });
+        this.emit('event', { type: 'turn_completed', status: 'failed', error: `Claude Code exited (${code}). ${stderr.trim().split('\n').slice(-3).join(' ')}`, limit: this.turnLimit || null, didWork: !!this.turnWork });
       }
       this.emit('exit', code);
     });
@@ -421,6 +426,12 @@ export class ClaudeSession extends EventEmitter {
       return;
     }
     switch (m.type) {
+      case 'rate_limit_event': {
+        // The request was refused by a usage limit: the turn ends with it (see turn_completed).
+        const l = claudeLimit(m);
+        if (l) this.turnLimit = l;
+        break;
+      }
       case 'system':
         if (m.subtype === 'init') {
           this.forkFrom = null;
@@ -450,7 +461,11 @@ export class ClaudeSession extends EventEmitter {
           if (/^Goal set: /.test(text)) this.setGoal({ agent: 'claude', condition: text.slice(10), status: 'active', iterations: 0, lastReason: null, setAt: Date.now() });
           else if (/^Goal cleared: |^No goal set/.test(text)) this.setGoal(null);
           else if (/^Goal (active|paused): /.test(text)) this.setGoal(parseGoalStatus(text, this.goal));
-        } else this.countUsage(msg.id, msg.usage);
+        } else {
+          this.countUsage(msg.id, msg.usage);
+          // The turn did work before any limit: its continuation is queued, not the message again.
+          if ((msg.content || []).some((b) => (b.type === 'text' && b.text && b.text.trim()) || b.type === 'tool_use')) this.turnWork = true;
+        }
         (msg.content || []).forEach((block, idx) => {
           if (block.type === 'text') this.emit('event', { type: 'item', item: { id: `${msg.id}:${idx}`, kind: 'assistant', text: block.text } });
           else if (block.type === 'tool_use') {
@@ -503,7 +518,12 @@ export class ClaudeSession extends EventEmitter {
         this.running = continues;
         // Automatic answers belong to the turn; the next one starts in the selected mode.
         if (!continues && this.autoMode) { this.autoMode = null; this.emitPermState(); }
-        this.emit('event', { type: 'turn_completed', status: m.is_error ? 'failed' : 'completed', error: m.is_error ? (m.result || m.subtype) : null, result: m.result, usage: m.usage, costUsd: m.total_cost_usd, continues, goalTurn: !!this.goal });
+        const limit = this.turnLimit || claudeResultLimit(m);
+        this.emit('event', {
+          type: 'turn_completed', status: m.is_error || limit ? 'failed' : 'completed', error: m.is_error ? (m.result || m.subtype) : limit ? 'Usage limit reached' : null, result: m.result, usage: m.usage, costUsd: m.total_cost_usd, continues, goalTurn: !!this.goal,
+          limit: limit || null, didWork: !!this.turnWork,
+        });
+        if (!continues) { this.turnLimit = null; this.turnWork = false; }
         // A goal that was met or found impossible is recorded in the transcript.
         if (this.goal && this.sessionId) transcriptGoal(this.sessionId).then((g) => { if (!this.running && g && g.condition === this.goal?.condition) this.setGoal(g.status === 'active' ? { ...this.goal, ...g, status: this.goal.status } : g); }).catch(() => {});
         break;
@@ -720,6 +740,8 @@ export class ClaudeSession extends EventEmitter {
     }
     if (!content.length) content.push({ type: 'text', text: '' });
     this.turnOpen = true;
+    this.turnLimit = null;
+    this.turnWork = false;
     this.write({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: this.sessionId || '' });
     return {
       agent: 'claude', cwd: this.repo, sessionId: this.sessionId, model: this.settings.model || '(native default)',

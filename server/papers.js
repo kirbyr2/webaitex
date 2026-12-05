@@ -11,6 +11,7 @@ import { relPath, repoPath, HttpError, LOCAL_DIR } from './files.js';
 import { repoFiles } from './fileindex.js';
 import { directiveProgram } from './encoding.js';
 import { texEnv } from './texenv.js';
+import { readStateFile } from './localstate.js';
 
 // latexmk options for an engine named by a `% !TeX program` directive on the root.
 const ENGINE_FLAGS = { pdflatex: '-pdf', xelatex: '-pdfxe', lualatex: '-pdflua' };
@@ -300,7 +301,7 @@ export class Paper extends EventEmitter {
   envFile() { return path.join(this.repo, LOCAL_DIR, 'build-env.json'); }
 
   readEnvRecord() {
-    try { return JSON.parse(fs.readFileSync(this.envFile(), 'utf8')); } catch { return {}; }
+    return readStateFile(this.envFile(), { localDir: path.join(this.repo, LOCAL_DIR) }) || {};
   }
 
   writeEnvRecord() {

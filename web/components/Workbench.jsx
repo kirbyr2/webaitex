@@ -341,6 +341,13 @@ export function Workbench() {
       // On a hovered or focused word of a Note quotation the shortcut belongs to that quotation (Edit code here).
       const onQuoteWord = !!document.querySelector('.note-quote[data-source=yes] .quote-word:hover')
         || !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.note-quote .quote-word'));
+      // Print (fixed Mod+P): never the browser's print of the workbench; the tab prints itself when it can.
+      if (!e.isComposing && matchesKey(e, 'Mod+P')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat && runKeyAction('print')) noteKeyAction('print');
+        return;
+      }
       if (returnSwapShortcut(e)) return;
       if (undoShortcut(e)) return;
       // Sidebar pinning, document full screen, Focus and Open Settings: each chord acts once

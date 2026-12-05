@@ -122,6 +122,14 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
   const chatCwd = anchorEl.closest('[data-chat-cwd]')?.dataset.chatCwd || s.repo.path;
   const rel = repoRelative(ref.path, s.repo.path, chatCwd);
   if (!rel || rel === '.') { toast(t('{p} is not a file of this repository', { p: ref.path }), 'error'); return; }
+  // A folder ([figures/](figures/)): shown in the Files tree.
+  if (/\/$/.test(ref.path)) {
+    const parts = rel.split('/');
+    const dirs = {};
+    for (let i = 1; i <= parts.length; i += 1) dirs[parts.slice(0, i).join('/')] = true;
+    setState((st) => ({ activity: 'files', expandedDirs: { ...st.expandedDirs, ...dirs }, selectedDir: rel, selectedFile: null }));
+    return;
+  }
   const kind = kindOf(rel);
   const open = existingTab(rel);
   let tab = null;

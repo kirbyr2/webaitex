@@ -12,7 +12,7 @@ import { t } from '../i18n.js';
 import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace } from '../actions.js';
 import { isEntryName, openEntryFile } from '../components/Projects.jsx';
 import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf } from '../repository-browser/core.js';
-import { rootCheck, linkable, outsideTip, copyLink } from '../links.js';
+import { rootCheck, linkable, outsideTip, copyLink, sharingAvailable } from '../links.js';
 import { FilePreview } from '../repository-browser/preview.jsx';
 import { openContextMenu, ContextMenuHost } from '../components/ContextMenu.jsx';
 import { ShareDialog, openShareDialog } from '../components/ShareDialog.jsx';
@@ -68,7 +68,7 @@ async function entryMenu(ev, entry, listing) {
     entry.isRepo && { label: t('Copy WebAiTeX link'), ...off, onClick: () => copyLink('webaitex', entry.path) },
     !entry.isDir && rel && { label: t('Copy direct link'), ...off, onClick: () => copyLink('direct', repoRoot, rel) },
     !entry.isDir && rel && { label: t('Copy WebAiTeX link'), ...off, onClick: () => copyLink('webaitex', repoRoot, rel) },
-    !entry.isDir && rel && { label: t('Share file…'), ...off, onClick: () => openShareDialog({ repo: repoRoot, path: rel, name: entry.name }) },
+    !entry.isDir && rel && sharingAvailable() && { label: t('Share file…'), ...off, onClick: () => openShareDialog({ repo: repoRoot, path: rel, name: entry.name }) },
   ], { label: entry.name });
 }
 
@@ -268,7 +268,7 @@ function MobileFiles({ repo, onOpened }) {
       { label: t('Download'), onClick: () => downloadPaths([e.path]) },
       { label: t('Copy direct link'), ...off, onClick: () => copyLink('direct', repo.path, relOf(e.path)) },
       { label: t('Copy WebAiTeX link'), ...off, onClick: () => copyLink('webaitex', repo.path, relOf(e.path)) },
-      { label: t('Share file…'), ...off, onClick: () => openShareDialog({ repo: repo.path, path: relOf(e.path), name: e.name }) },
+      sharingAvailable() && { label: t('Share file…'), ...off, onClick: () => openShareDialog({ repo: repo.path, path: relOf(e.path), name: e.name }) },
     ], { label: e.name });
   };
   return (

@@ -163,3 +163,40 @@ test('menus are translated', () => {
   assert.equal(byId(build('linux', 'remote', { lang: 'zh' }), 'new-window').label, '新建窗口');
   assert.equal(build('darwin', 'remote', { lang: 'ja' })[1].label, 'ファイル');
 });
+
+test('View → Appearance: System, Light and Dark as radio items, the saved choice checked, localized', () => {
+  for (const p of PLATFORMS) {
+    for (const e of EDITIONS) {
+      const picked = [];
+      const m = build(p, e, { appearance: 'dark', actions: { ...baseActions(), setAppearance: (v) => picked.push(v) } });
+      const view = m.find((x) => x.label === 'View');
+      const ap = view.submenu.find((i) => i.id === 'appearance');
+      assert.ok(ap, `${p} ${e}`);
+      assert.deepEqual(ap.submenu.map((i) => i.id), ['appearance-system', 'appearance-light', 'appearance-dark']);
+      assert.ok(ap.submenu.every((i) => i.type === 'radio'));
+      assert.deepEqual(ap.submenu.map((i) => i.checked), [false, false, true]);
+      ap.submenu[1].click();
+      assert.deepEqual(picked, ['light']);
+    }
+  }
+  // An unknown saved value shows System.
+  const m = build('linux', 'local', { appearance: 'sepia', actions: { ...baseActions(), setAppearance: noop } });
+  assert.equal(byId(m, 'appearance-system').checked, true);
+  for (const lang of LANGUAGES) {
+    for (const k of ['appearance', 'appearance_system', 'appearance_light', 'appearance_dark', 'print']) {
+      assert.notEqual(translate(lang, k), k, `${lang} ${k}`);
+    }
+  }
+  assert.equal(translate('zh', 'appearance_dark'), '深色');
+});
+
+test('File → Print… shows ⌘P without registering it and follows the page', () => {
+  for (const p of PLATFORMS) {
+    const m = build(p, 'local', { page: { enabled: { print: false }, bindings: {} } });
+    const it = byId(m, 'page-print');
+    assert.equal(it.enabled, false);
+    assert.equal(it.registerAccelerator, false);
+    assert.equal(it.accelerator, p === 'darwin' ? 'Command+P' : 'Ctrl+P');
+    assert.equal(byId(build(p, 'remote', { page: { enabled: { print: true }, bindings: {} } }), 'page-print').enabled, true);
+  }
+});

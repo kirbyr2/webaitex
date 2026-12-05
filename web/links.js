@@ -64,7 +64,7 @@ export function linksFor(repo, file = null) {
   return { direct: writeDirectLink(target, null), webaitex: writeWebaitexLink(target, null) };
 }
 
-/** The repository path in the address bar: relative inside the root, else absolute (an older link's form). */
+/** The repository path in the address bar: relative inside the root, else absolute. */
 export function urlRepo(repo) {
   const st = rootState(repo);
   return st && st.inRoot ? st.rel : repo;
@@ -89,8 +89,9 @@ export async function copyLink(kind, repo, file = null, { markdown = false } = {
 
 /**
  * The link items of a context menu for a repository or one of its files
- * (call rootCheck first). With `entry`, also Share file… and Create WebAiTeX
- * Entry for This File… for a file. Outside the root they are disabled.
+ * (call rootCheck first). With `entry`, also Share file… (not in local mode)
+ * and Create WebAiTeX Entry for This File… for a file. Outside the root they
+ * are disabled.
  */
 export function linkItems(repo, file = null, { share = null, entry = null } = {}) {
   const st = rootState(repo);
@@ -102,10 +103,16 @@ export function linkItems(repo, file = null, { share = null, entry = null } = {}
     { label: t('Copy WebAiTeX link'), action: 'copy-webaitex-link', ...off, onClick: () => copyLink('webaitex', repo, file) },
     { label: t('Copy WebAiTeX link as Markdown'), action: 'copy-webaitex-link-md', ...off, onClick: () => copyLink('webaitex', repo, file, { markdown: true }) },
   ];
-  if (share) items.push({ label: t('Share file…'), action: 'share-file', ...off, onClick: share });
+  if (share && sharingAvailable()) items.push({ label: t('Share file…'), action: 'share-file', ...off, onClick: share });
   if (entry) items.push({ label: entry.label, action: entry.action, ...off, onClick: entry.onClick });
   return items;
 }
+
+/**
+ * Share links give a file to someone else; local mode serves this computer
+ * only, so it has none (the server refuses them too).
+ */
+export const sharingAvailable = () => getState().auth?.mode !== 'local';
 
 /** Whether the target can be linked (cached; false until the server answered). */
 export const linkable = (repo) => !!(rootState(repo) || {}).inRoot;

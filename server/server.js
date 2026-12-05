@@ -21,7 +21,8 @@ import * as files from './files.js';
 import { HttpError, assertRepo, repoPath, relPath, canWrite, LOCAL_DIR } from './files.js';
 import { findRoot, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs, resetTexInstallRoot } from './papers.js';
 import { texStatus } from './texenv.js';
-import { getRepoContext, allContexts } from './repos.js';
+import { getRepoContext, allContexts, dropRepoContext } from './repos.js';
+import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
 import * as git from './git.js';
 import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './search.js';
 import { agents } from './agents/index.js';
@@ -41,7 +42,10 @@ import * as shares from './shares.js';
 import * as entries from './entries.js';
 import { holdIndex, releaseIndex } from './fileindex.js';
 import { codexServer } from './agents/codex.js';
-import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, workspaceDir } from './draftstore.js';
+import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, workspaceDir, withoutDrafts, releaseSavedDraft } from './draftstore.js';
+import { createQueues } from './agentqueue.js';
+import { conversationSettings } from '../web/agentsettings.js';
+import { isUuid } from '../shared/draftmodel.js';
 import { publicIp } from '../shared/ip.js';
 import { localDenial, isLoopbackHost } from './localmode.js';
 
@@ -864,7 +868,7 @@ route('POST', '/api/repo/open', async ({ body, session, req }) => {
   const ctx = getRepoContext(repo);
   auth.touch(session, clientIp(req), `Opened ${path.basename(repo)}`);
   // In-flight drafts come back as tabs before unreferenced attachments are removed.
-  const { workspace } = openWorkspace(localDir(repo, false));
+  const { workspace } = openWorkspace(localDir(repo, false), { queued: queues.queuedDrafts(repo), sent: queues.sentDrafts(repo) });
   return { repo, name: path.basename(repo), workspace, settings: ctx.settings, papers: await listPapers(repo), ...rootRelation(repo) };
 });
 route('PUT', '/api/repo/settings', async ({ body }) => ({
@@ -916,14 +920,13 @@ route('POST', '/api/repo/delete', async ({ body }) => {
 });
 route('PUT', '/api/repo/upload', async ({ url, req }) => files.saveUpload(repoOf(q(url, 'repo')), q(url, 'dir') || '.', q(url, 'name'), q(url, 'conflict') || 'fail', req), { rawBody: true });
 route('GET', '/api/markdown/changes', async ({ url }) => markdownChange(repoOf(q(url, 'repo')), String(q(url, 'path') || '')));
-// What a workspace reset clears: tabs, their reading positions and split
-// layout, and unsent drafts (also in their pre-repository-draft form).
-const RESET_KEYS = ['tabs', 'activeTabId', 'docSplit', 'draftStore', 'promptDrafts', 'drafts', 'stashes', 'sentDrafts', 'readingPositions'];
 route('GET', '/api/repo/workspace', async ({ url }) => ({ workspace: getRepoContext(repoOf(q(url, 'repo'))).loadWorkspace() }));
 route('PUT', '/api/repo/workspace', async ({ body }) => {
   const ws = body.workspace && typeof body.workspace === 'object' && !Array.isArray(body.workspace) ? body.workspace : {};
   const { dir, directoryOnly } = workspaceDir(body);
   const local = localDir(dir, directoryOnly);
+  // A page that has not heard yet that the queue sent a draft must not bring it back.
+  if (ws.draftStore) ws.draftStore = withoutDrafts(ws.draftStore, queues.sentDrafts(dir));
   if (directoryOnly) writeWorkspace(local, { draftStore: ws.draftStore || null });
   else getRepoContext(dir).saveWorkspace(ws);
   afterSave(local, ws);
@@ -940,6 +943,7 @@ route('POST', '/api/repo/workspace/patch', async ({ body }) => {
   const cur = readWorkspace(local);
   const ws = cur && cur !== 'unreadable' ? cur : {};
   for (const k of keys) ws[k] = patch[k];
+  if (ws.draftStore) ws.draftStore = withoutDrafts(ws.draftStore, queues.sentDrafts(dir));
   if (directoryOnly) writeWorkspace(local, ws); else getRepoContext(dir).saveWorkspace(ws);
   afterSave(local, ws);
   return { ok: true };
@@ -966,31 +970,46 @@ route('GET', '/api/drafts/attachment', async ({ url, req, res }) => {
   await streamFile(req, res, attachmentPath(localDir(dir, directoryOnly), q(url, 'id')));
   return undefined;
 });
-// Reset a repository's workspace: forget its tabs (with their reading
-// positions) and its unsent Prompt drafts. Everything else in
-// .webaitex-local/workspace.json is kept. Works without opening the
-// repository, also when its workspace file is unreadable.
-route('POST', '/api/repo/workspace/reset', async ({ body }) => {
-  const ctx = getRepoContext(repoOf(body.repo));
-  const file = ctx.workspaceFile();
-  let ws = {};
-  let recovered = false;
-  if (fs.existsSync(file)) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      ws = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-      recovered = ws !== parsed;
-    } catch {
-      // Keep the unreadable file for inspection; start from an empty workspace.
-      try { fs.renameSync(file, `${file}.unreadable-${Date.now()}`); } catch { /* best effort */ }
-      recovered = true;
-    }
-  }
-  for (const k of RESET_KEYS) delete ws[k];
-  ctx.saveWorkspace(ws);
-  broadcastAll({ type: 'workspace-reset', repo: ctx.repo });
-  return { ok: true, recovered, cleared: RESET_KEYS };
+// Reset WebAiTeX state for a repository: delete its whole .webaitex-local/
+// (tabs and layout, reading positions, unsent drafts and their attachments,
+// the repository's settings, review snapshots, build records and discarded/).
+// Files, .webaitex entries and conversations are kept. Works without opening
+// the repository, also when its state files are unreadable.
+route('GET', '/api/repo/state', async ({ url }) => repoStateSummary(repoOf(q(url, 'repo'))));
+route('POST', '/api/repo/state/reset', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  dropRepoContext(repo);
+  // Queued messages are drafts of this state: they go with it.
+  queues.dropRepo(repo);
+  await fsp.rm(path.join(repo, LOCAL_DIR), { recursive: true, force: true });
+  // Browsers showing the repository continue with fresh state (default settings).
+  if ([...sockets].some((s) => s.repo === repo)) wireContext(getRepoContext(repo));
+  broadcastAll({ type: 'repo-state-reset', repo, settings: contextSettings(repo) });
+  return { ok: true };
 });
+
+function contextSettings(repo) { return [...sockets].some((s) => s.repo === repo) ? getRepoContext(repo).settings : null; }
+
+/** What a reset would delete: { exists, drafts: unsent drafts, unreviewed: changes awaiting review }. */
+function repoStateSummary(repo) {
+  const dir = path.join(repo, LOCAL_DIR);
+  const exists = fs.existsSync(dir);
+  const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  let drafts = 0;
+  const ws = exists && readJson(path.join(dir, 'workspace.json'));
+  if (ws && ws.draftStore) {
+    const store = normalizeStore(ws.draftStore);
+    drafts = Object.keys(store.drafts).filter((id) => !draftIsEmpty(store, id)).length;
+  }
+  let unreviewed = 0;
+  let temDirs = [];
+  try { temDirs = fs.readdirSync(path.join(dir, 'temfile')); } catch { /* none */ }
+  for (const d of temDirs) {
+    const r = readJson(path.join(dir, 'temfile', d, 'round.json'));
+    if (r && Array.isArray(r.items) && r.status !== 'reviewed') unreviewed += r.items.filter((i) => i && i.status === 'pending').length;
+  }
+  return { exists, drafts, unreviewed, queued: queues.queuedCount(repo) };
+}
 route('GET', '/api/repo/search', async ({ url }) => searchRepo(repoOf(q(url, 'repo')), q(url, 'q'), { regex: q(url, 'regex') === '1', caseSensitive: q(url, 'case') === '1', wholeWord: q(url, 'word') === '1' }));
 route('GET', '/api/repo/papers', async ({ url }) => ({ papers: await listPapers(repoOf(q(url, 'repo'))) }));
 
@@ -1141,6 +1160,7 @@ route('GET', '/api/review', async ({ url }) => {
   const ctx = getRepoContext(repoOf(q(url, 'repo')));
   return { round: ctx.review.get(q(url, 'root')) };
 });
+route('GET', '/api/review/rounds', async ({ url }) => ({ rounds: getRepoContext(repoOf(q(url, 'repo'))).review.all() }));
 route('POST', '/api/review/decide', async ({ body }) => {
   const ctx = getRepoContext(repoOf(body.repo));
   return { round: await ctx.review.decide(body.root, body.ids, body.decision) };
@@ -1198,7 +1218,7 @@ route('POST', '/api/git/clean', async ({ body }) => { await git.discardUntracked
 // Agents.
 route('POST', '/api/fs/agent-workspace', async ({ body }) => {
   const dir = files.agentDirectory(body.path, true);
-  return { path: dir, workspace: openWorkspace(localDir(dir, true)).workspace };
+  return { path: dir, workspace: openWorkspace(localDir(dir, true), { queued: queues.queuedDrafts(dir), sent: queues.sentDrafts(dir) }).workspace };
 });
 route('GET', '/api/agents/capabilities', async () => ({ capabilities: agents.capabilities(), auth: await agents.authStatus(), sandbox: sandboxStatus() }));
 route('POST', '/api/agents/refresh-models', async ({ body }) => ({ capabilities: await agents.refreshModels(body.agent) }));
@@ -1304,9 +1324,14 @@ route('POST', '/api/agents/steer', async ({ body, session, req }) => {
   const { dir, directoryOnly } = workspaceDir(body);
   const msg = await draftMessage(dir, directoryOnly, body.draftId);
   auth.touch(session, clientIp(req), `Steered ${body.agent === 'claude' ? 'Claude Code' : 'Codex'}`);
+  const key = `${body.agent}:${body.sessionId}`;
+  queues.setStatus(key, clientId, 'steering');
   try {
     return await agents.steer({ agent: body.agent, sessionId: body.sessionId, parts: msg.parts, clientId });
-  } catch (e) { throw new HttpError(409, e.message); } finally { msg.release(); }
+  } catch (e) {
+    queues.setStatus(key, clientId, 'steerFailed', e.message);
+    throw new HttpError(409, e.message);
+  } finally { msg.release(); }
 });
 // Pencil edit and Retry: rewind the original conversation natively before a
 // user message, then submit the revision (a saved draft) or, for Retry, the
@@ -1424,6 +1449,72 @@ notify.events.on('popup', ({ scope, event }) => {
 });
 notify.events.on('changed', (view) => broadcastAll({ type: 'notifications', view }));
 const taskMonitor = watchAgents(agents);
+
+// ---------------------------------------------------------------------------
+// The message queue of every conversation (agentqueue.js): kept and sent by
+// the server, also with every page closed and across restarts.
+
+/** A conversation's settings at the moment a queued message goes out. */
+function queueSettings(conv) {
+  const ws = readWorkspace(localDir(conv.repo, conv.directoryOnly)) || {};
+  const defaults = (loadConfig().agentDefaults || {})[conv.agent] || {};
+  return conversationSettings(ws.agentSettings, `${conv.agent}:${conv.sessionId || 'new'}`, !conv.sessionId, defaults);
+}
+async function sendQueued(conv, item) {
+  const { repo, directoryOnly, agent } = conv;
+  let msg = null;
+  let parts;
+  if (item.draftId) { msg = await draftMessage(repo, directoryOnly, item.draftId); parts = msg.parts; }
+  else parts = Array.isArray(item.parts) && item.parts.length ? item.parts : [{ type: 'text', text: item.text || '' }];
+  const paper = directoryOnly ? null : item.paper || null;
+  try {
+    const r = await agents.send({
+      agent, repo, sessionId: conv.sessionId || null, paper, parts, settings: queueSettings(conv), clientTaskId: item.id,
+      onStart: taskRounds({ repo, directoryOnly, paper, agent, sessionId: conv.sessionId }),
+    });
+    if (item.draftId) releaseSavedDraft(localDir(repo, directoryOnly), item.draftId);
+    return r;
+  } finally { if (msg) msg.release(); }
+}
+const queues = createQueues({
+  agents,
+  sendItem: sendQueued,
+  broadcast: (repo, msg) => broadcastRepo(repo, msg),
+  notify: (type, ev) => {
+    const title = (ev.sessionId && (conversationMeta()[`${ev.agent}:${ev.sessionId}`] || {}).title) || ev.title || ev.first || '';
+    notify.deliver(type, { ...ev, title, timeZone: loadConfig().lastTimeZone || null }).catch((e) => console.error('notify', e));
+  },
+});
+
+route('GET', '/api/agents/queues', async ({ url }) => {
+  const { dir } = workspaceDir({ repo: q(url, 'repo'), directoryOnly: q(url, 'directoryOnly') });
+  return { queues: queues.list(dir) };
+});
+/**
+ * The queue of a conversation: add (a saved draft, at the end), remove (×),
+ * retry (a message that failed to send), force (Force send now), options
+ * (a hold's notification switches).
+ */
+route('POST', '/api/agents/queue', async ({ body }) => {
+  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  const { dir, directoryOnly } = workspaceDir(body);
+  const key = typeof body.key === 'string' ? body.key : null;
+  const own = () => { const c = key && queues.get(key); if (!c || c.repo !== dir) throw new HttpError(404, 'This queue no longer exists'); return c; };
+  switch (body.action) {
+    case 'add': {
+      if (!isUuid(body.draftId)) throw new HttpError(400, 'Unknown draft');
+      const sessionId = typeof body.sessionId === 'string' && body.sessionId ? body.sessionId : null;
+      const taskId = typeof body.taskId === 'string' && /^[\w-]{1,64}$/.test(body.taskId) ? body.taskId : null;
+      const it = body.item && typeof body.item === 'object' ? body.item : {};
+      return queues.add({ agent: body.agent, sessionId, taskId, repo: dir, directoryOnly, item: { id: it.id, draftId: body.draftId, text: it.text, images: it.images, paper: directoryOnly ? null : it.paper, locations: it.locations } });
+    }
+    case 'remove': own(); return { item: queues.remove(key, String(body.id || '')) };
+    case 'retry': own(); return { conv: queues.retry(key, String(body.id || '')) };
+    case 'force': own(); return { ok: await queues.force(key), conv: queues.get(key) };
+    case 'options': own(); return { conv: queues.setHoldOptions(key, { notifyStart: body.notifyStart, notifyFinish: body.notifyFinish }) };
+    default: throw new HttpError(400, 'Unknown queue operation');
+  }
+});
 taskMonitor.onChange((task, extra) => { if (task.repo) broadcastRepo(task.repo, { type: 'task-state', task, ...extra }); });
 
 auth.onRevoke((ids) => {
@@ -1480,6 +1571,11 @@ async function handle(req, res) {
     // Pages and assets may be opened from links; API calls only by the workbench itself.
     const denied = localDenial(req, { strict: url.pathname.startsWith('/api/') });
     if (denied) return send(res, 403, url.pathname.startsWith('/api/') ? { error: denied } : `${denied}\n`);
+  }
+  if (LOCAL()) {
+    // Share links give a file to someone else: local mode, which serves this computer only, has none.
+    if (url.pathname.startsWith('/s/') || url.pathname.startsWith('/api/share/')) return send(res, 404, url.pathname.startsWith('/api/') ? { error: 'Not found' } : 'Not found');
+    if (url.pathname === '/api/shares' || url.pathname.startsWith('/api/shares/')) return send(res, 403, { error: 'Share links are not available in local mode.' });
   }
   if (url.pathname.startsWith('/r/')) return serveRepoResource(req, res, url);
   if (!url.pathname.startsWith('/api/')) return serveStatic(req, res, url);
@@ -1607,7 +1703,7 @@ route('POST', '/api/html/token', async ({ body, session }) => {
 let listening = null; // { host, port, proto, overrides, startedAt }
 
 function statusReport() {
-  return { running: true, pid: process.pid, version: VERSION, desktopVersion: DESKTOP_VERSION, desktopMin: COMPAT.desktopMin, serverMin: COMPAT.serverMin, checkout: ROOT, mode: MODE, ...listening };
+  return { running: true, pid: process.pid, version: VERSION, desktopVersion: DESKTOP_VERSION, desktopMin: COMPAT.desktopMin, checkout: ROOT, mode: MODE, ...listening };
 }
 
 function startControlSocket() {
@@ -1706,12 +1802,16 @@ export async function startServer({ host, port, local = false } = {}) {
       ws.on('message', (data) => {
         let m; try { m = JSON.parse(String(data)); } catch { return; }
         if (m.type === 'unsubscribe') { entry.repo = null; hold(null); }
+        // The time zone of the browser last used: notices show times in it (usage-limit holds).
+        if (typeof m.timeZone === 'string' && m.timeZone.length < 64 && m.timeZone !== loadConfig().lastTimeZone) {
+          try { new Intl.DateTimeFormat('en-US', { timeZone: m.timeZone }); saveConfig({ lastTimeZone: m.timeZone }); } catch { /* unknown zone */ }
+        }
         if (m.type === 'subscribe' && m.repo) {
           try {
             const repo = files.agentDirectory(m.repo, m.directoryOnly === true);
             entry.repo = repo;
             if (m.directoryOnly !== true) { wireContext(getRepoContext(repo)); hold(repo); } else hold(null);
-            ws.send(JSON.stringify({ type: 'subscribed', repo, running: agents.running(repo), tasks: taskMonitor.list(repo) }));
+            ws.send(JSON.stringify({ type: 'subscribed', repo, running: agents.running(repo), tasks: taskMonitor.list(repo), queues: queues.list(repo) }));
           } catch (e) { ws.send(JSON.stringify({ type: 'error', message: e.message })); }
         }
         if (m.type === 'ping') ws.send('{"type":"pong"}');
@@ -1726,6 +1826,8 @@ export async function startServer({ host, port, local = false } = {}) {
   listening = { host: addr && typeof addr === 'object' ? addr.address : h, port: addr && typeof addr === 'object' ? addr.port : p, proto, overrides, startedAt: Date.now() };
   startControlSocket();
   sweepOrphanTempDirs();
+  // Queues and usage-limit holds of before the restart: their timers run again, and idle queues send.
+  queues.load();
   console.log(`WebAiTeX ${VERSION} listening on ${proto}://${h.includes(':') ? `[${h}]` : h}:${listening.port} (${MODE === 'local' ? 'local mode: no sign-in, this computer only' : 'authenticated mode'})`);
   // Fetch model lists for all configured native agents at startup.
   agents.refreshModels().catch((e) => console.error('model list:', e.message));

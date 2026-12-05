@@ -89,7 +89,6 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
     state: () => ipcRenderer.invoke('desktop:state'),
     notify: (n) => ipcRenderer.invoke('desktop:notify', n && { id: n.id, title: n.title, body: n.body, silent: n.silent, repo: str(n.repo) || null, event: n.event && typeof n.event === 'object' ? JSON.parse(JSON.stringify(n.event)) : null }),
     setKeepInBackground: (on) => ipcRenderer.invoke('desktop:set-keep-in-background', on === true),
-    adoptSystemNotifications: (on) => ipcRenderer.invoke('desktop:adopt-system-notifications', on === true),
     onNotificationClick: (fn) => { clickHandler = typeof fn === 'function' ? fn : null; },
     /** Receive opens and File menu actions; pending ones are delivered after this call. */
     onProjects: (fn) => { projectHandler = typeof fn === 'function' ? fn : null; return ipcRenderer.invoke('desktop:projects-ready'); },
@@ -99,6 +98,8 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
       const paths = [...(files || [])].slice(0, 1).map((f) => { try { return webUtils.getPathForFile(f); } catch { return ''; } }).filter(Boolean);
       return paths.length ? ipcRenderer.invoke('desktop:open-native', paths) : Promise.resolve(false);
     },
+    /** Print… a PDF: open the original in the system's PDF app ({ url, path (Local), name }). */
+    openPdf: (r) => ipcRenderer.invoke('desktop:open-pdf', { url: str(r && r.url), path: str(r && r.path) || null, name: str(r && r.name) }),
     /** Open a local folder or entry by its path. */
     openPath: (p) => ipcRenderer.invoke('desktop:open-native', [str(p)]),
     /** The File menu's dialogs, from the page: openFolder, openEntry, newRepo (Local). */

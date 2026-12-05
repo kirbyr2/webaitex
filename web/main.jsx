@@ -1,3 +1,4 @@
+import { themeName } from '../shared/themes.js';
 import { render } from 'preact';
 import { clearDirectoryCache } from './repository-browser/core.js';
 import { useEffect } from 'preact/hooks';
@@ -18,6 +19,7 @@ import { TaskSettingsDialog } from './components/GoalTask.jsx';
 import { DesktopProjects, startDesktopProjects } from './components/Projects.jsx';
 import { PasskeyHandoffPage } from './components/Passkeys.jsx';
 import { startDesktopMenu } from './desktopmenu.js';
+import { startDraftFieldMemory } from './sendtoagent.js';
 import { OpenInAppPrompt, decideOpenInApp } from './components/OpenInApp.jsx';
 
 initState({
@@ -54,6 +56,7 @@ async function boot() {
 
 // Desktop apps: the menu bar shows this window's shortcuts and enabled items (also before sign-in).
 startDesktopMenu();
+startDraftFieldMemory();
 
 window.addEventListener('webaitex:origin-rejected', (e) => setState({ originRejected: e.detail }));
 
@@ -91,7 +94,8 @@ setInterval(() => {
 
 function App() {
   const auth = useStore((s) => s.auth);
-  const theme = useStore((s) => (s.settings && s.settings.theme) || 'light');
+  // The UI style (theme name); light or dark follows the browser (prefers-color-scheme).
+  const theme = useStore((s) => themeName(s.settings && s.settings.theme));
   const language = useStore((s) => s.settings?.language || 'en');
   const mobile = useStore((s) => !!s.mobile);
   useEffect(() => { document.documentElement.lang = language; }, [language]);

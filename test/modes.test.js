@@ -117,6 +117,38 @@ test('local mode: no sign-in from this computer', async () => {
   assert.equal(fs.existsSync(path.join(cfg, 'sessions.json')), false);
 });
 
+test('local mode has no share links; authenticated mode keeps them', async () => {
+  const { base } = await startServer(['--local']);
+  const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  assert.equal((await get(`${base}/api/shares`)).status, 403);
+  assert.equal((await post('/api/shares', { repo: '/tmp', path: 'a.tex' })).status, 403);
+  assert.equal((await post('/api/shares/for-path', { path: '/tmp/a.tex' })).status, 403);
+  assert.equal((await post('/api/shares/revoke', { id: 'x' })).status, 403);
+  assert.equal((await get(`${base}/s/0b8f3c1e-0000-4000-8000-000000000000`)).status, 404);
+  assert.equal((await get(`${base}/api/share/info?id=x`)).status, 404);
+  assert.equal((await get(`${base}/api/share/text?id=x`)).status, 404);
+  // Authenticated mode: the share page is served and the share routes exist (they need sign-in).
+  const auth = await startServer([]);
+  assert.equal((await get(`${auth.base}/s/0b8f3c1e-0000-4000-8000-000000000000`)).status, 200);
+  assert.equal((await get(`${auth.base}/api/shares`)).status, 401);
+});
+
+test('local mode: every share-link menu item is hidden, direct and WebAiTeX links stay', () => {
+  const files = ['web/links.js', 'web/components/DocToolbar.jsx', 'web/mobile/MobileApp.jsx', 'web/repository-browser/HomeBrowser.jsx'];
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    for (const line of src.split('\n').filter((l) => /t\('(Share file…|Create share link…)'\)/.test(l) && !/^\s*(\/\/|\*)/.test(l))) {
+      assert.match(line, /sharingAvailable\(\)/, `${f}: ${line.trim()}`);
+    }
+  }
+  const links = fs.readFileSync(path.join(ROOT, 'web/links.js'), 'utf8');
+  assert.match(links, /export const sharingAvailable = \(\) => getState\(\)\.auth\?\.mode !== 'local'/);
+  assert.match(links, /label: t\('Copy direct link'\), action: 'copy-direct-link', \.\.\.off,/);
+  assert.match(links, /label: t\('Copy WebAiTeX link'\), action: 'copy-webaitex-link', \.\.\.off,/);
+  const settings = fs.readFileSync(path.join(ROOT, 'web/components/Settings.jsx'), 'utf8');
+  assert.match(settings, /!localMode\(\) && \{ id: 'sharing'/);
+});
+
 test('local mode refuses requests that do not come from this computer\'s browser', async () => {
   const { base } = await startServer(['--local']);
   const port = new URL(base).port;

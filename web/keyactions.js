@@ -9,6 +9,8 @@ import { shortcutStrip, targetTab } from './shortcuts.js';
 import { stepDocumentTab, switchView } from './actions.js';
 import { stepDraftTab } from './drafts.js';
 import { hasReturn, swapReturn } from './returnpos.js';
+import { printability } from './printdoc.js';
+import { printTab } from './print.js';
 
 const runners = new Map();
 /** A component's action: registerKeyAction('toggleSidebar', fn) → unregister. */
@@ -23,6 +25,7 @@ runners.set('nextTab', () => (shortcutStrip() === 'drafts' ? stepDraftTab(1) : s
 for (const [id, view] of [['viewSource', 'source'], ['viewPreview', 'preview'], ['viewSplit', 'split']]) {
   runners.set(id, () => { const t = targetTab(); if (t && VIEW_TYPES.has(t.type)) switchView(t.id, view); });
 }
+runners.set('print', () => { printTab(targetTab()); });
 runners.set('returnSwap', () => { const t = targetTab(); if (t && hasReturn(t.id)) swapReturn(t.id, null); });
 
 /** Run an action (from a key press or a menu item); false when it does not apply here. */
@@ -59,5 +62,6 @@ export function availableActions(s = getState()) {
     nextTab: signedIn && !!repo && tabs.length > 0,
     save: signedIn && !!tab && ['paper', 'markdown'].includes(tab.type),
     find: signedIn && !!repo,
+    print: signedIn && !!tab && printability(tab, tab.type === 'paper' ? (s.paperStatus || {})[tab.root] : null).ok,
   };
 }

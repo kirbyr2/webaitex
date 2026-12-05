@@ -44,7 +44,10 @@ function inline(src) {
   });
   out = out.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`));
   // A file of the repository: [label](path), [label](/abs/path:12), [label](path#L12), [label](doc.md#anchor).
-  out = out.replace(/\[([^\]\n]+)\]\((?:&lt;)?((?!https?:|mailto:|javascript:|data:|#)[^)\s]+?)(?:&gt;)?\)/g, (_, label, target) => fileLink(target, label));
+  // The angle-bracket form holds spaces and parentheses: [my file.tex](<papers/my file.tex>). Labels may escape brackets.
+  const label = (l) => l.replace(/\\([[\]\\])/g, '$1');
+  out = out.replace(/\[((?:\\[[\]\\]|[^\]\n])+)\]\(&lt;((?!https?:|mailto:|javascript:|data:|#)[^\n]+?)&gt;\)/g, (_, l, target) => fileLink(target, label(l)));
+  out = out.replace(/\[((?:\\[[\]\\]|[^\]\n])+)\]\((?:&lt;)?((?!https?:|mailto:|javascript:|data:|#)[^)\s]+?)(?:&gt;)?\)/g, (_, l, target) => fileLink(target, label(l)));
   // Bare paths in the text: /abs/repo/file.md:12, dir/file.tex, main.tex:40.
   out = out.replace(BARE_PATH, (m, pre, p) => (linkablePath(p) ? `${pre}${fileLink(p, p)}` : m));
   out = out.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[Number(i)]);

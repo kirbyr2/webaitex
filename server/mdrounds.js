@@ -12,6 +12,11 @@ import { LOCAL_DIR } from './files.js';
 import { repoFiles } from './fileindex.js';
 import { writeJsonAtomic } from './config.js';
 import { hunks } from './review.js';
+import { readStateFile, isObject } from './localstate.js';
+
+const ROUND_FIELDS = ['id', 'agent', 'startedAt', 'endedAt', 'files'];
+const validRound = (v) => isObject(v) && isObject(v.files) && Object.values(v.files).every(isObject);
+const readRound = (repo) => readStateFile(roundFile(repo), { validate: validRound, fields: ROUND_FIELDS, localDir: path.join(repo, LOCAL_DIR) });
 
 const MD_EXT = ['.md', '.markdown'];
 const MAX_FILE = 2 * 1024 * 1024;
@@ -125,8 +130,7 @@ function diffOf(h) {
 
 /** The latest round and this file's change in it (null when that round left the file unchanged). */
 export function markdownChange(repo, rel) {
-  let round = null;
-  try { round = JSON.parse(fs.readFileSync(roundFile(repo), 'utf8')); } catch { /* no round yet */ }
+  const round = readRound(repo);
   if (!round) return { round: null, change: null };
   const { files, ...meta } = round;
   const c = (files || {})[rel];
@@ -140,8 +144,7 @@ export function markdownChange(repo, rel) {
  * recorded, else the task's start or end (a snapshot time, not a file time).
  */
 export function markdownSources(repo, rel) {
-  let round = null;
-  try { round = JSON.parse(fs.readFileSync(roundFile(repo), 'utf8')); } catch { /* none */ }
+  const round = readRound(repo);
   const c = round && (round.files || {})[rel];
   if (!c) return { unavailable: 'The latest agent task that changed Markdown did not change this file.' };
   return {

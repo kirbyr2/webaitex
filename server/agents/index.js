@@ -104,7 +104,8 @@ class AgentService extends EventEmitter {
         const stopReason = entry.interruptRequested ? (entry.stopReason || 'user') : null;
         entry.interruptRequested = false;
         entry.stopReason = null;
-        if (task) this.emit('taskEnd', { agent, repo, sessionId: session.sessionId, task, status, stopReason });
+        // A usage limit ended it: the queue holds until the reset (agentqueue.js).
+        if (task) this.emit('taskEnd', { agent, repo, sessionId: session.sessionId, task, status, stopReason, limit: ev.limit || null, didWork: !!ev.didWork });
       }
     });
     return entry;
@@ -125,6 +126,8 @@ class AgentService extends EventEmitter {
     if (entry.session.running) throw new Error('A task is already running in this conversation');
     const firstLine = (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join(' ').replace(/\s+/g, ' ').trim().slice(0, 80);
     const task = { id: (typeof clientTaskId === 'string' && /^[\w-]{1,64}$/.test(clientTaskId)) ? clientTaskId : crypto.randomBytes(6).toString('hex'), paper: paper || null, startedAt: Date.now(), roundId: null, title: firstLine };
+    // The message itself, for sending it again after a usage limit refused it (never broadcast).
+    Object.defineProperty(task, 'input', { value: parts, enumerable: false });
     if (onStart) task.roundId = await onStart(task);
     entry.task = task;
     this.emit('taskStart', { agent, repo, sessionId: entry.session.sessionId, task });

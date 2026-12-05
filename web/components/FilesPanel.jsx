@@ -9,8 +9,10 @@ import { openShareDialog } from './ShareDialog.jsx';
 import { rootCheck, linkItems, rootState, outsideTip } from '../links.js';
 import { openEntryDialog, isEntryName, openEntryFile, moveIntoRoot } from './Projects.jsx';
 import { useStore, setState, getState } from '../store.js';
+import { visibleActivities } from '../../shared/activity.js';
+import { sendToAgent } from '../sendtoagent.js';
 import { t, fmtAgo } from '../i18n.js';
-import { openRepo, openDirectoryWorkspace, closeRepo, resetWorkspace, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, REPO_FILES_MIME } from '../actions.js';
+import { openRepo, openDirectoryWorkspace, closeRepo, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, REPO_FILES_MIME } from '../actions.js';
 import {
   IconFolder, IconFile, IconChevronRight, IconChevronDown, IconChevronLeft, IconUpload, IconSort, IconNewFolder, IconRefresh, IconRepo, IconPdf, IconLink, IconPlus, IconCodex, IconClaude,
 } from './icons.jsx';
@@ -24,8 +26,40 @@ const uploadFiles = (dir, files) => uploadAll(files, (p, file) => api.upload({ r
 // ---------------------------------------------------------------------------
 // File tree.
 
+// Several items picked at once (Cmd/Ctrl+click toggles one, Shift+click adds a
+// range of the shown rows), for the menu's Send to Claude / Send to Codex.
+// Memory only; a plain click starts over.
+const pickedOf = (s = getState()) => s.treePicked || [];
+function pickClick(ev, e) {
+  const mod = ev.metaKey || ev.ctrlKey;
+  if (!mod && !ev.shiftKey) { if (pickedOf().length) setState({ treePicked: [] }); return false; }
+  ev.preventDefault();
+  ev.stopPropagation();
+  const s = getState();
+  const cur = pickedOf(s);
+  if (ev.shiftKey) {
+    const rows = [...document.querySelectorAll('.panel-body.tree .tree-row[data-path]')];
+    const paths = rows.map((r) => r.dataset.path);
+    const from = paths.indexOf(s.treeAnchor || (cur.length ? cur[cur.length - 1].path : (s.selectedFile || s.selectedDir)));
+    const to = paths.indexOf(e.path);
+    if (from < 0 || to < 0) { setState({ treePicked: [{ path: e.path, isDir: !!e.isDir }], treeAnchor: e.path }); return true; }
+    const [a, b] = from < to ? [from, to] : [to, from];
+    const range = rows.slice(a, b + 1).map((r) => ({ path: r.dataset.path, isDir: r.dataset.dir === 'yes' }));
+    const seen = new Set(cur.map((x) => x.path));
+    setState({ treePicked: [...cur, ...range.filter((x) => !seen.has(x.path))] });
+    return true;
+  }
+  const has = cur.some((x) => x.path === e.path);
+  // The first Cmd/Ctrl+click also keeps the selected row.
+  const start = cur.length ? cur : [s.selectedFile ? { path: s.selectedFile, isDir: false } : null].filter((x) => x && x.path !== e.path);
+  setState({ treePicked: has ? cur.filter((x) => x.path !== e.path) : [...start, { path: e.path, isDir: !!e.isDir }], treeAnchor: e.path });
+  return true;
+}
+
 function TreeDir({ dir, depth, version }) {
   const repo = useStore((s) => s.repo);
+  const picked = useStore((s) => s.treePicked || []);
+  const isPicked = (p) => picked.some((x) => x.path === p);
   const expanded = useStore((s) => (s.expandedDirs || {})[dir] || dir === '.');
   const selectedDir = useStore((s) => s.selectedDir || '.');
   const selectedFile = useStore((s) => s.selectedFile);
@@ -47,8 +81,8 @@ function TreeDir({ dir, depth, version }) {
         if (e.isDir) {
           return (
             <div key={e.path}>
-              <div class={`tree-row ${selectedDir === e.path ? 'sel-dir' : ''}`} style={{ paddingLeft: `${4 + depth * 14}px` }}
-                onClick={() => { setState((s) => ({ selectedDir: e.path, selectedFile: null, expandedDirs: { ...s.expandedDirs, [e.path]: !isOpen } })); scheduleWorkspaceSave(); }}
+              <div class={`tree-row ${selectedDir === e.path ? 'sel-dir' : ''} ${isPicked(e.path) ? 'picked' : ''}`} data-path={e.path} data-dir="yes" style={{ paddingLeft: `${4 + depth * 14}px` }}
+                onClick={(ev) => { if (pickClick(ev, e)) return; setState((s) => ({ selectedDir: e.path, selectedFile: null, expandedDirs: { ...s.expandedDirs, [e.path]: !isOpen } })); scheduleWorkspaceSave(); }}
                 onContextMenu={(ev) => { ev.preventDefault(); setState({ selectedDir: e.path }); openTreeMenu(ev, e); }}>
                 {isOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
                 <IconFolder size={16} class="folder-icon" />
@@ -62,10 +96,10 @@ function TreeDir({ dir, depth, version }) {
         }
         const isPdf = e.name.toLowerCase().endsWith('.pdf');
         return (
-          <div key={e.path} data-path={e.path} class={`tree-row file ${activePath === e.path || selectedFile === e.path ? 'sel' : ''}`} style={{ paddingLeft: `${22 + depth * 14}px` }}
+          <div key={e.path} data-path={e.path} class={`tree-row file ${activePath === e.path || selectedFile === e.path ? 'sel' : ''} ${isPicked(e.path) ? 'picked' : ''}`} style={{ paddingLeft: `${22 + depth * 14}px` }}
             draggable
             onDragStart={(ev) => { ev.dataTransfer.effectAllowed = 'copy'; ev.dataTransfer.setData(REPO_FILES_MIME, JSON.stringify([e.path])); ev.dataTransfer.setData('text/plain', e.path); }}
-            onClick={() => { const parent = e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '.'; setState({ selectedDir: parent, selectedFile: e.path }); openPath(e.path); }}
+            onClick={(ev) => { if (pickClick(ev, e)) return; const parent = e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '.'; setState({ selectedDir: parent, selectedFile: e.path }); openPath(e.path); }}
             onContextMenu={(ev) => { ev.preventDefault(); setState({ selectedFile: e.path }); openTreeMenu(ev, e); }}
             title={e.link ? `${e.path} → ${e.link}` : e.path}>
             {isPdf ? <IconPdf size={16} /> : <IconFile size={16} />}
@@ -100,9 +134,24 @@ export async function openRepoMenu(ev, repo) {
   ], { label: repo.name });
 }
 
+/** Send to Claude / Send to Codex for the items, one per available agent. */
+function sendItems(items) {
+  const vis = visibleActivities((getState().settings || {}).activityIcons);
+  return [['claude', t('Send to Claude')], ['codex', t('Send to Codex')]]
+    .filter(([a]) => vis.includes(a))
+    .map(([a, label]) => ({ label, action: `send-to-${a}`, onClick: () => { setState({ treePicked: [] }); sendToAgent(a, items); } }));
+}
+
 async function openTreeMenu(ev, e) {
   const repo = getState().repo;
   if (!repo) return;
+  // A right-click on one of several picked items: the items together.
+  const picked = pickedOf();
+  if (picked.length > 1 && picked.some((x) => x.path === e.path)) {
+    openContextMenu(ev, sendItems(picked), { label: t('{n} items', { n: picked.length }), className: 'tree-menu' });
+    return;
+  }
+  if (picked.length) setState({ treePicked: [] });
   await rootCheck([repo.path]);
   const dir = e.isDir ? e.path : (e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '.');
   const rename = async () => {
@@ -123,6 +172,7 @@ async function openTreeMenu(ev, e) {
     { label: t('New Folder…'), onClick: () => newEntry(dir, 'dir') },
     { label: t('New TeX File…'), onClick: () => newTexFile(dir) },
     { sep: true },
+    ...(() => { const send = sendItems([{ path: e.path, isDir: !!e.isDir }]); return send.length ? [...send, { sep: true }] : []; })(),
     !e.isDir && { label: t('Download to device'), onClick: () => downloadRepoFile(e.path) },
     ...linkItems(repo.path, e.path, { share: e.isDir ? null : () => openShareDialog({ repo: repo.path, path: e.path }), entry: entryItem }),
     !e.isDir && isEntryName(e.name) && { label: t('Open the project this entry names'), action: 'open-entry', onClick: () => openEntryFile(`${repo.path}/${e.path}`) },
@@ -221,7 +271,7 @@ export function FileTree() {
       </div>
       <div class="muted small target-dir">{t('Target folder:')} <code>{selectedDir === '.' ? '/' : selectedDir}</code></div>
       <div class="panel-body tree" ref={treeRef} tabIndex={0} onPaste={onPaste}
-        onClick={(e) => { if (e.target === e.currentTarget) setState({ selectedDir: '.', selectedFile: null }); }}
+        onClick={(e) => { if (e.target === e.currentTarget) setState({ selectedDir: '.', selectedFile: null, treePicked: [] }); }}
         onContextMenu={(e) => {
           // Empty space: new files at the top level, and a project entry for the open repository.
           if (e.target !== e.currentTarget) return;

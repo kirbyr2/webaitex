@@ -4,7 +4,9 @@ import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/s
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, Decoration, WidgetType } from '@codemirror/view';
 import { defaultKeymap, historyKeymap, historyField, indentWithTab } from '@codemirror/commands';
 import { historyExtension, attachEditor, detachEditor, editorUpdated, historyChanged, externalChange, undoFile, redoFile } from '../edithistory.js';
-import { StreamLanguage, syntaxHighlighting, defaultHighlightStyle, bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
+import { StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
+import { tags } from '@lezer/highlight';
+import { isDark, onSchemeChange } from '../colorscheme.js';
 import { texCompletion, texHover, markdownHover } from '../assist.js';
 import { gestureBindings, gesturesEnabled, isMac } from '../prefs.js';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
@@ -80,6 +82,49 @@ function languageFor(path) {
  * Props: path, value, readOnly, onChange(text), onSave(), fontSize, onFontSize,
  * apiRef (gotoLine, setMarks, cursorLine, getText), onCursor(line, col), keymaps
  */
+
+// Syntax colors and the editor's surfaces come from the theme's variables
+// (styles.css), so both follow the theme and the color scheme.
+const highlightStyle = HighlightStyle.define([
+  { tag: tags.meta, color: 'var(--cm-meta)' },
+  { tag: tags.link, textDecoration: 'underline' },
+  { tag: tags.heading, textDecoration: 'underline', fontWeight: 'bold' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strong, fontWeight: 'bold' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: tags.keyword, color: 'var(--cm-keyword)' },
+  { tag: [tags.atom, tags.bool, tags.url, tags.contentSeparator, tags.labelName], color: 'var(--cm-atom)' },
+  { tag: [tags.literal, tags.inserted], color: 'var(--cm-number)' },
+  { tag: [tags.string, tags.deleted], color: 'var(--cm-string)' },
+  { tag: [tags.regexp, tags.escape, tags.special(tags.string)], color: 'var(--cm-string2)' },
+  { tag: tags.definition(tags.variableName), color: 'var(--cm-def)' },
+  { tag: tags.local(tags.variableName), color: 'var(--cm-def)' },
+  { tag: [tags.typeName, tags.namespace], color: 'var(--cm-type)' },
+  { tag: tags.className, color: 'var(--cm-class)' },
+  { tag: [tags.special(tags.variableName), tags.macroName], color: 'var(--cm-class)' },
+  { tag: tags.definition(tags.propertyName), color: 'var(--cm-def)' },
+  { tag: tags.comment, color: 'var(--cm-comment)' },
+  { tag: tags.invalid, color: 'var(--cm-invalid)' },
+]);
+
+/** The editor's surfaces for the current scheme (`dark` also tells CodeMirror's own base styles). */
+export function schemeTheme(dark) {
+  return EditorView.theme({
+    '&': { color: 'var(--text)', backgroundColor: 'var(--bg)' },
+    '.cm-content': { caretColor: 'var(--text)' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text)' },
+    '.cm-selectionBackground': { backgroundColor: 'var(--cm-selection)' },
+    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--cm-selection-focused)' },
+    '.cm-activeLine': { backgroundColor: 'var(--cm-active-line)' },
+    '.cm-gutters': { backgroundColor: 'var(--bg-soft)', color: 'var(--muted)', borderRight: '1px solid var(--border)' },
+    '.cm-activeLineGutter': { backgroundColor: 'var(--cm-active-line)' },
+    '&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--cm-matching-bracket)' },
+    '.cm-selectionMatch': { backgroundColor: 'var(--cm-selection-match)' },
+    '.cm-tooltip': { backgroundColor: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border-strong)' },
+    '.cm-panels': { backgroundColor: 'var(--bg-soft)', color: 'var(--text)' },
+  }, { dark });
+}
+
 export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onChange, onSave, fontSize = 14, onFontSize, apiRef, onCursor, extraKeys = EMPTY_KEYS, showNumbers = true, wordWrap = true, onSourceNote, sourceAnchor, onUserScroll,
   tabWidth = 4, indentWithTabs = false, assist = null, onGestureNote = null, history = null }) {
   const host = useRef();
@@ -94,6 +139,7 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
   const lang = useRef(new Compartment());
   const theme = useRef(new Compartment());
   const keys = useRef(new Compartment());
+  const scheme = useRef(new Compartment());
   const applying = useRef(false);
   // The file's shared undo history (edithistory.js): editor keys go through its entry point.
   const hist = useRef(history);
@@ -111,7 +157,7 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
       const p = props.current;
       return [
         numbers.current.of(p.showNumbers ? [lineNumbers(p.firstLine === 1 ? {} : { formatNumber: (n) => String(n + p.firstLine - 1) }), highlightActiveLineGutter()] : []), noteRangeField, highlightActiveLine(), drawSelection(), historyExtension(), indentOnInput(), bracketMatching(),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }), highlightSelectionMatches(), wrap.current.of(p.wordWrap ? EditorView.lineWrapping : []), marksField, gestureField,
+        syntaxHighlighting(highlightStyle, { fallback: true }), scheme.current.of(schemeTheme(isDark())), highlightSelectionMatches(), wrap.current.of(p.wordWrap ? EditorView.lineWrapping : []), marksField, gestureField,
         indent.current.of(indentConfig(p.tabWidth, p.indentWithTabs)),
         ...(assist && assist.kind === 'tex' ? [texCompletion(() => cbs.current.assist), texHover(() => cbs.current.assist)] : []),
         ...(assist && assist.kind === 'markdown' ? [markdownHover(() => cbs.current.assist)] : []),
@@ -349,6 +395,8 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
 
   useEffect(() => { if (view.current) view.current.dispatch({ effects: ro.current.reconfigure(EditorState.readOnly.of(readOnly)) }); }, [readOnly]);
   useEffect(() => { if (view.current) view.current.dispatch({ effects: lang.current.reconfigure(languageFor(path || '')) }); }, [path]);
+  // Light or dark follows the device: reconfiguring keeps the cursor, selection and undo history.
+  useEffect(() => onSchemeChange((dark) => { if (view.current) view.current.dispatch({ effects: scheme.current.reconfigure(schemeTheme(dark)) }); }), []);
   useEffect(() => { if (view.current) view.current.dispatch({ effects: theme.current.reconfigure(EditorView.theme({ '&': { fontSize: `${fontSize}px` } })) }); }, [fontSize]);
   useEffect(() => { if (view.current) view.current.dispatch({ effects: keys.current.reconfigure(keymap.of(extraKeys)) }); }, [extraKeys]);
 

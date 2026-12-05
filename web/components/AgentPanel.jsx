@@ -9,7 +9,7 @@ import {
   CONV_KEY, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
-  steerQueued, unqueueToDraft, retryQueued, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog,
+  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { clickTip, isMac } from '../prefs.js';
@@ -23,6 +23,8 @@ import { UserMessage, AssistantMessage, RetryDialog, messageImages } from './Cha
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
 import { useReplyGestures, ReplyMarkers } from '../replynotes.jsx';
 import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
+import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
+import { openNotificationSettings } from './Notifications.jsx';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconCodex, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
@@ -37,6 +39,66 @@ function timeAgo(ms) {
   if (d < 3600) return t('{n} min ago', { n: Math.round(d / 60) });
   if (d < 86400) return t('{n} h ago', { n: Math.round(d / 3600) });
   return new Date(ms).toLocaleDateString();
+}
+
+/** Re-render every half minute while a usage-limit hold shows its relative time. */
+function useMinuteTick(on) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!on) return undefined;
+    const id = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => clearInterval(id);
+  }, [on]);
+}
+
+/**
+ * The status line of a usage-limit hold, above the queue: when the queue
+ * starts (the time opens this hold's notices) and Force send now; or, after
+ * three rejected tries, that the queue is paused.
+ */
+function HoldLine({ agent, cKey, hold, queued }) {
+  const [open, setOpen] = useState(false);
+  useMinuteTick(true);
+  const label = hold.paused
+    ? t('Paused after {n} rejected tries', { n: hold.rejections || 3 })
+    : null;
+  return (
+    <div class={`hold-line ${hold.paused ? 'paused' : ''}`} role="status" data-hold>
+      {label ? <span class="hold-text">{label}</span> : (
+        <span class="hold-text">
+          <button class="linkish hold-time" data-action="hold-notices" aria-haspopup="dialog" aria-expanded={open} title={t('Notifications for this hold')} onClick={() => setOpen(!open)}>
+            {t('Sends at {t}', { t: holdClock(hold.until) })}
+          </button>
+          {' · '}{t('in {d}', { d: holdDuration(hold.until) })}
+        </span>
+      )}
+      <span class="spacer" />
+      {queued > 0 && <button class="btn small" data-action="force-send" title={t('Send the queue now, for when the limit is already gone; if the agent is still limited, the message returns to the head of the queue')} onClick={() => forceSendQueue(agent, cKey)}>{t('Force send now')}</button>}
+      <Popover open={open} onClose={() => setOpen(false)} className="hold-pop" width={300}>
+        <div class="hold-pop-body">
+          <label class="check"><input type="checkbox" role="switch" data-setting="notify-start" checked={hold.notifyStart !== false} onChange={(e) => setHoldNotices(agent, cKey, { notifyStart: e.currentTarget.checked })} /> {t('Notify me when it starts')}</label>
+          <label class="check"><input type="checkbox" role="switch" data-setting="notify-finish" checked={hold.notifyFinish !== false} onChange={(e) => setHoldNotices(agent, cKey, { notifyFinish: e.currentTarget.checked })} /> {t('Notify me when it finishes')}</label>
+          <div class="muted small">
+            {t('Delivered through the channels enabled in Settings → Notifications.')}{' '}
+            <button class="linkish" data-action="open-limit-settings" onClick={() => { setOpen(false); openNotificationSettings('usageLimit'); }}>{t('Open')}</button>
+          </div>
+        </div>
+      </Popover>
+    </div>
+  );
+}
+
+/** The limit message in the chat: the same time as the status line, and how to let a run finish unattended. */
+function LimitNotice({ agent, hold }) {
+  useMinuteTick(true);
+  return (
+    <div class="limit-note" role="status" data-limit-note>
+      <div>{hold.paused
+        ? t('{a} refused the queued message {n} times in a row. The queue is paused; use Force send now when the limit is gone.', { a: AGENT_NAMES[agent], n: hold.rejections || 3 })
+        : t('{a} reached its usage limit. The queue sends at {t} (in {d}).', { a: AGENT_NAMES[agent], t: holdClock(hold.until), d: holdDuration(hold.until) })}</div>
+      <div class="muted small">{t('For runs that should finish unattended, choose Allow all (in sandbox) in the permission menu: requests that need approval wait for you.')}</div>
+    </div>
+  );
 }
 
 function Popover({ open, onClose, children, className = '', anchor = 'up', width: wanted = 320 }) {
@@ -336,7 +398,7 @@ function NetworkSwitch({ agent, settings, selected, workMode, onChange }) {
     : t('Turning this off only disables these two tools. Shell commands can still reach the network: Claude Code itself needs it for its API calls. Applies from the next turn.');
   return (
     <label class={`pop-item switch-item ${na ? 'na' : ''}`} data-network={key}>
-      <input type="checkbox" role="switch" checked={na || on} disabled={na} aria-checked={na || on} onChange={() => onChange({ [key]: !on })} />
+      <input type="checkbox" role="switch" checked={na || on} disabled={na} onChange={() => onChange({ [key]: !on })} />
       <span class="check-body">{t(agent === 'codex' ? 'Allow network access' : 'Web tools (WebFetch, WebSearch)')}<span class="perm-help muted small">{note}</span></span>
     </label>
   );
@@ -712,6 +774,10 @@ export function AgentPanel({ agent }) {
 
   const running = !!(chat && chat.running);
   const queue = (chat && chat.queue) || [];
+  // A usage limit holds the queue until its start time (the server sends it then).
+  const hold = (chat && chat.hold) || null;
+  const held = holdWaiting(hold);
+  useMinuteTick(held);
   const cKey = chatKey(agent, sessionId);
   const numbered = draft.notes;
   const hasImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
@@ -780,7 +846,7 @@ export function AgentPanel({ agent }) {
   const lastAssistant = (() => { for (let k = msgs.length - 1; k >= 0; k -= 1) if (msgs[k].role === 'assistant') return k; return -1; })();
 
   return (
-    <div class="agent-panel" ref={panelRef}>
+    <div class="agent-panel" data-agent={agent} ref={panelRef}>
       <div class="agent-head">
         <span class="agent-icon">{agent === 'claude' ? <IconClaude size={16} /> : <IconCodex size={16} />}</span>
         <div role="button" tabIndex={0} class="session-btn" data-tip={current ? undefined : t('Show conversation history')} aria-label={t('Show conversation history')} aria-expanded={showSessions}
@@ -857,6 +923,7 @@ export function AgentPanel({ agent }) {
             : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />;
         })}
         {chat && (chat.approvals || []).map((a) => <ApprovalCard key={a.requestId} agent={agent} sessionId={sessionId} req={a} />)}
+        {chat && chat.hold && chat.hold.phase === 'waiting' && <LimitNotice agent={agent} hold={chat.hold} />}
         {running && <div class="running-line"><span class="spinner" /> {t('{a} is working…', { a: AGENT_NAMES[agent] })} {chat.task && chat.task.paper ? <span class="muted small">({chat.task.paper})</span> : ''}</div>}
         {sessionId && <ReplyMarkers listRef={listRef} agent={agent} sessionId={sessionId} version={historyVersion} />}
       </ChatHistory>
@@ -876,6 +943,7 @@ export function AgentPanel({ agent }) {
         onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); resizeDraft(draftRef.current.getBoundingClientRect().top + (e.key === 'ArrowUp' ? -18 : 18)); } }} />
       <div class={`draft ${draftHeight != null ? 'manual-height' : ''} ${numbered.length ? 'with-notes' : ''} ${draftCount > 1 ? 'multi-drafts' : 'single-draft'}`} ref={draftRef} style={draftHeight == null ? undefined : { height: draftHeight }}>
         <DraftStrip onTabMenu={(e) => openMenuAt(e)} />
+        {hold && hold.phase === 'waiting' && <HoldLine agent={agent} cKey={cKey} hold={hold} queued={queue.length} />}
         {queue.length > 0 && (
           <div class="queued-list" aria-label={t('Queued messages')}>
             {queue.map((q) => (
@@ -903,7 +971,7 @@ export function AgentPanel({ agent }) {
             </span>
           )}
           <div class={`split-btn send-${agent}`} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!sending) setMenu(true); }}>
-            <button class="btn primary main" data-action="send" disabled={sending || foreign} title={clickTip(running ? t('queue this message; it is sent when the reply finishes') : t('send'), t('open send options'))} onClick={onSend}>{running && !draftEmpty ? t('Queue') : numbered.length ? t('Send ({n})', { n: numbered.length }) : t('Send')}</button>
+            <button class="btn primary main" data-action="send" disabled={sending || foreign} title={clickTip(held ? t('queue this message; the queue is sent when the usage limit resets') : running ? t('queue this message; it is sent when the reply finishes') : t('send'), t('open send options'))} onClick={onSend}>{held && !hold.paused ? t('Send at {t}', { t: holdClock(hold.until) }) : (running || held) && !draftEmpty ? t('Queue') : numbered.length ? t('Send ({n})', { n: numbered.length }) : t('Send')}</button>
             <button class="btn primary arrow" disabled={sending} title={clickTip(t('open send options'), t('open send options'))} aria-label={t('More send options')} aria-haspopup="menu" onClick={() => setMenu(!menu)}><IconChevronDown size={14} /></button>
             <Popover open={menu} onClose={() => setMenu(false)} className="send-menu">
               {menuItems().map((it) => (it.sub || it.openAt

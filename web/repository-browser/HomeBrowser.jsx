@@ -12,7 +12,7 @@ import {
   crumbs, fmtSize, fmtTime, previewable, useSortRule, sortEntries, sortLabel, openSortMenu, isArchive, useDirectory, useDirScroll, recentOf, openGesture, copyDirectLink, directLink,
   downloadPaths, repoRootOf, confirmDeletePaths, undoLast, recordRename, recordBlocked,
 } from './core.js';
-import { rootCheck, rootState, linkItems, linkable, linksFor, outsideTip } from '../links.js';
+import { rootCheck, rootState, linkItems, linkable, linksFor, outsideTip, sharingAvailable } from '../links.js';
 import { UploadPanel, MoveDialog, extractArchive, droppedItems } from './transfer.jsx';
 import { FilePreview } from './preview.jsx';
 import { startMoveDrag, endMoveDrag, dropTargetProps } from './dragmove.js';
@@ -194,7 +194,7 @@ export function HomeBrowser({ workspace = null }) {
     if (e.isDir) items.push({ label: t('Browse'), onClick: () => browse(e.path) });
     if (!e.isDir && previewable(e.name)) items.push({ label: t('Preview'), onClick: () => setPreview(e.path) });
     items.push({ label: targets.length > 1 ? t('Download {n} items', { n: targets.length }) : t('Download'), onClick: () => downloadPaths(targets) });
-    if (!e.isDir && repoRoot) items.push({ label: t('Share file…'), action: 'share-file', ...fileOff, onClick: () => openShareDialog({ absPath: e.path }) });
+    if (!e.isDir && repoRoot && sharingAvailable()) items.push({ label: t('Share file…'), action: 'share-file', ...fileOff, onClick: () => openShareDialog({ absPath: e.path }) });
     if (!e.isDir && isArchive(e.name)) items.push({ label: t('Extract here'), onClick: () => doExtract(e.path) });
     items.push({ label: t('Rename…'), action: 'rename', onClick: () => doRename(e) });
     items.push({ label: t('Move to…'), onClick: () => setMoving(targets) });

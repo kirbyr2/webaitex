@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { LOCAL_DIR } from './files.js';
 import { writeJsonAtomic } from './config.js';
+import { readStateFile, isObject } from './localstate.js';
 
 // Encodings the editor can open and save without loss. Multi-byte legacy
 // encodings use a table built from the platform decoder (round trip checked).
@@ -143,7 +144,8 @@ export function newTexContent(encoding, engine) {
 const recordFile = (repo) => path.join(repo, LOCAL_DIR, 'encodings.json');
 
 export function readRecord(repo) {
-  try { return JSON.parse(fs.readFileSync(recordFile(repo), 'utf8')) || {}; } catch { return {}; }
+  const valid = (v) => isObject(v) && Object.values(v).every((x) => typeof x === 'string');
+  return readStateFile(recordFile(repo), { validate: valid, localDir: path.join(repo, LOCAL_DIR) }) || {};
 }
 
 export function recordEncoding(repo, rel, enc) {

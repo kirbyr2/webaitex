@@ -1,6 +1,7 @@
 // Notifications: the Settings page (Telegram, SMTP and the event table), the
 // workbench popups in the upper right, desktop system notifications for
 // background tabs, and the links in Telegram / email messages.
+import { holdClock, holdDuration } from '../holdui.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
@@ -14,7 +15,11 @@ export const EVENT_LABELS = {
   loginLog: 'Login log',
   aiWaiting: 'AI waiting for input',
   longTask: 'Long task finished',
+  usageLimit: 'Usage limit',
 };
+/** Notices without a row of their own follow this row's channels and pause (server/notify.js). */
+const ROUTE_OF = { taskRunning: 'longTask', taskStopFailed: 'longTask', limitHit: 'usageLimit', queueStarted: 'usageLimit', queuePaused: 'usageLimit', queueFinished: 'longTask' };
+export const routeOf = (type) => (EVENT_LABELS[type] ? type : ROUTE_OF[type] || 'longTask');
 const AGENT = { codex: 'Codex', claude: 'Claude Code' };
 const MASK = '••••••••';
 
@@ -49,16 +54,11 @@ if (desktopApp) {
     const target = mine || (ev && typeof ev === 'object' ? ev : null);
     if (target) openNotificationTarget(target);
   });
-  // Show System Notifications moved to the app's menu bar (0.2.7): this browser
-  // profile's earlier choice is carried over once.
-  if (typeof desktopApp.adoptSystemNotifications === 'function') {
-    try { const v = localStorage.getItem(SYSTEM_KEY); if (v === '0' || v === '1') desktopApp.adoptSystemNotifications(v === '1'); } catch { /* private storage */ }
-  }
 }
 
-// A browser asks first (this browser's switch). In the desktop app, the app's
-// menu bar has the switch (Show System Notifications), and notify() answers false when it is off.
-const desktopDecides = () => !!desktopApp && typeof desktopApp.adoptSystemNotifications === 'function';
+// A browser asks first (this browser's switch). A desktop app with a menu bar
+// has the switch there (Show System Notifications), and notify() answers false when it is off.
+const desktopDecides = () => !!desktopApp && typeof desktopApp.reportState === 'function';
 const systemEnabled = () => {
   if (desktopDecides()) return true;
   try { const v = localStorage.getItem(SYSTEM_KEY); return v === '1' || (v === null && !!desktopApp); } catch { return !!desktopApp; }
@@ -99,7 +99,7 @@ function ChannelHead({ channel, title, view, onCleared }) {
   return (
     <div class="channel-head">
       <h4>{title} {c.configured && <span class="status-pill accepted">{t('Configured')}</span>}</h4>
-      <label class="check channel-enable"><input type="checkbox" data-action="enable" checked={!!c.enabled} onChange={(e) => setEnabled(e.currentTarget.checked)} /> {t('Enable')}</label>
+      <label class="check channel-enable"><input type="checkbox" role="switch" data-action="enable" checked={!!c.enabled} onChange={(e) => setEnabled(e.currentTarget.checked)} /> {t('Enable')}</label>
       <span class="spacer" />
       <button class="btn small" data-action="clear" onClick={clear} title={t('Delete the saved values of this channel')}>{t('Clear configuration')}</button>
     </div>
@@ -225,7 +225,7 @@ function EventTable({ view }) {
   const em = view.smtp.configured && view.smtp.enabled;
   const cell = (type, ch, enabled, why) => (
     <td class={`event-cell ${enabled ? '' : 'disabled'}`} title={enabled ? undefined : why}>
-      <input type="checkbox" data-event={type} data-channel={ch} disabled={!enabled} checked={!!view.events[type][ch] && enabled}
+      <input type="checkbox" role="switch" data-event={type} data-channel={ch} disabled={!enabled} checked={!!view.events[type][ch] && enabled}
         aria-label={`${t(EVENT_LABELS[type])}: ${ch === 'popup' ? t('Popup or system notification (browser or desktop app)') : ch === 'telegram' ? 'Telegram' : t('Email')}`}
         onChange={(e) => put({ [type]: { [ch]: e.currentTarget.checked } })} />
     </td>
@@ -267,16 +267,16 @@ function EventTable({ view }) {
       {['telegram', 'smtp'].map((c) => view.lastErrors && view.lastErrors[c] && (
         <div key={c} class="channel-result bad small" data-delivery-error={c} role="alert">{c === 'telegram' ? 'Telegram' : t('Email')} · {new Date(view.lastErrors[c].at).toLocaleString()}: {view.lastErrors[c].message}</div>
       ))}
-      <label class="check"><input type="checkbox" data-setting="sound" checked={view.sound} onChange={(e) => put({}, { sound: e.currentTarget.checked })} /> {t('Play a sound with workbench popups')}</label>
+      <label class="check"><input type="checkbox" role="switch" data-setting="sound" checked={view.sound} onChange={(e) => put({}, { sound: e.currentTarget.checked })} /> {t('Play a sound with workbench popups')}</label>
       {/* Desktop apps from 0.2.7 keep these in their menu bar (File menu): nothing desktop-only here. */}
       {desktopDecides() ? null : desktopApp ? (
         <div class="desktop-notify" data-desktop-notifications>
-          <label class="check"><input type="checkbox" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('System notifications when the window is minimized, in the background or not in focus (this app)')}</label>
+          <label class="check"><input type="checkbox" role="switch" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('System notifications when the window is minimized, in the background or not in focus (this app)')}</label>
           {desk && !desk.notifications && <div class="muted small">{t('This system does not support notifications for this app; workbench popups are shown instead.')}</div>}
-          {desk && <label class="check"><input type="checkbox" data-setting="keep-in-background" checked={desk.keepInBackground} onChange={(e) => setKeep(e.currentTarget.checked)} /> {t(desk.platform === 'darwin' ? 'Keep running when the window is closed (menu bar icon)' : 'Keep running when the window is closed (tray icon)')}</label>}
+          {desk && <label class="check"><input type="checkbox" role="switch" data-setting="keep-in-background" checked={desk.keepInBackground} onChange={(e) => setKeep(e.currentTarget.checked)} /> {t(desk.platform === 'darwin' ? 'Keep running when the window is closed (menu bar icon)' : 'Keep running when the window is closed (tray icon)')}</label>}
           <div class="muted small">{t('Native notifications use this app’s connection to the server: they stop when you quit the app. The event selection, pauses and the sound setting above apply; Telegram and email are not affected.')}</div>
         </div>
-      ) : <label class="check"><input type="checkbox" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('Desktop notifications when this tab is in the background (this browser)')}</label>}
+      ) : <label class="check"><input type="checkbox" role="switch" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('Desktop notifications when this tab is in the background (this browser)')}</label>}
       {!desktopApp && system && perm !== 'granted' && <div class="muted small">{perm === 'denied' ? t('The browser blocked notifications for this site; workbench popups are shown instead.') : t('The browser has not allowed notifications yet; workbench popups are shown instead.')}</div>}
       {view.linkBase && <div class="muted small">{t('Links in messages open {u}', { u: view.linkBase })}</div>}
     </section>
@@ -310,6 +310,12 @@ function describe(ev) {
   }
   if (ev.type === 'taskRunning') return { head: t('{a} is still working after {m} min', { a: AGENT[ev.agent] || ev.agent, m: ev.activeMin }), body: [ev.repoName, ev.title].filter(Boolean).join(' · ') };
   if (ev.type === 'taskStopFailed') return { head: t('{a} could not be stopped', { a: AGENT[ev.agent] || ev.agent }), body: `${ev.error || ''} · ${ev.repoName || ''}` };
+  const a = AGENT[ev.agent] || ev.agent;
+  const where = [ev.repoName, ev.title].filter(Boolean).join(' · ');
+  if (ev.type === 'limitHit') return { head: ev.until ? t('{a} reached its usage limit · the queue sends at {t} (in {d})', { a, t: holdClock(ev.until), d: holdDuration(ev.until) }) : t('{a} reached its usage limit', { a }), body: where };
+  if (ev.type === 'queueStarted') return { head: t('{a}: the usage limit has reset, the queue is being sent', { a }), body: where };
+  if (ev.type === 'queuePaused') return { head: t('{a}: the queue is paused after {n} rejected tries', { a, n: ev.rejections || 3 }), body: where };
+  if (ev.type === 'queueFinished') return { head: t('{a} finished the held queue', { a }), body: where };
   return { head: ev.title || '', body: '' };
 }
 
@@ -456,7 +462,7 @@ function Popup({ ev }) {
   const doPause = async () => {
     const m = Number(minutes);
     if (!PAUSE_MINUTES.includes(m)) return;
-    const type = EVENT_LABELS[ev.type] ? ev.type : 'longTask'; // running-task alerts follow the long-task row
+    const type = routeOf(ev.type); // notices without a row follow their route's row
     try { await api.post('/api/notifications/pause', { type, minutes: m }); toast(pausedToast(type, m)); close(); loadNotifications(); }
     catch (e) { errorToast(e); }
   };
@@ -470,7 +476,7 @@ function Popup({ ev }) {
       <div class="notify-actions">
         {!pausing && <button class="btn tiny" data-action="pause" onClick={() => setPausing(true)}>{t('Pause…')}</button>}
         {pausing && <PauseChooser value={minutes} onChange={setMinutes} onConfirm={doPause} onCancel={() => setPausing(false)} />}
-        <button class="btn icon tiny" title={t('Notification settings')} aria-label={t('Notification settings')} onClick={() => { close(); openNotificationSettings(EVENT_LABELS[ev.type] ? ev.type : 'longTask'); }}><IconSettings size={13} /></button>
+        <button class="btn icon tiny" title={t('Notification settings')} aria-label={t('Notification settings')} onClick={() => { close(); openNotificationSettings(routeOf(ev.type)); }}><IconSettings size={13} /></button>
         <button class="btn icon tiny" title={t('Dismiss')} aria-label={t('Dismiss')} onClick={close}><IconClose size={13} /></button>
       </div>
     </div>
@@ -537,7 +543,7 @@ export async function handleNotifyLink() {
   const type = u.searchParams.get('type');
   if (!action || !EVENT_LABELS[type]) return;
   const q = u.searchParams;
-  // The repository is written relative to the server root (absolute in older messages).
+  // The repository is written relative to the server root (absolute outside it).
   let repo = q.get('repo') || null;
   if (repo && !repo.startsWith('/')) {
     try { repo = (await api.get('/api/fs/resolve', { repo })).repo; } catch { repo = null; }

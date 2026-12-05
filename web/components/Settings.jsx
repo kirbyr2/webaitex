@@ -7,7 +7,7 @@ import { clearDirectoryCache } from '../repository-browser/core.js';
 import { useStore, setState, getState } from '../store.js';
 import { t, LANGUAGES } from '../i18n.js';
 import { shareUrl } from './ShareDialog.jsx';
-import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, resetWorkspace, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode } from '../actions.js';
+import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode } from '../actions.js';
 import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaude, IconTerminal, IconCopy } from './icons.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
 import {
@@ -40,7 +40,7 @@ function PageHead({ title, back = null }) {
 }
 
 function Check({ checked, onChange, children, title }) {
-  return <label class="check" title={title || undefined}><input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.currentTarget.checked)} /> {children}</label>;
+  return <label class="check" title={title || undefined}><input type="checkbox" role="switch" checked={!!checked} onChange={(e) => onChange(e.currentTarget.checked)} /> {children}</label>;
 }
 
 /** A text input saved on blur (or Enter). */
@@ -142,9 +142,9 @@ function CategoryList() {
     { id: 'latex', label: t('LaTeX'), help: t('Builds, TeX and BibTeX paths, templates for new repositories and new files') },
     { id: 'login', label: t('Login and Security'), help: localMode() ? t('Local mode and the listening address') : t('Browser sign-in, signed-in devices, server and cookies') },
     { id: 'notifications', label: t('Notifications'), help: t('Telegram and email: verification codes, sign-in logs and agent events') },
-    { id: 'sharing', label: t('Sharing'), help: t('Share links: copy or revoke them') },
+    !localMode() && { id: 'sharing', label: t('Sharing'), help: t('Share links: copy or revoke them') },
     { id: 'about', label: t('About'), help: t('Versions of the server and the desktop app') },
-  ];
+  ].filter(Boolean);
   return (
     <>
     <div class="settings-cats" role="list">
@@ -157,10 +157,6 @@ function CategoryList() {
       ))}
     </div>
     <section class="settings-reset">
-      {repo && !repo.directoryOnly && (
-        <button class="btn danger" data-action="reset-workspace" onClick={() => resetWorkspace(repo.path)}
-          title={t('Close all tabs, forget reading positions and delete unsent drafts of {n}', { n: repo.name })}>{t('Reset current repository workspace')}</button>
-      )}
       <button class="btn" data-action="restore-all-settings" onClick={() => restoreAllDefaultSettings()}
         title={t('Preferences return to their defaults; repositories, documents, conversations, drafts, sign-in and share links are kept')}>{t('Restore all default settings')}</button>
     </section>
@@ -255,7 +251,7 @@ function GestureContext({ context, title, bindings, onChange }) {
             </label>
           ) : (
             <label class="gesture-ctl check small gesture-left-clicks">
-              <input type="checkbox" data-shortcut="shiftClick" checked={!!b.shiftClick} aria-label={`${t(a.label)} — ${t('Shift + left-click')}`} onChange={(e) => onChange(a.id, { ...b, shiftClick: e.currentTarget.checked })} />
+              <input type="checkbox" role="switch" data-shortcut="shiftClick" checked={!!b.shiftClick} aria-label={`${t(a.label)} — ${t('Shift + left-click')}`} onChange={(e) => onChange(a.id, { ...b, shiftClick: e.currentTarget.checked })} />
               <span>{t('Shift + left-click')}</span>
             </label>
           )}
@@ -899,7 +895,7 @@ export function SettingsPanel() {
   else if (page === 'latex') { title = t('LaTeX'); back = null; content = <LatexPage />; }
   else if (page === 'login') { title = t('Login and Security'); back = null; content = <LoginPage />; }
   else if (page === 'notifications') { title = t('Notifications'); back = null; content = <NotificationSettings />; }
-  else if (page === 'sharing') { title = t('Sharing'); back = null; content = <SharingPage />; }
+  else if (page === 'sharing' && !localMode()) { title = t('Sharing'); back = null; content = <SharingPage />; }
   else if (page === 'about') { title = t('About'); back = null; content = <AboutPage />; }
   return (
     <div class="panel settings-panel" data-page={page || 'root'}>

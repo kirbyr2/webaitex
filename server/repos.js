@@ -8,6 +8,11 @@ import { ReviewManager } from './review.js';
 import { LOCAL_DIR, ensureLocalDir, relPath, writeText, HttpError } from './files.js';
 import { loadConfig, writeJsonAtomic } from './config.js';
 import { indexChanged } from './fileindex.js';
+import { readStateFile, isObject } from './localstate.js';
+import { readWorkspace, writeWorkspace } from './draftstore.js';
+
+const SETTING_KEYS = ['autoBuild', 'reviewMode'];
+const validSettings = (v) => isObject(v) && (!('autoBuild' in v) || typeof v.autoBuild === 'boolean') && (!('reviewMode' in v) || ['direct', 'review'].includes(v.reviewMode));
 
 const contexts = new Map();
 
@@ -18,15 +23,13 @@ export class RepoContext extends EventEmitter {
     this.papers = new Map();
     this.paperInits = new Map();
     const localDir = ensureLocalDir(repo);
+    this.localDir = localDir;
     this.settingsFile = path.join(localDir, 'settings.json');
+    // The repository's settings: the global defaults when first opened, then its own.
     const defaults = loadConfig();
-    let saved = {};
-    try { saved = JSON.parse(fs.readFileSync(this.settingsFile, 'utf8')); }
-    catch (err) { if (err.code !== 'ENOENT') throw err; }
+    const saved = readStateFile(this.settingsFile, { validate: validSettings, fields: SETTING_KEYS, localDir }) || {};
     this.settings = { autoBuild: defaults.autoBuild, reviewMode: defaults.reviewMode, ...saved };
-    if (!Object.hasOwn(saved, 'autoBuild') || !Object.hasOwn(saved, 'reviewMode')) {
-      writeJsonAtomic(this.settingsFile, this.settings);
-    }
+    if (SETTING_KEYS.some((k) => !Object.hasOwn(saved, k))) writeJsonAtomic(this.settingsFile, this.settings);
     this.review = new ReviewManager(this);
     this.review.on('round', (ev) => this.emit('broadcast', { type: 'review', ...ev }));
     this.startWatcher();
@@ -130,7 +133,7 @@ export class RepoContext extends EventEmitter {
     if ('autoBuild' in patch && typeof patch.autoBuild !== 'boolean') throw new HttpError(400, 'Invalid build mode');
     if ('reviewMode' in patch && !['direct', 'review'].includes(patch.reviewMode)) throw new HttpError(400, 'Invalid review mode');
     const next = { ...this.settings };
-    for (const key of ['autoBuild', 'reviewMode']) if (key in patch) next[key] = patch[key];
+    for (const key of SETTING_KEYS) if (key in patch) next[key] = patch[key];
     writeJsonAtomic(this.settingsFile, next);
     Object.assign(this.settings, next);
     if ('autoBuild' in patch) {
@@ -143,16 +146,9 @@ export class RepoContext extends EventEmitter {
     return next;
   }
 
-  workspaceFile() { return path.join(this.repo, LOCAL_DIR, 'workspace.json'); }
+  loadWorkspace() { return readWorkspace(path.join(this.repo, LOCAL_DIR)); }
 
-  loadWorkspace() {
-    try { return JSON.parse(fs.readFileSync(this.workspaceFile(), 'utf8')); } catch { return null; }
-  }
-
-  saveWorkspace(ws) {
-    ensureLocalDir(this.repo);
-    writeJsonAtomic(this.workspaceFile(), ws, 0o644);
-  }
+  saveWorkspace(ws) { writeWorkspace(ensureLocalDir(this.repo), ws); }
 
   rel(abs) { return relPath(this.repo, abs); }
 
@@ -172,3 +168,11 @@ export function getRepoContext(repo) {
 }
 
 export function allContexts() { return [...contexts.values()]; }
+
+/** Forget a repository's runtime state (its .webaitex-local/ is being deleted): the next use starts fresh. */
+export function dropRepoContext(repo) {
+  const c = contexts.get(repo);
+  if (!c) return;
+  contexts.delete(repo);
+  c.dispose();
+}

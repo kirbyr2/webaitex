@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
 import { t } from '../i18n.js';
-import { resetWorkspace } from '../actions.js';
+import { resetRepoState } from '../actions.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
 import { openGesture, directLink, crumbs } from './core.js';
 import { rootCheck, linkItems } from '../links.js';
@@ -26,7 +26,7 @@ async function recentMenu(ev, r) {
     { sep: true },
     ...linkItems(r, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: r }) } }),
     { sep: true },
-    { label: t('Reset workspace'), danger: true, title: t('Close its tabs and delete its unsent drafts'), onClick: () => resetWorkspace(r) },
+    { label: t('Reset WebAiTeX state…'), action: 'reset-state', danger: true, title: t('Delete its .webaitex-local/: tabs, reading positions, unsent drafts, its settings, review snapshots and build caches'), onClick: () => resetRepoState(r) },
   ], { label: r.split('/').pop() });
 }
 

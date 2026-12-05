@@ -46,11 +46,7 @@ export function emptyStore() {
   return { v: 2, order: [id], active: id, drafts: { [id]: { members: [] } }, elements: {} };
 }
 
-/**
- * A usable store from a saved workspace value. Anything else, including the
- * drafts of earlier versions (promptDrafts, drafts, stashes), gives a store
- * with one empty draft.
- */
+/** A usable store from a saved workspace value; anything else gives a store with one empty draft. */
 export function normalizeStore(v) {
   if (!v || typeof v !== 'object' || v.v !== 2 || !v.drafts || typeof v.drafts !== 'object' || !v.elements || typeof v.elements !== 'object') return emptyStore();
   const drafts = {};
@@ -70,11 +66,13 @@ export function normalizeStore(v) {
 }
 
 /**
- * Opening the repository: drafts that were being sent or queued when the page
- * went away come back as tabs (after the others), so nothing is lost.
+ * Opening the repository: drafts that were being sent when the page went away
+ * come back as tabs (after the others), so nothing is lost. Drafts in the
+ * server's message queue (`queued`) stay there.
  */
-export function recoverPending(store) {
-  const pending = Object.keys(store.drafts).filter((id) => !store.order.includes(id));
+export function recoverPending(store, queued = []) {
+  const keep = new Set(queued);
+  const pending = Object.keys(store.drafts).filter((id) => !store.order.includes(id) && !keep.has(id));
   if (!pending.length) return store;
   const drafts = { ...store.drafts };
   for (const id of pending) { const { queued, sending, ...rest } = drafts[id]; drafts[id] = rest; }

@@ -105,7 +105,10 @@ export class Live {
   subscribe(repo, directoryOnly = false) {
     this.repo = repo;
     this.directoryOnly = directoryOnly;
-    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ type: repo ? 'subscribe' : 'unsubscribe', repo, directoryOnly }));
+    // The time zone goes along: the server's notices show times in the zone of the browser last used.
+    let timeZone;
+    try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { timeZone = undefined; }
+    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ type: repo ? 'subscribe' : 'unsubscribe', repo, directoryOnly, timeZone }));
   }
 
   on(fn) { this.handlers.add(fn); return () => this.handlers.delete(fn); }

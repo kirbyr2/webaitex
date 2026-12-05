@@ -32,35 +32,6 @@ if (shell) {
   const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
   const savedOrigin = () => { const c = saved(); const r = c && normalizeConnection(c); return r && r.ok ? originOf(r.url) : null; };
 
-  // ---- migration: paired folders (0.2.6 and earlier) become the local root
-  (function migratePairings() {
-    const old = store.get('mappings');
-    if (!old || typeof old !== 'object') return;
-    for (const [origin, m] of Object.entries(old)) {
-      if (!m || typeof m.localRoot !== 'string') continue;
-      const rec = shell.serverRecord(origin);
-      if (rec.localRoot) continue;
-      shell.setServerRecord(origin, { localRoot: m.localRoot, ...(typeof m.remoteRoot === 'string' ? { pairedWith: m.remoteRoot } : {}) });
-    }
-    store.set('mappingsMigrated', old);
-    store.set('mappings', null);
-  }());
-
-  /** A server root is known: a migrated pairing made for another server folder is confirmed once. */
-  async function onServerRoot(origin, root) {
-    const rec = shell.serverRecord(origin);
-    if (!rec.pairedWith) return;
-    shell.setServerRecord(origin, { pairedWith: null });
-    if (rec.pairedWith === root || !rec.localRoot) return;
-    const win = shell.window;
-    const r = await dialog.showMessageBox(win || undefined, {
-      type: 'question', title: t('rootTitle'), message: t('migrateTitle'),
-      detail: t('migrateDetail', { local: rec.localRoot, paired: rec.pairedWith, root }),
-      buttons: [t('migrateKeep'), t('rootChoose')], defaultId: 0, cancelId: 0, noLink: true,
-    }).catch(() => ({ response: 0 }));
-    if (r.response === 1) chooseLocalRoot(win, origin);
-  }
-
   // ---- windows
   /** Each window: a page that fails to load goes back to the connection page, with Retry. */
   function windowCreated(win) {
@@ -282,7 +253,6 @@ if (shell) {
       return r.ok;
     },
     ownServer: () => (serverUrl ? serverFromUrl(serverUrl) : (() => { const c = saved(); return c ? { protocol: c.protocol, host: c.host, port: Number(c.port) } : null; })()),
-    onServerRoot,
     windowCreated,
   });
 

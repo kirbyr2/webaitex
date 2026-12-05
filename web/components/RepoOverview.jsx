@@ -6,7 +6,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { closeRepo, resetWorkspace, signOut, errorToast, localMode } from '../actions.js';
+import { closeRepo, resetRepoState, signOut, errorToast, localMode } from '../actions.js';
 import { setSidebarAutoHide, setDocHidden } from '../layoutmodes.js';
 import { fmtSize } from '../repository-browser/core.js';
 import { ServerVersion } from './Chrome.jsx';
@@ -61,7 +61,8 @@ export function RepoOverview() {
       </div>
       <div class="overview-actions secondary">
         <button class="btn" data-action="back-to-repositories" onClick={closeRepo}>{t('Back to repositories')}</button>
-        <button class="btn" data-action="reset-workspace" onClick={() => resetWorkspace(getState().repo.path)}>{t('Reset current repository workspace')}</button>
+        <button class="btn" data-action="reset-state" title={t('Delete this repository’s .webaitex-local/: tabs, reading positions, unsent drafts, its settings, review snapshots and build caches')}
+          onClick={() => resetRepoState(getState().repo.path)}>{t('Reset WebAiTeX state for this repository…')}</button>
         <button class="btn" data-action="refresh-page" onClick={() => window.location.reload()}>{t('Refresh page')}</button>
         {!localMode() && <button class="btn" data-action="sign-out" onClick={signOut}>{t('Sign out')}</button>}
       </div>

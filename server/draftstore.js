@@ -11,6 +11,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { CONFIG_DIR, writeJsonAtomic } from './config.js';
+import { readStateFile } from './localstate.js';
 import { HttpError, LOCAL_DIR, ensureLocalDir, repoPath, agentDirectory } from './files.js';
 import { isUuid, extForMime, normalizeStore, recoverPending, pruneElements, referencedFiles, resolveDraft } from '../shared/draftmodel.js';
 import { buildMessage } from '../shared/message.js';
@@ -32,33 +33,58 @@ export function localDir(dir, directoryOnly) {
 const wsFile = (local) => path.join(local, 'workspace.json');
 const attachDir = (local) => path.join(local, 'attachments');
 
-/** The saved workspace (null when missing; 'unreadable' when it cannot be parsed). */
+/**
+ * What workspace.json holds (the web app's WS_KEYS): open tabs and layout,
+ * conversation selection and settings, the file tree's state, the draft
+ * store, suggestions and reading positions. A folder workspace keeps only its
+ * draft store.
+ */
+export const WORKSPACE_KEYS = ['tabs', 'activeTabId', 'docSplit', 'layout', 'activity', 'conversations', 'agentSettings', 'expandedDirs', 'selectedDir', 'draftStore', 'suggestions', 'readingPositions'];
+
+/**
+ * The saved workspace, its known keys only (null when missing). An unreadable
+ * file is moved to discarded/ and the workspace starts fresh.
+ */
 export function readWorkspace(local) {
-  let raw;
-  try { raw = fs.readFileSync(wsFile(local), 'utf8'); } catch { return null; }
-  try { const v = JSON.parse(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v : 'unreadable'; } catch { return 'unreadable'; }
+  return readStateFile(wsFile(local), { fields: WORKSPACE_KEYS, localDir: local });
 }
 
-export function writeWorkspace(local, ws) { writeJsonAtomic(wsFile(local), ws, 0o644); }
-
-const LEGACY_KEYS = ['promptDrafts', 'drafts', 'stashes', 'sentDrafts'];
+export function writeWorkspace(local, ws) {
+  writeJsonAtomic(wsFile(local), Object.fromEntries(WORKSPACE_KEYS.filter((k) => ws && ws[k] !== undefined).map((k) => [k, ws[k]])), 0o644);
+}
 
 /**
  * Opening a workspace: drafts left in flight come back as tabs, then element
- * records and attachment files nothing references are removed. Drafts of
- * earlier versions are dropped (the workspace starts with one empty draft).
- * An unreadable workspace is left alone and nothing is cleaned up.
+ * records and attachment files nothing references are removed.
  */
-export function openWorkspace(local) {
-  const ws = readWorkspace(local);
-  if (ws === 'unreadable') return { workspace: null, cleaned: false };
-  const cur = ws || {};
-  const store = pruneElements(recoverPending(normalizeStore(cur.draftStore)));
+export function openWorkspace(local, { queued = [], sent = [] } = {}) {
+  const cur = readWorkspace(local) || {};
+  const store = pruneElements(recoverPending(withoutDrafts(normalizeStore(cur.draftStore), sent), queued));
   const next = { ...cur, draftStore: store };
-  for (const k of LEGACY_KEYS) delete next[k];
   if (JSON.stringify(next) !== JSON.stringify(cur)) writeWorkspace(local, next);
   gcAttachments(local, store);
   return { workspace: next, cleaned: true };
+}
+
+/** A draft store without these drafts (sent by the server's queue). */
+export function withoutDrafts(store, ids) {
+  if (!store || !store.drafts || !ids || !ids.length) return store;
+  const gone = new Set(ids.filter((id) => store.drafts[id]));
+  if (!gone.size) return store;
+  const drafts = { ...store.drafts };
+  for (const id of gone) delete drafts[id];
+  return pruneElements(normalizeStore({ ...store, drafts, order: (store.order || []).filter((id) => !gone.has(id)) }));
+}
+
+/** The server's queue sent a draft: it leaves the saved workspace (its attachments with it). */
+export function releaseSavedDraft(local, draftId) {
+  const ws = readWorkspace(local);
+  if (!ws || !ws.draftStore) return;
+  const store = normalizeStore(ws.draftStore);
+  if (!store.drafts[draftId]) return;
+  const next = withoutDrafts(store, [draftId]);
+  writeWorkspace(local, { ...ws, draftStore: next });
+  gcAttachments(local, next);
 }
 
 // Attachments an operation is still reading (a send between resolution and
@@ -168,7 +194,7 @@ export async function draftMessage(dir, directoryOnly, draftId) {
   if (!isUuid(draftId)) throw new HttpError(400, 'Unknown draft');
   const local = localDir(dir, directoryOnly);
   const ws = readWorkspace(local);
-  if (!ws || ws === 'unreadable' || !ws.draftStore) throw new HttpError(409, 'The draft is not saved yet. Try again.');
+  if (!ws || !ws.draftStore) throw new HttpError(409, 'The draft is not saved yet. Try again.');
   const store = normalizeStore(ws.draftStore);
   if (!store.drafts[draftId]) throw new HttpError(409, 'This draft no longer exists; it may have been sent already.');
   const view = resolveDraft(store, draftId);

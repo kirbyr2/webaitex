@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events';
 import { LOCAL_DIR, relPath } from './files.js';
 import { repoFiles } from './fileindex.js';
 import { synctexForward } from './papers.js';
+import { readStateFile, isObject } from './localstate.js';
 
 const MAX_FILE = 2 * 1024 * 1024;
 const OUTPUT_EXT = new Set(['.aux', '.log', '.fls', '.fdb_latexmk', '.out', '.toc', '.bbl', '.blg', '.gz', '.synctex', '.pdf', '.dvi', '.xdv', '.bcf', '.nav', '.snm', '.vrb', '.lof', '.lot', '.run', '.xml', '.png', '.jpg', '.jpeg', '.gif', '.zip', '.tar', '.eps']);
@@ -161,11 +162,10 @@ export class ReviewManager extends EventEmitter {
     const base = path.join(this.repo, LOCAL_DIR, 'temfile');
     let dirs = [];
     try { dirs = fs.readdirSync(base); } catch { return; }
+    const valid = (r) => isObject(r) && typeof r.paper === 'string' && Array.isArray(r.items);
     for (const d of dirs) {
-      try {
-        const r = JSON.parse(fs.readFileSync(path.join(base, d, 'round.json'), 'utf8'));
-        if (r && r.paper && r.items) this.rounds.set(r.paper, r);
-      } catch { /* none */ }
+      const r = readStateFile(path.join(base, d, 'round.json'), { validate: valid, localDir: path.join(this.repo, LOCAL_DIR) });
+      if (r) this.rounds.set(r.paper, r);
     }
   }
 
@@ -183,6 +183,9 @@ export class ReviewManager extends EventEmitter {
   }
 
   get(paperRoot) { return this.publicRound(this.rounds.get(paperRoot)); }
+
+  /** Every paper's latest round, by paper root. */
+  all() { return Object.fromEntries([...this.rounds].map(([paper, r]) => [paper, this.publicRound(r)])); }
 
   /** Called when the user sends a turn targeting a paper. */
   async startRound({ paper, agent, sessionId }) {

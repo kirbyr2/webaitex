@@ -188,7 +188,7 @@ export function TaskSettingsDialog() {
             </label>
             <button class="btn small" data-action="cancel-reminder" disabled={st.reminderAt == null} onClick={() => updateTask(task, { reminderMin: null })}>{t('Cancel next reminder')}</button>
           </div>
-          <label class="check"><input type="checkbox" data-setting="completion" checked={!!st.completion} onChange={(e) => updateTask(task, { completion: e.currentTarget.checked })} /> {t('Notify me when this task finishes')}</label>
+          <label class="check"><input type="checkbox" role="switch" data-setting="completion" checked={!!st.completion} onChange={(e) => updateTask(task, { completion: e.currentTarget.checked })} /> {t('Notify me when this task finishes')}</label>
           <div class="muted small">{t('Delivered through the channels enabled in Settings → Notifications (Long task finished).')} <button class="linkish" onClick={() => { close(); openNotificationSettings('longTask'); }}>{t('Open')}</button></div>
           <h4>{t('Automatic stop')}</h4>
           <div class="task-row">

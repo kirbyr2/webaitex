@@ -258,8 +258,8 @@ export function issueSession({ ip, userAgent, browserIp = null }, method = 'SSH 
   return { token, session: s };
 }
 
-/** The last successful visit (older sessions: their last activity). */
-export const lastVisitOf = (s) => s.lastVisit || s.lastSeen || s.createdAt || 0;
+/** The last successful visit. */
+export const lastVisitOf = (s) => s.lastVisit || s.createdAt || 0;
 
 /** Whether opening the workbench needs a fresh verification before access is restored. */
 export function needsVerification(s, now = now0()) {

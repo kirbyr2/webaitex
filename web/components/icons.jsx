@@ -36,6 +36,7 @@ export const IconMinimize = (p) => <S {...p}><path d="M4 14h6v6M20 10h-6V4M14 10
 export const IconSort = (p) => <S {...p}><path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5" /></S>;
 export const IconMinus = (p) => <S {...p}><path d="M5 12h14" /></S>;
 export const IconUpload = (p) => <S {...p}><path d="M12 16V4M7 9l5-5 5 5" /><path d="M5 20h14" /></S>;
+export const IconPrint = (p) => <S {...p}><path d="M7 9V3h10v6" /><rect x="3" y="9" width="18" height="8" rx="2" /><path d="M7 14h10v7H7z" /></S>;
 export const IconDownload = (p) => <S {...p}><path d="M12 4v12M7 11l5 5 5-5" /><path d="M5 20h14" /></S>;
 export const IconSend = (p) => <S {...p}><path d="M4 12 20 4l-4 16-4-7z" /><path d="m12 13 8-9" /></S>;
 export const IconReturn = (p) => <S {...p}><path d="M9 14 4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></S>;

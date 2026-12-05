@@ -5,6 +5,9 @@
 // user message, asks for each tool named in the message ("tools: Bash Edit")
 // with can_use_tool, then ends the turn once every request is answered.
 // Every launch appends its arguments and every line it reads to $FAKE_CLAUDE_LOG.
+// Usage limits: $FAKE_CLAUDE_LIMITS names a JSON file with a list of turn
+// scripts, one taken per user message: { limit: 'before' | 'after' | 'notime',
+// resetsAt (Unix s), type }. 'after' writes a reply before the limit.
 import fs from 'node:fs';
 import readline from 'node:readline';
 
@@ -24,9 +27,22 @@ const at = args.indexOf('--permission-mode');
 let mode = at >= 0 ? args[at + 1] : 'default';
 const launchedBypass = mode === 'bypassPermissions';
 const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null;
-const sessionId = resume || 'fake-session-1';
+// FAKE_CLAUDE_SESSION=cwd: a new conversation's id names its folder (several repositories in one test).
+const sessionId = resume || (process.env.FAKE_CLAUDE_SESSION === 'cwd' ? `fake-${process.cwd().split('/').pop()}` : 'fake-session-1');
 const open = new Map(); // request id -> tool
 let turn = 0;
+
+/** The next scripted turn (consumed), or null. */
+function nextScript() {
+  const f = process.env.FAKE_CLAUDE_LIMITS;
+  if (!f) return null;
+  let list = [];
+  try { list = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; }
+  if (!Array.isArray(list) || !list.length) return null;
+  const [head, ...rest] = list;
+  fs.writeFileSync(f, JSON.stringify(rest));
+  return head;
+}
 
 function endTurnIfDone() {
   if (open.size) return;
@@ -61,6 +77,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     turn += 1;
     out({ type: 'system', subtype: 'init', session_id: sessionId, permissionMode: mode });
     const text = (m.message.content || []).map((c) => c.text || '').join(' ');
+    const script = nextScript();
+    if (script && script.limit) {
+      if (script.limit === 'after') out({ type: 'assistant', message: { id: `msg-${turn}`, role: 'assistant', model: 'fake', content: [{ type: 'text', text: 'Started on it.' }] }, session_id: sessionId });
+      if (script.limit !== 'notime') out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: script.resetsAt, rateLimitType: script.type || 'five_hour' }, session_id: sessionId });
+      out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit · resets 11:50pm", session_id: sessionId });
+      return;
+    }
     const tools = /tools:\s*([\w ]+)/.exec(text);
     for (const [i, tool] of (tools ? tools[1].trim().split(/\s+/) : []).entries()) {
       // bypassPermissions and dontAsk decide by themselves, except for questions.

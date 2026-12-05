@@ -78,9 +78,8 @@ export function mergeNotes(a, b) {
  * whether a selection waits for the next turn.
  */
 export function permissionView(agent, settings, chat, caps) {
-  const legacyPlan = agent === 'codex' && settings.permissionMode === 'plan';
-  const selected = legacyPlan ? null : settings.permissionMode || null;
-  const workMode = agent === 'codex' ? settings.workMode || (legacyPlan ? 'plan' : 'default') : null;
+  const selected = settings.permissionMode || null;
+  const workMode = agent === 'codex' ? settings.workMode || 'default' : null;
   const native = (chat && chat.native) || null;
   const nativeMode = agent === 'claude'
     ? (native && native.permissionMode) || (caps && caps.claude && caps.claude.nativePermissionMode) || null

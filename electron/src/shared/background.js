@@ -170,14 +170,6 @@ function setupBackground(electron, shell) {
     const p = cleanNotification(payload);
     return p ? notify(p, shell.entryOf(electron.BrowserWindow.fromWebContents(ev.sender))) : false;
   });
-  // The page's earlier choice (its localStorage, before 0.2.7), carried over once.
-  ipcMain.handle('desktop:adopt-system-notifications', (ev, on) => {
-    if (!fromApp(ev) || typeof on !== 'boolean') throw new Error('not allowed');
-    if (shell.store.get('systemNotificationsAdopted')) return systemNotifications();
-    shell.store.set('systemNotificationsAdopted', true);
-    setSystemNotifications(on);
-    return systemNotifications();
-  });
   ipcMain.handle('desktop:set-keep-in-background', (ev, on) => {
     if (!fromApp(ev) || typeof on !== 'boolean') throw new Error('not allowed');
     setKeepInBackground(on);

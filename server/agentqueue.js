@@ -1,0 +1,326 @@
+// The message queue of every conversation, kept by the server: messages sent
+// while the agent is replying, and everything held during a usage limit. It
+// works with every browser closed and survives a restart (queues.json in the
+// configuration directory), and every device shows the same queue.
+//
+// A queue item is a saved draft of the workspace (draftId; its draft stays in
+// the draft store, out of the strip, until it is sent) or a message of the
+// server's own: the continuation after a limit, or a message a limit refused
+// before the agent did anything (its parts are kept with the item).
+//
+// Usage limits: when a turn ends with a limit that has a reset time, the
+// conversation is held until the reset plus one minute (an absolute instant).
+// The continuation (the turn had done work) or the refused message goes to
+// the head of the queue; at the start time the queue sends one message per
+// turn, in order, each with the conversation's settings at that moment. A
+// queued message refused again moves the time to the new reset; the third
+// refusal in a row pauses the queue. Force send now sends at once and is not
+// counted. Notices: limit hit (always), started and finished (each hold's own
+// switches), paused.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { CONFIG_DIR, writeJsonAtomic } from './config.js';
+import { holdStart, MAX_REJECTIONS, CONTINUE_TEXT } from '../shared/holdtime.js';
+
+const FILE = () => path.join(CONFIG_DIR, 'queues.json');
+const newId = () => `q-${crypto.randomBytes(6).toString('hex')}`;
+const SENT_KEEP = 500;
+
+/** The first line of a message, for notices and titles. */
+export const firstLine = (text) => String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+
+/** The text of message parts (images are named). */
+const partsText = (parts) => (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n');
+
+/**
+ * @param {object} o
+ * @param {object} o.agents      the AgentService (events, find)
+ * @param {Function} o.sendItem  async (conv, item) → { task } : starts the turn (server.js)
+ * @param {Function} o.notify    (type, ev) → delivers a notice (notify.js deliver)
+ * @param {Function} o.broadcast (repo, msg)
+ * @param {Function} [o.now]
+ * @param {string} [o.file]
+ */
+export function createQueues({ agents, sendItem, notify = () => {}, broadcast = () => {}, now = Date.now, file = null, startDelayMs = 3000 }) {
+  const where = () => file || FILE();
+  const convs = new Map(); // key -> conv
+  const inflight = new Map(); // taskId -> { key, item, forced }
+  const timers = new Map(); // key -> timeout
+  const draining = new Set();
+  let sent = []; // draft ids the server has sent: { repo, draftId }
+
+  // ---- persistence
+
+  function load() {
+    let data = null;
+    try { data = JSON.parse(fs.readFileSync(where(), 'utf8')); } catch { data = null; }
+    if (!data || typeof data !== 'object') return;
+    for (const c of Object.values(data.conversations || {})) {
+      if (!c || !['claude', 'codex'].includes(c.agent) || typeof c.repo !== 'string' || !Array.isArray(c.items)) continue;
+      // A task the server waited for is gone after a restart: such a queue starts a new conversation.
+      const key = c.sessionId ? `${c.agent}:${c.sessionId}` : c.key;
+      convs.set(key, { ...c, key, items: c.items.map((i) => (i.status === 'steering' ? { ...i, status: 'queued' } : i)) });
+    }
+    sent = Array.isArray(data.sent) ? data.sent.slice(-SENT_KEEP) : [];
+  }
+  function save() {
+    const conversations = {};
+    for (const [k, c] of convs) if (c.items.length || c.hold) conversations[k] = c;
+    try { writeJsonAtomic(where(), { conversations, sent }); } catch (e) { console.error('queues', e.message); }
+  }
+
+  // ---- views
+
+  const publicItem = (i) => ({ id: i.id, kind: i.kind, draftId: i.draftId || null, text: i.text || '', images: i.images || [], status: i.status || 'queued', error: i.error || null, at: i.at, paper: i.paper || null });
+  const publicHold = (h) => (h ? { until: h.until, resetAt: h.resetAt, limitType: h.limitType || null, phase: h.phase, paused: !!h.paused, rejections: h.rejections || 0, notifyStart: h.notifyStart !== false, notifyFinish: h.notifyFinish !== false } : null);
+  const view = (c) => ({ key: c.key, agent: c.agent, sessionId: c.sessionId || null, taskId: c.taskId || null, repo: c.repo, directoryOnly: !!c.directoryOnly, items: c.items.map(publicItem), hold: publicHold(c.hold) });
+  const changed = (c, extra = {}) => { save(); broadcast(c.repo, { type: 'queue', conv: view(c), ...extra }); };
+
+  // ---- keys
+
+  const keyOf = (agent, sessionId, taskId) => (sessionId ? `${agent}:${sessionId}` : `${agent}:task:${taskId || 'none'}`);
+  /** A queue kept for a new conversation's first task, once the task reports its conversation id. */
+  function adoptSession(agent, taskId, sessionId) {
+    if (!taskId || !sessionId) return null;
+    const from = `${agent}:task:${taskId}`;
+    const c = convs.get(from);
+    if (!c) return null;
+    convs.delete(from);
+    const to = `${agent}:${sessionId}`;
+    const into = convs.get(to);
+    const next = into ? { ...into, items: [...into.items, ...c.items], hold: into.hold || c.hold } : { ...c, key: to, sessionId, taskId: null };
+    convs.set(to, next);
+    changed(next, { renamedFrom: from });
+    return next;
+  }
+
+  const running = (c) => {
+    if (c.taskId && !c.sessionId) return true; // waiting for the first task of a new conversation
+    const e = c.sessionId && agents.find(c.agent, c.sessionId);
+    return !!(e && (e.session.running || e.task)) || [...inflight.values()].some((f) => f.key === c.key && f.pending);
+  };
+  const waiting = (c, t = now()) => !!(c.hold && c.hold.phase === 'waiting' && (c.hold.paused || c.hold.until > t));
+
+  // ---- timers
+
+  function schedule(c) {
+    clearTimeout(timers.get(c.key));
+    timers.delete(c.key);
+    if (!c.hold || c.hold.phase !== 'waiting' || c.hold.paused) return;
+    const wait = Math.max(0, c.hold.until - now());
+    const timer = setTimeout(() => { timers.delete(c.key); reachStart(c.key); }, Math.min(wait, 2 ** 31 - 1));
+    timer.unref?.();
+    timers.set(c.key, timer);
+  }
+
+  /** The start time arrived: the queue sends, or (nothing left) the hold ends quietly. */
+  function reachStart(key) {
+    const c = convs.get(key);
+    if (!c || !c.hold || c.hold.phase !== 'waiting' || c.hold.paused) return;
+    if (c.hold.until > now()) { schedule(c); return; }
+    if (!c.items.length) { c.hold = null; changed(c); return; }
+    drain(key);
+  }
+
+  // ---- sending
+
+  /** Send the head of the queue when the conversation is free (and not held, unless forced). */
+  async function drain(key, { force = false } = {}) {
+    const c = convs.get(key);
+    if (!c || draining.has(key) || !c.items.length || running(c)) return false;
+    if (!force && waiting(c)) { schedule(c); return false; }
+    const head = c.items[0];
+    if (!force && (head.status === 'steering' || head.status === 'failed')) return false;
+    draining.add(key);
+    try {
+      c.items = c.items.slice(1);
+      const fromHold = !!c.hold && c.hold.phase === 'waiting';
+      if (c.hold) {
+        if (force) c.hold.paused = false;
+        if (fromHold) {
+          c.hold.phase = 'running';
+          if (!force && c.hold.notifyStart !== false && !c.hold.startedNotified) {
+            c.hold.startedNotified = true;
+            notify('queueStarted', noticeOf(c, { first: firstLine(head.text) }));
+          }
+        }
+      }
+      const marker = { key, item: head, forced: force, pending: true };
+      const tmpId = `pending-${head.id}`;
+      inflight.set(tmpId, marker);
+      changed(c, { sending: publicItem(head) });
+      let r;
+      try { r = await sendItem(c, head); } finally { inflight.delete(tmpId); }
+      const cur = convs.get(key) || c;
+      if (r && r.task) inflight.set(r.task.id, { key: cur.key, item: head, forced: force });
+      if (head.draftId) { sent.push({ repo: c.repo, draftId: head.draftId }); sent = sent.slice(-SENT_KEEP); }
+      // A new conversation's first message: the queue follows its task until the conversation id is known.
+      if (r && r.sessionId && !cur.sessionId) { convs.delete(cur.key); cur.sessionId = r.sessionId; cur.key = keyOf(cur.agent, r.sessionId); convs.set(cur.key, cur); }
+      else if (r && r.task && !cur.sessionId) { convs.delete(cur.key); cur.taskId = r.task.id; cur.key = keyOf(cur.agent, null, r.task.id); convs.set(cur.key, cur); }
+      broadcast(cur.repo, { type: 'queue-sent', agent: cur.agent, sessionId: cur.sessionId || r?.sessionId || null, taskId: r?.task?.id || null, item: publicItem(head), key: cur.key });
+      save();
+      return true;
+    } catch (e) {
+      const cur = convs.get(key) || c;
+      cur.items = [{ ...head, status: 'failed', error: e.message }, ...cur.items];
+      if (cur.hold && cur.hold.phase === 'running' && !cur.items.some((i) => i.status !== 'failed')) cur.hold.phase = 'waiting';
+      changed(cur);
+      return false;
+    } finally { draining.delete(key); }
+  }
+
+  /** What every notice names: agent, repository, conversation and the time. */
+  function noticeOf(c, extra = {}) {
+    return {
+      repo: c.repo, repoName: path.basename(c.repo || ''), agent: c.agent, sessionId: c.sessionId || null,
+      until: c.hold ? c.hold.until : null, limitType: c.hold ? c.hold.limitType : null, ...extra,
+    };
+  }
+
+  // ---- agent events
+
+  agents.on('event', (ev) => {
+    if (ev.task && ev.sessionId) adoptSession(ev.agent, ev.task.id, ev.sessionId);
+    // A steered message the agent took leaves the queue.
+    if (ev.type === 'user_message' && ev.clientId) {
+      for (const c of convs.values()) {
+        if (c.agent !== ev.agent || !c.items.some((i) => i.id === ev.clientId)) continue;
+        c.items = c.items.filter((i) => i.id !== ev.clientId);
+        changed(c);
+      }
+    }
+  });
+
+  agents.on('taskStart', ({ agent, sessionId, task }) => { if (task && sessionId) adoptSession(agent, task.id, sessionId); });
+
+  agents.on('taskEnd', ({ agent, repo, sessionId, task, limit, didWork }) => {
+    if (task && sessionId) adoptSession(agent, task.id, sessionId);
+    const f = task ? inflight.get(task.id) : null;
+    if (task) inflight.delete(task.id);
+    let c = (sessionId && convs.get(`${agent}:${sessionId}`)) || (task && convs.get(`${agent}:task:${task.id}`)) || (f && convs.get(f.key)) || null;
+    if (limit && limit.resetAt) {
+      if (!c) {
+        c = { key: keyOf(agent, sessionId, task && task.id), agent, sessionId: sessionId || null, taskId: sessionId ? null : (task && task.id) || null, repo, directoryOnly: !fs.existsSync(path.join(repo, '.git')), items: [], hold: null };
+        convs.set(c.key, c);
+      }
+      onLimit(c, { limit, didWork, task, forced: !!(f && f.forced), fromQueue: !!f, item: f ? f.item : null });
+      return;
+    }
+    if (limit && !limit.resetAt) {
+      // No reset time reported: shown, nothing held.
+      broadcast(repo, { type: 'usage-limit', agent, sessionId: sessionId || null, until: null });
+    }
+    if (!c) return;
+    // A new conversation's first turn failed without a conversation: the queue starts a new one.
+    if (task && c.taskId === task.id && !c.sessionId) { c.taskId = null; changed(c); }
+    if (c.hold && c.hold.phase === 'running') {
+      if (!limit) c.hold.rejections = 0;
+      if (!c.items.length) {
+        // The queue is empty and the last reply finished: the hold is over.
+        const h = c.hold;
+        c.hold = null;
+        if (h.notifyFinish !== false && !limit) notify('queueFinished', noticeOf({ ...c, hold: h }, { title: task && task.title }));
+        changed(c);
+      }
+    }
+    setTimeout(() => drain(c.key), 300).unref?.();
+  });
+
+  function onLimit(c, { limit, didWork, task, forced, fromQueue, item }) {
+    const until = holdStart(limit.resetAt);
+    const input = task && task.input;
+    // The turn did work: the official continuation. Refused before doing anything: the message again.
+    const again = didWork
+      ? { id: newId(), kind: 'continue', text: CONTINUE_TEXT, images: [], status: 'queued', at: new Date(now()).toISOString() }
+      : { id: newId(), kind: 'resend', text: (item && item.text) || partsText(input), images: (item && item.images) || [], parts: input || (item && item.parts) || null, paper: (item && item.paper) || (task && task.paper) || null, status: 'queued', at: new Date(now()).toISOString() };
+    c.items = [again, ...c.items];
+    const fresh = !c.hold;
+    if (fresh) c.hold = { notifyStart: true, notifyFinish: true, rejections: 0 };
+    // A queued message refused again counts (Force send now does not); three in a row pause the queue.
+    const counted = !fresh && fromQueue && !forced;
+    if (counted) c.hold.rejections = (c.hold.rejections || 0) + 1;
+    Object.assign(c.hold, { until, resetAt: limit.resetAt, limitType: limit.type || null, phase: 'waiting', startedNotified: false });
+    // A forced send refused again waits for the new time (resumed), it does not pause again.
+    if (counted && c.hold.rejections >= MAX_REJECTIONS && !c.hold.paused) {
+      c.hold.paused = true;
+      notify('queuePaused', noticeOf(c, { rejections: c.hold.rejections, first: firstLine(c.items[0].text) }));
+    }
+    if (fresh) notify('limitHit', noticeOf(c, { first: firstLine(c.items[0].text) }));
+    schedule(c);
+    changed(c, { limit: { resetAt: limit.resetAt, until, type: limit.type || null } });
+  }
+
+  // ---- API
+
+  const api = {
+    load() { load(); for (const c of convs.values()) { if (c.hold && c.hold.phase === 'running') c.hold.phase = 'waiting'; schedule(c); } setTimeout(() => { for (const k of [...convs.keys()]) drain(k); }, startDelayMs).unref?.(); },
+    list(repo) { return [...convs.values()].filter((c) => !repo || c.repo === repo).map(view); },
+    get(key) { const c = convs.get(key); return c ? view(c) : null; },
+    /** Draft ids queued for a workspace (they stay out of the strip). */
+    queuedDrafts(repo) { return [...convs.values()].filter((c) => c.repo === repo).flatMap((c) => c.items.map((i) => i.draftId).filter(Boolean)); },
+    /** How many messages wait in a workspace's queues (drafts, continuations and refused messages). */
+    queuedCount(repo) { return [...convs.values()].filter((c) => c.repo === repo).reduce((n, c) => n + c.items.length, 0); },
+    /** Draft ids the server has already sent for a workspace (a stale page must not bring them back). */
+    sentDrafts(repo) { return sent.filter((s) => s.repo === repo).map((s) => s.draftId); },
+    /** Whether a conversation's sends wait (a running turn, a queue, or a limit). */
+    busy(agent, sessionId, taskId) { const c = convs.get(keyOf(agent, sessionId, taskId)); return !!c && (c.items.length > 0 || waiting(c)); },
+    add({ agent, sessionId = null, taskId = null, repo, directoryOnly = false, item }) {
+      const key = keyOf(agent, sessionId, taskId);
+      let c = convs.get(key);
+      if (!c) { c = { key, agent, sessionId: sessionId || null, taskId: sessionId ? null : taskId, repo, directoryOnly: !!directoryOnly, items: [], hold: null }; convs.set(key, c); }
+      const it = { id: item.id && /^[\w-]{1,64}$/.test(item.id) ? item.id : newId(), kind: 'message', draftId: item.draftId, text: String(item.text || '').slice(0, 200000), images: Array.isArray(item.images) ? item.images.slice(0, 50) : [], paper: item.paper || null, locations: Array.isArray(item.locations) ? item.locations.slice(0, 200) : [], status: 'queued', at: new Date(now()).toISOString() };
+      c.items.push(it);
+      changed(c);
+      if (!running(c)) setTimeout(() => drain(key), 0);
+      return { conv: view(c), item: publicItem(it) };
+    },
+    remove(key, id) {
+      const c = convs.get(key);
+      const it = c && c.items.find((i) => i.id === id);
+      if (!it || it.status === 'steering') return null;
+      c.items = c.items.filter((i) => i.id !== id);
+      changed(c);
+      return publicItem(it);
+    },
+    retry(key, id) {
+      const c = convs.get(key);
+      const it = c && c.items.find((i) => i.id === id);
+      if (!it) return null;
+      c.items = [{ ...it, status: 'queued', error: null }, ...c.items.filter((i) => i.id !== id)];
+      changed(c);
+      drain(key);
+      return view(c);
+    },
+    setStatus(key, id, status, error = null) {
+      const c = convs.get(key);
+      if (!c || !c.items.some((i) => i.id === id)) return;
+      c.items = c.items.map((i) => (i.id === id ? { ...i, status, error } : i));
+      changed(c);
+    },
+    /** Force send now: the head goes out at once (a paused queue resumes); not counted as a try. */
+    async force(key) {
+      const c = convs.get(key);
+      if (!c) return false;
+      if (c.hold) c.hold.paused = false;
+      return drain(key, { force: true });
+    },
+    setHoldOptions(key, { notifyStart, notifyFinish }) {
+      const c = convs.get(key);
+      if (!c || !c.hold) return null;
+      if (typeof notifyStart === 'boolean') c.hold.notifyStart = notifyStart;
+      if (typeof notifyFinish === 'boolean') c.hold.notifyFinish = notifyFinish;
+      changed(c);
+      return view(c);
+    },
+    /** Reset WebAiTeX state: the workspace's queues go with its drafts. */
+    dropRepo(repo) {
+      for (const [k, c] of [...convs]) if (c.repo === repo) { clearTimeout(timers.get(k)); timers.delete(k); convs.delete(k); broadcast(repo, { type: 'queue', conv: { ...view(c), items: [], hold: null } }); }
+      sent = sent.filter((s) => s.repo !== repo);
+      save();
+    },
+    drain,
+    shutdown() { for (const t of timers.values()) clearTimeout(t); timers.clear(); },
+  };
+  return api;
+}

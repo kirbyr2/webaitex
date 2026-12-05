@@ -24,6 +24,7 @@ import { quoteInRect } from '../rectquote.js';
 import { copyMathSource } from '../math.js';
 import { NoteEditor } from './NoteEditor.jsx';
 import { Toolbar, SplitBody } from './DocToolbar.jsx';
+import { latestRound } from '../reviews.js';
 import { DocFind } from './DocFind.jsx';
 import { lastZone } from '../focuszone.js';
 import { toggleElementSelection } from '../drafts.js';
@@ -615,6 +616,8 @@ function MdSource({ tab, onText, onUserScroll }) {
 
 export function MarkdownTab({ tab }) {
   const repo = useStore((s) => s.repo);
+  // The changes button counts the repository's latest round, as in a paper tab.
+  const round = useStore((s) => latestRound(s.reviews));
   const fsChange = useStore((s) => s.fsChange);
   const [text, setText] = useState(null);
   const [error, setError] = useState(null);
@@ -663,7 +666,7 @@ export function MarkdownTab({ tab }) {
 
   return (
     <div class="paper-tab md-tab" data-tab-pane={tab.id}>
-      <Toolbar tab={tab} kind="markdown" pageInfo={{}} onFind={openFind} />
+      <Toolbar tab={tab} kind="markdown" pageInfo={{}} onFind={openFind} round={round} />
       {find && <DocFind pane={find.pane} focusAt={find.at} version={text} onClose={() => setFind(null)}
         source={{ editor: () => editorApis.get(tab.id)?.current?.editor?.() }}
         preview={{ root: () => previewApis.get(tab.id)?.current?.findRoot(), scroller: () => previewApis.get(tab.id)?.current?.scroller(), win: () => window }} />}

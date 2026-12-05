@@ -133,7 +133,7 @@ function query(target, extra = '') {
 
 // ---------------------------------------------------------------------------
 // Parsing links. Every parser returns { ok: true, server, repo, file } with
-// `repo` as written (relative, or absolute in an older link) and `file`
+// `repo` as written (relative, or absolute for a repository outside the root) and `file`
 // relative to the repository ('' when absent), or { ok: false, reason }:
 //   not-a-link        not a WebAiTeX link (another site, or a page that is not a direct link)
 //   share-link        a share link (/s/…): a capability to read one file, not a location
@@ -249,7 +249,7 @@ function convertLink(text) {
   if (!p.ok) return p;
   const target = { server: p.server, repo: p.repo, file: p.file, rel: p.repo.startsWith('/') ? null : p.repo };
   if (target.rel === null) {
-    // An older absolute link: written back as it was (both forms accept an absolute repo).
+    // A repository outside the root (absolute): written back as it is (both forms accept an absolute repo).
     const q = `repo=${encodePath(p.repo)}${p.file ? `&file=${encodePath(p.file)}` : ''}`;
     const loop = isLoopbackHost(p.server.host);
     return /^webaitex:/i.test(String(text).trim())

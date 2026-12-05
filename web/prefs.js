@@ -35,15 +35,13 @@ export function viewPref(tab, key, s = getState()) {
 // 'right-middle-click') or null, key a modifier held with a left drag
 // ('Shift', 'Space', 'Alt') or null; shiftClick is the optional Shift +
 // left-click shortcut of a click action. Every click action creates the Note
-// directly (there is no Note menu); a double-click always selects a word, and
-// a dblClick flag saved by older versions is ignored.
+// directly (there is no Note menu); a double-click always selects a word.
 
 export const GESTURE_ACTIONS = {
   preview: [
     { id: 'previewText', label: 'Text Note', help: 'Highlight the text you drag across and open its Note on release, like Text Note mode.', def: { mouse: 'middle-drag', key: 'Shift' }, drag: true },
     { id: 'previewRect', label: 'Rectangle Note', help: 'Draw a rectangle while you drag and open its Note on release, like Rectangle Note mode.', def: { mouse: 'right-drag', key: 'Space' }, drag: true },
-    // The id is kept so saved bindings carry over. previewMenu and sourceClick share
-    // the Insert Note label but keep separate bindings.
+    // previewMenu and sourceClick share the Insert Note label but keep separate bindings.
     { id: 'previewMenu', label: 'Insert Note', help: 'Click inside selected text to quote it in a Note, or elsewhere to open an insertion Note at that point. The Note opens at once with its prompt focused.', def: { mouse: 'right-middle-click', key: null, shiftClick: true }, drag: false },
   ],
   source: [
@@ -61,19 +59,14 @@ export const KEY_CHOICES = ['Shift', 'Space', 'Alt'];
 
 export function gesturesEnabled(s = getState()) { return ((s.settings || {}).gestures || {}).enabled !== false; }
 
-// Saved source bindings from before the right button was released to the browser.
-const SOURCE_MOUSE_MAP = { 'right-click': 'middle-click', 'right-drag': 'middle-drag', 'right-middle-click': 'middle-click' };
-
 /** The active binding of every action in a context ('preview' | 'source'). */
 export function gestureBindings(context, s = getState()) {
   const saved = ((s.settings || {}).gestures || {}).bindings || {};
   const out = {};
   for (const a of GESTURE_ACTIONS[context]) {
     const b = { ...a.def, ...(saved[a.id] || {}) };
-    if (context === 'source' && b.mouse && SOURCE_MOUSE_MAP[b.mouse]) b.mouse = SOURCE_MOUSE_MAP[b.mouse];
     if (b.mouse && !MOUSE_CHOICES[context][a.drag ? 'drag' : 'click'].includes(b.mouse)) b.mouse = a.def.mouse;
     if (!a.drag) b.shiftClick = b.shiftClick !== undefined ? !!b.shiftClick : !!a.def.shiftClick;
-    delete b.dblClick; // older versions: double-click Notes no longer exist
     out[a.id] = b;
   }
   return out;
@@ -123,6 +116,7 @@ export const KEY_ACTIONS = [
 export const KEY_REFERENCE = [
   { label: 'Find', keys: 'Mod+F', where: 'The last clicked view: PDF, TeX, Markdown, HTML, DjVu or the chat history' },
   { label: 'Save the focused source editor', keys: 'Mod+S', where: 'TeX and Markdown source' },
+  { label: 'Print', keys: 'Mod+P', where: 'PDF, Markdown and HTML tabs (the browser never prints the workbench)' },
   { label: 'Undo', keys: 'Mod+Z', where: 'The focused document: source, preview, PDF or split view' },
   { label: 'Redo', keys: 'Mod+Shift+Z', where: 'The focused document: source, preview, PDF or split view' },
   { label: 'Dismiss a Note popup', keys: 'Escape', where: 'Note popups' },

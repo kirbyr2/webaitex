@@ -1,4 +1,5 @@
 import { activityIds } from '../shared/activity.js';
+import { DEFAULT_THEME, themeName } from '../shared/themes.js';
 // Global application configuration (recent repositories, language, server
 // options and other global preferences). Workspace layout is stored per
 // repository in .webaitex-local/workspace.json instead.
@@ -59,7 +60,8 @@ export const DEFAULTS = {
   claudePath: 'claude',
   codexPath: 'codex',
   sandbox: 'auto', // 'auto' | 'bwrap' | 'off'
-  theme: 'light',
+  // The UI style (one of THEMES); light or dark follows each device.
+  theme: DEFAULT_THEME,
   activityIcons: activityIds,
   swapPanels: false,
   swapSplit: false,
@@ -86,8 +88,6 @@ export const DEFAULTS = {
   reverseWheelTabs: false,
   // The emoji at the upper right of your chat messages (one emoji, pasted in Settings → UI).
   userEmoji: '✍🏻',
-  // Version of the saved configuration layout (see loadConfig).
-  configVersion: 2,
 };
 
 let cache = null;
@@ -102,18 +102,14 @@ export function loadConfig() {
   let data = {};
   try { data = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* defaults */ }
   cache = { ...DEFAULTS, ...data };
+  // Only known UI styles: anything else (also a light or dark of the past) is the default theme.
+  cache.theme = themeName(data.theme);
   // Nested preference groups gain new keys over time.
   cache.readerDefaults = { ...READER_DEFAULTS, ...(data.readerDefaults || {}) };
   cache.editorDefaults = { ...EDITOR_DEFAULTS, ...(data.editorDefaults || {}) };
   cache.predictNext = { ...DEFAULTS.predictNext, ...(data.predictNext || {}) };
   cache.newTexDefaults = { ...DEFAULTS.newTexDefaults, ...(data.newTexDefaults || {}) };
   cache.gestures = { enabled: true, bindings: {}, ...(data.gestures || {}) };
-  // Version 1 saved every default with the first change, so a 30-day session
-  // lifetime there is the old default, not a choice: it becomes the new 180.
-  if (!(data.configVersion >= 2)) {
-    if (data.sessionDays === 30) cache.sessionDays = DEFAULTS.sessionDays;
-    cache.configVersion = 2;
-  }
   return cache;
 }
 

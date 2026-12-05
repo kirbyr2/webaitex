@@ -10,12 +10,14 @@ import { rememberRootState, urlRepo } from './links.js';
 import { encodePath, parseDirectLink } from '../shared/links.js';
 import { api, live } from './api.js';
 import { getState, setState, updateIn } from './store.js';
+import { resetStateText } from './repostate.js';
 import { t, browserLanguage, saveLanguage, clearSavedLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { newViewPrefs } from './prefs.js';
 import { visibleActivities } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
+import { holdWaiting } from './holdui.js';
 
 let uid = 0;
 export const newId = (p = 'id') => `${p}${Date.now().toString(36)}${(uid++).toString(36)}`;
@@ -109,7 +111,7 @@ export function linkProblem(reason, extra = {}) {
 
 /**
  * Open a link's target on this server: `repo` relative to the root (or
- * absolute, from an older link) and an optional repository-relative file.
+ * absolute, for a repository outside it) and an optional repository-relative file.
  * Direct links, webaitex:// links handed over by a desktop app and the
  * desktop apps' File → Open Link… all end here. Unavailable targets show a
  * message.
@@ -128,7 +130,7 @@ export async function openTarget(repo, file = null) {
 
 /**
  * Open the destination of a direct link (this page's address): ?repo=
- * (relative to the root, or absolute in an older link) and an optional
+ * (relative to the root, or absolute for a repository outside it) and an optional
  * repository-relative &file=.
  */
 export async function openFromUrl() {
@@ -353,11 +355,10 @@ export async function openRepo(repo) {
       tabs: (ws.tabs || []).filter((x) => x && x.id).map((x) => (x.pinnedTool ? { ...x, tool: x.pinnedTool } : x)),
       activeTabId: ws.activeTabId || null,
       docSplit: ws.docSplit || null,
-      // Older vertically stacked layouts open side by side.
-      layout: { sidebarSize: 400, ...(ws.layout || {}), orientation: 'row' },
+      layout: { sidebarSize: 400, ...(ws.layout || {}) },
       // (the sidebar side chosen by dragging stays for this browser session, across repositories)
       activity: ws.activity || 'files',
-      conversations: migrateConversations(ws.conversations, ws.tabs, ws.activeTabId),
+      conversations: savedConversations(ws.conversations),
       agentSettings: ws.agentSettings || {},
       treeVersion: 1,
       expandedDirs: ws.expandedDirs || {},
@@ -368,6 +369,10 @@ export async function openRepo(repo) {
     live.subscribe(r.repo);
     // Re-open paper tabs to get build status.
     for (const tab of getState().tabs) if (tab.type === 'paper') refreshPaper(tab.root);
+    // Every paper's latest round: the changes button of other tabs counts the latest one.
+    api.get('/api/review/rounds', { repo: r.repo }).then((x) => {
+      if (getState().repo?.path === r.repo) setState((st) => ({ reviews: { ...(x.rounds || {}), ...st.reviews } }));
+    }).catch(() => {});
     workspaceReady = true;
   } catch (e) {
     errorToast(e);
@@ -475,11 +480,6 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Workspace reset: shared by Settings ("Reset current repository workspace")
-// and the repository selector's context menu ("Reset workspace").
-
-/** Clear tabs, reading positions and unsent drafts of a repository after confirmation. */
 /** Sign out of this browser (Settings → Security, the repository overview). */
 export const localMode = () => getState().auth?.mode === 'local';
 
@@ -489,38 +489,39 @@ export async function signOut() {
   location.reload();
 }
 
-export async function resetWorkspace(repoPath) {
+// ---------------------------------------------------------------------------
+// Reset WebAiTeX state for a repository (the repository overview and the
+// recent repositories' menu): its whole .webaitex-local/ is deleted.
+
+/** Delete a repository's WebAiTeX state after confirmation. */
+export async function resetRepoState(repoPath) {
   const name = repoPath.split('/').pop();
-  const body = [
-    t('This clears, in {p}/.webaitex-local/workspace.json:', { p: repoPath }),
-    `• ${t('all open document tabs and their split layout')}`,
-    `• ${t('the reading positions of those tabs')}`,
-    `• ${t('all unsent Prompt drafts, with their Notes and attachments')}`,
-    t('Files, conversations, agent settings and repository settings are kept.'),
-  ].join('\n');
-  const ok = await confirmDialog(t('Reset the workspace of “{n}”?', { n: name }), body, { okLabel: t('Reset workspace') });
+  let summary = {};
+  try { summary = await api.get('/api/repo/state', { repo: repoPath }); } catch (e) { errorToast(e); return false; }
+  const ok = await confirmDialog(t('Reset WebAiTeX state for “{n}”?', { n: name }), resetStateText(repoPath, summary), { okLabel: t('Reset') });
   if (!ok) return false;
   const open = getState().repo && getState().repo.path === repoPath;
-  if (open) { clearTimeout(saveTimer); saveTimer = null; }
+  if (open) { clearTimeout(saveTimer); saveTimer = null; workspaceReady = false; }
   try {
-    await api.post('/api/repo/workspace/reset', { repo: repoPath });
-  } catch (e) { errorToast(e); return false; }
-  if (open) applyWorkspaceReset();
-  toast(t('Workspace of “{n}” reset', { n: name }));
+    await api.post('/api/repo/state/reset', { repo: repoPath });
+  } catch (e) { errorToast(e); if (open) workspaceReady = true; return false; }
+  if (open) await applyStateReset(repoPath);
+  toast(t('WebAiTeX state of “{n}” reset', { n: name }));
   return true;
 }
 
-/** The open repository's workspace was reset (here or in another browser tab). */
-export function applyWorkspaceReset() {
+/** The open repository's state was deleted (here or in another browser): open it again from fresh state. */
+export async function applyStateReset(repoPath) {
   clearTimeout(saveTimer);
   saveTimer = null;
-  setState({
-    tabs: [], activeTabId: null, docSplit: null, draftStore: emptyStore(), readingPositions: {},
-    elementSelection: null, elementDrag: null, draftClose: null, activeNoteId: null, popupNoteId: null,
-  });
+  workspaceReady = false;
   lastSaved = '';
   savedParts = {};
-  scheduleWorkspaceSave();
+  setState({
+    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, paperStatus: {},
+    elementSelection: null, elementDrag: null, draftClose: null, activeNoteId: null, popupNoteId: null,
+  });
+  await openRepo(repoPath);
 }
 
 // ---------------------------------------------------------------------------
@@ -899,7 +900,7 @@ export async function buildPaper(root, { force = false } = {}) {
 // Live events.
 
 export function handleLive(msg) {
-  if (msg.type === 'workspace-reset') { const r = getState().repo; if (r && r.path === msg.repo) applyWorkspaceReset(); return; }
+  if (msg.type === 'repo-state-reset') { const r = getState().repo; if (r && r.path === msg.repo && workspaceReady) applyStateReset(msg.repo); return; }
   const s = getState();
   switch (msg.type) {
     case 'paper':
@@ -944,6 +945,20 @@ export function handleLive(msg) {
     case 'task-state':
       onTaskState(msg.task, msg);
       break;
+    case 'queue':
+      if (msg.conv) applyQueue(msg.conv);
+      break;
+    case 'queue-sent':
+      applyQueueSent(msg);
+      break;
+    case 'usage-limit':
+      // A limit without a reset time: shown, nothing held.
+      updateIn('chats', chatKey(msg.agent, msg.sessionId), (cur) => {
+        const msgs = [...((cur && cur.messages) || [])];
+        msgs.push({ id: newId('a'), role: 'assistant', items: [{ id: newId('e'), kind: 'error', text: t('Usage limit reached. No reset time was reported, so nothing is held.') }] });
+        return { ...(cur || {}), messages: msgs };
+      });
+      break;
     case 'models':
       setState({ caps: msg.capabilities });
       break;
@@ -958,6 +973,7 @@ export function handleLive(msg) {
       for (const r of msg.running || []) markRunning(r);
       setState({ tasks: {} });
       for (const task of msg.tasks || []) onTaskState(task, {});
+      for (const conv of msg.queues || []) applyQueue(conv);
       break;
     case 'revoked':
       clearDirectoryCache();
@@ -1274,19 +1290,10 @@ export function currentConversation(agent, _tab) {
   return c[agent] || null;
 }
 
-/**
- * Workspaces saved by earlier versions kept a selection per document tab:
- * the active tab's selection wins, then any other tab's.
- */
-export function migrateConversations(conversations, tabs, activeTabId) {
-  const c = conversations && typeof conversations === 'object' ? conversations : {};
-  const keys = Object.keys(c).filter((k) => k !== CONV_KEY);
-  if (!keys.length) return c[CONV_KEY] ? { [CONV_KEY]: c[CONV_KEY] } : {};
-  const active = (tabs || []).find((x) => x.id === activeTabId);
-  const order = [tabKey(active), ...keys].filter((k, i, a) => k && a.indexOf(k) === i && c[k]);
-  const out = { ...(c[CONV_KEY] || {}) };
-  for (const k of order) for (const [agent, sid] of Object.entries(c[k] || {})) if (!(agent in out) && sid) out[agent] = sid;
-  return { [CONV_KEY]: out };
+/** The saved selection of each agent's conversation ({ repo: { agent: sessionId } }); anything else is dropped. */
+function savedConversations(c) {
+  const sel = c && typeof c === 'object' && c[CONV_KEY] && typeof c[CONV_KEY] === 'object' ? c[CONV_KEY] : null;
+  return sel ? { [CONV_KEY]: sel } : {};
 }
 
 /**
@@ -1590,7 +1597,8 @@ function onAgentEvent(msg) {
         }
         return { ...(cur || {}), messages: msgs, running: !!msg.continues, approvals: [], suggestion: null, typedSince: !!msg.continues };
       });
-      if (!msg.continues) { setTimeout(() => drainQueue(msg.agent, resolveChatKey(msg)), 0); refreshFolderListing(); }
+      // The server sends the next queued message (agentqueue.js).
+      if (!msg.continues) refreshFolderListing();
       if (msg.agent === 'codex' && msg.status !== 'completed' && isCodexLockError(msg.error)) codexLockWarning(msg.error, key.slice('codex:'.length));
       break;
     default: break;
@@ -1612,7 +1620,6 @@ function onTaskEnd(msg) {
   updateIn('chats', key, { running: false, approvals: [] });
   if (msg.sessionId) setTimeout(() => loadChat(msg.agent, msg.sessionId, { silent: true }), 400);
   if (msg.task) taskChats.delete(msg.task.id);
-  setTimeout(() => drainQueue(msg.agent, key), 0);
   refreshFolderListing();
 }
 
@@ -1749,10 +1756,21 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   };
   const pos = takeOutDraft(did);
   setState({ popupNoteId: null, activeNoteId: null, elementSelection: null });
-  if (cur && (cur.running || (cur.queue || []).some((q) => q.status !== 'failed'))) {
+  // A reply running, a queue, or a usage-limit hold: the server's queue takes it (at the end).
+  if (cur && (cur.running || (cur.queue || []).length || holdWaiting(cur.hold))) {
     updateIn('chats', key, (c) => ({ ...(c || {}), queue: [...((c && c.queue) || []), item] }));
-    saveWorkspaceAwait().catch(() => {});
-    if (!cur.running) drainQueue(agent, key);
+    try {
+      await saveWorkspaceAwait();
+      await api.post('/api/agents/queue', {
+        action: 'add', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, taskId: sessionId ? null : runningTaskOf(key),
+        draftId: did, item: { id: item.id, text: item.text, images: item.images, paper: item.paper, locations: item.locations },
+      });
+    } catch (e) {
+      updateIn('chats', key, (c) => ({ ...(c || {}), queue: ((c && c.queue) || []).filter((q) => q.id !== item.id) }));
+      if (getState().repo?.path === s.repo.path) restoreDraftTab(did, pos);
+      errorToast(e);
+      return false;
+    }
     return true;
   }
   const ok = await deliver(agent, key, item);
@@ -1830,45 +1848,77 @@ function patchQueued(key, id, patch) {
  * the rest of the queue are unaffected. Not for a message the agent is
  * already taking (Steer in progress).
  */
-export function unqueueToDraft(key, id) {
+export async function unqueueToDraft(key, id) {
   const c = getState().chats[key];
   const item = c && (c.queue || []).find((q) => q.id === id);
   if (!item || item.status === 'steering') return false;
-  restoreDraftTab(item.draftId, null, { replaceEmpty: true });
+  const agent = key.slice(0, key.indexOf(':'));
+  const s = getState();
+  try {
+    await api.post('/api/agents/queue', { action: 'remove', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, key: c.queueKey || key, id });
+  } catch (e) { errorToast(e); return false; }
   updateIn('chats', key, (cc) => (cc ? { ...cc, queue: (cc.queue || []).filter((q) => q.id !== id) } : cc));
+  // A saved draft comes back as it was; the server's own messages (a continuation, a refused message) as text.
+  if (item.draftId && storeOf().drafts[item.draftId]) restoreDraftTab(item.draftId, null, { replaceEmpty: true });
+  else newDraftWithText(item.text || '');
   focusInput();
   return true;
 }
 
-const draining = new Set();
-/** The reply finished: deliver the oldest queued message as the next turn, one per turn. */
-export async function drainQueue(agent, key) {
-  if (draining.has(key)) return;
+/** The task id of a new conversation's running first turn (its queue waits for it). */
+function runningTaskOf(key) {
+  for (const [id, info] of taskChats) if (info.key === key) return id;
   const c = getState().chats[key];
-  if (!c || c.running || !(c.queue || []).length) return;
-  const head = c.queue[0];
-  if (head.status === 'steering' || head.status === 'failed') return;
-  draining.add(key);
-  try {
-    updateIn('chats', key, (cc) => ({ ...cc, queue: (cc.queue || []).filter((q) => q.id !== head.id) }));
-    const ok = await deliver(agent, key, head);
-    if (!ok) {
-      // Keep it at the head of the queue; Send retries it.
-      const k = chatKey(agent, currentSessionOfKey(key, agent));
-      updateIn('chats', k, (cc) => ({ ...(cc || {}), queue: [{ ...head, status: 'failed', error: t('Sending failed') }, ...(((cc || {}).queue) || [])] }));
-    }
-  } finally { draining.delete(key); }
+  return (c && c.task && c.task.id) || null;
 }
 const currentSessionOfKey = (key, agent) => { const id = key.slice(agent.length + 1); return id === 'new' ? null : id; };
 
+/** Queue operations on the server's queue of a chat: retry, force (Force send now), options (hold notices). */
+async function queueAction(agent, key, action, extra = {}) {
+  const s = getState();
+  const c = s.chats[key] || {};
+  try {
+    return await api.post('/api/agents/queue', { action, agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, key: c.queueKey || key, ...extra });
+  } catch (e) { errorToast(e); return null; }
+}
+
 /** Send a queued message that failed to send, now that the conversation is idle. */
-export async function retryQueued(agent, key, id) {
-  const c = getState().chats[key];
-  if (!c || c.running) return;
-  const item = (c.queue || []).find((q) => q.id === id);
-  if (!item) return;
-  updateIn('chats', key, (cc) => ({ ...cc, queue: [{ ...item, status: 'queued', error: null }, ...(cc.queue || []).filter((q) => q.id !== id)] }));
-  drainQueue(agent, key);
+export function retryQueued(agent, key, id) { return queueAction(agent, key, 'retry', { id }); }
+
+/** Force send now: the queue's head goes out at once, whatever the hold says. */
+export function forceSendQueue(agent, key) { return queueAction(agent, key, 'force'); }
+
+/** A hold's own notices: { notifyStart, notifyFinish }. */
+export function setHoldNotices(agent, key, patch) {
+  updateIn('chats', key, (c) => (c && c.hold ? { ...c, hold: { ...c.hold, ...patch } } : c));
+  return queueAction(agent, key, 'options', patch);
+}
+
+/** The chat a server queue belongs to: its conversation, or the new conversation whose first turn it waits for. */
+function queueChatKey(conv) {
+  if (conv.sessionId) return chatKey(conv.agent, conv.sessionId);
+  if (conv.taskId && taskChats.has(conv.taskId)) return taskChats.get(conv.taskId).key;
+  return chatKey(conv.agent, null);
+}
+
+/** The server's queue of a conversation changed (or was sent from): this page shows the same. */
+function applyQueue(conv) {
+  const key = queueChatKey(conv);
+  updateIn('chats', key, (c) => ({ ...(c || {}), queueKey: conv.key, hold: conv.hold || null, queue: conv.items.map((i) => ({ ...i, convKey: CONV_KEY })) }));
+}
+
+/** The server sent a queued message: it shows as the conversation's next message. */
+function applyQueueSent(msg) {
+  const key = msg.sessionId ? chatKey(msg.agent, msg.sessionId) : queueChatKey({ agent: msg.agent, taskId: msg.taskId });
+  if (msg.taskId) taskChats.set(msg.taskId, { key, agent: msg.agent, tabKey: CONV_KEY });
+  const it = msg.item || {};
+  updateIn('chats', key, (c) => ({
+    ...(c || {}),
+    queue: ((c && c.queue) || []).filter((q) => q.id !== it.id),
+    messages: [...((c && c.messages) || []), { id: newId('u'), role: 'user', text: it.text || '', images: it.images || [], at: new Date().toISOString() }],
+    running: true, suggestion: null, typedSince: true,
+  }));
+  if (it.draftId) setTimeout(() => releaseDraft(it.draftId), 0);
 }
 
 /**
@@ -1891,7 +1941,6 @@ export async function steerQueued(agent, key, id) {
     const k = chatKey(agent, sessionId);
     const still = ((getState().chats[k] || {}).queue || []).some((q) => q.id === id);
     if (still) patchQueued(k, id, { status: 'steerFailed', error: t('Steer failed: {e}', { e: e.message }) });
-    drainQueue(agent, k);
   }
 }
 

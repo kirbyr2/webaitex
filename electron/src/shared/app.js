@@ -15,7 +15,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell, clipb
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
-const { buildMenuTemplate, dockMenuTemplate, nativeShortcuts, cleanReport, PAGE_ACTIONS } = require('./menu');
+const { buildMenuTemplate, dockMenuTemplate, nativeShortcuts, cleanReport, PAGE_ACTIONS, APPEARANCES } = require('./menu');
 const { normalizeLanguage, pickLanguage, translate } = require('./i18n');
 const { createStore } = require('./store');
 const { desktopConfigDir } = require('./paths');
@@ -26,7 +26,11 @@ const { compatDialog, compatAboutLine, GUIDE_URL } = require('./compat');
 const { createRegistry, chooseForActivate, offsetFrom, restorePlan } = require('./windows');
 const { parseLink, serverOrigin, writeDirectLink, writeWebaitexLink } = require('./links');
 const { routeLink } = require('./linkroute');
+const { openPdf } = require('./printpdf');
 const { otherEdition: peerEdition } = require('./peer');
+
+/** Window backgrounds before the page paints: the default theme's --bg in each scheme (web/styles.css). */
+const WINDOW_BG = { light: '#ffffff', dark: '#1d1f24' };
 
 const REPO_URL = 'https://github.com/kirbyr2/webaitex';
 const CONNECT_PAGE = path.join(__dirname, '..', 'pages', 'connect.html');
@@ -47,7 +51,7 @@ function readCompat() {
   for (const f of [path.join(__dirname, 'compat.json'), path.join(__dirname, '..', '..', '..', 'shared', 'compat.json')]) {
     try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* next */ }
   }
-  return { desktopMin: null, serverMin: null, desktopFeatures: [] };
+  return { desktopMin: null, desktopFeatures: [] };
 }
 
 /**
@@ -76,6 +80,22 @@ function createShell({ edition }) {
   const reports = new Map(); // window id -> the page's last report
   const editionHooks = {};
   const t = (key, vars) => translate(language || 'en', key, vars);
+
+  // View → Appearance (this computer's choice, like Chrome's Mode): System,
+  // Light or Dark for every window; pages follow it through prefers-color-scheme.
+  const appearance = () => (APPEARANCES.includes(store.get('appearance')) ? store.get('appearance') : 'system');
+  electron.nativeTheme.themeSource = appearance();
+  /** The window background before a page paints (no white flash in dark mode). */
+  const windowBackground = () => (electron.nativeTheme.shouldUseDarkColors ? WINDOW_BG.dark : WINDOW_BG.light);
+  electron.nativeTheme.on('updated', () => {
+    for (const e of registry.all()) if (!e.win.isDestroyed()) e.win.setBackgroundColor(windowBackground());
+  });
+  function setAppearance(value) {
+    if (!APPEARANCES.includes(value)) return;
+    store.set('appearance', value);
+    electron.nativeTheme.themeSource = value;
+    rebuildMenu();
+  }
 
   // macOS hands links over before the app is ready: keep them until it is.
   const earlyLinks = [];
@@ -112,7 +132,7 @@ function createShell({ edition }) {
     },
     setHome(url) { homeUrl = url; },
     setCheckout(dir) { checkout = dir || null; },
-    /** Edition hooks: changeServer(win), root(win), showServerLog, reopen, connectTo(origin), ownServer(), onServerRoot(origin, root), windowCreated(win). */
+    /** Edition hooks: changeServer(win), root(win), showServerLog, reopen, connectTo(origin), ownServer(), windowCreated(win). */
     setMenuActions(actions) { Object.assign(editionHooks, actions); rebuildMenu(); },
     setLanguage,
     rebuildMenu,
@@ -150,7 +170,6 @@ function createShell({ edition }) {
   /** The page reported the server root (from authenticated responses only). */
   function noteServerRoot(origin, root) {
     if (!origin || !root) return;
-    if (editionHooks.onServerRoot) editionHooks.onServerRoot(origin, root);
     const rec = serverRecord(origin);
     if (rec.serverRoot === root) return;
     // Said once, in Change Server Address…: the server root changed (relative links keep working).
@@ -208,10 +227,10 @@ function createShell({ edition }) {
   shellApi.projects = projects;
 
   // The connected server's version beside the desktop app's (About), and the
-  // update dialog when one of them is below the other's minimum (compat.js).
+  // update dialog when the server is older than the app or the app is below
+  // the server's minimum (compat.js).
   const versions = createVersionTracker({
     appVersion: app.getVersion(),
-    serverMin: compat.serverMin,
     fetchImpl: (...a) => electron.net.fetch(...a),
     onChange: () => rebuildMenu(),
     onIncompatible: (pair) => warnIncompatible(pair),
@@ -297,6 +316,7 @@ function createShell({ edition }) {
       keepInBackground: background.keepInBackground(),
       systemNotifications: background.systemNotifications(),
       openInNewWindow: !!store.get('openInNewWindow'),
+      appearance: appearance(),
       projects: projects.menuProjects(),
       actions: {
         ...projects.menuActions,
@@ -311,6 +331,7 @@ function createShell({ edition }) {
         setKeepInBackground: (on) => background.setKeepInBackground(on),
         setSystemNotifications: (on) => background.setSystemNotifications(on),
         setOpenInNewWindow: (on) => { store.set('openInNewWindow', !!on); rebuildMenu(); },
+        setAppearance,
         about,
         root: editionHooks.root ? () => editionHooks.root(focusedWin()) : null,
         changeServer: () => editionHooks.changeServer && editionHooks.changeServer(focusedWin()),
@@ -442,6 +463,18 @@ function createShell({ edition }) {
     rebuildMenu();
   });
   ipcMain.handle('desktop:menu-shortcuts', guard(() => nativeShortcuts({ platform: process.platform, t })));
+  // File → Print… for a PDF: the system's PDF app (Local: the file; Remote: a downloaded copy).
+  ipcMain.handle('desktop:open-pdf', guard((ev, req) => openPdf(req, {
+    edition,
+    isAppUrl,
+    tmpDir: app.getPath('temp'),
+    openPath: (f) => shell.openPath(f),
+    fetchPdf: async (url) => {
+      const res = await ev.sender.session.fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return Buffer.from(await res.arrayBuffer());
+    },
+  })));
   ipcMain.handle('desktop:new-window', guard(() => { createWindow({ near: focusedWin() }); return true; }));
   ipcMain.handle('desktop:open-link', guard((ev, url) => {
     if (typeof url !== 'string' || url.length > 4096) return { ok: false, reason: 'too-long' };
@@ -566,10 +599,7 @@ function createShell({ edition }) {
     const areas = screen.getAllDisplays()
       .sort((a, b) => (a.id === screen.getPrimaryDisplay().id ? -1 : b.id === screen.getPrimaryDisplay().id ? 1 : 0))
       .map((d) => d.workArea);
-    let saved = store.get('windows');
-    // Upgrade from one window: its bounds.
-    if (!saved && store.get('window')) saved = [{ repo: null, bounds: store.get('window'), maximized: !!store.get('window').maximized }];
-    return restorePlan(saved, areas);
+    return restorePlan(store.get('windows'), areas);
   };
 
   /**
@@ -589,7 +619,7 @@ function createShell({ edition }) {
       minHeight: 420,
       title: app.getName(),
       show: false,
-      backgroundColor: '#ffffff',
+      backgroundColor: windowBackground(),
       ...(icon ? { icon } : {}),
       webPreferences: webPreferences(),
     });
@@ -635,4 +665,4 @@ function createShell({ edition }) {
   return shellApi;
 }
 
-module.exports = { createShell, desktopConfigDir, REPO_URL, CONNECT_PAGE, PERMISSIONS, readCompat };
+module.exports = { WINDOW_BG, createShell, desktopConfigDir, REPO_URL, CONNECT_PAGE, PERMISSIONS, readCompat };

@@ -396,16 +396,6 @@ function relativeProblem(req) {
   showProblem({ title: t('This project entry cannot be opened'), body: entryReasons()[req.reason] || req.reason, paths: [[t('Project entry'), req.native]] });
 }
 
-/** A desktop app before 0.2.7 (paired folders): resolved below the paired server folder. */
-async function openMappedLegacy(req) {
-  let r;
-  try { r = await api.get('/api/fs/resolve', { repo: req.rel, base: req.remoteRoot, ...(req.open ? { file: req.open } : {}) }); } catch (e) {
-    showProblem({ title: t('This project was not found on the server'), body: e.message, paths: [[t('Folder on this computer'), req.localRepo]] });
-    return;
-  }
-  await openResolved(r);
-}
-
 // ---------------------------------------------------------------------------
 // Move into the root…: a repository outside the root moves into a folder
 // inside it (the repository browser's move dialog); its link items then
@@ -454,8 +444,6 @@ async function handleRequest(req) {
   else if (req.kind === 'relative') await openRelative(req);
   else if (req.kind === 'relative-error') relativeProblem(req);
   else if (req.kind === 'target') await openTarget(req.repo, req.file || null);
-  else if (req.kind === 'mapped') await openMappedLegacy(req);
-  else if (req.kind === 'mapped-error') relativeProblem({ ...req, reason: req.reason === 'no-mapping' ? 'no-root' : req.reason === 'outside-mapping' ? 'outside-root' : req.reason });
 }
 
 async function handleMenu(m) {

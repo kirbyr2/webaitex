@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import { loadConfig } from '../config.js';
 import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { FULL_ACCESS, autoDecision, nativeValue, networkOn } from '../../shared/permission-modes.js';
+import { codexLimitError, codexReset } from './ratelimit.js';
 
 function cli() { return loadConfig().codexPath || 'codex'; }
 
@@ -279,7 +280,7 @@ export class CodexSession extends EventEmitter {
   hostPath(p) { return p; }
 
   /** Plan uses the read-only sandbox and native planning mode under every approval policy. */
-  planMode() { return this.settings.workMode === 'plan' || (!this.settings.workMode && this.settings.permissionMode === 'plan'); }
+  planMode() { return this.settings.workMode === 'plan'; }
 
   /**
    * Release the thread between turns by stopping this session's app-server.
@@ -515,7 +516,7 @@ export class CodexSession extends EventEmitter {
     }
     if (!input.length) input.push({ type: 'text', text: '', text_elements: [] });
     const plan = this.planMode();
-    const mode = this.settings.permissionMode === 'plan' ? null : (this.settings.permissionMode || null);
+    const mode = this.settings.permissionMode || null;
     const params = { threadId: this.sessionId, input, cwd: this.repo, sandboxPolicy: sandboxPolicy(this.repo, plan, [this.tmpDir], { fullAccess: mode === FULL_ACCESS, network: networkOn(this.settings, 'codex') }) };
     // Model, effort and service tier are sticky on a thread. Values the user
     // set are sent; a value cleared after an override in this session goes
@@ -703,10 +704,14 @@ export class CodexSession extends EventEmitter {
 
   handleNotification(m) {
     const p = m.params || {};
+    // The account's rate limits (no thread): the reset time of a usage limit comes from here.
+    if (m.method === 'account/rateLimits/updated' || (m.method && /rate_?limits/i.test(m.method))) { this.rateSnap = p.rateLimits || p.rate_limits || p; return; }
     if (!this.mine(p)) return;
     switch (m.method) {
       case 'turn/started': {
         this.turnId = p.turn && p.turn.id;
+        this.turnWork = false;
+        this.turnLimitError = false;
         // send() opens its own turn before turn/start; any other turn is Codex continuing a goal.
         const auto = !this.turnOpen;
         this.turnOpen = true;
@@ -735,6 +740,9 @@ export class CodexSession extends EventEmitter {
       case 'item/started':
       case 'item/completed': {
         const it = convertItem(p.item, m.method === 'item/completed');
+        // The turn did work before any limit: its continuation is queued, not the message again.
+        if (it && m.method === 'item/completed' && (it.kind === 'tool' || (it.kind === 'assistant' && it.text))) this.turnWork = true;
+        if (p.rateLimits || p.rate_limits) this.rateSnap = p.rateLimits || p.rate_limits;
         if (it) this.emit('event', { type: 'item', item: { ...it, turnId: p.turnId || this.turnId || null } });
         break;
       }
@@ -743,9 +751,12 @@ export class CodexSession extends EventEmitter {
         this.turnOpen = false;
         const status = t.status === 'completed' ? 'completed' : (t.status || 'completed');
         // An active goal continues in Codex's next turn: the task goes on.
-        const continues = this.goalActive && !this.stopState && status !== 'interrupted';
+        // A usage limit ends the run here (WebAiTeX holds the queue until the reset).
+        const limited = codexLimitError(t.error) || this.turnLimitError;
+        const limit = limited ? (codexReset(t.rateLimits || t.rate_limits || this.rateSnap) || { resetAt: null, type: null }) : null;
+        const continues = this.goalActive && !this.stopState && status !== 'interrupted' && !limit;
         if (!continues) this.running = false;
-        this.emit('event', { type: 'turn_completed', status, error: t.error ? t.error.message : null, continues, goalTurn: !!this.goal });
+        this.emit('event', { type: 'turn_completed', status: limit && status === 'completed' ? 'failed' : status, error: t.error ? t.error.message : limit ? 'Usage limit reached' : null, continues, goalTurn: !!this.goal, limit, didWork: !!this.turnWork });
         if (continues) this.startGoalGap();
         else this.afterTurn(t);
         break;
@@ -769,6 +780,8 @@ export class CodexSession extends EventEmitter {
         break;
       }
       case 'error':
+        if (codexLimitError(p.error)) this.turnLimitError = true;
+        if (p.rateLimits || p.rate_limits) this.rateSnap = p.rateLimits || p.rate_limits;
         this.emit('event', { type: 'error', message: (p.error && p.error.message) || 'Codex error' });
         break;
       default: break;

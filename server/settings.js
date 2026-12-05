@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { validActivityLayout } from '../shared/activity.js';
 import { isSingleEmoji } from '../shared/emoji.js';
 import { loadConfig, saveConfig, DEFAULTS } from './config.js';
+import { THEMES } from '../shared/themes.js';
 import { HttpError } from './files.js';
 import { normalizeEncoding } from './encoding.js';
 import { checkTexBinDir } from './texenv.js';
@@ -68,7 +69,7 @@ function checkPreferences(patch) {
   if ('gestures' in patch) {
     const v = patch.gestures;
     const binding = (b) => b === null || (plainObject(b) && Object.entries(b).every(([k, x]) => (['mouse', 'key'].includes(k) && (x === null || (typeof x === 'string' && x.length < 40)))
-      || (['shiftClick', 'dblClick'].includes(k) && typeof x === 'boolean')));
+      || (k === 'shiftClick' && typeof x === 'boolean')));
     if (!plainObject(v) || ('enabled' in v && typeof v.enabled !== 'boolean') || ('bindings' in v && !(plainObject(v.bindings) && Object.values(v.bindings).every(binding)))) throw bad('Invalid gesture settings');
     patch.gestures = { ...cur.gestures, ...v };
   }
@@ -128,7 +129,7 @@ export async function checkSettings(body, { local = false, cli = false } = {}) {
   if ('swapSplit' in patch && typeof patch.swapSplit !== 'boolean') throw bad('Invalid split order');
   for (const k of ['autoBuild', 'trustProxy']) if (k in patch && typeof patch[k] !== 'boolean') throw bad(`${k} must be true or false`);
   if ('cookieSecure' in patch && ![true, false, 'auto'].includes(patch.cookieSecure)) throw bad('cookieSecure must be auto, true or false');
-  if ('theme' in patch && !['light', 'dark'].includes(patch.theme)) throw bad('theme must be light or dark');
+  if ('theme' in patch && !THEMES.includes(patch.theme)) throw bad(`theme must be one of: ${THEMES.join(', ')}`);
   if ('language' in patch && !['en', 'zh', 'ja', 'zh-Hant', 'fr', 'de'].includes(patch.language)) throw bad('Unsupported language');
   if ('sessionDays' in patch && !(Number.isInteger(Number(patch.sessionDays)) && Number(patch.sessionDays) >= 1 && Number(patch.sessionDays) <= 3650)) throw bad('Session lifetime must be 1–3650 days');
   if ('sessionDays' in patch) patch.sessionDays = Number(patch.sessionDays);

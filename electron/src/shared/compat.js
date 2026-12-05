@@ -1,9 +1,10 @@
 // Whether this desktop app and the connected server work together (pure).
-// Each side has its own version and states the lowest version it needs from
-// the other (shared/compat.json, copied into the app): `desktopMin` from the
-// server (in GET /api/auth), `serverMin` from this app. Compatible means both
-// hold; only a shortfall shows the update dialog, with the commands for this
-// computer. Nothing here runs an update.
+// A desktop version names the release whose electron/ code it is, so the app
+// needs a server at least as new as itself; the server declares the one
+// minimum, `desktopMin` (shared/compat.json, in GET /api/auth), raised only for
+// a breaking change. Compatible means server >= desktop and desktop >=
+// desktopMin; only a shortfall shows the update dialog, with the commands for
+// this computer. Nothing here runs an update.
 'use strict';
 
 const { compareVersions } = require('./versions');
@@ -13,13 +14,12 @@ const AGENT_PROMPT = 'Update WebAiTeX following INSTALL_AGENT.md section 9';
 
 /**
  * { status: 'unknown' | 'compatible' | 'desktop-too-old' | 'server-too-old', desktopTooOld, serverTooOld }
- * desktop: this app's version; serverMin: this app's minimum server;
- * server: the server's version (null: unknown); desktopMin: the server's minimum
- * desktop app (null: a server older than this check, which accepts any desktop app).
+ * desktop: this app's version; server: the server's version (null: unknown);
+ * desktopMin: the server's minimum desktop app.
  */
-function compatStatus({ desktop, serverMin, server, desktopMin = null }) {
+function compatStatus({ desktop, server, desktopMin = null }) {
   if (!server) return { status: 'unknown', desktopTooOld: false, serverTooOld: false };
-  const serverTooOld = !!serverMin && compareVersions(server, serverMin) === -1;
+  const serverTooOld = compareVersions(server, desktop) === -1;
   const desktopTooOld = !!desktopMin && compareVersions(desktop, desktopMin) === -1;
   const status = desktopTooOld ? 'desktop-too-old' : serverTooOld ? 'server-too-old' : 'compatible';
   return { status, desktopTooOld, serverTooOld };
@@ -63,8 +63,8 @@ function updateSteps({ edition, platform, side, checkout = null }) {
 }
 
 /** The dialog's text: { title, message, detail, commands } (t: the shell's translate). */
-function compatDialog(t, { edition, platform, desktop, server, desktopMin, serverMin, checkout }) {
-  const st = compatStatus({ desktop, serverMin, server, desktopMin });
+function compatDialog(t, { edition, platform, desktop, server, desktopMin, checkout }) {
+  const st = compatStatus({ desktop, server, desktopMin });
   if (st.status !== 'desktop-too-old' && st.status !== 'server-too-old') return null;
   const side = st.status === 'desktop-too-old' ? 'desktop' : 'server';
   const steps = updateSteps({ edition, platform, side, checkout });
@@ -72,7 +72,7 @@ function compatDialog(t, { edition, platform, desktop, server, desktopMin, serve
   const lines = [
     t('aboutDesktop', { version: desktop }),
     t('aboutServer', { version: server }),
-    side === 'desktop' ? t('compatNeedsDesktop', { min: desktopMin }) : t('compatNeedsServer', { min: serverMin }),
+    side === 'desktop' ? t('compatNeedsDesktop', { min: desktopMin }) : t('compatNeedsServer', { min: desktop }),
     '',
     ...(steps.quitFirst ? [t('compatQuitFirst')] : []),
     ...(steps.note ? [t(steps.note)] : []),
@@ -95,7 +95,7 @@ function compatAboutLine(t, s) {
   const st = compatStatus(s);
   if (st.status === 'compatible') return t('compatOk');
   if (st.status === 'desktop-too-old') return t('compatNeedsDesktop', { min: s.desktopMin });
-  if (st.status === 'server-too-old') return t('compatNeedsServer', { min: s.serverMin });
+  if (st.status === 'server-too-old') return t('compatNeedsServer', { min: s.desktop });
   return null;
 }
 

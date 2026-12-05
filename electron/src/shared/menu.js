@@ -18,10 +18,12 @@
 const PAGE_ACTIONS = {
   viewSource: 'showSource', viewPreview: 'showPreview', viewSplit: 'showSplit', sync: 'syncJump', returnSwap: 'returnSwap',
   toggleSidebar: 'toggleSidebar', docFullscreen: 'docFullscreen', focusMode: 'focusMode', prevTab: 'prevTab', nextTab: 'nextTab',
-  openSettings: 'settings', save: 'save', find: 'find',
+  openSettings: 'settings', save: 'save', find: 'find', print: 'print',
 };
 /** Fixed keys of the page (Settings → Keyboard shortcuts lists them as reference). */
-const FIXED_KEYS = { save: 'Mod+S', find: 'Mod+F' };
+const FIXED_KEYS = { save: 'Mod+S', find: 'Mod+F', print: 'Mod+P' };
+/** View → Appearance: Electron's nativeTheme.themeSource values, like Chrome's Mode. */
+const APPEARANCES = ['system', 'light', 'dark'];
 
 /**
  * A WebAiTeX key string ('Mod+Ctrl+J'; Mod = Command on macOS, Ctrl elsewhere;
@@ -68,12 +70,13 @@ function nativeShortcuts({ platform, t }) {
  * @param {boolean} [o.keepInBackground]
  * @param {boolean} [o.systemNotifications]  Show System Notifications
  * @param {boolean} [o.openInNewWindow]  Open projects in a new window
+ * @param {'system'|'light'|'dark'} [o.appearance]  View → Appearance (this computer's choice)
  * @param {object} [o.projects]  { recent: [{ label, path }], integration: { available, installed } }
  * @param {object} o.actions  click handlers: about, page(id), newWindow, openLink, changeServer, root, closeWindow,
- *   toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground, setSystemNotifications,
+ *   toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground, setSystemNotifications, setAppearance(value),
  *   and for projects openFolder, openEntry, newRepo, createEntry (Local), openRecent(path), clearRecent (Local), setIntegration(on)
  */
-function buildMenuTemplate({ platform, edition, appName, t, actions, page = null, keepInBackground = false, systemNotifications = true, openInNewWindow = false, projects = null }) {
+function buildMenuTemplate({ platform, edition, appName, t, actions, page = null, keepInBackground = false, systemNotifications = true, openInNewWindow = false, projects = null, appearance = 'system' }) {
   const mac = platform === 'darwin';
   const sep = { type: 'separator' };
   const app = { app: appName };
@@ -130,6 +133,7 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, page = null
   }
   if (fileItems.length) fileItems.push(sep);
   fileItems.push(pageItem('save'));
+  fileItems.push(pageItem('print'));
   // This computer's settings (the menu bar is their only place).
   fileItems.push(sep);
   if (!mac) fileItems.push(pageItem('openSettings'));
@@ -183,6 +187,11 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, page = null
     sep,
     { role: 'togglefullscreen', label: t('toggleFullScreen') },
     sep,
+    // Like Chrome's Mode: the pages' prefers-color-scheme, native menus, dialogs and scrollbars follow it.
+    ...(actions.setAppearance ? [{
+      id: 'appearance', label: t('appearance'),
+      submenu: APPEARANCES.map((v) => ({ id: `appearance-${v}`, type: 'radio', label: t(`appearance_${v}`), checked: (APPEARANCES.includes(appearance) ? appearance : 'system') === v, click: () => actions.setAppearance(v) })),
+    }, sep] : []),
     { id: 'devtools', label: t('toggleDevTools'), click: actions.toggleDevTools },
   ];
 
@@ -257,4 +266,4 @@ function dockMenuTemplate({ t, windows = [], actions }) {
   ];
 }
 
-module.exports = { buildMenuTemplate, dockMenuTemplate, toAccelerator, nativeShortcuts, cleanReport, PAGE_ACTIONS, FIXED_KEYS };
+module.exports = { APPEARANCES, buildMenuTemplate, dockMenuTemplate, toAccelerator, nativeShortcuts, cleanReport, PAGE_ACTIONS, FIXED_KEYS };

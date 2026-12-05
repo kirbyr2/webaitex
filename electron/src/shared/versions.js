@@ -1,9 +1,7 @@
 // The desktop app's version and the connected server's: shown in About with
-// whether they work together. Each side has its own version and states the
-// lowest version it needs from the other (shared/compat.json): the server
-// reports `desktopMin` in GET /api/auth, this app knows its `serverMin`.
-// Only a shortfall is reported (compat.js), once per server and version pair
-// in an app session.
+// whether they work together (compat.js: server >= desktop, desktop >= the
+// server's `desktopMin` from GET /api/auth). Only a shortfall is reported,
+// once per server and version pair in an app session.
 'use strict';
 
 /** -1, 0 or 1 for dotted numeric versions (a pre-release suffix counts as older), or null. */
@@ -37,11 +35,10 @@ function aboutLines(t, s) {
 /**
  * Follows the version of the server the windows show.
  *   fetchImpl(url, init)  Electron's net.fetch (system proxy, normal TLS validation)
- *   serverMin             this app's lowest supported server version
  *   onChange()            the state changed (rebuild the About panel)
- *   onIncompatible(pair)  { origin, desktop, server, desktopMin, serverMin }: once per origin and version pair
+ *   onIncompatible(pair)  { origin, desktop, server, desktopMin }: once per origin and version pair
  */
-function createVersionTracker({ appVersion, serverMin = null, fetchImpl, onChange = () => {}, onIncompatible = () => {}, timeoutMs = 10000 }) {
+function createVersionTracker({ appVersion, fetchImpl, onChange = () => {}, onIncompatible = () => {}, timeoutMs = 10000 }) {
   let origin = null;
   let server = null;
   let desktopMin = null;
@@ -52,7 +49,7 @@ function createVersionTracker({ appVersion, serverMin = null, fetchImpl, onChang
   let inflight = null;
   const warned = new Set(); // `${origin} ${server version}` already shown in this session
 
-  const snapshot = () => ({ desktop: appVersion, server, status, origin, desktopMin, serverMin, passkeyHandoff, features });
+  const snapshot = () => ({ desktop: appVersion, server, status, origin, desktopMin, passkeyHandoff, features });
   const set = (v, st) => {
     const changed = v !== server || st !== status;
     server = v;
@@ -63,11 +60,11 @@ function createVersionTracker({ appVersion, serverMin = null, fetchImpl, onChang
   function compare() {
     if (status !== 'known' || !server) return;
     const { compatStatus } = require('./compat'); // (compat.js requires this module)
-    if (compatStatus({ desktop: appVersion, serverMin, server, desktopMin }).status === 'compatible') return;
+    if (compatStatus({ desktop: appVersion, server, desktopMin }).status === 'compatible') return;
     const key = `${origin} ${server} ${appVersion}`;
     if (warned.has(key)) return;
     warned.add(key);
-    onIncompatible({ origin, desktop: appVersion, server, desktopMin, serverMin });
+    onIncompatible({ origin, desktop: appVersion, server, desktopMin });
   }
 
   /** The window now shows this server (null: none). Another server forgets the old version. */
@@ -96,7 +93,6 @@ function createVersionTracker({ appVersion, serverMin = null, fetchImpl, onChang
         const res = await fetchImpl(new URL('/api/auth', from).href, { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual', cache: 'no-store', headers: { accept: 'application/json' } });
         const body = res.ok ? await res.json() : null;
         if (body && typeof body.version === 'string' && body.version.trim()) version = body.version.trim();
-        // A server older than the compatibility check reports no desktopMin: any desktop app will do.
         if (body && typeof body.desktopMin === 'string' && body.desktopMin.trim()) min = body.desktopMin.trim();
         handoff = !!(body && body.passkeyHandoff === true);
         if (body && Array.isArray(body.desktopFeatures)) {

@@ -4,16 +4,17 @@
 // the zoom buttons into the … menu first, then Find, then the comparison and
 // build-status controls, and finally the tool groups and page navigation.
 import { openHtmlInBrowser } from './HtmlTab.jsx';
+import { printTab, canPrint, printTip } from '../print.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { copyLink, linkable, outsideTip } from '../links.js';
+import { copyLink, linkable, outsideTip, sharingAvailable } from '../links.js';
 import { openShareDialog } from './ShareDialog.jsx';
 import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool } from '../actions.js';
 import { viewerApis } from '../panes.js';
 import {
-  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo,
+  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo,
 } from './icons.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { placeMenu, visibleView } from '../menuplace.js';
@@ -21,6 +22,7 @@ import { noteToolClicked } from './GestureTip.jsx';
 import { flushPendingSaves } from './TextFilePane.jsx';
 import { useEditHistory, undoFile, redoFile } from '../edithistory.js';
 import { readerDefaults, editorDefaults, clickTip, pointerTooltip, editingTooltip, isMac, keyLabel, keyBinding } from '../prefs.js';
+import { pendingCount } from '../reviews.js';
 
 export function Menu({ open, onClose, children }) {
   const ref = useRef();
@@ -204,6 +206,8 @@ function FileMenu({ tab, kind, status, close }) {
   // Links, sharing and entries need the repository inside the root.
   const inRoot = linkable(repo);
   const off = inRoot ? undefined : outsideTip();
+  // Print… right after Download (HTML has no Download: first).
+  const printItem = item('print', <IconPrint size={14} />, t('Print…'), () => printTab(tab), !canPrint(tab), printTip(tab));
   const openPdf = () => window.open(isPaper ? api.url('/api/paper/pdf', { repo, root: tab.root, v: status && status.version }) : api.url('/api/raw', { repo, path: tab.path }), '_blank', 'noopener');
   return (
     <div class="menu-group file-group" role="group" aria-label={t('File')}>
@@ -211,12 +215,14 @@ function FileMenu({ tab, kind, status, close }) {
       {isPaper && <>
         {item('download-tex', <IconDownload size={14} />, t('Download TeX'), () => downloadSource(path))}
         {item('download-pdf', <IconDownload size={14} />, t('Download PDF'), () => downloadPdf(tab, status), !pdfReady)}
+        {printItem}
         {item('open-in-browser', <IconExternal size={14} />, t('Open in browser'), openPdf, !pdfReady)}
       </>}
       {(kind === 'pdf' || kind === 'markdown' || kind === 'djvu') && item('download', <IconDownload size={14} />, t('Download'), () => downloadSource(path))}
+      {kind !== 'paper' && printItem}
       {kind === 'pdf' && item('open-in-browser', <IconExternal size={14} />, t('Open in browser'), openPdf)}
       {kind === 'html' && item('open-html', <IconExternal size={14} />, t('Open in browser'), () => openHtmlInBrowser(tab.path))}
-      {item('share-file', <IconShare size={14} />, t('Create share link…'), () => openShareDialog({ repo, path }), !inRoot, off)}
+      {sharingAvailable() && item('share-file', <IconShare size={14} />, t('Create share link…'), () => openShareDialog({ repo, path }), !inRoot, off)}
       {isPaper ? <>
         {item('copy-tex-link', <IconLink size={14} />, t('Copy TeX source link'), () => copyLink('direct', repo, path), !inRoot, off)}
         {item('copy-pdf-link', <IconLink size={14} />, t('Copy compiled PDF link'), () => copyLink('direct', repo, status.pdfRel), !pdfReady || !inRoot, off)}
@@ -265,7 +271,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round }) 
   const sourceOnly = showSource && !showRendered;
   const split = showSource && showRendered;
   const level = useOverflowLevel(ref, [kind, view, isPaper && !!(status && status.pending)]);
-  const pending = round && round.status === 'ready' ? round.items.filter((i) => i.status === 'pending').length : 0;
+  const pending = pendingCount(round);
   const goPage = (p) => updateTab(tab.id, { scrollRequest: { page: p, y: 0, top: true, at: Date.now() } });
   const pref = (k) => (tab[k] !== undefined && tab[k] !== null ? tab[k] : reader[k]);
   // Source files with an edit history: TeX, Markdown and HTML (disabled for standalone read-only documents; none for guests).
