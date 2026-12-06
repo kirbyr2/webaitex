@@ -329,7 +329,10 @@ export function Dialog() {
           </>
         )}
         <div class="modal-actions">
-          {d.kind === 'conflict' ? (
+          {d.kind === 'choice' ? (
+            // choices: [{ value, label, primary, danger }] (Cancel resolves null)
+            d.choices.map((c) => <button key={c.value} class={`btn${c.primary ? ' primary' : ''}${c.danger ? ' danger' : ''}`} data-choice={c.value} onClick={() => close(c.value)}>{c.label}</button>)
+          ) : d.kind === 'conflict' ? (
             <>
               <button class="btn" data-choice="cancel" onClick={() => close({ action: 'cancel', all })}>{t('Cancel')}</button>
               <button class="btn danger" data-choice="replace" onClick={() => close({ action: 'overwrite', all })}>{t('Replace')}</button>

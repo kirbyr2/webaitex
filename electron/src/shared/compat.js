@@ -39,16 +39,35 @@ function updateSteps({ edition, platform, arch = null, server, required = null, 
   return { commands: [`cd ${src} && git fetch --tags && git checkout --detach v${server} && cd electron && npm ci && npm run package:remote`], note: null };
 }
 
-/** The mismatch sentence (the notice and About say the same). */
+/** The mismatch sentence. */
 const mismatchText = (t, { desktop, server, required }) => t('compatMismatch', { desktop, server, required });
 
-/** The notice: { title, message, detail, commands }, or null when the versions match (t: the shell's translate). */
-function compatDialog(t, { edition, platform, arch = null, desktop, server, required, checkout }) {
-  if (matches({ desktop, required })) return null;
+/**
+ * The one window of About and the version notice (t: the shell's translate):
+ * the app's name, the versions (desktop app, connected server, required
+ * desktop app, and whether they match), then either the description and
+ * copyright with OK, or the update steps for this computer with Copy
+ * Commands, Open Update Guide, Later and Ignore This Version.
+ *   state: { desktop, server, required, status } (versions.js; status 'known' when the server answered)
+ * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch }
+ * where actions[i] names what buttons[i] does: ok | copy | guide | later | ignore.
+ */
+function appDialog(t, { edition, platform, arch = null, checkout = null, appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known' }) {
+  const { aboutLines } = require('./versions');
+  const lines = aboutLines(t, { desktop, server, status });
+  const known = status === 'known';
+  const mismatch = known && !matches({ desktop, required });
+  if (known) lines.push(t('compatRequired', { version: required || '—' }), mismatch ? mismatchText(t, { desktop, server, required: required || '—' }) : t('compatMatch'));
+  if (!mismatch) {
+    const tail = t('aboutDetail', { version: desktop }).split('\n').slice(1);
+    return { title: t('about', { app: appName }), message: appName, detail: [...lines, '', ...tail].join('\n'), buttons: [t('ok')], actions: ['ok'], defaultId: 0, cancelId: 0, commands: null, mismatch: false };
+  }
   const steps = updateSteps({ edition, platform, arch, server, required, checkout });
   const commands = steps.commands.join('\n');
   const lead = steps.download ? (edition === 'local' ? 'compatDownloadLocal' : 'compatDownload') : (edition === 'local' ? 'compatBuildLocal' : 'compatBuild');
   const detail = [
+    ...lines,
+    '',
     t(lead, { server, required }),
     t('compatQuitFirst'),
     ...(steps.note ? [t(steps.note)] : []),
@@ -57,12 +76,11 @@ function compatDialog(t, { edition, platform, arch = null, desktop, server, requ
     '',
     t('compatAgent', { prompt: AGENT_PROMPT }),
   ].join('\n');
-  return { title: t('compatMismatchTitle'), message: mismatchText(t, { desktop, server, required }), detail, commands };
+  return {
+    title: t('compatMismatchTitle'), message: appName, detail,
+    buttons: [t('copyCommands'), t('openGuide'), t('later'), t('ignoreVersion')], actions: ['copy', 'guide', 'later', 'ignore'],
+    defaultId: 0, cancelId: 2, commands, mismatch: true,
+  };
 }
 
-/** About's lines after "Desktop app" and "Connected server": the required version and the result. */
-function compatAboutLines(t, s) {
-  return [t('compatRequired', { version: s.required || '—' }), matches(s) ? t('compatMatch') : mismatchText(t, { ...s, required: s.required || '—' })];
-}
-
-module.exports = { matches, updateSteps, compatDialog, compatAboutLines, GUIDE_URL, AGENT_PROMPT };
+module.exports = { matches, updateSteps, appDialog, GUIDE_URL, AGENT_PROMPT };

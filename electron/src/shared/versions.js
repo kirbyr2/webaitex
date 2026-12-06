@@ -1,7 +1,7 @@
 // The desktop app's version and the connected server's: shown in About with
 // whether they match (compat.js: the desktop must be exactly the server's
-// `desktopVersion` from GET /api/auth). Every check that finds a mismatch
-// reports it; the app shows its notice once per launch.
+// `desktopVersion` from GET /api/auth). Every check that gets the server's
+// version reports it (onChecked); notice.js decides when the notice shows.
 'use strict';
 
 /** -1, 0 or 1 for dotted numeric versions (a pre-release suffix counts as older), or null (release checks). */
@@ -36,9 +36,9 @@ function aboutLines(t, s) {
  * Follows the version of the server the windows show.
  *   fetchImpl(url, init)  Electron's net.fetch (system proxy, normal TLS validation)
  *   onChange()            the state changed (rebuild the About panel)
- *   onIncompatible(pair)  { origin, desktop, server, required }: each check that finds a mismatch
+ *   onChecked(state)      each check that got the server's version (snapshot())
  */
-function createVersionTracker({ appVersion, fetchImpl, onChange = () => {}, onIncompatible = () => {}, timeoutMs = 10000 }) {
+function createVersionTracker({ appVersion, fetchImpl, onChange = () => {}, onChecked = () => {}, timeoutMs = 10000 }) {
   let origin = null;
   let server = null;
   let required = null; // the desktop version the server requires (null: not declared)
@@ -54,12 +54,6 @@ function createVersionTracker({ appVersion, fetchImpl, onChange = () => {}, onIn
     status = st;
     if (changed) onChange(snapshot());
   };
-
-  function compare() {
-    if (status !== 'known' || !server) return;
-    const { matches } = require('./compat');
-    if (!matches({ desktop: appVersion, required })) onIncompatible({ origin, desktop: appVersion, server, required });
-  }
 
   /** The window now shows this server (null: none). Another server forgets the old version. */
   function setOrigin(next) {
@@ -95,7 +89,7 @@ function createVersionTracker({ appVersion, fetchImpl, onChange = () => {}, onIn
       passkeyHandoff = handoff;
       // A changed requirement alone (same server version) counts as a change too.
       if (req !== required) { required = req; if (status === 'known' && version === server) onChange(snapshot()); }
-      if (version) { set(version, 'known'); compare(); } else set(null, 'unavailable');
+      if (version) { set(version, 'known'); onChecked(snapshot()); } else set(null, 'unavailable');
       return snapshot();
     })();
     inflight = p;

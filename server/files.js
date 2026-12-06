@@ -57,12 +57,20 @@ function within(root, p) { return p === root || p.startsWith(root + path.sep); }
 export function canWrite(repo, abs) {
   let realRepo;
   try { realRepo = fs.realpathSync(repo); } catch { return false; }
-  let target = abs;
-  try { target = fs.realpathSync(abs); } catch {
-    try { target = path.join(fs.realpathSync(path.dirname(abs)), path.basename(abs)); } catch { return false; }
+  // The nearest existing folder decides (a file whose folders are missing: Save Again makes them).
+  let existing = abs;
+  const rest = [];
+  for (;;) {
+    try { existing = fs.realpathSync(existing); break; } catch {
+      const up = path.dirname(existing);
+      if (up === existing) return false;
+      rest.unshift(path.basename(existing));
+      existing = up;
+    }
   }
+  const target = path.join(existing, ...rest);
   if (!within(realRepo, target)) return false;
-  try { fs.accessSync(fs.existsSync(target) ? target : path.dirname(target), fs.constants.W_OK); } catch { return false; }
+  try { fs.accessSync(existing, fs.constants.W_OK); } catch { return false; }
   return true;
 }
 
@@ -246,12 +254,20 @@ export async function readText(abs, { repo = null } = {}) {
  * before anything is written, and an existing `% !TeX encoding` directive is
  * kept consistent with the conversion.
  */
-export async function writeText(repo, abs, text, { expectedMtime, encoding } = {}) {
+/**
+ * Write a text file. expectedMtime: the version the editor loaded; the file
+ * changed since (409) or was deleted (409, deleted) is not overwritten, so a
+ * save never recreates a deleted file by itself. recreate: Save Again, which
+ * writes a deleted file back (with its folders).
+ */
+export async function writeText(repo, abs, text, { expectedMtime, encoding, recreate = false } = {}) {
   assertWritable(repo, abs);
   const st0 = await fsp.stat(abs).catch(() => null);
+  if (expectedMtime != null && !st0 && !recreate) throw new HttpError(409, 'The file was deleted', { deleted: true });
   if (expectedMtime != null && st0 && Math.abs(st0.mtimeMs - expectedMtime) > 1) {
     throw new HttpError(409, 'The file changed on disk', { mtimeMs: st0.mtimeMs });
   }
+  if (!st0 && recreate) await fsp.mkdir(path.dirname(abs), { recursive: true });
   const rel = abs.startsWith(repo + path.sep) ? relPath(repo, abs) : null;
   let enc = normalizeEncoding(encoding);
   if (encoding && !enc) throw new HttpError(400, `Unsupported encoding: ${encoding}`);
@@ -355,11 +371,12 @@ export async function renameEntry(repo, from, to) {
   return relPath(repo, b);
 }
 
-export async function deleteEntry(repo, rel) {
+/** Delete an entry of a repository; remove(abs): how (server.js: to the trash). */
+export async function deleteEntry(repo, rel, remove = (abs) => fsp.rm(abs, { recursive: true, force: false })) {
   const abs = repoPath(repo, rel);
   if (abs === repo) throw new HttpError(400, 'Refusing to delete the repository');
   // Deleting a symlink removes the link only.
   const lst = await fsp.lstat(abs);
   if (!lst.isSymbolicLink()) assertWritable(repo, abs);
-  await fsp.rm(abs, { recursive: true, force: false });
+  return remove(abs);
 }

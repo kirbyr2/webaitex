@@ -145,6 +145,7 @@ if (shell) {
     serverUrl = url;
     shell.setOrigin(url);
     shell.setHome(url);
+    shell.notice.trigger(); // a connection (Change Server Address): the version notice may show again
     const list = shell.windows();
     if (!list.length) { shell.createWindow({ url }); return; }
     for (const e of list) {

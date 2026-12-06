@@ -11,6 +11,7 @@ import { browserLanguage } from './i18n.js';
 import { loadSettings, loadCapabilities, openFromUrl, handleLive, scheduleWorkspaceSave } from './actions.js';
 import { Workbench } from './components/Workbench.jsx';
 import { Login, Dialog, Toasts, Lightbox, pageOutboundIp } from './components/Chrome.jsx';
+import { TrashDialog } from './components/TrashDialog.jsx';
 import { ShareApp } from './share/ShareApp.jsx';
 import { initLayoutModes } from './layoutmodes.js';
 import { MobileApp, watchMobile } from './mobile/MobileApp.jsx';
@@ -105,6 +106,7 @@ function App() {
   return (
     <>
       {mobile ? <MobileApp /> : <Workbench />}
+      <TrashDialog />
       <Dialog />
       <Toasts />
       <Lightbox />

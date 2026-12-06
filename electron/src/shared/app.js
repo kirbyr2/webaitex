@@ -21,8 +21,9 @@ const { createStore } = require('./store');
 const { desktopConfigDir } = require('./paths');
 const { setupBackground } = require('./background');
 const { setupProjects } = require('./projects');
-const { createVersionTracker, aboutLines } = require('./versions');
-const { compatDialog, compatAboutLines, GUIDE_URL } = require('./compat');
+const { createVersionTracker } = require('./versions');
+const { appDialog, GUIDE_URL } = require('./compat');
+const { createNotice } = require('./notice');
 const { createRegistry, chooseForActivate, offsetFrom, restorePlan } = require('./windows');
 const { parseLink, serverOrigin, writeDirectLink, writeWebaitexLink } = require('./links');
 const { routeLink } = require('./linkroute');
@@ -180,6 +181,8 @@ function createShell({ edition }) {
   function focusedWin() { const e = focusedEntry(); return e ? e.win : null; }
   function showEntry(e) {
     if (!e || e.win.isDestroyed()) return;
+    // Back from the background (the Dock or tray icon, a project): the notice may show again.
+    if (!e.win.isVisible() && inBackground()) notice.trigger();
     if (e.win.isMinimized()) e.win.restore();
     if (!e.win.isVisible()) e.win.show();
     e.win.focus();
@@ -216,55 +219,59 @@ function createShell({ edition }) {
   });
   shellApi.projects = projects;
 
-  // The connected server's version beside the desktop app's (About), and the
-  // mismatch notice when this app is not exactly the desktop version the
-  // server requires (compat.js).
+  // The connected server's version beside the desktop app's, and the one
+  // window of About and the version notice (compat.js appDialog), which
+  // opens by itself while this app is not the desktop version the server
+  // requires (notice.js decides when).
   const versions = createVersionTracker({
     appVersion: app.getVersion(),
     fetchImpl: (...a) => electron.net.fetch(...a),
     onChange: () => rebuildMenu(),
-    onIncompatible: (pair) => warnIncompatible(pair),
+    onChecked: (state) => notice.checked(state),
   });
   shellApi.versions = versions;
-  /** Description and copyright (the lines of aboutDetail after its version line). */
-  const aboutTail = () => t('aboutDetail', { version: app.getVersion() }).split('\n').slice(1);
 
-  // One notice for the whole app, once per launch (every window shares it).
-  let noticeShown = false;
-  async function warnIncompatible(pair) {
-    if (noticeShown) return;
+  // Ignore This Version: the required version, in this app's settings (Remote: per server).
+  const ignoredRequired = (origin) => (edition === 'remote' ? serverRecord(origin).ignoredRequired : store.get('ignoredRequired')) || null;
+  let dialogParent = null; // the window the open About or notice belongs to
+  const notice = createNotice({
+    present: (state, kind) => presentAppDialog(state, kind),
+    front: () => { if (dialogParent && !dialogParent.isDestroyed()) showEntry(entryOf(dialogParent)); },
+    canShow: () => liveEntries().some((e) => e.win.isVisible()),
+    isIgnored: (state) => !!state.required && ignoredRequired(state.origin) === state.required,
+    ignore: (state) => {
+      if (edition === 'remote') setServerRecord(state.origin, { ignoredRequired: state.required });
+      else store.set('ignoredRequired', state.required);
+    },
+    refresh: () => versions.refresh(),
+  });
+  shellApi.notice = notice;
+
+  async function presentAppDialog(state, kind) {
+    const d = appDialog(t, { edition, platform: process.platform, arch: process.arch, checkout, appName: app.getName(), ...state });
     const win = focusedWin();
-    // Hidden in the background: say it when a window is shown again.
-    if (win && !win.isVisible()) { win.once('show', () => warnIncompatible(pair)); return; }
-    const d = compatDialog(t, { edition, platform: process.platform, arch: process.arch, ...pair, checkout });
-    if (!d) return;
-    noticeShown = true;
-    let r;
+    dialogParent = win;
     try {
-      r = await dialog.showMessageBox(win || undefined, {
-        type: 'warning', title: d.title, message: d.message, detail: d.detail,
-        buttons: [t('copyCommands'), t('openGuide'), t('later')], defaultId: 0, cancelId: 2, noLink: true, ...(icon ? { icon } : {}),
+      const r = await dialog.showMessageBox(win || undefined, {
+        type: d.mismatch ? 'warning' : 'info', title: d.title, message: d.message, detail: d.detail,
+        buttons: d.buttons, defaultId: d.defaultId, cancelId: d.cancelId, noLink: true, ...(icon ? { icon } : {}),
       });
-    } catch { return; /* the window closed */ }
-    if (r.response === 0) clipboard.writeText(d.commands);
-    else if (r.response === 1) shell.openExternal(GUIDE_URL);
-  }
-
-  function aboutAll(s) {
-    const lines = aboutLines(t, s);
-    if (s.status === 'known') lines.push(...compatAboutLines(t, s));
-    return lines;
+      const action = d.actions[r.response] || null;
+      if (action === 'copy') clipboard.writeText(d.commands);
+      else if (action === 'guide') shell.openExternal(GUIDE_URL);
+      return action;
+    } finally { dialogParent = null; }
   }
 
   async function about() {
+    if (notice.open) { notice.about(versions.snapshot()); return; }
     // A version not known yet (or unavailable): ask the server, briefly, before showing it.
     if (versions.snapshot().status === 'unavailable') versions.refresh();
-    const state = await versions.settled(3000);
-    const detail = [...aboutAll(state), '', ...aboutTail()].join('\n');
-    dialog.showMessageBox(focusedWin() || undefined, {
-      type: 'info', title: t('about', { app: app.getName() }), message: app.getName(), detail, buttons: [t('ok')], ...(icon ? { icon } : {}),
-    });
+    notice.about(await versions.settled(3000));
   }
+
+  /** Before a window is shown: whether the app was in the background (no window visible). */
+  const inBackground = () => !liveEntries().some((e) => e.win.isVisible());
 
   /** A menu item for the page: sent to the focused window, which runs it like its key. */
   function pageAction(id) {
@@ -325,16 +332,6 @@ function createShell({ edition }) {
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
     background.updateTray();
     updateIconMenus();
-    if (process.platform === 'darwin') {
-      app.setAboutPanelOptions({
-        applicationName: app.getName(),
-        applicationVersion: app.getVersion(),
-        version: '',
-        credits: aboutAll(versions.snapshot()).join('\n'),
-        copyright: aboutTail().join('\n'),
-        ...(icon ? { iconPath: icon } : {}),
-      });
-    }
   }
 
   /** New Window in the app icon's menu: the Dock (macOS) and the taskbar jump list (Windows). */
@@ -602,10 +599,11 @@ function createShell({ edition }) {
       ...(icon ? { icon } : {}),
       webPreferences: webPreferences(),
     });
+    const back = inBackground(); // the first window at launch, or one opened from the background
     const id = registry.add(win, { repo });
     const entry = registry.get(id);
     if (maximized) win.maximize();
-    win.once('ready-to-show', () => win.show());
+    win.once('ready-to-show', () => { win.show(); if (back) notice.trigger(); });
     // The window list (macOS Window and Dock menus) shows the repository, not the page title.
     win.on('page-title-updated', (ev) => ev.preventDefault());
     win.on('focus', () => { registry.touch(id); rebuildMenu(); });

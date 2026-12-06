@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { compareVersions, aboutLines, createVersionTracker } = require('../src/shared/versions');
-const { matches, compatDialog, compatAboutLines, updateSteps } = require('../src/shared/compat');
+const { matches, appDialog, updateSteps } = require('../src/shared/compat');
 const { LANGUAGES, translate } = require('../src/shared/i18n');
 
 const en = (k, v) => translate('en', k, v);
@@ -26,7 +26,7 @@ function tracker(servers, appVersion = '0.2.7') {
   const { fetchImpl, calls } = fakeFetch(servers);
   const warnings = [];
   const changes = [];
-  const v = createVersionTracker({ appVersion, fetchImpl, onChange: (s) => changes.push(s), onIncompatible: (p) => warnings.push(p) });
+  const v = createVersionTracker({ appVersion, fetchImpl, onChange: (s) => changes.push(s), onChecked: (s) => { if (!matches(s)) warnings.push({ origin: s.origin, desktop: s.desktop, server: s.server, required: s.required }); } });
   return { v, calls, warnings, changes };
 }
 
@@ -50,31 +50,40 @@ test('one comparison: the installed desktop is exactly the server\'s required ve
   assert.equal(matches({ desktop: '0.2.10', required: '0.2.9' }), false);
 });
 
-test('the mismatch notice: one sentence and one fix, building the desktop app from the server\'s release', () => {
-  const remote = compatDialog(en, { edition: 'remote', platform: 'darwin', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
+test('About and the notice: one window; a mismatch gives one sentence and one fix, building the desktop app from the server\'s release', () => {
+  const remote = appDialog(en, { edition: 'remote', platform: 'darwin', appName: 'WebAiTeX Remote', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
   assert.equal(remote.title, 'Desktop version mismatch');
-  assert.equal(remote.message, 'Desktop app 0.2.8 doesn’t match this server (0.2.10), which requires desktop app 0.2.9.');
+  assert.equal(remote.message, 'WebAiTeX Remote');
+  assert.equal(remote.mismatch, true);
+  assert.deepEqual(remote.detail.split('\n').slice(0, 4), ['Desktop app: 0.2.8', 'Connected server: 0.2.10', 'Required desktop app: 0.2.9', 'Desktop app 0.2.8 doesn’t match this server (0.2.10), which requires desktop app 0.2.9.']);
+  assert.deepEqual(remote.buttons, ['Copy Commands', 'Open Update Guide', 'Later', 'Ignore This Version']);
+  assert.deepEqual(remote.actions, ['copy', 'guide', 'later', 'ignore']);
+  assert.equal(remote.actions[remote.cancelId], 'later');
   assert.equal(remote.commands, 'cd ~/.local/share/webaitex-remote/src && git fetch --tags && git checkout --detach v0.2.10 && cd electron && npm ci && npm run package:remote');
   assert.match(remote.detail, /release v0\.2\.10, which is desktop app 0\.2\.9:/);
   assert.match(remote.detail, /INSTALL_AGENT\.md step 6D/);
   // A newer desktop: the same single fix (no older/newer wording).
-  const newer = compatDialog(en, { edition: 'remote', platform: 'win32', desktop: '0.2.11', server: '0.2.10', required: '0.2.9' });
+  const newer = appDialog(en, { edition: 'remote', platform: 'win32', desktop: '0.2.11', server: '0.2.10', required: '0.2.9' });
   assert.equal(newer.commands, 'cd %LOCALAPPDATA%\\WebAiTeX\\src && git fetch --tags && git checkout --detach v0.2.10 && cd electron && npm ci && npm run package:remote');
-  assert.doesNotMatch(newer.detail + newer.message, /older|newer/i);
+  assert.doesNotMatch(newer.detail, /older|newer/i);
   // Electron Local builds from the checkout that runs its server.
-  const local = compatDialog(en, { edition: 'local', platform: 'darwin', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', checkout: '/Users/mei/webaitex' });
+  const local = appDialog(en, { edition: 'local', platform: 'darwin', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', checkout: '/Users/mei/webaitex' });
   assert.equal(local.commands, 'cd /Users/mei/webaitex && cd electron && npm ci && npm run package:local');
   assert.match(local.detail, /checkout that runs the server \(release 0\.2\.10, desktop app 0\.2\.9\)/);
-  assert.match(compatDialog(en, { edition: 'local', platform: 'win32', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).detail, /Windows-side clone/);
+  assert.match(appDialog(en, { edition: 'local', platform: 'win32', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).detail, /Windows-side clone/);
   assert.deepEqual(updateSteps({ edition: 'local', platform: 'linux', server: '0.2.10' }).commands, ['cd <checkout> && cd electron && npm ci && npm run package:local']);
-  // A match: no notice. About says the same as the notice.
-  assert.equal(compatDialog(en, { edition: 'local', platform: 'linux', desktop: '0.2.9', server: '0.2.10', required: '0.2.9' }), null);
-  assert.deepEqual(compatAboutLines(en, { desktop: '0.2.9', server: '0.2.10', required: '0.2.9' }), ['Required desktop app: 0.2.9', 'Matches this server.']);
-  assert.deepEqual(compatAboutLines(en, { desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }), ['Required desktop app: 0.2.9', remote.message]);
+  // A match: About as before, the description and copyright with OK.
+  const ok = appDialog(en, { edition: 'local', platform: 'linux', desktop: '0.2.9', server: '0.2.10', required: '0.2.9' });
+  assert.equal(ok.mismatch, false);
+  assert.equal(ok.title, 'About WebAiTeX');
+  assert.deepEqual(ok.buttons, ['OK']);
+  assert.equal(ok.detail, 'Desktop app: 0.2.9\nConnected server: 0.2.10\nRequired desktop app: 0.2.9\nMatches this server.\n\nA PDF-first LaTeX workbench.\n© 2026 kirbyr2 · MIT License');
+  // No server answer yet: About without the comparison.
+  assert.equal(appDialog(en, { edition: 'remote', platform: 'linux', desktop: '0.2.9', status: 'unavailable' }).detail.split('\n').slice(0, 3).join('\n'), 'Desktop app: 0.2.9\nConnected server: version not available\n');
 });
 
 test('an Apple Silicon Mac downloads the required app from the GitHub Release; Intel Macs build it', () => {
-  const remote = compatDialog(en, { edition: 'remote', platform: 'darwin', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
+  const remote = appDialog(en, { edition: 'remote', platform: 'darwin', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
   assert.match(remote.commands, /^v=0\.2\.9; base=https:\/\/github\.com\/kirbyr2\/webaitex\/releases\/download\/v\$v$/m);
   assert.match(remote.commands, /curl -fLO "\$base\/WebAiTeX-Remote-\$v-mac-arm64\.zip"/);
   assert.match(remote.commands, /rm -rf ~\/Applications\/"WebAiTeX Remote\.app" && ditto -x -k "WebAiTeX-Remote-\$v-mac-arm64\.zip" ~\/Applications/);
@@ -83,7 +92,7 @@ test('an Apple Silicon Mac downloads the required app from the GitHub Release; I
   assert.match(remote.detail, /open the app again/);
   assert.doesNotMatch(remote.detail, /6D/);
   // Local: update the checkout (and its server) first, then download the version it requires.
-  const local = compatDialog(en, { edition: 'local', platform: 'darwin', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', checkout: '/Users/mei/webaitex' });
+  const local = appDialog(en, { edition: 'local', platform: 'darwin', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', checkout: '/Users/mei/webaitex' });
   const lines = local.commands.split('\n');
   assert.equal(lines[0], 'cd /Users/mei/webaitex && git pull --ff-only && scripts/install.sh');
   assert.match(lines[1], /^v=\$\(node -p "require\('\.\/electron\/package\.json'\)\.version"\);/);
@@ -91,8 +100,8 @@ test('an Apple Silicon Mac downloads the required app from the GitHub Release; I
   assert.match(local.commands, /~\/Applications\/"WebAiTeX\.app"/);
   assert.doesNotMatch(local.commands, /Remote/);
   // Intel Macs (and an x64 app under Rosetta) keep the build commands.
-  assert.match(compatDialog(en, { edition: 'remote', platform: 'darwin', arch: 'x64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).commands, /npm run package:remote/);
-  assert.match(compatDialog(en, { edition: 'local', platform: 'linux', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).commands, /npm run package:local/);
+  assert.match(appDialog(en, { edition: 'remote', platform: 'darwin', arch: 'x64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).commands, /npm run package:remote/);
+  assert.match(appDialog(en, { edition: 'local', platform: 'linux', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).commands, /npm run package:local/);
 });
 
 test('matching versions: About names both, no warning', async () => {
@@ -171,12 +180,14 @@ test('About and the update dialog are translated in every language', () => {
       for (const line of aboutLines(t, { desktop: '0.2.7', server: '0.2.4', status })) assert.ok(!/\{\w+\}/.test(line), `${lang}: ${line}`);
     }
     for (const [edition, platform, arch] of [['local', 'linux'], ['local', 'win32'], ['remote', 'darwin'], ['remote', 'win32'], ['local', 'darwin', 'arm64'], ['remote', 'darwin', 'arm64']]) {
-      const d = compatDialog(t, { edition, platform, arch, desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
-      assert.ok(d.message.includes('0.2.8') && d.message.includes('0.2.10') && d.message.includes('0.2.9'), lang);
-      assert.ok(!/\{\w+\}/.test(d.detail + d.title + d.message), `${lang}: ${d.detail}`);
+      const d = appDialog(t, { edition, platform, arch, desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
+      assert.ok(d.detail.includes('0.2.8') && d.detail.includes('0.2.10') && d.detail.includes('0.2.9'), lang);
+      assert.ok(!/\{\w+\}/.test(d.detail + d.title + d.message + d.buttons.join()), `${lang}: ${d.detail}`);
       if (lang !== 'en') assert.notEqual(d.title, en('compatMismatchTitle'), lang);
-      for (const line of compatAboutLines(t, { desktop: '0.2.8', server: '0.2.10', required: '0.2.9' })) assert.ok(!/\{\w+\}/.test(line), lang);
+      const ok = appDialog(t, { edition, platform, arch, desktop: '0.2.9', server: '0.2.10', required: '0.2.9' });
+      assert.ok(!/\{\w+\}/.test(ok.detail + ok.title), lang);
     }
-    for (const k of ['copyCommands', 'openGuide', 'later']) assert.ok(t(k).trim(), lang);
+    for (const k of ['copyCommands', 'openGuide', 'later', 'ignoreVersion']) assert.ok(t(k).trim(), lang);
+    if (lang !== 'en') assert.notEqual(t('ignoreVersion'), en('ignoreVersion'), lang);
   }
 });

@@ -833,3 +833,163 @@ test('Settings → Reader defaults: plain opens use the chosen view; a line from
     await put({ docView: 'preview', paperView: 'pdf' });
   }
 });
+
+// ---------------------------------------------------------------------------
+// A deleted file in an open tab, the trash, and the Send button's state.
+
+const exists = (rel) => fs.existsSync(path.join(repo, rel));
+const tabDeleted = (page, name) => page.eval(`[...document.querySelectorAll('[role=tab][data-tab-id]')].some((e) => e.textContent.includes(${q(name)}) && !!e.querySelector('.tab-title.deleted'))`);
+const barShown = (page) => page.eval(`!!document.querySelector('[data-deleted-bar]')`);
+const clickEl = (page, expr) => page.eval(`(() => { const el = ${expr}; if (!el) throw new Error('not found: ' + ${q(expr)}); el.click(); return true; })()`);
+
+test('a file deleted on disk: its tabs (preview and source) show it at once; typing does not recreate it, Save Again does; back on disk, the bar goes', { skip }, async () => {
+  fs.writeFileSync(path.join(repo, 'gone-a.md'), '# Gone A\n\nAlpha text.\n');
+  fs.writeFileSync(path.join(repo, 'gone-b.md'), '# Gone B\n\nBeta text.\n');
+  const page = await openPage(['gone-a.md', 'gone-b.md']);
+  // gone-b in source, gone-a stays in preview.
+  await page.click('[data-view=source]');
+  await page.waitFor(`!!document.querySelector('.cm-content')`);
+  fs.rmSync(path.join(repo, 'gone-a.md'));
+  fs.rmSync(path.join(repo, 'gone-b.md'));
+  // Both tabs at once, without switching: struck-through titles, and the bar above the active one.
+  await page.waitFor(`[...document.querySelectorAll('[role=tab][data-tab-id] .tab-title.deleted')].length === 2 && !!document.querySelector('[data-deleted-bar]')`, 8000);
+  assert.ok(await page.eval(`document.querySelector('.cm-content').textContent.includes('Beta text.')`), 'the content stays readable');
+  assert.ok(!(await page.eval(`!!document.querySelector('[data-deleted-bar] [data-action=save-again]')`)), 'no unsaved edits: no Save Again');
+  // Typing autosaves no more: the file stays deleted, and the bar offers Save Again.
+  await page.eval(`document.querySelector('.cm-content').focus()`);
+  await page.type('Typed after the delete. ');
+  await page.waitFor(`!!document.querySelector('[data-deleted-bar] [data-action=save-again]')`, 5000);
+  await new Promise((r) => setTimeout(r, 2500));
+  assert.ok(!exists('gone-b.md'), 'not recreated by the autosave');
+  await page.click('[data-deleted-bar] [data-action=save-again]');
+  await page.waitFor(`!document.querySelector('[data-deleted-bar]')`, 5000);
+  assert.ok(exists('gone-b.md'));
+  assert.match(fs.readFileSync(path.join(repo, 'gone-b.md'), 'utf8'), /Typed after the delete\./);
+  assert.ok(!(await tabDeleted(page, 'gone-b.md')));
+  // gone-a (preview): the bar is there when its tab is shown; written back on disk, the bar goes and the preview reloads.
+  await clickEl(page, `[...document.querySelectorAll('[role=tab][data-tab-id]')].find((e) => e.textContent.includes('gone-a.md'))`);
+  await page.waitFor(`!!document.querySelector('[data-deleted-bar]') && [...document.querySelectorAll('.md-doc p')].some((p) => p.textContent.includes('Alpha text.'))`);
+  fs.writeFileSync(path.join(repo, 'gone-a.md'), '# Gone A\n\nAlpha is back.\n');
+  await page.waitFor(`!document.querySelector('[data-deleted-bar]') && [...document.querySelectorAll('.md-doc p')].some((p) => p.textContent.includes('Alpha is back.'))`, 8000);
+  assert.ok(!(await tabDeleted(page, 'gone-a.md')));
+  assert.deepEqual(page.errors, []);
+  fs.rmSync(path.join(repo, 'gone-a.md'), { force: true });
+  fs.rmSync(path.join(repo, 'gone-b.md'), { force: true });
+});
+
+test('a delete followed at once by a recreate (an atomic save) shows no bar', { skip }, async () => {
+  fs.writeFileSync(path.join(repo, 'atomic.md'), '# Atomic\n\nFirst version.\n');
+  const page = await openPage(['atomic.md']);
+  for (let i = 0; i < 3; i++) {
+    fs.rmSync(path.join(repo, 'atomic.md'));
+    fs.writeFileSync(path.join(repo, 'atomic.md'), `# Atomic\n\nVersion ${i + 2}.\n`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  await page.waitFor(`[...document.querySelectorAll('.md-doc p')].some((p) => p.textContent.includes('Version 4.'))`, 8000);
+  await new Promise((r) => setTimeout(r, 2000));
+  assert.ok(!(await barShown(page)), 'no bar');
+  assert.ok(!(await tabDeleted(page, 'atomic.md')));
+  assert.deepEqual(page.errors, []);
+  fs.rmSync(path.join(repo, 'atomic.md'), { force: true });
+});
+
+test('delete in the file tree: no confirmation, Undo brings it back (its tab recovers); Recently Deleted restores and deletes permanently', { skip }, async () => {
+  fs.writeFileSync(path.join(repo, 'trash-me.md'), '# Trash me\n\nTo be deleted.\n');
+  const page = await openPage(['trash-me.md']);
+  const row = `.panel-body.tree .tree-row[data-path="trash-me.md"]`;
+  const deleteRow = async () => {
+    await page.waitFor(`!!document.querySelector(${q(row)})`);
+    await page.click(row, { button: 'right' });
+    await page.waitFor(`!!document.querySelector('.context-menu [data-action=delete]')`, 3000);
+    await page.click('.context-menu [data-action=delete]');
+    await page.waitFor(`!document.querySelector(${q(row)})`, 5000);
+    assert.ok(!(await page.eval(`!!document.querySelector('.modal')`)), 'no confirmation');
+    assert.ok(!exists('trash-me.md'));
+  };
+  await deleteRow();
+  // Its open tab says so; the toast offers Undo.
+  await page.waitFor(`!!document.querySelector('[data-deleted-bar]')`, 5000);
+  await page.waitFor(`!!document.querySelector('.toast [data-action=undo-delete]')`);
+  await clickEl(page, `[...document.querySelectorAll('.toast [data-action=undo-delete]')].at(-1)`);
+  await page.waitFor(`!!document.querySelector(${q(row)}) && !document.querySelector('[data-deleted-bar]')`, 8000);
+  assert.equal(fs.readFileSync(path.join(repo, 'trash-me.md'), 'utf8'), '# Trash me\n\nTo be deleted.\n');
+  // Recently Deleted: Restore.
+  await deleteRow();
+  await page.click('[data-action=recently-deleted]');
+  await page.waitFor(`!!document.querySelector('.trash-dialog [data-trash-item="trash-me.md"]')`);
+  await page.click('.trash-dialog [data-trash-item="trash-me.md"] [data-action=restore]');
+  await page.waitFor(`!document.querySelector('.trash-dialog [data-trash-item="trash-me.md"]') && !!document.querySelector(${q(row)})`, 8000);
+  assert.ok(exists('trash-me.md'));
+  // Delete Permanently (asks first): gone from the list and from the trash folder.
+  await clickEl(page, `[...document.querySelectorAll('.trash-dialog .modal-actions .btn.primary')].at(-1)`); // Close
+  await page.waitFor(`!document.querySelector('.trash-dialog')`);
+  await deleteRow();
+  await page.click('[data-action=recently-deleted]');
+  await page.waitFor(`!!document.querySelector('.trash-dialog [data-trash-item="trash-me.md"]')`);
+  await page.click('.trash-dialog [data-trash-item="trash-me.md"] [data-action=delete-permanently]');
+  await page.waitFor(`document.querySelectorAll('.modal').length === 2`);
+  await clickEl(page, `[...document.querySelectorAll('.modal-back')].at(-1).querySelector('.modal-actions .btn.primary')`);
+  await page.waitFor(`!document.querySelector('.trash-dialog [data-trash-item="trash-me.md"]')`, 5000);
+  const trashDir = path.join(repo, '.webaitex-local', 'trash');
+  const left = fs.readdirSync(trashDir).filter((id) => /^\d{8}T/.test(id)).filter((id) => JSON.parse(fs.readFileSync(path.join(trashDir, id, 'meta.json'), 'utf8')).path === 'trash-me.md');
+  assert.deepEqual(left, []);
+  assert.ok(!exists('trash-me.md'));
+  assert.deepEqual(page.errors, []);
+});
+
+/** The state of the agent panel's Send and of the open Note's Claude Send. */
+const sendStates = (page) => page.eval(`({
+  panel: (document.querySelector('.agent-panel[data-agent=claude] [data-action=send]') || {}).dataset?.sendState || null,
+  note: (document.querySelector('.note-card.popup .note-send [data-agent=claude]') || {}).dataset?.sendState || null,
+})`);
+
+test('the Note\'s Send says Queue like the panel while a reply runs, and its message is queued; Send again after the reply', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  fs.writeFileSync(scripts, JSON.stringify([{ pause: 12000, blocks: [{ type: 'text', text: 'A slow reply.' }] }]));
+  await sendToClaude(page, 'Take your time.');
+  await page.waitFor(`!!document.querySelector('.agent-panel .running-line')`);
+  await page.click('[data-activity=files]');
+  await writeNote(page, 'Second paragraph');
+  await page.eval(`document.querySelector('.note-card.popup textarea').focus()`);
+  await page.type('Queued from a Note.');
+  // Claude's button (the full one, or the small one when Codex leads): Queue, as its panel says.
+  await page.waitFor(`(() => { const b = document.querySelector('.note-card.popup .note-send [data-agent=claude]'); return b && b.dataset.sendState === 'queue' && (b.classList.contains('send-icon') ? /^Queue for Claude Code/.test(b.title) && b.classList.contains('queues') : /^Queue/.test(b.textContent)); })()`);
+  await page.click('.note-card.popup .note-send [data-agent=claude]');
+  // It lands in the queue (shown in the panel), and the panel says Queue too.
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=claude]')`);
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] [data-queue-id]')].some((e) => e.textContent.includes('Queued from a Note.'))`, 4000);
+  assert.equal((await sendStates(page)).panel, 'queue');
+  // The reply ends, the queued message goes out and is answered: Send again, in the panel and in a new Note.
+  await page.waitFor(`![...document.querySelectorAll('.agent-panel[data-agent=claude] [data-queue-id]')].length && !document.querySelector('.agent-panel .running-line')`, 20000);
+  await idle(page);
+  assert.equal((await sendStates(page)).panel, 'send');
+  await page.click('[data-activity=files]');
+  await writeNote(page, 'Fourth paragraph');
+  assert.equal((await sendStates(page)).note, 'send');
+  assert.deepEqual(page.errors, []);
+});
+
+test('a failed item left in the queue, nothing running: the panel and a Note say Queue', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  fs.writeFileSync(scripts, JSON.stringify([{ pause: 6000, blocks: [{ type: 'text', text: 'Still working.' }] }]));
+  await sendToClaude(page, 'Another slow one.');
+  await page.waitFor(`!!document.querySelector('.agent-panel .running-line')`);
+  // Queue a message whose draft does not exist: when the reply ends, sending it fails and it stays in the queue.
+  await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=claude]').dataset.sessionId`);
+  const sessionId = await page.eval(`document.querySelector('.agent-panel[data-agent=claude]').dataset.sessionId`);
+  const post = (url, body) => fetch(`${base}${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) }).then(async (r) => { const text = await r.text(); assert.ok(r.ok, `${url}: ${r.status} ${text}`); return JSON.parse(text); });
+  const queues = async () => (await (await fetch(`${base}/api/agents/queues?repo=${encodeURIComponent(repo)}`)).json()).queues;
+  await post('/api/agents/queue', { action: 'add', agent: 'claude', repo, sessionId, draftId: '00000000-0000-4000-8000-000000000000', item: { text: 'A lost draft.' } });
+  await idle(page);
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] [data-queue-id]')].some((e) => e.textContent.includes('A lost draft.'))`, 8000);
+  assert.ok(!(await page.eval(`!!document.querySelector('.agent-panel .running-line')`)), 'nothing running');
+  assert.equal((await sendStates(page)).panel, 'queue');
+  await page.click('[data-activity=files]');
+  await writeNote(page, 'Third paragraph');
+  assert.equal((await sendStates(page)).note, 'queue');
+  // Clean up: the failed item leaves the queue; Send again.
+  for (const c of await queues()) for (const it of c.items) if (it.text === 'A lost draft.') await post('/api/agents/queue', { action: 'remove', agent: 'claude', repo, key: c.key, id: it.id });
+  await page.waitFor(`(document.querySelector('.note-card.popup .note-send [data-agent=claude]') || {}).dataset?.sendState === 'send'`, 5000);
+  assert.deepEqual(page.errors, []);
+});

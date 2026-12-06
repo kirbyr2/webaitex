@@ -334,7 +334,9 @@ test('server: the normal queue while the agent replies still works, and Reset dr
 test('the client: Send at, the status line, Force send now, the popover and no CLI retry watchdog', () => {
   const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
   const panel = read('web/components/AgentPanel.jsx');
-  assert.match(panel, /t\('Send at \{t\}', \{ t: holdClock\(hold\.until\) \}\)/);
+  // Send at: the panel's label comes from the shared sendButtonState (web/sendstate.js, test/sendstate.test.js).
+  assert.match(panel, /sendButtonState\(chat/);
+  assert.match(read('web/sendstate.js'), /t\('Send at \{t\}', \{ t: at \}\)/);
   assert.match(panel, /t\('Sends at \{t\}', \{ t: holdClock\(hold\.until\) \}\)/);
   assert.match(panel, /t\('in \{d\}', \{ d: holdDuration\(hold\.until\) \}\)/);
   assert.match(panel, /t\('Force send now'\)/);
@@ -344,7 +346,8 @@ test('the client: Send at, the status line, Force send now, the popover and no C
   assert.match(panel, /t\('Delivered through the channels enabled in Settings → Notifications\.'\)/);
   assert.match(panel, /Allow all \(in sandbox\)/);
   const actions = read('web/actions.js');
-  assert.match(actions, /holdWaiting\(cur\.hold\)/);
+  assert.match(actions, /if \(sendQueues\(cur\)\)/);
+  assert.match(read('web/sendstate.js'), /holdWaiting\(chat\.hold\)/);
   assert.doesNotMatch(actions, /drainQueue/, 'the server sends the queue');
   assert.match(read('web/components/Notifications.jsx'), /usageLimit: 'Usage limit'/);
   // The CLI must end the turn with the limit.

@@ -140,7 +140,9 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
 
   useEffect(() => {
     let live = true;
-    setDoc(null); setError(null);
+    setError(null);
+    // A changed file replaces the document once loaded; one that cannot be
+    // loaded (deleted) keeps the one shown.
     loadDjvu(url).then((d) => { if (live) setDoc(d); }).catch((e) => { if (live) setError(e.message || String(e)); });
     return () => { live = false; };
   }, [url]);
@@ -401,7 +403,7 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
     if (y < el.scrollTop + 30 || y > el.scrollTop + el.clientHeight - 60) { el.scrollTop = Math.max(0, y - el.clientHeight / 3); updateVisible(); }
   }, [findCurrent, doc]);
 
-  if (error) return <div class="pdf-viewer empty"><div class="pdf-empty error">{t('This DjVu file cannot be opened: {e}', { e: error })}</div></div>;
+  if (error && !doc) return <div class="pdf-viewer empty"><div class="pdf-empty error">{t('This DjVu file cannot be opened: {e}', { e: error })}</div></div>;
   const outline = doc ? doc.outline() : EMPTY;
   const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
   const visibleNotes = notes.filter((n) => n.pdfVersion === version);

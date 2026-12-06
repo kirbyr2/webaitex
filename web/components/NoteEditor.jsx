@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
 import { useStore, setState, getState } from '../store.js';
-import { updateNote, deleteNote, errorToast, findNote, attachmentUrl, addImages, droppedImages, unreadableImageToast } from '../actions.js';
+import { updateNote, deleteNote, errorToast, findNote, attachmentUrl, addImages, droppedImages, unreadableImageToast, sendButtonState, sendChat } from '../actions.js';
 import { noteUsesCapture } from '../../shared/draftmodel.js';
 import { captureNote, noteHasText } from '../notes.js';
 import { visibleAgents } from '../../shared/activity.js';
@@ -203,6 +203,8 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   const dragProps = { onPointerDown: (e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) pressElement(e, note.id, { source: rootRef.current || e.currentTarget.closest('.note-card') }); } };
   const sendKey = useStore((s) => JSON.stringify(noteSendControls(s)));
   const sendCtl = JSON.parse(sendKey);
+  // Each agent's Send, Queue or Send at, as its panel shows it (live: a reply ending turns Queue back into Send).
+  const sendStates = JSON.parse(useStore((s) => JSON.stringify(Object.fromEntries(sendCtl.controls.map(({ agent: a }) => [a, sendButtonState(sendChat(s, a), { count: total > 1 ? total : 0, agent: a })])))));
   const inputRef = useRef();
   const rootRef = useRef();
   const quoteRef = useRef();
@@ -449,10 +451,11 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
           <span class="spacer" />
           <div class="note-send" data-controls={sendKey}>
             {sendCtl.controls.filter((c) => !mobile || c.primary).map(({ agent: a, primary }) => {
-              const label = t('Send to {a}', { a: AGENT_NAMES[a] });
+              const st = sendStates[a] || { kind: 'send', label: t('Send'), iconTip: t('Send to {a}', { a: AGENT_NAMES[a] }) };
+              const label = st.kind === 'send' ? t('Send to {a}', { a: AGENT_NAMES[a] }) : st.iconTip;
               return primary
-                ? <button key={a} class={`btn send-btn send-${a}`} data-agent={a} disabled={sending} title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); sendTo(a); }}>{total > 1 ? t('Send ({n})', { n: total }) : t('Send')}</button>
-                : <button key={a} class={`btn icon send-icon send-${a}`} data-agent={a} disabled={sending} title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); sendTo(a); }}><IconSend size={15} /></button>;
+                ? <button key={a} class={`btn send-btn send-${a}`} data-agent={a} data-send-state={st.kind} disabled={sending} title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); sendTo(a); }}>{st.label}</button>
+                : <button key={a} class={`btn icon send-icon send-${a}${st.kind !== 'send' ? ' queues' : ''}`} data-agent={a} data-send-state={st.kind} disabled={sending} title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); sendTo(a); }}><IconSend size={15} /></button>;
             })}
           </div>
         </div>

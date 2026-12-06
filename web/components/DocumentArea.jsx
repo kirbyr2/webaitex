@@ -10,8 +10,9 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import {
   activateTab, closeTab, moveTab, updateTab, toolActionDone, getDraft, activeDraftId, noteOnDoc, errorToast, toast, sendDraft, targetAgent, openNoteAgent, validSplit, splitTab, focusSplitPane, setSplitRatio, copyText, scheduleWorkspaceSave, stepDocumentTab, openIndependentPreview,
-  savePdfMargins,
+  savePdfMargins, tabFiles,
 } from '../actions.js';
+import { saveFileAgain } from './TextFilePane.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { flushPendingSaves } from './TextFilePane.jsx';
 import { clickTip, viewPref, keyLabel, keyBinding } from '../prefs.js';
@@ -95,6 +96,7 @@ export function TabBar() {
   const tabs = useStore((s) => s.tabs || []);
   const activeId = useStore((s) => s.activeTabId);
   const split = useStore((s) => validSplit(s));
+  const deleted = useStore((s) => s.deletedFiles) || {};
   const strip = useRef(null);
   // Swipes and wheel steps over the strip pan it or select the adjacent tab.
   useStripGestures(strip, stepDocumentTab);
@@ -119,7 +121,7 @@ export function TabBar() {
               onClick={() => activateTab(tab.id)} onAuxClick={(e) => { if (e.button === 1) closeTab(tab.id); }} onContextMenu={(e) => tabMenu(e, tab)}
               title={`${tab.root || tab.path}\n${clickTip(t('show this tab'), t('move, reveal, copy the path or close other tabs'))}`}>
               {side && <span class="tab-side" aria-label={side === 'left' ? t('Left pane') : t('Right pane')}>{side === 'left' ? '◧' : '◨'}</span>}
-              <span class="tab-title">{tab.title}</span>
+              <span class={`tab-title${tabFiles(tab).some((p) => deleted[p]) ? ' deleted' : ''}`}>{tab.title}</span>
               <button class="tab-close" title={t('Close {name}', { name: tab.title })} aria-label={t('Close {name}', { name: tab.title })} onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}><IconClose size={14} /></button>
             </div>
           );
@@ -486,7 +488,26 @@ function FileTab({ tab }) {
   );
 }
 
-export function TabContent({ tab }) {
+/**
+ * A tab whose file was deleted (actions.js checkDeleted): the bar above its
+ * content, which stays readable. Close closes the tab; Save Again (with
+ * unsaved edits) writes the edits back to disk.
+ */
+function DeletedBar({ tab }) {
+  const gone = useStore((s) => tabFiles(tab).filter((p) => s.deletedFiles && s.deletedFiles[p]).join('\n'));
+  const unsaved = useStore((s) => tabFiles(tab).filter((p) => s.deletedFiles && s.deletedFiles[p] && s.dirtyFiles && s.dirtyFiles[p]).join('\n'));
+  if (!gone) return null;
+  return (
+    <div class="file-banner warn deleted-bar" data-deleted-bar role="status" title={gone}>
+      <span>{t('This file was deleted')}</span>
+      <button class="btn small" data-action="close-deleted" onClick={() => closeTab(tab.id)}>{t('Close')}</button>
+      {unsaved && <button class="btn small" data-action="save-again" title={t('Write your unsaved edits back to disk')}
+        onClick={() => Promise.all(unsaved.split('\n').map((p) => saveFileAgain(p))).catch(errorToast)}>{t('Save Again')}</button>}
+    </div>
+  );
+}
+
+function TabBody({ tab }) {
   if (tab.type === 'paper') return <PaperTab key={tab.id} tab={tab} />;
   if (tab.type === 'pdf') return <PdfTab key={tab.id} tab={tab} />;
   if (tab.type === 'markdown') return <MarkdownTab key={tab.id} tab={tab} />;
@@ -494,6 +515,10 @@ export function TabContent({ tab }) {
   if (tab.type === 'djvu') return <DjvuTab key={tab.id} tab={tab} />;
   if (tab.type === 'compare') return <CompareTab key={tab.id} tab={tab} />;
   return <FileTab key={tab.id} tab={tab} />;
+}
+
+export function TabContent({ tab }) {
+  return <><DeletedBar tab={tab} /><TabBody key={tab.id} tab={tab} /></>;
 }
 
 /** One half of the side-by-side layout. Pointer or keyboard focus makes it the active tab. */

@@ -15,8 +15,9 @@ import { t, fmtAgo } from '../i18n.js';
 import { isMac } from '../prefs.js';
 import { openRepo, openDirectoryWorkspace, closeRepo, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, REPO_FILES_MIME } from '../actions.js';
 import {
-  IconFolder, IconFile, IconChevronRight, IconChevronDown, IconChevronLeft, IconUpload, IconSort, IconNewFolder, IconRefresh, IconRepo, IconPdf, IconLink, IconPlus, IconCodex, IconClaude,
+  IconFolder, IconFile, IconChevronRight, IconChevronDown, IconChevronLeft, IconUpload, IconSort, IconNewFolder, IconRefresh, IconRepo, IconPdf, IconLink, IconPlus, IconCodex, IconClaude, IconTrash,
 } from './icons.jsx';
+import { deleteWithUndo, openTrash } from '../trash.js';
 
 // ---------------------------------------------------------------------------
 // Uploads with conflict handling (shared by Upload Files and paste).
@@ -165,10 +166,8 @@ async function openTreeMenu(ev, e) {
     const to = (e.path.includes('/') ? `${e.path.slice(0, e.path.lastIndexOf('/'))}/` : '') + name;
     try { await api.post('/api/repo/rename', { repo: repo.path, from: e.path, to }); } catch (err) { errorToast(err); }
   };
-  const del = async () => {
-    if (!(await confirmDialog(t('Delete'), t('Delete {p}? This cannot be undone.', { p: e.path }), { okLabel: t('Delete') }))) return;
-    try { await api.post('/api/repo/delete', { repo: repo.path, path: e.path }); } catch (err) { errorToast(err); }
-  };
+  // No confirmation: it goes to the trash, and the toast offers Undo.
+  const del = () => deleteWithUndo([e.path], (permanent) => api.post('/api/repo/delete', { repo: repo.path, path: e.path, permanent }));
   const entryItem = e.isDir
     ? { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: repo.path }) }
     : !isEntryName(e.name) ? { label: t('Create WebAiTeX Entry for This File…'), action: 'create-file-entry', onClick: () => openEntryDialog({ repo: repo.path, file: e.path }) } : null;
@@ -183,7 +182,7 @@ async function openTreeMenu(ev, e) {
     !e.isDir && isEntryName(e.name) && { label: t('Open the project this entry names'), action: 'open-entry', onClick: () => openEntryFile(`${repo.path}/${e.path}`) },
     { sep: true },
     { label: t('Rename…'), onClick: rename },
-    { label: t('Delete'), danger: true, onClick: del },
+    { label: t('Delete'), action: 'delete', danger: true, onClick: del },
   ], { label: e.name, className: 'tree-menu' });
 }
 
@@ -277,6 +276,7 @@ export function FileTree() {
             ], { label: t('New file') });
           }}><IconPlus size={15} /></button>
         <button class="btn icon" title={t('New folder in the selected folder')} aria-label={t('New folder')} onClick={() => newEntry(selectedDir, 'dir')}><IconNewFolder size={15} /></button>
+        <button class="btn icon" data-action="recently-deleted" title={t('Recently Deleted: restore what was deleted here')} aria-label={t('Recently Deleted')} onClick={() => openTrash(repo.path)}><IconTrash size={15} /></button>
         <button class="btn icon" title={t('Refresh the file tree')} aria-label={t('Refresh the file tree')} onClick={() => setState((s) => ({ treeVersion: (s.treeVersion || 0) + 1 }))}><IconRefresh size={15} /></button>
         <input ref={fileRef} type="file" multiple hidden onChange={async (e) => { const fl = [...e.currentTarget.files]; e.currentTarget.value = ''; await uploadFiles(selectedDir, fl); }} />
       </div>

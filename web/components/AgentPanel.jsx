@@ -9,7 +9,7 @@ import {
   CONV_KEY, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
-  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog,
+  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { clickTip, isMac } from '../prefs.js';
@@ -781,6 +781,8 @@ export function AgentPanel({ agent }) {
   const cKey = chatKey(agent, sessionId);
   const numbered = draft.notes;
   const hasImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
+  // Send, Queue or Send at: the same decision as sendDraft's (and a Note's Send).
+  const sendState = sendButtonState(chat, { count: numbered.length });
   // While Claude Code works on a nonempty draft: Queue (Enter) and BTW (Cmd/Ctrl+Enter).
   const btwMode = agent === 'claude' && running && !draftEmpty && !!sessionId;
 
@@ -846,7 +848,7 @@ export function AgentPanel({ agent }) {
   const lastAssistant = (() => { for (let k = msgs.length - 1; k >= 0; k -= 1) if (msgs[k].role === 'assistant') return k; return -1; })();
 
   return (
-    <div class="agent-panel" data-agent={agent} ref={panelRef}>
+    <div class="agent-panel" data-agent={agent} data-session-id={sessionId || undefined} ref={panelRef}>
       <div class="agent-head">
         <span class="agent-icon">{agent === 'claude' ? <IconClaude size={16} /> : <IconCodex size={16} />}</span>
         <div role="button" tabIndex={0} class="session-btn" data-tip={current ? undefined : t('Show conversation history')} aria-label={t('Show conversation history')} aria-expanded={showSessions}
@@ -971,7 +973,7 @@ export function AgentPanel({ agent }) {
             </span>
           )}
           <div class={`split-btn send-${agent}`} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!sending) setMenu(true); }}>
-            <button class="btn primary main" data-action="send" disabled={sending || foreign} title={clickTip(held ? t('queue this message; the queue is sent when the usage limit resets') : running ? t('queue this message; it is sent when the reply finishes') : t('send'), t('open send options'))} onClick={onSend}>{held && !hold.paused ? t('Send at {t}', { t: holdClock(hold.until) }) : (running || held) && !draftEmpty ? t('Queue') : numbered.length ? t('Send ({n})', { n: numbered.length }) : t('Send')}</button>
+            <button class="btn primary main" data-action="send" disabled={sending || foreign} data-send-state={sendState.kind} title={clickTip(sendState.tip, t('open send options'))} onClick={onSend}>{sendState.label}</button>
             <button class="btn primary arrow" disabled={sending} title={clickTip(t('open send options'), t('open send options'))} aria-label={t('More send options')} aria-haspopup="menu" onClick={() => setMenu(!menu)}><IconChevronDown size={14} /></button>
             <Popover open={menu} onClose={() => setMenu(false)} className="send-menu">
               {menuItems().map((it) => (it.sub || it.openAt

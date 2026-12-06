@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, getState, setState } from '../store.js';
 import { t } from '../i18n.js';
-import { errorToast, toast } from '../actions.js';
+import { errorToast, toast, setDeleted } from '../actions.js';
 import { editorDefaults, viewPref } from '../prefs.js';
 import { CodeEditor } from './CodeEditor.jsx';
 import { settled, editorUpdated } from '../edithistory.js';
@@ -14,6 +14,18 @@ const AUTOSAVE_MS = 900;
 // Panes with unsaved edits, so downloads and "Close other tabs" can save first.
 const liveSaves = new Set();
 
+/** Save Again (a deleted file's bar): write the unsaved edits of the panes on path back to disk. */
+export function saveFileAgain(path) {
+  return Promise.all([...liveSaves].filter((e) => e.path === path).map((e) => e.saveAgain()));
+}
+
+/** Whether a pane has unsaved edits (dirtyFiles: { path: true }, for the deleted file's bar). */
+function markDirty(path, dirty) {
+  const cur = !!(getState().dirtyFiles || {})[path];
+  if (cur === dirty) return;
+  setState((st) => { const d = { ...(st.dirtyFiles || {}) }; if (dirty) d[path] = true; else delete d[path]; return { dirtyFiles: d }; });
+}
+
 export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKeys, header, onCursor, searchMarks, sourceTools, onSourceNote, sourceAnchor, onFontSize, onUserScroll, onText, assist, onGestureNote }) {
   const repo = useStore((s) => s.repo);
   const fsChange = useStore((s) => s.fsChange);
@@ -23,6 +35,9 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
   const showStatus = useStore((s) => !!sourceTools && viewPref(sourceTools, 'showStatusBar', s) !== false);
   const showNumbers = useStore((s) => viewPref(sourceTools || {}, 'showLineNumbers', s) !== false);
   const wordWrap = useStore((s) => viewPref(sourceTools || {}, 'wordWrap', s) !== false);
+  const deleted = useStore((s) => !!(s.deletedFiles && s.deletedFiles[path]));
+  const deletedRef = useRef(deleted);
+  deletedRef.current = deleted;
   const [file, setFile] = useState({ loading: true });
   const [cursor, setCursor] = useState({ line: 1, column: 0, total: null });
   const textRef = useRef('');
@@ -41,6 +56,7 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
       saved.current = { text: r.text, mtimeMs: r.mtimeMs }; editorUpdated(repo.path, path, { mtimeMs: r.mtimeMs, writable: !!r.writable });
       textRef.current = r.text;
       dirtyRef.current = false;
+      markDirty(path, false);
       encodingRef.current = r.encoding || 'UTF-8';
       setFile({ loading: false, text: r.text, writable: r.writable, realPath: r.realPath, mtimeMs: r.mtimeMs, conflict: false, encoding: r.encoding || 'UTF-8' });
       onTextRef.current?.(r.text);
@@ -51,24 +67,31 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
 
   useEffect(() => { setFile({ loading: true }); load(); }, [path]);
 
-  const save = useCallback(async () => {
+  // again: Save Again, which writes a deleted file back; otherwise a deleted
+  // file is not saved (the server refuses to recreate it, too).
+  const save = useCallback(async (opts) => {
+    const again = !!(opts && opts.again === true);
     clearTimeout(timer.current);
     if (!dirtyRef.current || !file.writable) return;
+    if (deletedRef.current && !again) return;
     const text = textRef.current;
     const encoding = encodingRef.current;
     try {
-      const r = await api.put('/api/repo/file', { repo: repo.path, path, text, expectedMtime: saved.current.mtimeMs, encoding });
+      const r = await api.put('/api/repo/file', { repo: repo.path, path, text, expectedMtime: saved.current.mtimeMs, encoding, ...(again ? { recreate: true } : {}) });
+      if (again) setDeleted({ [path]: false });
       // A TeX encoding directive kept in step with the new encoding.
       const written = typeof r.text === 'string' ? r.text : text;
       saved.current = { text: written, mtimeMs: r.mtimeMs };
       editorUpdated(repo.path, path, { mtimeMs: r.mtimeMs });
       if (textRef.current === text) {
         dirtyRef.current = false;
+        markDirty(path, false);
         if (written !== text) { textRef.current = written; onTextRef.current?.(written); }
       }
       setFile((f) => ({ ...f, mtimeMs: r.mtimeMs, savedAt: Date.now(), dirty: dirtyRef.current, encoding: r.encoding || encoding, pendingEncoding: null, ...(written !== text && textRef.current === written ? { text: written } : {}) }));
     } catch (e) {
-      if (e.status === 409) setFile((f) => ({ ...f, conflict: true }));
+      if (e.status === 409 && e.data && e.data.deleted) setDeleted({ [path]: true }); // the tab's bar says so
+      else if (e.status === 409) setFile((f) => ({ ...f, conflict: true }));
       else if (e.status === 422 && e.data && e.data.unrepresentable) {
         // Nothing was written: report the characters and keep the previous encoding.
         const list = e.data.unrepresentable.slice(0, 6).map((c) => t('“{c}” at line {l}, column {k}', { c: c.char, l: c.line, k: c.column })).join('; ');
@@ -81,7 +104,7 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
 
   // Downloads and tab closing save pending edits first.
   useEffect(() => {
-    const entry = { path, flush: () => (dirtyRef.current ? save() : Promise.resolve()) };
+    const entry = { path, flush: () => (dirtyRef.current ? save() : Promise.resolve()), saveAgain: () => save({ again: true }) };
     liveSaves.add(entry);
     return () => liveSaves.delete(entry);
   }, [path, save]);
@@ -104,7 +127,7 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
     })();
   }, [fsChange]);
 
-  useEffect(() => () => { if (dirtyRef.current) save(); }, [path]);
+  useEffect(() => () => { if (dirtyRef.current) save(); markDirty(path, false); }, [path]);
 
   useEffect(() => {
     if (reveal && reveal.line && editorApi.current && !file.loading) {
@@ -173,6 +196,7 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
           textRef.current = text;
           onTextRef.current?.(text);
           dirtyRef.current = text !== saved.current.text;
+          markDirty(path, dirtyRef.current);
           clearTimeout(timer.current);
           timer.current = setTimeout(save, AUTOSAVE_MS);
         }}

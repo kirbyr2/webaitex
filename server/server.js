@@ -39,6 +39,7 @@ import { refPreview, linePreview } from './texrefpreview.js';
 import { lockOwner, releaseLock } from './codexlock.js';
 import * as fsops from './fsops.js';
 import * as shares from './shares.js';
+import * as trash from './trash.js';
 import * as entries from './entries.js';
 import { holdIndex, releaseIndex } from './fileindex.js';
 import { readMargins, writeMargins, validMargins } from './pdfmargins.js';
@@ -739,10 +740,60 @@ route('POST', '/api/fs/undo-move', async ({ body }) => {
   return r;
 });
 route('GET', '/api/fs/search', async ({ url }) => fsops.searchNames(absPath(q(url, 'path')), q(url, 'q')));
+// ---- The trash (trash.js): deleting moves to a repository's or the server's trash.
+const SERVER_TRASH = path.join(CONFIG_DIR, 'trash');
+/**
+ * Delete an entry: to its trash, or permanently (asked for, or an entry of a
+ * trash itself). Returns the trash item ({ id, path, trash: 'repo' | 'server',
+ * repo }) or null.
+ */
+async function trashOrRemove(abs, { permanent = false } = {}) {
+  const where = trash.trashFor(abs, SERVER_TRASH);
+  if (permanent || where.permanent) { await fsp.rm(abs, { recursive: true, force: false }); return null; }
+  const it = await trash.moveToTrash(where.dir, where.base, abs);
+  return { id: it.id, path: it.path, type: it.type, trash: where.base ? 'repo' : 'server', repo: where.base };
+}
+/** The trash a repository's file tree shows: its own (Git), else the server's (a folder workspace: its items only). */
+function trashOf(repoParam) {
+  if (!repoParam) return { dir: SERVER_TRASH, base: null, within: null };
+  const repo = repoOf(repoParam);
+  return files.isGitRepo(repo) ? { dir: trash.repoTrash(repo), base: repo, within: null } : { dir: SERVER_TRASH, base: null, within: repo };
+}
+const inTrashScope = (t, it) => !t.within || it.path.startsWith(t.within + path.sep);
+/** The ids asked for, limited to the items this view of the trash shows (a folder workspace: its own). */
+async function scopedIds(t, ids) {
+  const list = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
+  if (!t.within) return list;
+  const mine = new Set((await trash.listTrash(t.dir)).filter((it) => inTrashScope(t, it)).map((it) => it.id));
+  return list.filter((id) => mine.has(id));
+}
+route('GET', '/api/trash', async ({ url }) => {
+  const t = trashOf(q(url, 'repo'));
+  return { trash: t.base ? 'repo' : 'server', items: (await trash.listTrash(t.dir)).filter((it) => inTrashScope(t, it)) };
+});
+route('POST', '/api/trash/restore', async ({ body }) => {
+  const t = trashOf(body.repo);
+  const ids = await scopedIds(t, body.ids);
+  const resolution = ['replace', 'keep'].includes(body.resolution) ? body.resolution : null;
+  return trash.restoreItems(t.dir, t.base, ids, { resolution, trashExisting: (abs) => trashOrRemove(abs).then(() => shares.revokeForPath(abs)) });
+});
+route('POST', '/api/trash/delete', async ({ body }) => { const t = trashOf(body.repo); return trash.purgeItems(t.dir, await scopedIds(t, body.ids)); });
+route('POST', '/api/trash/empty', async ({ body }) => {
+  const t = trashOf(body.repo);
+  if (!t.within) return trash.emptyTrash(t.dir);
+  return trash.purgeItems(t.dir, (await trash.listTrash(t.dir)).filter((it) => inTrashScope(t, it)).map((it) => it.id));
+});
+/** Cleanup: the server's trash and the recent repositories' (only those with a trash/ folder). */
+async function cleanTrashes() {
+  for (const d of trash.trashesToClean(SERVER_TRASH, loadConfig().recentRepositories || [])) {
+    try { await trash.cleanTrash(d); } catch (e) { console.warn(`WebAiTeX: cleaning ${d}: ${e.message}`); }
+  }
+}
+
 route('POST', '/api/fs/delete', async ({ body }) => {
-  const r = await fsops.removeEntries(pathList(body.paths));
+  const r = await fsops.removeEntries(pathList(body.paths), (p) => trashOrRemove(p, { permanent: body.permanent === true }));
   for (const p of r.removed) shares.revokeForPath(p);
-  return r;
+  return { removed: r.removed, trashed: r.results.filter(Boolean) };
 });
 route('POST', '/api/fs/extract/inspect', async ({ body }) => fsops.inspectArchive(absPath(body.archive), absPath(body.dest)));
 route('POST', '/api/fs/extract', async ({ body }) => fsops.extract(absPath(body.archive), absPath(body.dest), {
@@ -866,6 +917,8 @@ route('POST', '/api/share/info', async () => { throw new HttpError(405, 'Share l
 route('POST', '/api/repo/open', async ({ body, session, req }) => {
   const repo = repoOf(body.repo);
   addRecentRepository(repo);
+  // Its trash is cleaned when it is opened (also outside the recent list).
+  if (fs.existsSync(trash.repoTrash(repo))) trash.cleanTrash(trash.repoTrash(repo)).catch(() => {});
   const ctx = getRepoContext(repo);
   auth.touch(session, clientIp(req), `Opened ${path.basename(repo)}`);
   // In-flight drafts come back as tabs before unreferenced attachments are removed.
@@ -887,7 +940,19 @@ route('GET', '/api/repo/file', async ({ url }) => {
 route('PUT', '/api/repo/file', async ({ body }) => {
   const repo = repoOf(body.repo);
   const abs = repoPath(repo, body.path);
-  return files.writeText(repo, abs, body.text, { expectedMtime: body.expectedMtime, encoding: body.encoding || null });
+  return files.writeText(repo, abs, body.text, { expectedMtime: body.expectedMtime, encoding: body.encoding || null, recreate: body.recreate === true });
+});
+// Whether files still exist (an open tab whose file was deleted): { exists: { path: bool } }.
+route('POST', '/api/repo/exists', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  const paths = Array.isArray(body.paths) ? body.paths.filter((p) => typeof p === 'string').slice(0, 500) : [];
+  const exists = {};
+  for (const p of paths) {
+    let abs;
+    try { abs = repoPath(repo, p); } catch { continue; }
+    exists[p] = fs.existsSync(abs);
+  }
+  return { exists };
 });
 route('POST', '/api/repo/create', async ({ body }) => {
   const repo = repoOf(body.repo);
@@ -915,9 +980,14 @@ route('POST', '/api/repo/rename', async ({ body }) => {
 });
 route('POST', '/api/repo/delete', async ({ body }) => {
   const repo = repoOf(body.repo);
-  await files.deleteEntry(repo, body.path);
-  shares.revokeForPath(repoPath(repo, body.path));
-  return { ok: true };
+  const paths = Array.isArray(body.paths) ? body.paths : [body.path];
+  const trashed = [];
+  for (const p of paths) {
+    const it = await files.deleteEntry(repo, p, (abs) => trashOrRemove(abs, { permanent: body.permanent === true }));
+    shares.revokeForPath(repoPath(repo, p));
+    if (it) trashed.push(it);
+  }
+  return { ok: true, trashed };
 });
 route('PUT', '/api/repo/upload', async ({ url, req }) => files.saveUpload(repoOf(q(url, 'repo')), q(url, 'dir') || '.', q(url, 'name'), q(url, 'conflict') || 'fail', req), { rawBody: true });
 route('GET', '/api/markdown/changes', async ({ url }) => markdownChange(repoOf(q(url, 'repo')), String(q(url, 'path') || '')));
@@ -1856,6 +1926,9 @@ export async function startServer({ host, port, local = false } = {}) {
   listening = { host: addr && typeof addr === 'object' ? addr.address : h, port: addr && typeof addr === 'object' ? addr.port : p, proto, overrides, startedAt: Date.now() };
   startControlSocket();
   sweepOrphanTempDirs();
+  // The trashes: at start, then once a day (no watching).
+  cleanTrashes();
+  setInterval(cleanTrashes, 24 * 3600 * 1000).unref();
   // Queues and usage-limit holds of before the restart: their timers run again, and idle queues send.
   queues.load();
   console.log(`WebAiTeX ${VERSION} listening on ${proto}://${h.includes(':') ? `[${h}]` : h}:${listening.port} (${MODE === 'local' ? 'local mode: no sign-in, this computer only' : 'authenticated mode'})`);

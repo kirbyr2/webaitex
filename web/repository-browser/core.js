@@ -217,11 +217,12 @@ export function downloadPaths(paths) {
 /** The containing Git repository of an absolute path, from a listing. */
 export const repoRootOf = (listing) => (listing && (listing.isRepo ? listing.path : listing.repoRoot)) || null;
 
-export async function confirmDeletePaths(paths) {
-  const { confirmDialog } = await import('../actions.js');
-  const ok = await confirmDialog(t('Delete {n} item(s)?', { n: paths.length }), paths.map((p) => p.split('/').pop()).join('\n'), { okLabel: t('Delete') });
-  if (!ok) return false;
-  try { await api.post('/api/fs/delete', { paths }); recordBlocked('delete'); return true; } catch (e) { errorToast(e); return false; }
+/** Delete (no confirmation): to the trash, with Undo in the toast (web/trash.js). */
+export async function deletePaths(paths) {
+  const { deleteWithUndo } = await import('../trash.js');
+  const ok = await deleteWithUndo(paths.map((p) => p.split('/').pop()), (permanent) => api.post('/api/fs/delete', { paths, permanent }));
+  if (ok) recordBlocked('delete');
+  return ok;
 }
 
 // ---------------------------------------------------------------------------

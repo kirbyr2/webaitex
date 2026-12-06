@@ -18,6 +18,9 @@ import { newViewPrefs, newTabView } from './prefs.js';
 import { visibleActivities, visibleAgents } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
+import { sendQueues, sendButtonState } from './sendstate.js';
+
+export { sendQueues, sendButtonState };
 
 let uid = 0;
 export const newId = (p = 'id') => `${p}${Date.now().toString(36)}${(uid++).toString(36)}`;
@@ -611,7 +614,7 @@ export async function applyStateReset(repoPath) {
   lastSaved = '';
   savedParts = {};
   setState({
-    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, pdfMargins: {}, paperStatus: {},
+    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, pdfMargins: {}, deletedFiles: {}, paperStatus: {},
     elementSelection: null, elementDrag: null, draftClose: null, activeNoteId: null, popupNoteId: null,
   });
   await openRepo(repoPath);
@@ -808,6 +811,55 @@ export function focusSplitPane(side) {
 export function setSplitRatio(ratio) {
   const cur = validSplit();
   if (cur) { setState({ docSplit: { ...cur, ratio } }); scheduleWorkspaceSave(); }
+}
+
+// ---- Deleted files in open tabs. A file an fs event names (or a folder
+// above it) is checked again about a second later: editors and agents often
+// save by deleting and recreating or renaming over it, so a file missing for a
+// moment is no deletion. deletedFiles: { path: true } while it is gone.
+
+/** The repository files a tab shows: a paper's main file and its TeX file, else its file. */
+export function tabFiles(tab) {
+  if (!tab || tab.guest || tab.type === 'compare') return [];
+  if (tab.type === 'paper') return [tab.root, tab.texFile].filter(Boolean);
+  return tab.path ? [tab.path] : [];
+}
+const tabFilesOf = (tabs) => new Set((tabs || []).flatMap(tabFiles));
+/** Whether one of a tab's files is deleted (its title is struck through, a bar says so). */
+export const tabDeleted = (s, tab) => tabFiles(tab).some((p) => s.deletedFiles && s.deletedFiles[p]);
+
+const deletedCheck = { timer: null, paths: new Set() };
+/** Files or folders changed (repository-relative): the open tabs' files among them are checked after delayMs. */
+export function checkDeleted(changed, delayMs = 1000) {
+  const s = getState();
+  if (!s.repo || !changed || !changed.length) return;
+  const open = [...tabFilesOf(s.tabs)].filter((p) => changed.some((c) => c === p || p.startsWith(`${c}/`)));
+  if (!open.length) return;
+  for (const p of open) deletedCheck.paths.add(p);
+  clearTimeout(deletedCheck.timer);
+  deletedCheck.timer = setTimeout(runDeletedCheck, delayMs);
+}
+async function runDeletedCheck() {
+  const repo = getState().repo;
+  const paths = [...deletedCheck.paths];
+  deletedCheck.paths.clear();
+  if (!repo || !paths.length) return;
+  let r;
+  try { r = await api.post('/api/repo/exists', { repo: repo.path, paths }); } catch { return; }
+  if (getState().repo !== repo) return;
+  setDeleted(Object.fromEntries(paths.filter((p) => p in r.exists).map((p) => [p, !r.exists[p]])));
+}
+/** Mark files deleted (true) or there again (false). */
+export function setDeleted(map) {
+  setState((st) => {
+    const d = { ...(st.deletedFiles || {}) };
+    let changed = false;
+    for (const [p, gone] of Object.entries(map)) {
+      if (gone && !d[p]) { d[p] = true; changed = true; }
+      if (!gone && d[p]) { delete d[p]; changed = true; }
+    }
+    return changed ? { deletedFiles: d } : {};
+  });
 }
 
 export function closeTab(id) {
@@ -1011,7 +1063,7 @@ export function handleLive(msg) {
       updateIn('buildOutput', msg.root, (cur) => `${cur || ''}${msg.chunk}`.slice(-200000));
       break;
     case 'fs':
-      if (s.repo) { filesChanged(s.repo.path, msg.paths); historyFilesChanged(s.repo.path, msg.paths); }
+      if (s.repo) { filesChanged(s.repo.path, msg.paths); historyFilesChanged(s.repo.path, msg.paths); checkDeleted(msg.paths); }
       // A computed repository size (overview) is out of date after a change.
       setState((st) => ({ treeVersion: (st.treeVersion || 0) + 1, fsChange: { paths: msg.paths, at: Date.now() }, ...(st.repo && st.repoSizes && st.repoSizes[st.repo.path] != null ? { repoSizes: { ...st.repoSizes, [st.repo.path]: undefined } } : {}) }));
       break;
@@ -1078,6 +1130,7 @@ export function handleLive(msg) {
       for (const conv of msg.queues || []) applyQueue(conv);
       loadMarkdownCounts();
       loadPdfMargins();
+      checkDeleted([...tabFilesOf(getState().tabs)], 0);
       break;
     case 'revoked':
       clearDirectoryCache();
@@ -1090,6 +1143,7 @@ export function handleLive(msg) {
         const open = [...new Set((s.tabs || []).flatMap((tab) => [tab.path, tabSourceFile(tab)]).filter(Boolean))];
         if (s.repo) historyFilesChanged(s.repo.path, open);
         setState((st) => ({ treeVersion: (st.treeVersion || 0) + 1, fsChange: { paths: open, at: Date.now() } }));
+        checkDeleted(open);
       }
       setState({ connected: true });
       if (s.repo) for (const tab of s.tabs || []) if (tab.type === 'paper') refreshPaper(tab.root);
@@ -1389,6 +1443,11 @@ export const chatKey = (agent, sessionId) => `${agent}:${sessionId || 'new'}`;
 // The selected conversation of each agent belongs to the repository: switching
 // document tabs keeps it shown, and the next message goes to it.
 export const CONV_KEY = 'repo';
+/** The conversation state a Send to agent goes to (sendDraft's), or null. */
+export function sendChat(s, agent) {
+  const c = (s.conversations || {})[CONV_KEY] || {};
+  return (s.chats || {})[chatKey(agent, c[agent] || null)] || null;
+}
 export function currentConversation(agent, _tab) {
   const c = (getState().conversations || {})[CONV_KEY] || {};
   return c[agent] || null;
@@ -1861,7 +1920,7 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   const pos = takeOutDraft(did);
   setState({ popupNoteId: null, activeNoteId: null, elementSelection: null });
   // A reply running, a queue, or a usage-limit hold: the server's queue takes it (at the end).
-  if (cur && (cur.running || (cur.queue || []).length || holdWaiting(cur.hold))) {
+  if (sendQueues(cur)) {
     updateIn('chats', key, (c) => ({ ...(c || {}), queue: [...((c && c.queue) || []), item] }));
     try {
       await saveWorkspaceAwait();

@@ -14,6 +14,8 @@ import { dropDjvu } from './djvu/engine.js';
 const versions = new Map(); // `${repo}\n${path}` -> number
 let epoch = 1;
 const text = new Map(); // key -> { version, promise }
+// The last text read of each file: a tab of a file deleted meanwhile still shows it (with its bar).
+const lastText = new Map(); // key -> the resolved value
 const key = (repo, path) => `${repo}\n${path}`;
 
 /** The current version of a file (stable until it changes). */
@@ -42,7 +44,10 @@ export function loadText(repo, path) {
   const v = docVersion(repo, path);
   const e = text.get(k);
   if (e && e.version === v) return e.promise;
-  const promise = api.get('/api/repo/file', { repo, path });
+  const promise = api.get('/api/repo/file', { repo, path }).then((r) => { lastText.set(k, r); return r; }, (e) => {
+    if (e.status === 404 && lastText.has(k)) return lastText.get(k);
+    throw e;
+  });
   text.set(k, { version: v, promise });
   promise.catch(() => { if (text.get(k) && text.get(k).promise === promise) text.delete(k); });
   return promise;
@@ -51,6 +56,7 @@ export function loadText(repo, path) {
 /** The last tab showing a file closed: free its text, documents and rendered pages. */
 export function releaseFile(repo, path) {
   text.delete(key(repo, path));
+  lastText.delete(key(repo, path));
   const match = (url) => {
     try {
       const q = new URL(url, location.href).searchParams;

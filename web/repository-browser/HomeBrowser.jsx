@@ -7,11 +7,12 @@ import { visibleAgents } from '../../shared/activity.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { promptText, errorToast, closeRepo, openDirectoryWorkspace } from '../actions.js';
+import { openTrash } from '../trash.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
 import { openShareDialog } from '../components/ShareDialog.jsx';
 import {
   crumbs, fmtSize, fmtTime, previewable, useSortRule, sortEntries, sortLabel, openSortMenu, isArchive, useDirectory, useDirScroll, recentOf, openGesture, copyDirectLink, directLink,
-  downloadPaths, repoRootOf, confirmDeletePaths, undoLast, recordRename, recordBlocked,
+  downloadPaths, repoRootOf, deletePaths, undoLast, recordRename, recordBlocked,
 } from './core.js';
 import { rootCheck, rootState, linkItems, linkable, linksFor, outsideTip, sharingAvailable } from '../links.js';
 import { UploadPanel, MoveDialog, extractArchive, droppedItems } from './transfer.jsx';
@@ -148,7 +149,7 @@ export function HomeBrowser({ workspace = null }) {
     if (!name) return;
     try { const r = await api.post('/api/fs/mkdir', { parent: listing.path, name }); recordBlocked('mkdir'); await load(listing.path); setSelected([r.path]); } catch (e) { errorToast(e); }
   };
-  const doDelete = async (paths) => { if (await confirmDeletePaths(paths)) { setSelected([]); refresh(); } };
+  const doDelete = async (paths) => { if (await deletePaths(paths)) { setSelected([]); refresh(); } };
   const doExtract = async (p) => { if (await extractArchive(p, listing.path)) refresh(); };
   const toggle = (e) => { anchor.current = entries.indexOf(e); setSelected((cur) => (cur.includes(e.path) ? cur.filter((x) => x !== e.path) : [...cur, e.path])); };
   const doRename = async (e) => {
@@ -201,7 +202,7 @@ export function HomeBrowser({ workspace = null }) {
     items.push({ label: t('Move to…'), onClick: () => setMoving(targets) });
     items.push({ label: t('Copy to…'), action: 'copy-to', onClick: () => setCopying(targets) });
     items.push({ sep: true });
-    items.push({ label: t('Delete…'), danger: true, onClick: () => doDelete(targets) });
+    items.push({ label: t('Delete'), danger: true, onClick: () => doDelete(targets) });
     openContextMenu(ev, items, { label: e.name });
   };
   const files = entries.filter((e) => !e.isDir).length;
@@ -239,6 +240,7 @@ export function HomeBrowser({ workspace = null }) {
         <button class="btn small" data-action="copy-to" disabled={!sel.length} onClick={() => setCopying(sel)}><IconCopy size={15} /> {t('Copy to…')}</button>
         <button class="btn small" data-action="extract" disabled={!oneArchive} title={oneArchive ? undefined : t('Select one ZIP, 7z, RAR or tar.gz archive')} onClick={() => doExtract(oneArchive)}><IconArchive size={15} /> {t('Extract')}</button>
         <button class="btn small" data-action="delete" disabled={!sel.length} onClick={() => doDelete(sel)}><IconTrash size={15} /> {t('Delete')}</button>
+        <button class="btn small" data-action="recently-deleted" title={t('Recently Deleted: restore what was deleted outside a repository, and whole repositories')} onClick={() => openTrash(null)}><IconTrash size={15} /> {t('Recently Deleted')}</button>
         <button class="btn small" data-action="undo" disabled={!undoEntry || !!undoEntry.blocked} title={undoTitle} onClick={doUndo}><IconUndo size={15} /> {t('Undo')}</button>
         <span class="spacer" />
         <button class="btn icon" data-action="sort" aria-haspopup="menu" title={`${t('Sort')}: ${sortLabel(rule)}`} aria-label={`${t('Sort')}: ${sortLabel(rule)}`}

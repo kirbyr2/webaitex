@@ -256,14 +256,16 @@ export async function searchNames(dir, query, { limit = 300, budget = 200000 } =
   return { path: root, results, truncated };
 }
 
-export async function removeEntries(paths) {
+/** Delete entries; remove(p): how (server.js: to the trash), its results in `results`. */
+export async function removeEntries(paths, remove = (p) => fsp.rm(p, { recursive: true, force: false })) {
   const list = paths.map(abs);
   for (const p of list) {
     if (p === '/' || isGitRepo(p) && p.split(path.sep).length <= 2) throw new HttpError(400, `Refusing to delete ${p}`);
     if (!exists(p)) throw new HttpError(404, `Not found: ${path.basename(p)}`);
   }
-  for (const p of list) await fsp.rm(p, { recursive: true, force: false });
-  return { removed: list };
+  const results = [];
+  for (const p of list) results.push(await remove(p));
+  return { removed: list, results };
 }
 
 // ---------------------------------------------------------------------------
