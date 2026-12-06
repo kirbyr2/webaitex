@@ -21,7 +21,7 @@ test('the names', () => {
   assert.match(pkg, new RegExp(`remote: \\{ productName: '${APP_NAMES.remote}'`));
 });
 
-test('the workflow builds both apps on v* tags with these names, after the tests, and checks them', () => {
+test('the workflow only builds both apps on v* tags with these names (after the smoke test), and checks them', () => {
   const wf = read('.github/workflows/desktop.yml');
   assert.match(wf, /tags: \['v\*'\]/);
   // Run again by hand for the same tag: that tag's commit, the same checks and upload.
@@ -33,7 +33,9 @@ test('the workflow builds both apps on v* tags with these names, after the tests
   assert.match(wf, /fetch-depth: 0/);
   assert.match(wf, /require\('\.\/electron\/package\.json'\)\.version/);
   assert.match(wf, /no desktop release/);
-  const order = ['npm ci', 'npm run build', 'npm test', 'npm run package:local', 'npm run package:remote', 'ditto -c -k --keepParent', 'codesign --verify --deep', 'CFBundleShortVersionString', 'gh release upload'];
+  // No test suite on GitHub: only the desktop apps' smoke test before packaging.
+  assert.doesNotMatch(wf, /npm test|npm run build/);
+  const order = ['npm ci', 'node --test test/smoke.test.js', 'npm run package:local', 'npm run package:remote', 'ditto -c -k --keepParent', 'codesign --verify --deep', 'CFBundleShortVersionString', 'gh release upload'];
   let at = -1;
   for (const step of order) { const i = wf.indexOf(step); assert.ok(i > at, `${step} in order`); at = i; }
   assert.match(wf, /releasefiles\.js'\)\.macZipName\('\$ed', process\.env\.VERSION\)/);

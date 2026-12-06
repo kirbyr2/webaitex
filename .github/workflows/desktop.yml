@@ -3,7 +3,9 @@
 # electron/), and attached to its GitHub Release as
 #   WebAiTeX-Local-<version>-mac-arm64.zip   (WebAiTeX.app)
 #   WebAiTeX-Remote-<version>-mac-arm64.zip  (WebAiTeX Remote.app)
-# The names come from electron/src/shared/releasefiles.js. The server and the
+# It only builds: the test suite runs before the release, not here (only
+# the desktop apps' smoke test, that their main process loads). The names
+# come from electron/src/shared/releasefiles.js. The server and the
 # web app are not packaged; other platforms and Intel Macs build from source.
 # A failed run is repeated for the same tag from the Actions tab (Run
 # workflow, or `gh workflow run desktop.yml -f tag=v<version>`): it builds
@@ -56,18 +58,12 @@ jobs:
         with:
           node-version: '22' # ≥ 22.12 (electron/package.json engines)
 
-      - name: Test
-        if: steps.release.outputs.build == 'true'
-        run: |
-          npm ci
-          npm run build # the web app (dist/ is not committed): the server's tests serve it
-          npm test
-
       - name: Build the apps
         if: steps.release.outputs.build == 'true'
         working-directory: electron
         run: |
           npm ci
+          node --test test/smoke.test.js # the main process loads (no test suite runs here)
           npm run package:local
           npm run package:remote
 
