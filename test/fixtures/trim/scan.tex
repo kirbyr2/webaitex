@@ -1,0 +1,9 @@
+% Trimmed reading fixture: a scanned page (an image, no text): only its
+% white margins go. scan.jpg comes from make-scan.mjs.
+\documentclass{article}
+\usepackage[paperwidth=8.5in,paperheight=11in,margin=0pt]{geometry}
+\usepackage{graphicx}
+\pagestyle{empty}
+\begin{document}
+\noindent\includegraphics[width=\paperwidth,height=\paperheight]{scan.jpg}
+\end{document}

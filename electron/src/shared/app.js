@@ -236,7 +236,7 @@ function createShell({ edition }) {
     const win = focusedWin();
     // Hidden in the background: say it when a window is shown again.
     if (win && !win.isVisible()) { win.once('show', () => warnIncompatible(pair)); return; }
-    const d = compatDialog(t, { edition, platform: process.platform, ...pair, checkout });
+    const d = compatDialog(t, { edition, platform: process.platform, arch: process.arch, ...pair, checkout });
     if (!d) return;
     noticeShown = true;
     let r;

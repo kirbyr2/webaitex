@@ -41,6 +41,7 @@ import * as fsops from './fsops.js';
 import * as shares from './shares.js';
 import * as entries from './entries.js';
 import { holdIndex, releaseIndex } from './fileindex.js';
+import { readMargins, writeMargins, validMargins } from './pdfmargins.js';
 import { codexServer } from './agents/codex.js';
 import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, workspaceDir, withoutDrafts, releaseSavedDraft } from './draftstore.js';
 import { createQueues } from './agentqueue.js';
@@ -926,6 +927,17 @@ route('POST', '/api/markdown/seen', async ({ body }) => {
   const repo = repoOf(body.repo);
   const rel = String(body.path || '');
   if (markMarkdownSeen(repo, rel, typeof body.id === 'string' ? body.id : null)) broadcastRepo(repo, { type: 'markdown-seen', path: rel });
+  return { ok: true };
+});
+// Trimmed reading: margins adjusted by hand, per PDF path (every device).
+route('GET', '/api/pdf/margins', async ({ url }) => ({ margins: readMargins(repoOf(q(url, 'repo'))) }));
+route('PUT', '/api/pdf/margins', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  const rel = relPath(repo, repoPath(repo, String(body.path || '')));
+  const margins = body.margins == null ? null : validMargins(body.margins);
+  if (body.margins != null && !margins) throw new HttpError(400, 'Invalid margins');
+  writeMargins(repo, rel, margins);
+  broadcastRepo(repo, { type: 'pdf-margins', path: rel, margins });
   return { ok: true };
 });
 route('GET', '/api/repo/workspace', async ({ url }) => ({ workspace: getRepoContext(repoOf(q(url, 'repo'))).loadWorkspace() }));

@@ -10,6 +10,7 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import {
   activateTab, closeTab, moveTab, updateTab, toolActionDone, getDraft, activeDraftId, noteOnDoc, errorToast, toast, sendDraft, targetAgent, openNoteAgent, validSplit, splitTab, focusSplitPane, setSplitRatio, copyText, scheduleWorkspaceSave, stepDocumentTab, openIndependentPreview,
+  savePdfMargins,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { flushPendingSaves } from './TextFilePane.jsx';
@@ -169,6 +170,9 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
 
   const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
   const showNav = useStore((s) => viewPref(tab, 'showPdfNav', s) !== false);
+  // Trimmed reading: on per view; margins adjusted by hand belong to the PDF (every device).
+  const trim = useStore((s) => viewPref(tab, 'trimMargins', s) !== false);
+  const margins = useStore((s) => (pdfPath && s.pdfMargins ? s.pdfMargins[pdfPath] || null : null));
   // The return position (per tab, see returnpos.js) and the Return button's display.
   const saved = useReturn(tab.id);
   const [btnAt, setBtnAt] = useState(null);
@@ -234,6 +238,9 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
         onLinkJump={(pos) => { setReturn(tab.id, pos); setBtnAt(Date.now()); }}
         onLinkNewTab={pdfPath ? ({ page, frac }, { background }) => openIndependentPreview(pdfPath, { page, frac, background }) : undefined}
         positionId={tab.id}
+        trim={trim}
+        margins={margins}
+        onMargins={pdfPath ? (m) => savePdfMargins(pdfPath, m) : null}
       />
       </div>
     </div>

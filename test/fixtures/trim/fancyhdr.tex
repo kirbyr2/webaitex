@@ -1,0 +1,16 @@
+% Trimmed reading fixture: a fancyhdr-style page (running head with the page
+% number and a rule, a repeated running foot), made with LaTeX's own page
+% style commands since fancyhdr itself is not needed for the layout.
+\documentclass{article}
+\usepackage{lipsum}
+\makeatletter
+\def\ps@fancy{%
+  \def\@oddhead{\vbox{\hbox to\textwidth{\small A Study of Trimmed Margins\hfil\thepage}\vskip 3pt\hrule\@height.4pt}}%
+  \let\@evenhead\@oddhead
+  \def\@oddfoot{\hfil\small Preprint, do not distribute\hfil}%
+  \let\@evenfoot\@oddfoot}
+\makeatother
+\pagestyle{fancy}
+\begin{document}
+\lipsum[1-12]
+\end{document}

@@ -6,7 +6,9 @@ import { t } from './i18n.js';
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 
-export const READER_DEFAULTS = { pdfZoom: 'fit-width', showLineNumbers: true, wordWrap: true, showStatusBar: true, syncScroll: false, mdZoom: 1, showPdfNav: true };
+export const READER_DEFAULTS = { pdfZoom: 'fit-width', showLineNumbers: true, wordWrap: true, showStatusBar: true, syncScroll: false, mdZoom: 1, showPdfNav: true, trimMargins: true, paperView: 'pdf', docView: 'preview' };
+export const PAPER_VIEWS = ['pdf', 'tex', 'split'];
+export const DOC_VIEWS = ['preview', 'source', 'split'];
 export const EDITOR_DEFAULTS = { fontSize: 14, tabWidth: 4, indentWithTabs: false };
 
 export function readerDefaults(s = getState()) { return { ...READER_DEFAULTS, ...((s.settings || {}).readerDefaults || {}) }; }
@@ -17,10 +19,29 @@ export function newViewPrefs(kind, s = getState()) {
   const r = readerDefaults(s);
   const e = editorDefaults(s);
   const p = { showLineNumbers: r.showLineNumbers, wordWrap: r.wordWrap, showStatusBar: r.showStatusBar, texFontSize: e.fontSize };
-  if (kind === 'paper' || kind === 'pdf') Object.assign(p, { zoom: r.pdfZoom, showPdfNav: r.showPdfNav });
+  if (kind === 'paper' || kind === 'pdf') Object.assign(p, { zoom: r.pdfZoom, showPdfNav: r.showPdfNav, trimMargins: r.trimMargins });
   if (kind === 'paper' || kind === 'markdown') p.syncScroll = r.syncScroll;
   if (kind === 'markdown') p.mdZoom = r.mdZoom;
   return p;
+}
+
+/**
+ * The view a newly opened tab starts in. kind: 'paper' | 'markdown' (also
+ * HTML). A request for a place keeps its own view: an explicit view, or a
+ * line (its source); a paper's .tex file other than the root opens in Source.
+ * A plain open uses Settings → Reader defaults (paperView, docView); a paper
+ * set to PDF without a PDF yet opens in Split.
+ */
+export function newTabView(kind, { view = null, line = null, hasPdf = false, isRoot = true } = {}, s = getState()) {
+  if (view) return view;
+  const r = readerDefaults(s);
+  if (kind === 'paper') {
+    if (!isRoot || line) return 'tex';
+    const v = PAPER_VIEWS.includes(r.paperView) ? r.paperView : 'pdf';
+    return v === 'pdf' && !hasPdf ? 'split' : v;
+  }
+  if (line) return 'split';
+  return DOC_VIEWS.includes(r.docView) ? r.docView : 'preview';
 }
 
 /** A view's value, falling back to the reader default for views opened before the setting existed. */

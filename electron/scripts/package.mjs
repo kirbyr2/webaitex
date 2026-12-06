@@ -1,8 +1,10 @@
 // Build a desktop edition for this computer (or --platform / --arch):
 //   node scripts/package.mjs --edition local|remote [--platform P] [--arch A] [--out DIR]
 // The app is staged in build/ (sources, edition.json, icons) and packaged
-// with @electron/packager into out/ (default). Nothing here is distributed:
-// each user's agent builds the app on their own machine.
+// with @electron/packager into out/ (default). GitHub Actions runs this for
+// Apple Silicon Macs at a release that changes electron/ and attaches the
+// zipped apps to its GitHub Release (.github/workflows/desktop.yml, names in
+// src/shared/releasefiles.js); other platforms and Intel Macs build here.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';

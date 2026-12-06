@@ -41,7 +41,9 @@ function checkPreferences(patch) {
     const ok = plainObject(v) && Object.entries(v).every(([k, x]) => {
       if (k === 'pdfZoom') return ['fit-width', 'fit-page'].includes(x);
       if (k === 'mdZoom') return typeof x === 'number' && x >= 0.5 && x <= 3;
-      return ['showLineNumbers', 'wordWrap', 'showStatusBar', 'syncScroll', 'showPdfNav'].includes(k) && typeof x === 'boolean';
+      if (k === 'paperView') return ['pdf', 'tex', 'split'].includes(x);
+      if (k === 'docView') return ['preview', 'source', 'split'].includes(x);
+      return ['showLineNumbers', 'wordWrap', 'showStatusBar', 'syncScroll', 'showPdfNav', 'trimMargins'].includes(k) && typeof x === 'boolean';
     });
     if (!ok) throw bad('Invalid reader defaults');
     patch.readerDefaults = { ...cur.readerDefaults, ...v };

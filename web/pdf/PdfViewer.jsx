@@ -8,6 +8,8 @@ import { handledRequests } from '../readpos.js';
 import { pdfjsLib, loadDocument, getTextContent, itemBox, pageString, rangeToItems, charsBox, escapeRegExp, textInRect, renderRegion, cachedPage, storePage } from './pdf.js';
 
 import { rectangleHandle, dragRectangle } from './rectangle.js';
+import { followTrim, pageBox, dragEdge, withMargins } from './trim.js';
+import { t } from '../i18n.js';
 import { usePreviewGestures, usePopupDismissOnPress } from '../gestures.js';
 
 const GUTTER = 44; // left margin for note markers
@@ -45,7 +47,11 @@ export function rectToDisplay(rot, size, r, inverse = false) {
 }
 export const normRotation = (r) => ((Math.round((Number(r) || 0) / 90) * 90) % 360 + 360) % 360;
 
-function PdfPage({ doc, num, size, scale, visible, children, flat, rotation = 0, onTextReady, onLinks }) {
+/**
+ * One page. crop: the part shown, in display coordinates (rotated, unscaled);
+ * the page itself keeps its page coordinates inside (.pdf-page-inner).
+ */
+function PdfPage({ doc, num, size, crop, box, scale, visible, children, flat, rotation = 0, onTextReady, onLinks }) {
   const hostRef = useRef();
   const textRef = useRef();
   const renderTask = useRef(null);
@@ -105,11 +111,14 @@ function PdfPage({ doc, num, size, scale, visible, children, flat, rotation = 0,
   }, [doc, num, scale, visible]);
 
   return (
-    <div class="pdf-page" data-page={num} data-rotation={rotation} style={{ width: `${(rotation % 180 ? size.h : size.w) * scale}px`, height: `${(rotation % 180 ? size.w : size.h) * scale}px`, '--total-scale-factor': scale, '--scale-factor': scale, '--scale-round-x': '1px', '--scale-round-y': '1px' }}>
-      <div class="pdf-page-inner" style={{ width: `${size.w * scale}px`, height: `${size.h * scale}px`, transform: rotationTransform(rotation, size.w * scale, size.h * scale) }}>
-        <div class="pdf-canvas" ref={hostRef} />
-        <div class="textLayer" ref={textRef} />
-        <div class="pdf-overlay">{children}</div>
+    <div class={`pdf-page${box && box.trimmed ? ' trimmed' : ''}`} data-page={num} data-rotation={rotation} data-box={box && box.trimmed ? [box.x, box.y, box.w, box.h].map((v) => Math.round(v * 10) / 10).join(',') : undefined}
+      style={{ width: `${crop.w * scale}px`, height: `${crop.h * scale}px`, '--total-scale-factor': scale, '--scale-factor': scale, '--scale-round-x': '1px', '--scale-round-y': '1px' }}>
+      <div class="pdf-clip">
+        <div class="pdf-page-inner" style={{ width: `${size.w * scale}px`, height: `${size.h * scale}px`, transform: [crop.x || crop.y ? `translate(${-crop.x * scale}px, ${-crop.y * scale}px)` : '', rotationTransform(rotation, size.w * scale, size.h * scale) || ''].join(' ').trim() || undefined }}>
+          <div class="pdf-canvas" ref={hostRef} />
+          <div class="textLayer" ref={textRef} />
+          <div class="pdf-overlay">{children}</div>
+        </div>
       </div>
       {flat && <div class="pdf-overlay pdf-overlay-flat">{flat}</div>}
     </div>
@@ -136,6 +145,7 @@ export function PdfViewer({
   url, version, zoom = 'fit-width', onZoom, initialPage = 1, onPage, tool = 'text', notes = [], popupNoteId,
   renderPopup, onCreateNote, onNoteClick, onReverse, onPopupDismiss, highlights = [], scrollRequest, apiRef, className = '', emptyMessage, onUserScroll,
   onLinkJump, onFileLink, onLinkNewTab, notesDraggable = false, pickedIds = [], rotation = 0, initialFrac = 0, onPosition, positionId = null,
+  trim = false, margins = null, onMargins = null,
 }) {
   const rot = normRotation(rotation);
   /** A page's displayed size (rotated by a quarter turn: width and height swap). */
@@ -186,39 +196,105 @@ export function PdfViewer({
   }, [url]);
 
   // Track container size.
+  const sizeRef = useRef({ w: 0, h: 0 });
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return undefined;
     const ro = new ResizeObserver(() => {
-      if (!anchorRef.current && doc) anchorRef.current = captureAnchor();
+      const last = sizeRef.current;
+      if (el.clientWidth === last.w && el.clientHeight === last.h) return;
+      // Restored at the next layout (see below), so the anchor is never left over.
+      if (!anchorRef.current && doc) anchorRef.current = captureAnchor(laidOut.current.layout || undefined);
+      sizeRef.current = { w: el.clientWidth, h: el.clientHeight };
       setWidth(el.clientWidth); setHeight(el.clientHeight);
     });
     ro.observe(el);
+    sizeRef.current = { w: el.clientWidth, h: el.clientHeight };
     setWidth(el.clientWidth); setHeight(el.clientHeight);
     return () => ro.disconnect();
   }, [doc]);
 
-  const maxW = sizes.length ? Math.max(...sizes.map((s) => dsize(s).w)) : 612;
-  const firstH = sizes.length ? dsize(sizes[0]).h : 792;
+  // ---- Trimmed reading (trim.js). Everything keeps page coordinates; only
+  // the part of each page shown changes, and disp/undisp/rectView convert.
+  const [trimRes, setTrimRes] = useState(null);
+  const [reveal, setReveal] = useState({}); // page → { top, bottom, full }: shown for now
+  const revealRef = useRef(reveal);
+  const revealTarget = useRef(null); // the page a target was revealed on, until the reader scrolls
+  revealRef.current = reveal;
+  const [dragModel, setDragModel] = useState(null);
+  const edgeDrag = useRef(null); // the edge being pressed or dragged (see edgePress)
+  useEffect(() => {
+    if (!trim) { setTrimRes(null); setReveal({}); return undefined; }
+    if (!doc || !url) return undefined;
+    return followTrim(doc, url, setTrimRes); // the previous result stays until the new one (a rebuild)
+  }, [trim, doc]);
+  const autoModel = trim && trimRes && trimRes.model ? trimRes.model : null;
+  const model = autoModel ? (dragModel || withMargins(autoModel, margins)) : null;
+  const views = sizes.map((sz, i) => (model
+    ? pageBox({ model, page: i + 1, body: trimRes.bodies[i], full: trimRes.full[i], size: sz, reveal: reveal[i + 1] })
+    : { x: 0, y: 0, w: sz.w, h: sz.h, trimmed: false }));
+  /** The part of page p shown, in display coordinates (rotated): { x, y, w, h }. */
+  const shown = (p) => rectToDisplay(rot, sizes[p - 1], views[p - 1]);
+  const layoutKey = views.map((v) => `${v.x},${v.y},${v.w},${v.h}`).join('|');
+
+  const maxW = sizes.length ? Math.max(...sizes.map((s, i) => shown(i + 1).w)) : 612;
+  // Trimmed, the pages fit by their usual width (the median trimmed one): a
+  // page that shows more (a wide figure, a page left whole) has the same
+  // scale, so the same text size, and is wider, centred (scrolls sideways).
+  const trimmedW = views.map((v, i) => (v.trimmed ? shown(i + 1).w : null)).filter((w) => w != null).sort((a, b) => a - b);
+  const fitW = trimmedW.length ? trimmedW[Math.floor((trimmedW.length - 1) / 2)] : maxW;
+  const firstH = sizes.length ? shown(1).h : 792;
   let scale;
-  if (zoom === 'fit-width') scale = Math.max(0.2, (width - GUTTER * 2) / maxW);
-  else if (zoom === 'fit-page') scale = Math.max(0.2, Math.min((width - GUTTER * 2) / maxW, (height - PAGE_GAP * 2) / firstH));
+  if (zoom === 'fit-width') scale = Math.max(0.2, (width - GUTTER * 2) / fitW);
+  else if (zoom === 'fit-page') scale = Math.max(0.2, Math.min((width - GUTTER * 2) / fitW, (height - PAGE_GAP * 2) / firstH));
   else scale = Number(zoom) || 1;
+  // While an edge is dragged the scale stays (fit width would rescale the page under the pointer).
+  if (dragModel && edgeDrag.current && edgeDrag.current.scale) scale = edgeDrag.current.scale;
 
   const pageTops = [];
-  { let y = PAGE_GAP; for (const s of sizes) { pageTops.push(y); y += dsize(s).h * scale + PAGE_GAP; } }
-  /** Page point → offset inside the page's displayed box (unscaled). */
-  const disp = (page, x, y) => toDisplay(rot, sizes[page - 1], x, y);
+  { let y = PAGE_GAP; sizes.forEach((s, i) => { pageTops.push(y); y += shown(i + 1).h * scale + PAGE_GAP; }); }
+  /** A page's left in the scrolled content (pages are centred; the widest sets its width). */
+  const pageLeft = (p) => {
+    const cw = Math.max(scrollRef.current ? scrollRef.current.clientWidth : width, maxW * scale + GUTTER * 2);
+    return GUTTER + (cw - GUTTER * 2 - shown(p).w * scale) / 2;
+  };
+  /** Page point → offset inside the part of the page shown (unscaled, display orientation). */
+  const disp = (page, x, y) => { const d = toDisplay(rot, sizes[page - 1], x, y); const c = shown(page); return { x: d.x - c.x, y: d.y - c.y }; };
+  /** Offset inside the part shown → page point. */
+  const undisp = (page, X, Y) => { const c = shown(page); return fromDisplay(rot, sizes[page - 1], X + c.x, Y + c.y); };
+  /** A page rectangle → its rectangle in the part shown (inverse: back to the page). */
+  const rectView = (page, r, inverse = false) => {
+    const c = shown(page);
+    if (inverse) return rectToDisplay(rot, sizes[page - 1], { ...r, x: r.x + c.x, y: r.y + c.y }, true);
+    const d = rectToDisplay(rot, sizes[page - 1], r);
+    return { ...d, x: d.x - c.x, y: d.y - c.y };
+  };
+  // The layout as laid out (for an anchor taken after it changed).
+  const layout = { pageTops, scale, top: sizes.map((s, i) => shown(i + 1).y), full: sizes.map((s) => dsize(s).h) };
 
-  function captureAnchor() {
+  /**
+   * The reading position: the page at the top of the viewport and how far
+   * down the whole page (not the part shown) it is, so that it survives
+   * trimming, revealing and adjusting margins.
+   */
+  function captureAnchor(L = layout) {
     const el = scrollRef.current;
-    if (!el || !sizes.length) return null;
+    if (!el || !sizes.length || !L.pageTops.length) return null;
     const top = el.scrollTop;
     let p = 0;
-    while (p + 1 < pageTops.length && pageTops[p + 1] <= top + 1) p += 1;
-    const h = dsize(sizes[p]).h * scale;
-    return { page: p + 1, frac: (top - pageTops[p]) / h };
+    while (p + 1 < L.pageTops.length && L.pageTops[p + 1] <= top + 1) p += 1;
+    return { page: p + 1, frac: ((top - L.pageTops[p]) / L.scale + L.top[p]) / L.full[p] };
   }
+  /** The scroll offset of a page and fraction (captureAnchor). */
+  const fracTop = (p, frac) => pageTops[p - 1] + (frac * dsize(sizes[p - 1]).h - shown(p).y) * scale;
+
+  // A change of the parts shown keeps the reading position.
+  const laidOut = useRef({ key: null, layout: null });
+  useLayoutEffect(() => {
+    const prev = laidOut.current;
+    if (prev.key != null && prev.key !== layoutKey && !anchorRef.current && prev.layout) anchorRef.current = captureAnchor(prev.layout);
+    laidOut.current = { key: layoutKey, layout };
+  });
 
   // A rotation keeps the page and the relative position within it.
   const lastRot = useRef(rot);
@@ -229,6 +305,14 @@ export function PdfViewer({
     if (lastPos.current) anchorRef.current = { ...lastPos.current };
   }, [rot]);
 
+  // Fitted pages wider than the view (trimmed reading: a wide figure) overflow
+  // on both sides: the others stay centred in the view.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || (zoom !== 'fit-width' && zoom !== 'fit-page') || edgeDrag.current) return;
+    el.scrollLeft = Math.max(0, (el.scrollWidth - el.clientWidth) / 2);
+  }, [scale, layoutKey, width, zoom, sizes.length]);
+
   // Restore position after layout changes.
   useLayoutEffect(() => {
     const a = anchorRef.current;
@@ -238,12 +322,12 @@ export function PdfViewer({
     const dp = a.point ? disp(p, a.point.x, a.point.y) : null;
     const target = a.point
       ? pageTops[p - 1] + dp.y * scale - a.point.offsetY
-      : pageTops[p - 1] + a.frac * dsize(sizes[p - 1]).h * scale;
+      : fracTop(p, a.frac);
     setScrollTop(el, target);
-    if (a.point) el.scrollLeft = Math.max(0, GUTTER + dp.x * scale - a.point.offsetX);
+    if (a.point) el.scrollLeft = Math.max(0, pageLeft(p) + dp.x * scale - a.point.offsetX);
     anchorRef.current = null;
     updateVisible();
-  }, [doc, scale, sizes.length, rot]);
+  }, [doc, scale, sizes.length, rot, layoutKey, width, height]);
 
   const updateVisible = useCallback(() => {
     const el = scrollRef.current;
@@ -252,18 +336,37 @@ export function PdfViewer({
     const bottom = el.scrollTop + el.clientHeight + 800;
     const vis = new Set();
     sizes.forEach((s, i) => {
-      const a = pageTops[i]; const b = a + dsize(s).h * scale;
+      const a = pageTops[i]; const b = a + shown(i + 1).h * scale;
       if (b >= top && a <= bottom) vis.add(i + 1);
     });
     setVisible((old) => (old.size === vis.size && [...vis].every((x) => old.has(x)) ? old : vis));
+    // Edges shown for now are hidden again once their page is out of reach.
+    // (Not the page a target is being shown on: it may still be far away.)
+    const gone = Object.keys(revealRef.current).filter((p) => !vis.has(Number(p)) && Number(p) !== revealTarget.current);
+    if (gone.length) setReveal((r) => { const n = { ...r }; for (const p of gone) delete n[p]; return n; });
     // Current page: the page covering 30% from the top of the viewport.
     const probe = el.scrollTop + el.clientHeight * 0.3;
     let cur = 1;
     for (let i = 0; i < pageTops.length; i += 1) if (pageTops[i] <= probe) cur = i + 1;
     if (cur !== pageRef.current) { pageRef.current = cur; if (onPage) onPage(cur, sizes.length); }
-  }, [sizes, scale, rot]);
+  }, [sizes, scale, rot, layoutKey]);
 
   useEffect(() => { if (onPage && sizes.length) onPage(pageRef.current, sizes.length); }, [sizes.length]);
+
+  /**
+   * A target in a part of its page that is not shown (a running head found,
+   * a Note in the margin): the page is shown whole. True when it was hidden.
+   */
+  function revealFor(page, x, y) {
+    const v = views[page - 1];
+    if (!v || !v.trimmed || y == null) return false;
+    const inside = y >= v.y - 1 && y <= v.y + v.h + 1 && (x == null || (x >= v.x - 1 && x <= v.x + v.w + 1));
+    if (inside) return false;
+    revealTarget.current = page;
+    setReveal((r) => ({ ...r, [page]: { top: true, bottom: true, full: true } }));
+    return true;
+  }
+  const pendingReveal = useRef(null);
 
   // Scroll requests from outside (SyncTeX, notes, search, page navigation).
   // A viewer that has just mounted (for example TeX → Split for a forward
@@ -274,23 +377,28 @@ export function PdfViewer({
     const el = scrollRef.current;
     const st = applied.current;
     const fresh = st.at !== scrollRequest.at;
-    if (fresh && st.at == null && (handledRequests.has(scrollRequest) || Date.now() - scrollRequest.at > 5000)) { applied.current = { at: scrollRequest.at, scale, userScrolled: false }; return; }
+    const revealing = pendingReveal.current === scrollRequest.at;
+    if (fresh && st.at == null && !revealing && (handledRequests.has(scrollRequest) || Date.now() - scrollRequest.at > 5000)) { applied.current = { at: scrollRequest.at, scale, userScrolled: false }; return; }
     handledRequests.add(scrollRequest);
     if (!fresh && (st.userScrolled || st.scale === scale || Date.now() - scrollRequest.at > 3000)) return;
+    const p = Math.min(Math.max(1, scrollRequest.page), sizes.length);
+    // A page's start (page navigation) is the start of the part shown.
+    const pageStart = scrollRequest.top && !scrollRequest.y;
+    if (!revealing && !pageStart && scrollRequest.y != null && revealFor(p, scrollRequest.x, scrollRequest.y)) { pendingReveal.current = scrollRequest.at; return; }
     applied.current = { at: scrollRequest.at, scale, userScrolled: false };
     anchorRef.current = null;
-    const p = Math.min(Math.max(1, scrollRequest.page), sizes.length);
     let y = pageTops[p - 1];
     const rq = scrollRequest.y != null ? disp(p, scrollRequest.x ?? 0, scrollRequest.y) : null;
+    if (rq && pageStart) rq.y = Math.max(0, rq.y);
     if (rq) y += (rot === 90 || rot === 270 ? (scrollRequest.x != null ? rq.y : 0) : rq.y) * scale - (scrollRequest.top ? 40 : scrollRequest.center ? el.clientHeight / 2 : el.clientHeight * 0.35);
     programmatic.current = performance.now() + (scrollRequest.smooth ? 800 : 200);
     el.scrollTo({ top: Math.max(0, y), behavior: scrollRequest.smooth && !fresh ? 'auto' : (scrollRequest.smooth ? 'smooth' : 'auto') });
     if (scrollRequest.x != null && rq) {
-      const x = GUTTER + rq.x * scale;
+      const x = pageLeft(p) + rq.x * scale;
       if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, x - el.clientWidth / 2);
     }
     setTimeout(updateVisible, 30);
-  }, [scrollRequest && scrollRequest.at, sizes.length, scale, height]);
+  }, [scrollRequest && scrollRequest.at, sizes.length, scale, height, layoutKey]);
 
   // The reading position (page and fraction of it) is reported when scrolling settles.
   const posTimer = useRef(null);
@@ -313,6 +421,8 @@ export function PdfViewer({
     clearTimeout(posTimer.current);
     posTimer.current = setTimeout(() => { posTimer.current = null; const a = captureAnchor(); if (a && onPosition) onPosition(a.page, Math.round(a.frac * 10000) / 10000); }, 150);
     if (performance.now() <= programmatic.current) return;
+    anchorRef.current = null; // the reader moved: a pending anchor is out of date
+    revealTarget.current = null;
     applied.current.userScrolled = true;
     if (onUserScroll) onUserScroll();
   };
@@ -335,7 +445,7 @@ export function PdfViewer({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [scale, onZoom, sizes]);
+  }, [scale, onZoom, sizes, layoutKey]);
 
   function pageElAt(clientX, clientY) {
     const pages = scrollRef.current ? scrollRef.current.querySelectorAll('.pdf-page') : [];
@@ -350,7 +460,7 @@ export function PdfViewer({
     const hit = pageElAt(clientX, clientY);
     if (!hit) return null;
     const page = Number(hit.el.dataset.page);
-    return { page, ...fromDisplay(rot, sizes[page - 1], (clientX - hit.r.left) / scale, (clientY - hit.r.top) / scale) };
+    return { page, ...undisp(page, (clientX - hit.r.left) / scale, (clientY - hit.r.top) / scale) };
   }
 
   async function insertionContext(page, x, y) {
@@ -402,7 +512,7 @@ export function PdfViewer({
       const hit = pageElAt(cr.left + cr.width / 2, cr.top + cr.height / 2);
       if (!hit) continue;
       const pg = Number(hit.el.dataset.page);
-      rects.push({ page: pg, ...rectToDisplay(rot, sizes[pg - 1], { x: (cr.left - hit.r.left) / scale, y: (cr.top - hit.r.top) / scale, w: cr.width / scale, h: cr.height / scale }, true) });
+      rects.push({ page: pg, ...rectView(pg, { x: (cr.left - hit.r.left) / scale, y: (cr.top - hit.r.top) / scale, w: cr.width / scale, h: cr.height / scale }, true) });
     }
     if (!rects.length) return null;
     // Merge rects on the same line.
@@ -467,7 +577,7 @@ export function PdfViewer({
 
   function rectForEvent(start, e) {
     const bounds = start.el.getBoundingClientRect();
-    const end = fromDisplay(rot, sizes[start.pt.page - 1], (e.clientX - bounds.left) / scale, (e.clientY - bounds.top) / scale);
+    const end = undisp(start.pt.page, (e.clientX - bounds.left) / scale, (e.clientY - bounds.top) / scale);
     return dragRectangle(start.pt, end, sizes[start.pt.page - 1], start.hit?.note.rect, start.hit?.handle);
   }
 
@@ -571,10 +681,16 @@ export function PdfViewer({
     const el = scrollRef.current;
     if (!el || !sizes.length) return;
     const p = Math.min(Math.max(1, target.page), sizes.length);
+    if (revealFor(p, target.x, target.y)) {
+      // Laid out again with the page whole, then shown (see the anchor above).
+      anchorRef.current = { page: p, point: { x: target.x ?? 0, y: target.y, offsetY: 24, offsetX: target.x != null ? 40 : el.scrollLeft } };
+      applied.current.userScrolled = true;
+      return;
+    }
     const tp = disp(p, target.x ?? 0, target.y);
     setScrollTop(el, Math.max(0, pageTops[p - 1] + tp.y * scale - 24));
     if (target.x != null) {
-      const x = GUTTER + tp.x * scale;
+      const x = pageLeft(p) + tp.x * scale;
       if (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, x - 40);
     }
     applied.current.userScrolled = true;
@@ -653,7 +769,149 @@ export function PdfViewer({
     onLinkJump?.(before);
   }
 
+  // ---- Trimmed edges. A blue line marks a page break whose margins or page
+  // headers are hidden: a click (a tap) shows them for now; a plain drag of a
+  // page's edge (on a phone: long-press, then drag) adjusts the margins of
+  // every page, snapping to the automatic position and to the page's edge.
+  // Twoside documents mirror left and right between odd and even pages.
+
+  /** Whether the break below page p hides something. */
+  const breakBelow = (p) => {
+    if (p >= sizes.length) return false;
+    const a = views[p - 1], b = views[p];
+    return (a.trimmed && a.y + a.h < sizes[p - 1].h - 0.5) || (b.trimmed && b.y > 0.5);
+  };
+  const edgeTip = (line) => (line
+    ? `${t('Margins and page headers are hidden here')}\n${t('Left-click: {a}', { a: t('show them for now') })}\n${t('Drag: {a}', { a: t('adjust the margins') })}`
+    : t('Drag: {a}', { a: t('adjust the margins') }));
+  /** The page edge at a client point: { page, side, el } or null. */
+  function edgeAt(clientX, clientY, touch = false) {
+    if (!model || !scrollRef.current) return null;
+    const out = touch ? 14 : 6, inn = touch ? 10 : 4, gap = PAGE_GAP / 2 + 1;
+    for (const el of scrollRef.current.querySelectorAll('.pdf-page.trimmed')) {
+      const r = el.getBoundingClientRect();
+      if (clientX < r.left - out || clientX > r.right + out || clientY < r.top - gap || clientY > r.bottom + gap) continue;
+      const page = Number(el.dataset.page);
+      if (clientY <= r.top + inn) return { page, side: 'top', el };
+      if (clientY >= r.bottom - inn) return { page, side: 'bottom', el };
+      if (rot !== 0) return null;
+      if (clientX <= r.left + inn) return { page, side: 'left', el };
+      if (clientX >= r.right - inn) return { page, side: 'right', el };
+      return null;
+    }
+    return null;
+  }
+  /** Show (or hide again) what a page break hides: page p's foot and the next page's head. */
+  function toggleBreak(page, side) {
+    const [a, b] = side === 'top' ? [page - 1, page] : [page, page + 1];
+    if (a < 1 || b > sizes.length) return;
+    const open = reveal[a]?.bottom || reveal[b]?.top;
+    setReveal((r) => {
+      const n = { ...r };
+      if (open) { delete n[a]; delete n[b]; } else { n[a] = { ...n[a], bottom: true }; n[b] = { ...n[b], top: true }; }
+      return n;
+    });
+  }
+  /** A press on a page edge: true when it is handled here. */
+  function edgePress(e) {
+    const touch = e.pointerType === 'touch';
+    const hit = edgeAt(e.clientX, e.clientY, touch);
+    if (!hit) return false;
+    const v = views[hit.page - 1];
+    const v0 = hit.side === 'top' ? v.y : hit.side === 'bottom' ? v.y + v.h : hit.side === 'left' ? v.x : v.x + v.w;
+    const d = { ...hit, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, active: !touch, base: model, auto: autoModel, touch, scale, v0 };
+    edgeDrag.current = d;
+    if (touch) {
+      // A long press starts the drag; moving first scrolls as usual.
+      d.timer = setTimeout(() => {
+        if (edgeDrag.current !== d) return;
+        d.active = true;
+        try { scrollRef.current.setPointerCapture(d.pointer); } catch { /* gone */ }
+        scrollRef.current.classList.add('edge-dragging');
+        navigator.vibrate?.(10);
+      }, 450);
+    } else {
+      e.preventDefault();
+      scrollRef.current.setPointerCapture(e.pointerId);
+    }
+    return true;
+  }
+  function edgeMove(e) {
+    const d = edgeDrag.current;
+    if (!d || d.pointer !== e.pointerId) return false;
+    const far = Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > (d.touch ? 8 : 4);
+    if (!d.active) { if (far) { clearTimeout(d.timer); edgeDrag.current = null; } return !!edgeDrag.current; }
+    if (!far && !d.moved) return true;
+    d.moved = true;
+    if (!onMargins) return true;
+    const el = scrollRef.current.querySelector(`.pdf-page[data-page="${d.page}"]`);
+    if (!el) return true;
+    const r = el.getBoundingClientRect();
+    const c = shown(d.page);
+    // The edge moves as far as the pointer (the scale stays while dragging).
+    const v = d.v0 + (d.side === 'top' || d.side === 'bottom' ? e.clientY - d.y0 : e.clientX - d.x0) / d.scale;
+    if (d.side === 'left' || d.side === 'right') d.opposite ??= d.side === 'right' ? r.left : r.right;
+    const sz = sizes[d.page - 1];
+    const edge = d.side === 'top' || d.side === 'left' ? 0 : d.side === 'bottom' ? sz.h : sz.w;
+    // Back at the page's automatic edge, the edge is automatic again.
+    const a = pageBox({ model: d.auto, page: d.page, body: trimRes.bodies[d.page - 1], full: trimRes.full[d.page - 1], size: sz });
+    const autoAt = d.side === 'top' ? a.y : d.side === 'bottom' ? a.y + a.h : d.side === 'left' ? a.x : a.x + a.w;
+    const next = dragEdge(d.base, d.page, d.side, v, { snaps: [edge], tol: 8 / scale, auto: d.auto, autoAt });
+    // The dragged page stays where it is on the screen (its edge follows the pointer).
+    const box = scrollRef.current.getBoundingClientRect();
+    const mid = { x: c.x + c.w / 2, y: c.y + c.h / 2 };
+    anchorRef.current = { page: d.page, point: { ...undisp(d.page, mid.x - c.x, mid.y - c.y), offsetY: r.top + (c.h / 2) * scale - box.top, offsetX: r.left + (c.w / 2) * scale - box.left } };
+    d.model = next;
+    setDragModel(next);
+    return true;
+  }
+  function edgeRelease(e, cancel = false) {
+    const d = edgeDrag.current;
+    if (!d || d.pointer !== e.pointerId) return false;
+    edgeDrag.current = null;
+    clearTimeout(d.timer);
+    scrollRef.current?.classList.remove('edge-dragging');
+    if (cancel) { setDragModel(null); return true; }
+    if (!d.moved) {
+      if (d.side === 'top' || d.side === 'bottom') toggleBreak(d.page, d.side);
+      setDragModel(null);
+      return true;
+    }
+    // The scale fits again: what is at the top of the view stays there.
+    anchorRef.current = captureAnchor();
+    if (d.model && onMargins) {
+      const fixed = d.model.fixed || [];
+      onMargins(fixed.length ? { ...d.model, fixed } : null);
+    }
+    setDragModel(null);
+    return true;
+  }
+  // A horizontal drag keeps the opposite edge where it is on the screen (pages
+  // are centered, so a narrower page would move both of its edges).
+  useLayoutEffect(() => {
+    const d = edgeDrag.current;
+    const pagesEl = scrollRef.current?.querySelector('.pdf-pages');
+    if (!pagesEl) return;
+    if (!dragModel || !d || d.opposite == null) { pagesEl.style.transform = ''; return; }
+    const el = scrollRef.current.querySelector(`.pdf-page[data-page="${d.page}"]`);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const now = d.side === 'right' ? r.left : r.right;
+    d.shift = (d.shift || 0) + d.opposite - now;
+    pagesEl.style.transform = d.shift ? `translateX(${d.shift}px)` : '';
+  });
+
+  // A phone's drag on an edge must not scroll the page.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const stop = (e) => { if (edgeDrag.current?.active) e.preventDefault(); };
+    el.addEventListener('touchmove', stop, { passive: false });
+    return () => el.removeEventListener('touchmove', stop);
+  }, [doc]);
+
   async function handleMouseUp(e) {
+    if (edgeRelease(e)) return;
     const start = mouseRef.current;
     if (!start || start.pointer !== e.pointerId) return;
     mouseRef.current = null;
@@ -702,6 +960,7 @@ export function PdfViewer({
     if (e.button !== 0 || !e.isPrimary || e.target.closest('.pdf-marker, .note-popup')) return;
     // macOS Control-click is a secondary click, not inverse SyncTeX.
     if (e.ctrlKey && !e.metaKey && /Mac/.test(navigator.platform)) return;
+    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && edgePress(e)) return;
     const rectTool = tool === 'rect' && !(e.ctrlKey || e.metaKey);
     if (!rectTool && e.target.closest('.pdf-note-anchor')) return;
     const pt = pointFromClient(e.clientX, e.clientY);
@@ -721,6 +980,12 @@ export function PdfViewer({
   }
 
   function handleMouseMove(e) {
+    if (edgeMove(e)) return;
+    if (!e.buttons && e.pointerType === 'mouse') {
+      const hit = edgeAt(e.clientX, e.clientY);
+      scrollRef.current?.classList.toggle('edge-ns', !!hit && (hit.side === 'top' || hit.side === 'bottom'));
+      scrollRef.current?.classList.toggle('edge-ew', !!hit && (hit.side === 'left' || hit.side === 'right'));
+    }
     const press = mouseRef.current && mouseRef.current.pointer === e.pointerId ? mouseRef.current : null;
     // Crossing the drag threshold turns a press on a link into a drag on the content: no preview.
     if (press && !press.dragged && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) press.dragged = true;
@@ -776,7 +1041,7 @@ export function PdfViewer({
         }
         if (!el || !sizes.length) return;
         const p = Math.min(Math.max(1, pos.page), sizes.length);
-        setScrollTop(el, pageTops[p - 1] + pos.frac * dsize(sizes[p - 1]).h * scale);
+        setScrollTop(el, fracTop(p, pos.frac));
         el.scrollLeft = pos.left || 0;
         updateVisible();
       },
@@ -858,6 +1123,8 @@ export function PdfViewer({
         return best ? best.r : null;
       },
       pointFromClient,
+      /** Trimmed reading: the margins in use, the automatic ones and each page's part shown (page coordinates). */
+      trim: () => ({ model, auto: autoModel, views }),
     };
   }
 
@@ -870,7 +1137,7 @@ export function PdfViewer({
   return (
     <div class={`pdf-viewer ${className} tool-${tool}`}>
       {error && <div class="pdf-error">{error}</div>}
-      <div class="pdf-scroll" ref={scrollRef} tabIndex={0} onScroll={onScroll} onPointerDown={handleMouseDown} onPointerUp={handleMouseUp} onPointerMove={handleMouseMove} onPointerCancel={() => { mouseRef.current = null; setDrag(null); }} onPointerLeave={() => setHoverLink(null)} onKeyDown={handleKeyDown}
+      <div class="pdf-scroll" ref={scrollRef} tabIndex={0} onScroll={onScroll} onPointerDown={handleMouseDown} onPointerUp={handleMouseUp} onPointerMove={handleMouseMove} onPointerCancel={(e) => { edgeRelease(e, true); mouseRef.current = null; setDrag(null); }} onPointerLeave={() => setHoverLink(null)} onKeyDown={handleKeyDown}
         onPointerDownCapture={(e) => {
           // A middle press on a link, seen before the preview gestures (which stop the
           // event for bound buttons and cancel its compatibility mouse events).
@@ -882,12 +1149,14 @@ export function PdfViewer({
           {sizes.map((sz, i) => {
             const p = i + 1;
             return (
-              <PdfPage key={p} doc={doc} num={p} size={sz} scale={scale} rotation={rot} visible={visible.has(p)}
+              <PdfPage key={p} doc={doc} num={p} size={sz} crop={shown(p)} box={views[i]} scale={scale} rotation={rot} visible={visible.has(p)}
                 flat={<>
+                {breakBelow(p) && <div class="pdf-break" data-break={p} title={edgeTip(true)} />}
+                {views[i].trimmed && model && rot === 0 && onMargins && <><div class="pdf-edge left" title={edgeTip(false)} /><div class="pdf-edge right" title={edgeTip(false)} /></>}
                 {markerNotes(p).map((n) => {
                   const b0 = noteBounds(n);
                   if (!b0) return null;
-                  const b = rectToDisplay(rot, sz, b0);
+                  const b = rectView(p, b0);
                   const stale = n.pdfVersion !== version;
                   return (
                     <button key={`m${n.id}`} data-note-id={n.id} class={`pdf-marker${stale ? ' stale' : ''}${pickedIds.includes(n.id) ? ' picked' : ''}`} title={stale ? 'The PDF has changed since this note was made' : ''} style={{ top: `${b.y * scale}px`, left: `-${GUTTER - 6}px`, background: noteColor(n.num) }}
@@ -896,8 +1165,8 @@ export function PdfViewer({
                   );
                 })}
                 {notes.filter((n) => n.id === popupNoteId && n.page === p).map((n) => {
-                  const b = rectToDisplay(rot, sz, noteBounds(n) || { x: 40, y: 40, w: 10, h: 10 });
-                  const pw = dsize(sz).w * scale;
+                  const b = rectView(p, noteBounds(n) || { x: 40, y: 40, w: 10, h: 10 });
+                  const pw = shown(p).w * scale;
                   const w = Math.min(440, pw - 16);
                   const left = Math.max(8, Math.min(b.x * scale, pw - w - 8));
                   return <div key={`p${n.id}`} class="note-popup" style={{ left: `${left}px`, top: `${(b.y + b.h) * scale + 10}px`, width: `${w}px` }} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</div>;

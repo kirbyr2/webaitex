@@ -1,0 +1,113 @@
+# The Mac desktop apps (Apple Silicon): built for a release tag v<version>
+# whose electron/package.json is that version (a release that changed
+# electron/), and attached to its GitHub Release as
+#   WebAiTeX-Local-<version>-mac-arm64.zip   (WebAiTeX.app)
+#   WebAiTeX-Remote-<version>-mac-arm64.zip  (WebAiTeX Remote.app)
+# The names come from electron/src/shared/releasefiles.js. The server and the
+# web app are not packaged; other platforms and Intel Macs build from source.
+# A failed run is repeated for the same tag from the Actions tab (Run
+# workflow, or `gh workflow run desktop.yml -f tag=v<version>`): it builds
+# that tag's commit and replaces the zips on its release.
+name: Desktop apps
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build again (v<version>)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  mac-arm64:
+    runs-on: macos-15
+    steps:
+      - name: Tag
+        id: tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          fetch-depth: 0 # the whole repository: package.mjs reads ../branding and ../LICENSE
+
+      - name: Desktop release?
+        id: release
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          v="${TAG#v}"
+          d=$(node -p "require('./electron/package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "$d" = "$v" ]; then echo "build=true" >> "$GITHUB_OUTPUT"
+          else echo "Desktop app $d, tag $v: no desktop release"; echo "build=false" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/setup-node@v4
+        if: steps.release.outputs.build == 'true'
+        with:
+          node-version: '22' # ≥ 22.12 (electron/package.json engines)
+
+      - name: Test
+        if: steps.release.outputs.build == 'true'
+        run: |
+          npm ci
+          npm test
+
+      - name: Build the apps
+        if: steps.release.outputs.build == 'true'
+        working-directory: electron
+        run: |
+          npm ci
+          npm run package:local
+          npm run package:remote
+
+      - name: Zip
+        if: steps.release.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          mkdir -p release
+          for ed in local remote; do
+            app=$(node -p "require('./electron/src/shared/releasefiles.js').APP_NAMES['$ed']")
+            zip=$(node -p "require('./electron/src/shared/releasefiles.js').macZipName('$ed', process.env.VERSION)")
+            ditto -c -k --keepParent "electron/out/$app-darwin-arm64/$app.app" "release/$zip"
+          done
+          ls -l release
+
+      - name: Check the zips
+        if: steps.release.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          for ed in local remote; do
+            app=$(node -p "require('./electron/src/shared/releasefiles.js').APP_NAMES['$ed']")
+            zip=$(node -p "require('./electron/src/shared/releasefiles.js').macZipName('$ed', process.env.VERSION)")
+            dir=$(mktemp -d)
+            ditto -x -k "release/$zip" "$dir"
+            codesign --verify --deep --strict "$dir/$app.app"
+            got=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$dir/$app.app/Contents/Info.plist")
+            [ "$got" = "$VERSION" ] || { echo "$zip: version $got, expected $VERSION"; exit 1; }
+            echo "$zip: $app.app $got, signature valid"
+          done
+
+      - name: Attach to the GitHub Release
+        if: steps.release.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            git log -1 --format=%B HEAD > notes.md
+            gh release create "$tag" --verify-tag --title "WebAiTeX $VERSION" --notes-file notes.md
+          fi
+          gh release upload "$tag" release/*.zip --clobber

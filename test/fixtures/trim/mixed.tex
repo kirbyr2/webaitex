@@ -1,0 +1,19 @@
+% Trimmed reading fixture: footnotes, a margin note, a figure wider than the
+% text and a landscape page (/Rotate 90, as pdflscape does).
+\documentclass{article}
+\usepackage{lipsum}
+\begin{document}
+\lipsum[1-3]\footnote{A footnote that stays: \lipsum[1][1-3]}
+\lipsum[4]\marginpar{\raggedright\small A margin note}
+\lipsum[5-6]
+
+\noindent\makebox[\textwidth][c]{\rule{1.35\textwidth}{2cm}}
+
+\lipsum[7-9]\footnote{Another footnote at the foot of the page.}
+\newpage
+\global\pdfpageattr{/Rotate 90}
+\lipsum[10-11]
+\newpage
+\global\pdfpageattr{}
+\lipsum[12-40]
+\end{document}

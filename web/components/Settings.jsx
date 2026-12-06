@@ -186,6 +186,21 @@ function ReaderDefaults({ settings }) {
       <Check checked={r.syncScroll} onChange={(v) => save({ syncScroll: v })}>{t('Sync scroll')}</Check>
       <Check checked={r.showStatusBar} onChange={(v) => save({ showStatusBar: v })}>{t('Show editor status bar')}</Check>
       <Check checked={r.showPdfNav} onChange={(v) => save({ showPdfNav: v })}>{t('Show PDF navigation icon')}</Check>
+      <Check checked={r.trimMargins} onChange={(v) => save({ trimMargins: v })}>{t('Hide margins and page headers')}</Check>
+      <label class="field"><span>{t('Papers open in')}</span>
+        <select data-setting="paperView" value={r.paperView} onChange={(e) => save({ paperView: e.currentTarget.value })}>
+          <option value="pdf">{t('PDF')}</option>
+          <option value="tex">{t('Source')}</option>
+          <option value="split">{t('Split')}</option>
+        </select>
+      </label>
+      <label class="field"><span>{t('Markdown and HTML open in')}</span>
+        <select data-setting="docView" value={r.docView} onChange={(e) => save({ docView: e.currentTarget.value })}>
+          <option value="preview">{t('Preview')}</option>
+          <option value="source">{t('Source')}</option>
+          <option value="split">{t('Split')}</option>
+        </select>
+      </label>
       <label class="field"><span>{t('Markdown zoom')}</span>
         <select value={String(r.mdZoom)} onChange={(e) => save({ mdZoom: Number(e.currentTarget.value) })}>
           {[0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map((z) => <option key={z} value={String(z)}>{Math.round(z * 100)}%</option>)}

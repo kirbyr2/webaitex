@@ -14,7 +14,7 @@ import { resetStateText } from './repostate.js';
 import { t, browserLanguage, saveLanguage, clearSavedLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
-import { newViewPrefs } from './prefs.js';
+import { newViewPrefs, newTabView } from './prefs.js';
 import { visibleActivities, visibleAgents } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
@@ -166,8 +166,8 @@ export async function openResolved(r) {
     setState({ missingFile: r.file, missingFileNote: r.fileStatus === 'outside' ? t('The document {p} is outside this repository, so only the repository was opened.', { p: r.file }) : null });
     return true;
   }
-  if (r.paperRoot) { await openPath(r.paperRoot, { view: 'pdf' }); return true; }
-  await openPath(r.file, { view: /\.(md|markdown|html?)$/i.test(r.file) ? 'preview' : undefined });
+  // A plain open: the view from Settings → Reader defaults.
+  await openPath(r.paperRoot || r.file);
   return true;
 }
 
@@ -346,6 +346,29 @@ export async function loadMarkdownCounts() {
     const r = await api.get('/api/markdown/counts', { repo: repo.path });
     if (getState().repo?.path === repo.path) setState({ markdownCounts: r });
   } catch { /* signed out or gone */ }
+}
+/** Trimmed reading: the margins adjusted by hand, per PDF path (server/pdfmargins.js). */
+export async function loadPdfMargins() {
+  const repo = getState().repo;
+  if (!repo || repo.directoryOnly) return;
+  try {
+    const r = await api.get('/api/pdf/margins', { repo: repo.path });
+    if (getState().repo?.path === repo.path) setState({ pdfMargins: r.margins || {} });
+  } catch { /* signed out or gone */ }
+}
+/** Save one PDF's adjusted margins (null: back to the automatic ones), here and on every device. */
+export async function savePdfMargins(rel, margins) {
+  const s = getState();
+  if (!s.repo || !rel) return;
+  const all = { ...(s.pdfMargins || {}) };
+  if (margins) all[rel] = margins; else delete all[rel];
+  setState({ pdfMargins: all });
+  try { await api.put('/api/pdf/margins', { repo: s.repo.path, path: rel, margins }); } catch (e) { errorToast(e); }
+}
+function applyPdfMargins(rel, margins) {
+  const all = { ...(getState().pdfMargins || {}) };
+  if (margins) all[rel] = margins; else delete all[rel];
+  setState({ pdfMargins: all });
 }
 function clearMarkdownCount(rel) {
   const c = getState().markdownCounts;
@@ -588,7 +611,7 @@ export async function applyStateReset(repoPath) {
   lastSaved = '';
   savedParts = {};
   setState({
-    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, paperStatus: {},
+    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, pdfMargins: {}, paperStatus: {},
     elementSelection: null, elementDrag: null, draftClose: null, activeNoteId: null, popupNoteId: null,
   });
   await openRepo(repoPath);
@@ -848,7 +871,7 @@ export async function openPath(rel, { line, view, anchor = null, background = fa
       if (!background) activateTab(found.id);
       return found;
     }
-    const tab = { id: newId('tab'), type: 'html', path: rel, title: basename(rel), view: view || (line ? 'split' : 'preview'), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', openAnchor: anchor || null, reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...(anchor || line ? {} : savedPosition('html', rel)) };
+    const tab = { id: newId('tab'), type: 'html', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', openAnchor: anchor || null, reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...(anchor || line ? {} : savedPosition('html', rel)) };
     setState({ tabs: [...getState().tabs, tab] });
     if (!background) activateTab(tab.id);
     return tab;
@@ -880,7 +903,7 @@ export async function openPath(rel, { line, view, anchor = null, background = fa
       const hasPdf = !!(r.status && r.status.pdf);
       tab = {
         id: newId('tab'), type: 'paper', root: r.root, title: basename(r.root), texFile: rel,
-        view: view || (rel !== r.root ? 'tex' : (hasPdf ? 'pdf' : 'split')), page: 1, tool: 'normal', pinnedTool: 'normal', changesOpen: false, ...newViewPrefs('paper'),
+        view: newTabView('paper', { view, line, hasPdf, isRoot: rel === r.root }), page: 1, tool: 'normal', pinnedTool: 'normal', changesOpen: false, ...newViewPrefs('paper'),
         reveal: line ? { file: rel, line, at: Date.now() } : null, ...savedPosition('paper', r.root),
       };
       setState({ tabs: [...getState().tabs, tab] });
@@ -898,7 +921,7 @@ export async function openPath(rel, { line, view, anchor = null, background = fa
       if (!background) activateTab(found.id);
       return found;
     }
-    const tab = { id: newId('tab'), type: 'markdown', path: rel, title: basename(rel), view: view || (line ? 'split' : 'preview'), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...(line || anchor ? {} : savedPosition('markdown', rel)), previewReveal: anchor ? { anchor, at: Date.now() } : null };
+    const tab = { id: newId('tab'), type: 'markdown', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...(line || anchor ? {} : savedPosition('markdown', rel)), previewReveal: anchor ? { anchor, at: Date.now() } : null };
     setState({ tabs: [...s.tabs, tab] });
     if (!background) activateTab(tab.id);
     return tab;
@@ -1007,6 +1030,9 @@ export function handleLive(msg) {
     case 'markdown-seen':
       clearMarkdownCount(msg.path);
       break;
+    case 'pdf-margins':
+      applyPdfMargins(msg.path, msg.margins);
+      break;
     case 'drafts':
       applyRemoteDrafts(msg);
       break;
@@ -1051,6 +1077,7 @@ export function handleLive(msg) {
       for (const task of msg.tasks || []) onTaskState(task, {});
       for (const conv of msg.queues || []) applyQueue(conv);
       loadMarkdownCounts();
+      loadPdfMargins();
       break;
     case 'revoked':
       clearDirectoryCache();

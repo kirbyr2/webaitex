@@ -20,6 +20,9 @@ export const READER_DEFAULTS = {
   syncScroll: false,
   mdZoom: 1,
   showPdfNav: true,
+  trimMargins: true, // PDF: hide margins, running heads and page numbers
+  paperView: 'pdf', // a paper opens in: 'pdf' | 'tex' | 'split'
+  docView: 'preview', // Markdown and HTML open in: 'preview' | 'source' | 'split'
 };
 export const EDITOR_DEFAULTS = { fontSize: 14, tabWidth: 4, indentWithTabs: false };
 

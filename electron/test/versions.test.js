@@ -73,6 +73,28 @@ test('the mismatch notice: one sentence and one fix, building the desktop app fr
   assert.deepEqual(compatAboutLines(en, { desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }), ['Required desktop app: 0.2.9', remote.message]);
 });
 
+test('an Apple Silicon Mac downloads the required app from the GitHub Release; Intel Macs build it', () => {
+  const remote = compatDialog(en, { edition: 'remote', platform: 'darwin', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
+  assert.match(remote.commands, /^v=0\.2\.9; base=https:\/\/github\.com\/kirbyr2\/webaitex\/releases\/download\/v\$v$/m);
+  assert.match(remote.commands, /curl -fLO "\$base\/WebAiTeX-Remote-\$v-mac-arm64\.zip"/);
+  assert.match(remote.commands, /rm -rf ~\/Applications\/"WebAiTeX Remote\.app" && ditto -x -k "WebAiTeX-Remote-\$v-mac-arm64\.zip" ~\/Applications/);
+  assert.doesNotMatch(remote.commands, /Local|npm|git /);
+  assert.match(remote.detail, /download desktop app 0\.2\.9/i);
+  assert.match(remote.detail, /open the app again/);
+  assert.doesNotMatch(remote.detail, /6D/);
+  // Local: update the checkout (and its server) first, then download the version it requires.
+  const local = compatDialog(en, { edition: 'local', platform: 'darwin', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', checkout: '/Users/mei/webaitex' });
+  const lines = local.commands.split('\n');
+  assert.equal(lines[0], 'cd /Users/mei/webaitex && git pull --ff-only && scripts/install.sh');
+  assert.match(lines[1], /^v=\$\(node -p "require\('\.\/electron\/package\.json'\)\.version"\);/);
+  assert.match(local.commands, /WebAiTeX-Local-\$v-mac-arm64\.zip/);
+  assert.match(local.commands, /~\/Applications\/"WebAiTeX\.app"/);
+  assert.doesNotMatch(local.commands, /Remote/);
+  // Intel Macs (and an x64 app under Rosetta) keep the build commands.
+  assert.match(compatDialog(en, { edition: 'remote', platform: 'darwin', arch: 'x64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).commands, /npm run package:remote/);
+  assert.match(compatDialog(en, { edition: 'local', platform: 'linux', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).commands, /npm run package:local/);
+});
+
 test('matching versions: About names both, no warning', async () => {
   const { v, warnings } = tracker({ 'http://127.0.0.1:9328': { version: '0.2.8', desktopVersion: '0.2.7', passkeyHandoff: true } });
   v.setOrigin('http://127.0.0.1:9328/');
@@ -148,8 +170,8 @@ test('About and the update dialog are translated in every language', () => {
     for (const status of ['known', 'checking', 'unavailable', 'none']) {
       for (const line of aboutLines(t, { desktop: '0.2.7', server: '0.2.4', status })) assert.ok(!/\{\w+\}/.test(line), `${lang}: ${line}`);
     }
-    for (const [edition, platform] of [['local', 'linux'], ['local', 'win32'], ['remote', 'darwin'], ['remote', 'win32']]) {
-      const d = compatDialog(t, { edition, platform, desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
+    for (const [edition, platform, arch] of [['local', 'linux'], ['local', 'win32'], ['remote', 'darwin'], ['remote', 'win32'], ['local', 'darwin', 'arm64'], ['remote', 'darwin', 'arm64']]) {
+      const d = compatDialog(t, { edition, platform, arch, desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
       assert.ok(d.message.includes('0.2.8') && d.message.includes('0.2.10') && d.message.includes('0.2.9'), lang);
       assert.ok(!/\{\w+\}/.test(d.detail + d.title + d.message), `${lang}: ${d.detail}`);
       if (lang !== 'en') assert.notEqual(d.title, en('compatMismatchTitle'), lang);

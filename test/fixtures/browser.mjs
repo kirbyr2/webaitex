@@ -53,7 +53,7 @@ export async function launchBrowser(exe = findChrome()) {
 
   /** A page at url; platform: 'mac' emulates macOS (navigator.platform MacIntel). */
   let current = null; // the session of the page in front
-  async function newPage(url, { platform = null } = {}) {
+  async function newPage(url, { platform = null, phone = false } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
@@ -66,7 +66,9 @@ export async function launchBrowser(exe = findChrome()) {
     });
     await call('Runtime.enable');
     await call('Page.enable');
-    await call('Emulation.setDeviceMetricsOverride', { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+    // phone: a 390 × 844 touch screen (the phone layout).
+    await call('Emulation.setDeviceMetricsOverride', phone ? { width: 390, height: 844, deviceScaleFactor: 2, mobile: true } : { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+    if (phone) await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     if (platform === 'mac') await call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', platform: 'MacIntel' });
     const page = {
       errors,
@@ -96,6 +98,13 @@ export async function launchBrowser(exe = findChrome()) {
         return page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       },
       /** A real mouse click: button 'left' | 'middle' | 'right' (opens the context menu); modifiers: 2 Ctrl, 4 Meta, 8 Shift. */
+      /** A real mouse click at a point. */
+      async clickAt(x, y, { button = 'left', modifiers = 0 } = {}) {
+        await toFront();
+        await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
+        await call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons: { left: 1, right: 2, middle: 4 }[button], clickCount: 1, modifiers });
+        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, buttons: 0, clickCount: 1, modifiers });
+      },
       async click(selector, { button = 'left', modifiers = 0 } = {}) {
         await toFront();
         const c = await page.waitFor(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el; })()`) && await page.center(selector);
@@ -111,6 +120,25 @@ export async function launchBrowser(exe = findChrome()) {
         for (let i = 1; i <= steps; i++) await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps, button: 'left', buttons: 1 });
         await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', buttons: 0, clickCount: 1 });
       },
+      /** Touch: a tap at (x, y). */
+      async tap(x, y) {
+        await toFront();
+        await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      },
+      /** Touch: press at (x1, y1), hold for ms, move to (x2, y2) in steps and lift (hold 0: a swipe). */
+      async touchDrag(x1, y1, x2, y2, { hold = 0, steps = 10 } = {}) {
+        await toFront();
+        await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x1, y: y1 }] });
+        if (hold) await new Promise((r) => setTimeout(r, hold));
+        for (let i = 1; i <= steps; i++) {
+          await call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps }] });
+          await new Promise((r) => setTimeout(r, 16));
+        }
+        await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      },
+      /** Mouse: move to (x, y) with no button (hover). */
+      async mouseTo(x, y) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); },
       async hover(selector) {
         await toFront();
         const c = await page.center(selector);
@@ -119,10 +147,11 @@ export async function launchBrowser(exe = findChrome()) {
       },
       /** Type text into the focused element. */
       async type(text) { await toFront(); await call('Input.insertText', { text }); },
-      async key(key, code = key, keyCode = 0) {
+      /** A key press; modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift. */
+      async key(key, code = key, keyCode = 0, modifiers = 0) {
         await toFront();
-        await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode });
-        await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode });
+        await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers });
+        await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers });
       },
     };
     await page.goto(url);

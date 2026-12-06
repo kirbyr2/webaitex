@@ -11,7 +11,7 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { copyLink, linkable, outsideTip, sharingAvailable } from '../links.js';
 import { openShareDialog } from './ShareDialog.jsx';
-import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool } from '../actions.js';
+import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins } from '../actions.js';
 import { viewerApis } from '../panes.js';
 import {
   IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo,
@@ -275,6 +275,16 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const pending = count != null ? count : pendingCount(round);
   const goPage = (p) => updateTab(tab.id, { scrollRequest: { page: p, y: 0, top: true, at: Date.now() } });
   const pref = (k) => (tab[k] !== undefined && tab[k] !== null ? tab[k] : reader[k]);
+  // Trimmed reading (PDF only): the switch, and Reset Margins once they were adjusted by hand.
+  const pdfRel = kind === 'pdf' ? tab.path : kind === 'paper' ? status && status.pdfRel : null;
+  const adjusted = useStore((s) => !!(pdfRel && s.pdfMargins && s.pdfMargins[pdfRel]));
+  const trimOn = pref('trimMargins') !== false;
+  const trimItems = (kind === 'pdf' || kind === 'paper') && showRendered && (
+    <>
+      <MenuItem checked={trimOn} data-action="trim-margins" onClick={() => updateTab(tab.id, { trimMargins: !trimOn })}>{t('Hide margins and page headers')}</MenuItem>
+      {trimOn && adjusted && <MenuItem role="menuitem" data-action="reset-margins" onClick={() => { setMenu(false); savePdfMargins(pdfRel, null); }}>{t('Reset Margins')}</MenuItem>}
+    </>
+  );
   // Source files with an edit history: TeX, Markdown and HTML (disabled for standalone read-only documents; none for guests).
   const editable = (isPaper || md) && !tab.guest;
 
@@ -342,7 +352,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
       <button class="tb-btn small" disabled={!pageInfo.num || pageInfo.page >= pageInfo.num} onClick={() => goPage(pageInfo.page + 1)} title={t('Next page')} aria-label={t('Next page')}><IconChevronRight size={16} /></button>
     </div>
   );
-  const findBtn = onFind && <button class="tb-btn" title={t('Find (Ctrl/Cmd+F)')} aria-label={t('Find')} onClick={onFind}><IconSearch /></button>;
+  const findBtn = onFind && <button class="tb-btn" data-action="find" title={t('Find (Ctrl/Cmd+F)')} aria-label={t('Find')} onClick={onFind}><IconSearch /></button>;
   const openSourceFirst = (e) => { e.preventDefault(); updateTab(tab.id, { changesOpen: true, reviewFirst: 'source', view: tab.view === 'tex' ? 'pdf' : tab.view }); };
   const changesBtn = (isPaper || kind === 'markdown') && (
     <button class={`tb-btn changes-btn ${tab.changesOpen ? 'active' : ''}`} title={`${t('Before/after comparison: latest round of edits and their review status')}\n${clickTip(tab.changesOpen ? t('close the comparison') : t('open the comparison'), t('open it with the source diff first'))}`} aria-label={tab.changesOpen ? t('Close the before/after comparison') : t('Open the before/after comparison')}
@@ -384,6 +394,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
             {/* Phones: rotating is in this menu, which keeps the toolbar within the screen width. */}
             {rotatable && <><MenuItem role="menuitem" data-action="rotate" onClick={() => { setMenu(false); rotate(1); }}><IconRotate size={14} /> {t('Rotate clockwise')}</MenuItem><div class="menu-sep" /></>}
             {editable && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
+            {trimItems && <>{trimItems}<div class="menu-sep" /></>}
             <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
           </Menu>
         </div>
@@ -457,6 +468,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
                 <button class={`btn small ${tab.zoom === 'fit-page' ? 'on' : ''}`} onClick={() => updateTab(tab.id, { zoom: 'fit-page' })}>{t('Fit page')}</button>
               </div>
               {kind !== 'djvu' && <MenuItem checked={pref('showPdfNav') !== false} onClick={() => updateTab(tab.id, { showPdfNav: pref('showPdfNav') === false })}>{t('Show PDF navigation icon')}</MenuItem>}
+              {trimItems}
               <div class="menu-sep" />
             </>
           )}

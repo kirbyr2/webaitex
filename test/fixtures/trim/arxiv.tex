@@ -1,0 +1,10 @@
+% Trimmed reading fixture: an arXiv-style identifier, rotated 90°, in the
+% left margin of page 1 only (as arXiv stamps a preprint). It is not body.
+\documentclass{article}
+\usepackage{lipsum}
+\usepackage{graphicx}
+\begin{document}
+\noindent\llap{\smash{\raisebox{-14cm}{\rotatebox{90}{\Large\textsf{arXiv:2412.01234v1 [cs.CL] 5 Dec 2026}}}}\hspace{3cm}}%
+\section{Introduction}
+\lipsum[1-10]
+\end{document}

@@ -8,6 +8,13 @@
 //   - File links in a sent user message and in Send preview open like those
 //     in replies (click, middle click, Ctrl click, hover excerpt).
 //   - Agent lists follow the sidebar's order and hiding.
+//   - Trimmed PDF reading (fixtures in test/fixtures/trim/): on by default,
+//     toggling keeps the position (desktop and phone), Notes, find and
+//     SyncTeX keep page coordinates, the blue lines, dragging edges (oneside,
+//     twoside, snapping, inwards past the text), kept after reload, on
+//     another page and after a rebuild, Reset Margins, a wider page at fit
+//     width (same scale, centred), the phone's tap, long press and swipe, Print.
+//   - Settings → Reader defaults: the view new tabs open in.
 // Run with `npm test`.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,6 +38,28 @@ let server = null;
 let browser = null;
 let base = null;
 
+const TRIM = path.join(ROOT, 'test', 'fixtures', 'trim');
+const LATEXMK = (() => { try { execFileSync('latexmk', ['-v'], { stdio: 'ignore' }); return true; } catch { return false; } })();
+// A paper with a running head, and two words to find with SyncTeX.
+const TRIM_PAPER = String.raw`\documentclass{article}
+\usepackage{lipsum}
+\makeatletter
+\def\ps@trim{\def\@oddhead{\small Trimmed Paper Head\hfil\thepage}\let\@evenhead\@oddhead\def\@oddfoot{}\let\@evenfoot\@oddfoot}
+\makeatother
+\pagestyle{trim}
+\begin{document}
+\lipsum[1-6]
+
+Zebracorn sentence for the forward search.
+
+\lipsum[7-9]
+
+Quokkafish sentence for the inverse search.
+
+\lipsum[10-14]
+\end{document}
+`;
+
 const NOTES = ['# Notes', '', 'First paragraph, unchanged.', '', 'Second paragraph.', '', 'Third paragraph, unchanged.', '', 'Fourth paragraph.', ''].join('\n');
 const NOTES_EDITED = ['# Notes', '', 'First paragraph, unchanged.', '', 'Second paragraph, edited by the agent.', '', 'Third paragraph, unchanged.', '', 'Fourth paragraph, also edited.', ''].join('\n');
 
@@ -39,7 +68,10 @@ before(async () => {
   fs.mkdirSync(repo);
   execFileSync('git', ['init', '-q', repo]);
   fs.writeFileSync(path.join(repo, 'notes.md'), NOTES);
-  for (const f of ['other.md', 'third.md', 'fourth.md', 'fifth.md']) fs.writeFileSync(path.join(repo, f), `# ${f}\n\nText of ${f}.\n`);
+  for (const f of ['other.md', 'third.md', 'fourth.md', 'fifth.md', 'view-a.md', 'view-b.md', 'view-c.md']) fs.writeFileSync(path.join(repo, f), `# ${f}\n\nText of ${f}.\n`);
+  for (const f of ['book.pdf', 'article.pdf', 'fancyhdr.pdf', 'mixed.pdf']) fs.copyFileSync(path.join(TRIM, f), path.join(repo, f));
+  fs.mkdirSync(path.join(repo, 'trimpaper'));
+  fs.writeFileSync(path.join(repo, 'trimpaper', 'paper.tex'), TRIM_PAPER);
   fs.mkdirSync(cfg);
   fs.writeFileSync(scripts, '[]');
   fs.mkdirSync(path.join(tmp, 'empty'));
@@ -432,4 +464,372 @@ test('switches are the accent blue, 2 × 1.1429 em with a 12/14 em knob, no tall
   assert.ok(m.some((s) => s.on), 'a switch that is on');
   if (m[0].font === 14) assert.deepEqual([m[0].w, m[0].h], [28, 16]);
   assert.deepEqual(page.errors, []);
+});
+
+// ---------------------------------------------------------------------------
+// Trimmed PDF reading.
+
+/** Open a PDF from a direct link and wait until it is trimmed. */
+async function openPdf(file, opts) {
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent(file)}`, opts);
+  await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2', 20000);
+  return page;
+}
+const boxes = (page) => page.eval(`[...document.querySelectorAll('.pdf-page')].map((e) => e.dataset.box || null)`);
+const parseBox = (b) => { const [x, y, w, h] = b.split(',').map(Number); return { x, y, w, h }; };
+const savedMargins = () => { try { return JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'pdf-margins.json'), 'utf8')); } catch { return {}; } };
+/** A page element's client rectangle. */
+const pageRect = (page, n) => page.eval(`(() => { const r = document.querySelector('.pdf-page[data-page="${n}"]').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; })()`);
+/** Scroll so that the top of the viewport is at this fraction of page n. */
+async function scrollToPage(page, n, frac = 0.4) {
+  await page.eval(`(() => { const sc = document.querySelector('.pdf-scroll'); const el = sc.querySelector('.pdf-page[data-page="${n}"]'); sc.scrollTop = el.offsetTop + el.offsetHeight * ${frac}; })()`);
+  await new Promise((r) => setTimeout(r, 500));
+}
+/** The text-layer line nearest below the top of the viewport: { page, i, d (px below the top), text }. */
+const topLine = (page) => page.eval(`(() => {
+  const sc = document.querySelector('.pdf-scroll'); const top = sc.getBoundingClientRect().top; let best = null;
+  for (const s of sc.querySelectorAll('.textLayer span')) {
+    const r = s.getBoundingClientRect(); if (s.textContent.trim().length < 8 || r.height < 4) continue;
+    const d = r.top - top; if (d >= 0 && (!best || d < best.d)) best = { d, page: s.closest('.pdf-page').dataset.page, i: [...s.parentNode.children].indexOf(s), text: s.textContent };
+  }
+  return best; })()`);
+const lineAt = (page, l) => page.waitFor(`(() => { const sc = document.querySelector('.pdf-scroll'); const s = sc.querySelector('.pdf-page[data-page="${l.page}"] .textLayer')?.children[${l.i}]; return s && s.textContent === ${q(l.text)} && { d: s.getBoundingClientRect().top - sc.getBoundingClientRect().top }; })()`);
+/** The client rectangle of the first text-layer span (on page n, or any page) whose text matches. */
+const spanRect = (page, re, n = null) => page.waitFor(`(() => { const s = [...document.querySelectorAll('${n ? `.pdf-page[data-page="${n}"] ` : ''}.textLayer span')].find((x) => ${re}.test(x.textContent)); if (!s) return null; const r = s.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, page: s.closest('.pdf-page').dataset.page, text: s.textContent }; })()`);
+const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+/** Mark the toolbar of the pane that shows the PDF (another pane may show another tab): [data-pdf-toolbar]. */
+const pdfToolbar = (page) => page.waitFor(`(() => {
+  for (const x of document.querySelectorAll('[data-pdf-toolbar]')) x.removeAttribute('data-pdf-toolbar');
+  const t = [...document.querySelectorAll('.toolbar')].find((tb) => { let p = tb.parentElement; while (p && !p.querySelector('.pdf-scroll')) p = p.parentElement; return p && p.querySelectorAll('.toolbar').length === 1; });
+  if (t) t.setAttribute('data-pdf-toolbar', ''); return !!t; })()`);
+async function menuItem(page, action) {
+  await pdfToolbar(page);
+  // A checkbox item leaves the menu open.
+  if (!(await page.eval(`!!document.querySelector('[data-action=${action}]')`))) await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('[data-action=${action}]')`);
+  await page.click(`[data-action=${action}]`);
+}
+
+test('trimmed reading is on by default: running heads, page numbers and margins are hidden; Print opens the original PDF', { skip }, async () => {
+  const page = await openPdf('book.pdf');
+  const b = await boxes(page);
+  assert.ok(b[1] && b[2], 'pages 2 and 3 are trimmed');
+  // Page 2's running head is outside the part shown; its text is inside.
+  const pr = await pageRect(page, 2);
+  const head = await spanRect(page, '/CHAPTER 1\\./', 2);
+  assert.ok(head.bottom <= pr.top + 1, `the head is hidden: ${JSON.stringify([head, pr])}`);
+  const body = await spanRect(page, '/\\w{4,} \\w{4,} \\w{4,}/', 2);
+  assert.ok(body.top >= pr.top && body.bottom <= pr.bottom, 'the text is shown');
+  assert.ok(await page.eval('document.querySelectorAll(".pdf-break").length >= 2'), 'blue lines at the page breaks');
+  assert.equal(await page.eval(`getComputedStyle(document.querySelector('.pdf-break'), '::after').backgroundColor`), await page.eval(`(() => { const d = document.createElement('div'); d.style.color = 'var(--accent)'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })()`));
+  // Print: the original file.
+  await page.eval('window.__opened = []; window.open = (u) => { window.__opened.push(String(u)); return null; }');
+  await page.eval(`document.querySelector('.pdf-scroll').focus()`);
+  await page.key('p', 'KeyP', 80, process.platform === 'darwin' ? 4 : 2);
+  const opened = await page.waitFor('window.__opened.length && window.__opened[0]');
+  assert.match(opened, /\/api\/raw\?.*path=book\.pdf/);
+  assert.deepEqual(page.errors, []);
+});
+
+for (const phone of [false, true]) {
+  test(`switching trimmed reading off and on keeps the reading position${phone ? ' (phone)' : ''}`, { skip }, async () => {
+    const page = await openPdf('book.pdf', { phone });
+    let off = false;
+    try {
+      await scrollToPage(page, 4);
+      const before = await topLine(page);
+      assert.ok(before && before.page === '4', `a line of page 4 at the top: ${JSON.stringify(before)}`);
+      await menuItem(page, 'trim-margins');
+      off = true;
+      await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
+      await new Promise((r) => setTimeout(r, 400));
+      const untrimmed = await lineAt(page, before);
+      // The scale changes (fit width): the line stays within a line of the top.
+      assert.ok(Math.abs(untrimmed.d - before.d) < 30, `the same line stays at the top: ${before.d} → ${untrimmed.d}`);
+      await menuItem(page, 'trim-margins');
+      off = false;
+      await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
+      await new Promise((r) => setTimeout(r, 400));
+      const trimmed = await lineAt(page, before);
+      assert.ok(Math.abs(trimmed.d - before.d) < 30, `and back: ${before.d} → ${trimmed.d}`);
+      assert.deepEqual(page.errors, []);
+    } finally {
+      if (off) await menuItem(page, 'trim-margins');
+      await page.key('Escape', 'Escape', 27);
+    }
+  });
+}
+
+test('a click on a blue line shows that page break for now; another hides it again', { skip }, async () => {
+  const page = await openPdf('book.pdf');
+  const [, b2, b3] = (await boxes(page)).map((b) => b && parseBox(b));
+  await page.click('.pdf-break[data-break="2"]');
+  await page.waitFor(`(() => { const b = document.querySelector('.pdf-page[data-page="3"]').dataset.box; return b && b.split(',')[1] === '0'; })()`);
+  const shown2 = parseBox((await boxes(page))[1]);
+  assert.ok(shown2.y + shown2.h > b2.y + b2.h + 50, 'page 2 shows its foot');
+  assert.equal(await page.eval('!!document.querySelector(\'.pdf-break[data-break="2"]\')'), false, 'nothing is hidden there now');
+  // The edge zone at that break hides it again.
+  const r = await pageRect(page, 2);
+  await page.clickAt(r.left + r.width / 2, r.bottom + 6);
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box === ${q(`${b3.x},${b3.y},${b3.w},${b3.h}`)}`);
+  assert.deepEqual(page.errors, []);
+});
+
+test('find: a match in the text is highlighted on it; a match in a running head shows its page whole', { skip }, async () => {
+  const page = await openPdf('fancyhdr.pdf');
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-action=find]');
+  await page.waitFor('!!document.querySelector(".findbar .find-input")');
+  const body = await spanRect(page, '/^\\w+ \\w+ \\w+ \\w+/', 2);
+  const words = body.text.split(' ').slice(0, 4).join(' ');
+  await page.eval(`document.querySelector('.findbar .find-input').focus()`);
+  await page.type(words);
+  await page.waitFor(`!!document.querySelector('.pdf-page .pdf-hl')`);
+  const hits = await page.eval(`[...document.querySelectorAll('.pdf-hl')].map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, page: e.closest('.pdf-page').dataset.page }; })`);
+  const now = await spanRect(page, `/^${words}/`, 2);
+  assert.ok(hits.some((h) => overlaps(h, now)), `a highlight on the words: ${JSON.stringify({ hits, now })}`);
+  // The running head: its page is shown whole.
+  await page.eval(`(() => { const i = document.querySelector('.findbar .find-input'); i.select(); })()`);
+  await page.type('Study of Trimmed');
+  await page.waitFor(`/(^|\\D)1 \\/ 3$/.test(document.querySelector('.findbar').textContent)`);
+  await new Promise((r) => setTimeout(r, 600)); // the search runs 200 ms after the last key
+  await page.key('Enter', 'Enter', 13);
+  await page.waitFor(`/(^|\\D)2 \\/ 3$/.test(document.querySelector('.findbar').textContent)`);
+  // Each match visited (the first, then the next) shows its page whole, with the head.
+  await page.waitFor(`[...document.querySelectorAll('.pdf-page')].filter((e) => !e.dataset.box).length === 2`);
+  const whole = await page.eval(`[...document.querySelectorAll('.pdf-page')].filter((e) => !e.dataset.box).map((e) => e.dataset.page)`);
+  for (const n of whole) {
+    const head = await spanRect(page, '/Study of Trimmed/', n);
+    const pr = await pageRect(page, n);
+    assert.ok(head.top >= pr.top && head.bottom <= pr.bottom, `the head of page ${n} is shown`);
+  }
+  assert.equal((await boxes(page)).filter(Boolean).length, (await boxes(page)).length - 2, 'the other pages stay trimmed');
+  assert.deepEqual(page.errors, []);
+});
+
+test('Notes on a trimmed page: a box and a text Note quote what they cover, and their marks sit on it', { skip }, async () => {
+  const page = await openPdf('book.pdf');
+  await scrollToPage(page, 2, 0);
+  const target = await spanRect(page, '/^\\w+ \\w+ \\w+ \\w+ \\w+/', 2);
+  // Rectangle Note.
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=rect]');
+  await page.drag(target.left - 2, target.top - 2, target.left + 120, target.bottom + 2);
+  await page.waitFor('!!document.querySelector(".pdf-note-anchor.rect")');
+  const anchor = await page.eval(`(() => { const r = document.querySelector('.pdf-note-anchor.rect').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`);
+  assert.ok(Math.abs(anchor.top - (target.top - 2)) < 3 && Math.abs(anchor.left - (target.left - 2)) < 3, `the box is where it was drawn: ${JSON.stringify([anchor, target])}`);
+  const marker = await page.waitFor(`(() => { const m = document.querySelector('.pdf-marker'); return m && m.getBoundingClientRect().top; })()`);
+  assert.ok(Math.abs(marker - (target.top - 2)) < 4, `the marker is level with it: ${marker}`);
+  const firstWord = target.text.split(' ')[0];
+  const quote = async () => JSON.stringify((await (await fetch(`${base}/api/repo/workspace?repo=${encodeURIComponent(repo)}`)).json()).workspace.draftStore || {});
+  const deadline = Date.now() + 5000;
+  while (!(await quote()).includes(firstWord) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
+  assert.ok((await quote()).includes(firstWord), 'the quote has the words in the box');
+  await page.key('Escape', 'Escape', 27);
+  // Text Note: select words with the text tool.
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+  await scrollToPage(page, 3, 0);
+  const line = await spanRect(page, '/^\\w+ \\w+ \\w+ \\w+ \\w+/', 3);
+  await page.drag(line.left + 1, (line.top + line.bottom) / 2, line.left + 80, (line.top + line.bottom) / 2);
+  await page.waitFor(`[...document.querySelectorAll('.pdf-note-anchor:not(.rect):not(.caret)')].some((e) => e.closest('.pdf-page').dataset.page === '3')`);
+  const hl = await page.eval(`(() => { const r = [...document.querySelectorAll('.pdf-note-anchor:not(.rect):not(.caret)')].find((e) => e.closest('.pdf-page').dataset.page === '3').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`);
+  assert.ok(overlaps(hl, line) && Math.abs(hl.top - line.top) < 4, `the highlight is on the selected words: ${JSON.stringify([hl, line])}`);
+  await page.click('[data-pdf-toolbar] [data-tool=normal]');
+  assert.deepEqual(page.errors, []);
+});
+
+test('SyncTeX both ways on a trimmed paper', { skip: skip || (!LATEXMK && 'latexmk is not installed') }, async () => {
+  await fetch(`${base}/api/paper/open`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, file: 'trimpaper/paper.tex' }) });
+  await fetch(`${base}/api/paper/build`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, root: 'trimpaper/paper.tex' }) });
+  const deadline = Date.now() + 60000;
+  for (;;) {
+    const st = await (await fetch(`${base}/api/paper/status?repo=${encodeURIComponent(repo)}&root=trimpaper/paper.tex`)).json();
+    if (st.status.pdf && st.status.state !== 'building') break;
+    if (Date.now() > deadline) assert.fail(`no PDF: ${JSON.stringify(st.status)}`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  const page = await openPdf('trimpaper/paper.tex');
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-view=split]');
+  await page.waitFor(`[...document.querySelectorAll('.cm-line')].some((l) => l.textContent.includes('Zebracorn'))`);
+  // The running head is hidden.
+  const pr = await pageRect(page, 2);
+  const head = await spanRect(page, '/Trimmed Paper Head/', 2);
+  assert.ok(head.bottom <= pr.top + 1, 'the paper\'s head is hidden');
+  // Forward: from the source line to the PDF.
+  const lineEl = await page.eval(`(() => { const l = [...document.querySelectorAll('.cm-line')].find((x) => x.textContent.includes('Zebracorn')); l.scrollIntoView({ block: 'center' }); const r = l.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`);
+  await page.clickAt(lineEl.x, lineEl.y);
+  await page.key('j', 'KeyJ', 74, process.platform === 'darwin' ? 6 : 3);
+  await page.waitFor('!!document.querySelector(".pdf-hl-sync")');
+  const word = await spanRect(page, '/Zebracorn/');
+  const sync = await page.eval(`[...document.querySelectorAll('.pdf-hl-sync')].map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })`);
+  assert.ok(sync.some((r) => overlaps(r, word)), `the PDF highlight is on the line: ${JSON.stringify({ sync, word })}`);
+  // Inverse: Cmd/Ctrl+click on the PDF goes to the source line.
+  const inv = await page.eval(`(() => { const s = [...document.querySelectorAll('.textLayer span')].find((x) => x.textContent.includes('Quokkafish')); s.scrollIntoView({ block: 'center' }); const r = s.getBoundingClientRect(); return { x: r.left + 10, y: r.top + r.height / 2 }; })()`);
+  await new Promise((r) => setTimeout(r, 300));
+  await page.clickAt(inv.x, inv.y, { modifiers: process.platform === 'darwin' ? 4 : 2 });
+  // SyncTeX names a line next to the paragraph's (here the blank line before
+  // it, at any height on its line); a wrong page coordinate would be lines away.
+  const at = TRIM_PAPER.split('\n').findIndex((l) => l.includes('Quokkafish')) + 1;
+  await page.waitFor(`[${at - 1}, ${at}, ${at + 1}].includes(Number((document.querySelector('.cm-activeLineGutter') || {}).textContent))`);
+  assert.deepEqual(page.errors, []);
+});
+
+/** Forget the margins adjusted by a test (also when it failed). */
+const resetMargins = (...files) => Promise.all(files.map((f) => fetch(`${base}/api/pdf/margins`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, path: f, margins: null }) })));
+
+test('dragging edges: oneside moves every page, twoside mirrors odd and even; kept after a reload, on another page and after a rebuild; Reset Margins', { skip }, async (t) => {
+  t.after(() => resetMargins('book.pdf', 'article.pdf'));
+  const page = await openPdf('book.pdf');
+  const auto = (await boxes(page)).map((b) => b && parseBox(b));
+  await scrollToPage(page, 3, 0.2);
+  // Twoside: page 3's right edge (outer) 60 px outwards (inwards, a page never
+  // gets narrower than its own text: trim.test.js).
+  const r = await pageRect(page, 3);
+  const scale = r.width / auto[2].w;
+  await page.drag(r.right - 2, r.top + r.height / 2, r.right + 58, r.top + r.height / 2, 12);
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box !== ${q(`${auto[2].x},${auto[2].y},${auto[2].w},${auto[2].h}`)}`);
+  const after = (await boxes(page)).map((b) => b && parseBox(b));
+  assert.ok(Math.abs(after[2].w - (auto[2].w + 60 / scale)) < 3, `page 3 is wider by 60 px: ${auto[2].w} → ${after[2].w}`);
+  assert.equal(after[2].x, auto[2].x, 'its inner edge stays');
+  assert.equal(after[1].w, after[2].w, 'even pages keep the same size');
+  assert.ok(Math.abs(after[1].x - (auto[1].x - 60 / scale)) < 3, 'an even page\'s outer (left) edge mirrors it');
+  await new Promise((res) => setTimeout(res, 300));
+  assert.ok(savedMargins()['book.pdf'], 'saved for the PDF');
+  // Another page, and a reload.
+  const other = await openPdf('book.pdf');
+  await other.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box === ${q(Object.values(after[2]).slice(0, 4).join(','))}`);
+  await page.goto(`${workbench()}&file=book.pdf`);
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]')?.dataset.box === ${q(Object.values(after[2]).slice(0, 4).join(','))}`, 20000);
+  // A rebuild (a new version of the file): the same margins.
+  const loads = () => page.eval(`performance.getEntriesByType('resource').filter((e) => /\\/api\\/raw\\?.*book\\.pdf/.test(e.name)).map((e) => e.name)`);
+  const before = await loads();
+  const t0 = new Date(Date.now() + 5000);
+  fs.utimesSync(path.join(repo, 'book.pdf'), t0, t0);
+  await page.waitFor(`performance.getEntriesByType('resource').filter((e) => /\\/api\\/raw\\?.*book\\.pdf/.test(e.name)).some((e) => !${q(before)}.includes(e.name))`, 20000);
+  await new Promise((res) => setTimeout(res, 1500));
+  assert.equal((await boxes(page))[2], Object.values(after[2]).slice(0, 4).join(','));
+  // A drag that ends within the snap distance of the automatic edge is no adjustment.
+  // Reset Margins (only while adjusted).
+  await menuItem(page, 'reset-margins');
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box === ${q(`${auto[2].x},${auto[2].y},${auto[2].w},${auto[2].h}`)}`);
+  await new Promise((res) => setTimeout(res, 300));
+  assert.equal(savedMargins()['book.pdf'], undefined);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor('!!document.querySelector("[data-action=trim-margins]")');
+  assert.equal(await page.eval('!!document.querySelector("[data-action=reset-margins]")'), false, 'no Reset Margins without an adjustment');
+  await page.key('Escape', 'Escape', 27);
+  await other.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box === ${q(`${auto[2].x},${auto[2].y},${auto[2].w},${auto[2].h}`)}`);
+
+  // Oneside: page 2's left edge moves every page's.
+  const art = await openPdf('article.pdf');
+  const a0 = (await boxes(art)).map((b) => b && parseBox(b));
+  await art.eval(`document.querySelector('.pdf-page[data-page="2"]').scrollIntoView({ block: 'center' })`);
+  const ar2 = await pageRect(art, 2);
+  await art.drag(ar2.left + 2, ar2.top + ar2.height / 2, ar2.left - 38, ar2.top + ar2.height / 2, 10);
+  await art.waitFor(`document.querySelector('.pdf-page[data-page="1"]').dataset.box !== ${q(`${a0[0].x},${a0[0].y},${a0[0].w},${a0[0].h}`)}`);
+  const a1 = (await boxes(art)).map((b) => b && parseBox(b));
+  assert.ok(a1[0].x < a0[0].x - 10, 'page 1 moved too');
+  assert.equal(a1[0].x, a1[1].x);
+  assert.equal(a1[1].x, a1[2].x);
+  // Snapping: back to within a few pixels of the automatic edge is the automatic edge.
+  const ar3 = await pageRect(art, 2);
+  const s2 = ar3.width / a1[1].w;
+  await art.drag(ar3.left + 2, ar3.top + ar3.height / 2, ar3.left + 2 - (a1[1].x - a0[1].x) * s2 + 3, ar3.top + ar3.height / 2, 10);
+  await art.waitFor(`document.querySelector('.pdf-page[data-page="1"]').dataset.box === ${q(`${a0[0].x},${a0[0].y},${a0[0].w},${a0[0].h}`)}`);
+  await new Promise((res) => setTimeout(res, 300));
+  assert.equal(savedMargins()['article.pdf'], undefined, 'snapped back: no adjustment');
+  // Inwards past the text: the edge is where it was put, on every page (line
+  // numbers, a watermark); the text beyond it is cut.
+  const ar4 = await pageRect(art, 2);
+  const s4 = ar4.width / a0[1].w;
+  await art.drag(ar4.left + 2, ar4.top + ar4.height / 2, ar4.left + 62, ar4.top + ar4.height / 2, 10);
+  await art.waitFor(`document.querySelector('.pdf-page[data-page="1"]').dataset.box !== ${q(`${a0[0].x},${a0[0].y},${a0[0].w},${a0[0].h}`)}`);
+  await new Promise((res) => setTimeout(res, 300));
+  const a2 = (await boxes(art)).map((b) => b && parseBox(b));
+  for (const i of [0, 1, 2]) assert.ok(Math.abs(a2[i].x - (a0[i].x + 60 / s4)) < 3, `page ${i + 1} cut by 60 px: ${a0[i].x} → ${a2[i].x}`);
+  assert.deepEqual(savedMargins()['article.pdf'].fixed, ['l']);
+  const cutText = await art.eval(`(() => { const pg = document.querySelector('.pdf-page[data-page="2"]'); const r = pg.getBoundingClientRect(); return [...pg.querySelectorAll('.textLayer span')].filter((s) => s.textContent.trim() && s.getBoundingClientRect().left < r.left - 5).length; })()`);
+  assert.ok(cutText > 5, `lines start left of the page's edge (cut): ${cutText}`);
+  assert.deepEqual([...page.errors, ...other.errors, ...art.errors], []);
+});
+
+test('fit width with trimmed pages: a page that shows more (a wide figure, a page left whole) has the same scale, is wider and stays centred like the others', { skip }, async () => {
+  const page = await openPdf('mixed.pdf');
+  const geo = () => page.eval(`(() => { const sc = document.querySelector('.pdf-scroll'); const r = sc.getBoundingClientRect(); const mid = r.left + sc.clientWidth / 2; return { mid, width: sc.clientWidth, scrollable: sc.scrollWidth > sc.clientWidth, pages: [...document.querySelectorAll('.pdf-page')].map((e) => { const b = e.getBoundingClientRect(); const box = e.dataset.box ? e.dataset.box.split(',').map(Number) : null; return { w: b.width, mid: (b.left + b.right) / 2, scale: box ? b.width / box[2] : null }; }) }; })()`);
+  const g = await geo();
+  // Page 2 shows a wide figure and a margin note; page 3 (rotated) stays whole.
+  const [p2, p3, p4] = [g.pages[1], g.pages[2], g.pages[3]];
+  assert.ok(Math.abs(p4.w - (g.width - 88)) < 3, `a usual page fits the width: ${p4.w} of ${g.width}`);
+  assert.ok(Math.abs(p2.scale - p4.scale) < 0.01, `the same scale: ${p2.scale} ${p4.scale}`);
+  assert.ok(p2.w > p4.w + 20, 'the wide page is wider');
+  assert.ok(p3.w > p2.w, 'the page left whole is wider still');
+  assert.ok(g.scrollable, 'it scrolls sideways');
+  for (const [n, p] of [[2, p2], [3, p3], [4, p4]]) assert.ok(Math.abs(p.mid - g.mid) < 2, `page ${n} is centred: ${p.mid} ${g.mid}`);
+  assert.deepEqual(page.errors, []);
+});
+
+test('phone: a tap on a blue line shows the page break; a long press then a drag adjusts the margins; a swipe scrolls', { skip }, async (t) => {
+  t.after(() => resetMargins('book.pdf'));
+  const page = await openPdf('book.pdf', { phone: true });
+  const auto = (await boxes(page)).map((b) => b && parseBox(b));
+  await scrollToPage(page, 2, 0.5);
+  // Tap.
+  const r2 = await pageRect(page, 2);
+  await page.tap(r2.left + r2.width / 2, r2.bottom + 6);
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box.split(',')[1] === '0'`);
+  await page.tap(r2.left + r2.width / 2, (await pageRect(page, 2)).bottom + 6);
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box === ${q(Object.values(auto[2]).slice(0, 4).join(','))}`);
+  // A swipe on the edge scrolls and changes nothing.
+  const r = await pageRect(page, 2);
+  const top0 = await page.eval(`document.querySelector('.pdf-scroll').scrollTop`);
+  await page.touchDrag(r.right - 3, r.bottom - 60, r.right - 3, r.bottom - 260);
+  await page.waitFor(`document.querySelector('.pdf-scroll').scrollTop > ${top0 + 50}`);
+  assert.equal((await boxes(page))[1], Object.values(auto[1]).slice(0, 4).join(','));
+  // A long press, then a drag: the margins change.
+  const rr = await pageRect(page, 2);
+  const line1 = await topLine(page);
+  const y = Math.max(rr.top, 0) + 120;
+  await page.touchDrag(rr.right - 3, y, rr.right + 27, y, { hold: 700 });
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box !== ${q(Object.values(auto[1]).slice(0, 4).join(','))}`);
+  await new Promise((res) => setTimeout(res, 400));
+  const line2 = await lineAt(page, line1);
+  assert.ok(Math.abs(line2.d - line1.d) < 60, `it did not scroll: ${line1.d} → ${line2.d}`);
+  await new Promise((res) => setTimeout(res, 300));
+  assert.ok(savedMargins()['book.pdf']);
+  await menuItem(page, 'reset-margins');
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box === ${q(Object.values(auto[1]).slice(0, 4).join(','))}`);
+  assert.deepEqual(page.errors, []);
+});
+
+test('Settings → Reader defaults: plain opens use the chosen view; a line from a search still opens the source', { skip }, async () => {
+  const put = (readerDefaults) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ readerDefaults }) });
+  const view = (page) => page.eval(`(document.querySelector('.toolbar [role=tab][aria-selected=true][data-view]') || {}).dataset?.view || null`);
+  try {
+    assert.ok((await put({ docView: 'source', paperView: 'tex' })).ok);
+    const page = await openPage(['view-a.md']);
+    assert.equal(await page.waitFor(`(document.querySelector('.toolbar [role=tab][aria-selected=true][data-view]') || {}).dataset?.view`), 'source');
+    // The setting changes while the page is open.
+    assert.ok((await put({ docView: 'split' })).ok);
+    await page.waitFor(`document.querySelector('[data-setting=docView]') || true`);
+    await new Promise((r) => setTimeout(r, 300));
+    await page.click(`.panel-body.tree .tree-row[data-path=${q('view-b.md')}]`);
+    await page.waitFor(`(document.querySelector('[role=tab][data-tab-id][aria-selected=true]') || {}).textContent?.includes('view-b.md')`);
+    assert.equal(await view(page), 'split');
+    assert.ok((await put({ docView: 'preview', paperView: 'pdf' })).ok);
+    await new Promise((r) => setTimeout(r, 300));
+    // A line (a search result): its source, whatever the setting says.
+    await page.click('[data-activity=search]');
+    await page.waitFor('!!document.querySelector(".search-box input")');
+    await page.eval(`document.querySelector('.search-box input').focus()`);
+    await page.type('Text of view-c');
+    await page.waitFor(`!!document.querySelector('.search-hit')`);
+    await page.click('.search-hit');
+    await page.waitFor(`(document.querySelector('[role=tab][data-tab-id][aria-selected=true]') || {}).textContent?.includes('view-c.md')`);
+    assert.equal(await view(page), 'split', 'a line opens the source beside the preview');
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await put({ docView: 'preview', paperView: 'pdf' });
+  }
 });

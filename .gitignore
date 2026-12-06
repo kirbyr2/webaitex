@@ -2,7 +2,7 @@
 node_modules/
 dist/
 
-# Desktop editions: staged and packaged apps (built on each user's machine)
+# Desktop editions: staged and packaged apps (built on the user's machine, or for Apple Silicon by .github/workflows/desktop.yml)
 electron/build/
 electron/out/
 
