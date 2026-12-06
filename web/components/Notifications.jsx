@@ -250,6 +250,15 @@ function EventTable({ view }) {
                     onChange={(e) => put({ aiWaiting: { delaySec: Number(e.currentTarget.value) } })} /> {t('s')}</label>}
                   {type === 'longTask' && <label class="inline-num small">{t('at least')} <input type="number" min={1} max={60} value={view.events.longTask.thresholdMin} data-setting="thresholdMin"
                     onChange={(e) => put({ longTask: { thresholdMin: Number(e.currentTarget.value) } })} /> {t('min')}</label>}
+                  {type === 'usageLimit' && (
+                    // When each usage-limit notice fires (WebAiTeX learns of a limit only when a turn ends with it).
+                    <ul class="event-help muted small" data-help="usageLimit">
+                      <li><strong>{t('Limit reached')}</strong>: {t('when Claude or Codex ends a turn because of a usage limit. WebAiTeX learns of a limit only then, never in advance. Once per agent and reset; without a reset time, at most once an hour.')}</li>
+                      <li><strong>{t('Queue started')}</strong>: {t('when the held queue starts sending after the reset. Not sent if the queue was emptied. Each hold has its own switch on the hold line.')}</li>
+                      <li><strong>{t('Queue paused')}</strong>: {t('after 3 refusals in a row.')}</li>
+                      <li><strong>{t('Queue finished')}</strong>: {t('when the last held message’s reply ends. It goes through Long tasks, with its own switch on the hold line.')}</li>
+                    </ul>
+                  )}
                   {paused && <div class="small paused-note">{t('Paused until {t}', { t: fmtUntil(paused) })} <button class="linkish" onClick={async () => { await api.post('/api/notifications/resume', { type }); loadNotifications(); }}>{t('Resume')}</button></div>}
                 </th>
                 {cell(type, 'popup', type !== 'loginCode', t('Verification codes are never shown in the workbench'))}

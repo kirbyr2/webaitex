@@ -1,27 +1,28 @@
-// The downloaded Mac apps: the workflow that builds them, the update dialog
-// and the docs agree on the file names (src/shared/releasefiles.js).
+// The downloaded Mac app (Electron Remote only): the workflow that builds it,
+// the update dialog and the docs agree on the file name
+// (src/shared/releasefiles.js); Electron Local is built from its checkout.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { APP_NAMES, macZipName, releaseBase, macInstallLines, macLocalUpdateLines } = require('../src/shared/releasefiles');
+const { REMOTE_APP, LOCAL_APP, macZipName, releaseBase, macInstallLines, localBuildLines } = require('../src/shared/releasefiles');
 
 const root = path.join(__dirname, '..', '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 
 test('the names', () => {
-  assert.equal(macZipName('local', '0.2.12'), 'WebAiTeX-Local-0.2.12-mac-arm64.zip');
-  assert.equal(macZipName('remote', '0.2.12'), 'WebAiTeX-Remote-0.2.12-mac-arm64.zip');
+  assert.equal(macZipName('0.2.12'), 'WebAiTeX-Remote-0.2.12-mac-arm64.zip');
   assert.equal(releaseBase('0.2.12'), 'https://github.com/kirbyr2/webaitex/releases/download/v0.2.12');
-  // The app inside each zip is the one the packager builds.
+  // The app inside the zip (and Local's, built here) are the ones the packager builds.
   const pkg = read('electron/scripts/package.mjs');
-  assert.match(pkg, new RegExp(`local: \\{ productName: '${APP_NAMES.local}'`));
-  assert.match(pkg, new RegExp(`remote: \\{ productName: '${APP_NAMES.remote}'`));
+  assert.match(pkg, new RegExp(`local: \\{ productName: '${LOCAL_APP}'`));
+  assert.match(pkg, new RegExp(`remote: \\{ productName: '${REMOTE_APP}'`));
+  assert.doesNotMatch(read('electron/src/shared/releasefiles.js'), /WebAiTeX-Local-/, 'no Local file is named');
 });
 
-test('the workflow only builds both apps on v* tags with these names (after the smoke test), and checks them', () => {
+test('the workflow only builds Electron Remote on v* tags with that name (after the smoke test), and checks it', () => {
   const wf = read('.github/workflows/desktop.yml');
   assert.match(wf, /tags: \['v\*'\]/);
   // Run again by hand for the same tag: that tag's commit, the same checks and upload.
@@ -33,13 +34,14 @@ test('the workflow only builds both apps on v* tags with these names (after the 
   assert.match(wf, /fetch-depth: 0/);
   assert.match(wf, /require\('\.\/electron\/package\.json'\)\.version/);
   assert.match(wf, /no desktop release/);
-  // No test suite on GitHub: only the desktop apps' smoke test before packaging.
-  assert.doesNotMatch(wf, /npm test|npm run build/);
-  const order = ['npm ci', 'node --test test/smoke.test.js', 'npm run package:local', 'npm run package:remote', 'ditto -c -k --keepParent', 'codesign --verify --deep', 'CFBundleShortVersionString', 'gh release upload'];
+  // No test suite on GitHub: only the desktop app's smoke test before packaging; nothing built at the root.
+  assert.doesNotMatch(wf, /npm test|npm run build|package:local|WebAiTeX-Local/);
+  const order = ['npm ci', 'node --test test/smoke.test.js', 'npm run package:remote', 'ditto -c -k --keepParent', 'codesign --verify --deep', 'CFBundleShortVersionString', 'gh release upload'];
   let at = -1;
   for (const step of order) { const i = wf.indexOf(step); assert.ok(i > at, `${step} in order`); at = i; }
-  assert.match(wf, /releasefiles\.js'\)\.macZipName\('\$ed', process\.env\.VERSION\)/);
-  assert.match(wf, /releasefiles\.js'\)\.APP_NAMES\['\$ed'\]/);
+  assert.match(wf, /releasefiles\.js'\)\.macZipName\(process\.env\.VERSION\)/);
+  assert.match(wf, /releasefiles\.js'\)\.REMOTE_APP/);
+  assert.match(wf, /must hold only/, 'the release gets the one zip');
   assert.match(wf, /"electron\/out\/\$app-darwin-arm64\/\$app\.app"/);
   assert.match(wf, /--title "WebAiTeX \$VERSION"/);
 });
@@ -64,32 +66,30 @@ function runInstall(script) {
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 }
 
-const expected = (eds, v) => eds.flatMap((ed) => [
-  `curl -fLO ${releaseBase(v)}/${macZipName(ed, v)}`,
-  `ditto -x -k ${macZipName(ed, v)} ~`,
-]);
+const expected = (v) => [
+  `curl -fLO ${releaseBase(v)}/${macZipName(v)}`,
+  `ditto -x -k ${macZipName(v)} ~`,
+];
 
-test('the install command in the docs downloads these files and replaces the apps', { skip: process.platform === 'win32' }, () => {
+test('the install command in the docs downloads this file and replaces Electron Remote', { skip: process.platform === 'win32' }, () => {
   for (const doc of ['README.md', 'INSTALL_AGENT.md']) {
     const blocks = [...read(doc).matchAll(/```sh\n(v=<version>[\s\S]*?)```/g)].map((m) => m[1]);
     assert.equal(blocks.length, 1, doc);
-    for (const [loop, eds] of [['Local Remote', ['local', 'remote']], ['Local', ['local']], ['Remote', ['remote']]]) {
-      const script = blocks[0].replace('<version>', '0.9.1').replace('for app in Local Remote', `for app in ${loop}`);
-      const { calls, apps } = runInstall(script);
-      assert.deepEqual(calls.map((c) => c.replace(/\/\S*\/Applications/, '~')), expected(eds, '0.9.1'), `${doc}: ${loop}`);
-      if (eds.includes('local')) assert.ok(!apps.includes(`${APP_NAMES.local}.app`), 'the old copy is removed');
-    }
-    assert.match(read(doc), /xattr -cr ~\/Applications\/WebAiTeX\*\.app/, doc);
-    assert.match(read(doc), /`for app in Local` or `for app in Remote`/, doc);
+    const { calls, apps } = runInstall(blocks[0].replace('<version>', '0.9.1'));
+    assert.deepEqual(calls.map((c) => c.replace(/\/\S*\/Applications/, '~')), expected('0.9.1'), doc);
+    assert.ok(apps.includes(`${LOCAL_APP}.app`), 'Electron Local is left alone');
+    assert.match(read(doc), /xattr -cr ~\/Applications\/"WebAiTeX Remote\.app"/, doc);
+    assert.doesNotMatch(read(doc), /WebAiTeX-Local-|for app in/, doc);
   }
 });
 
-test('the update dialog downloads the same files; Local updates its checkout first', { skip: process.platform === 'win32' }, () => {
-  const remote = runInstall(macInstallLines(['remote'], '0.9.1').join('\n'));
-  assert.deepEqual(remote.calls.map((c) => c.replace(/\/\S*\/Applications/, '~')), expected(['remote'], '0.9.1'));
-  const local = runInstall(macLocalUpdateLines('"$HOME/checkout"').join('\n'));
-  assert.deepEqual(local.calls.map((c) => c.replace(/\/\S*\/Applications/, '~')), ['git pull --ff-only', 'install.sh', ...expected(['local'], '0.9.1')]);
-  assert.ok(!local.apps.includes(`${APP_NAMES.local}.app`));
+test('the update dialog downloads the same file for Remote; Local updates its checkout, then builds and installs', { skip: process.platform === 'win32' }, () => {
+  const remote = runInstall(macInstallLines('0.9.1').join('\n'));
+  assert.deepEqual(remote.calls.map((c) => c.replace(/\/\S*\/Applications/, '~')), expected('0.9.1'));
+  const lines = localBuildLines({ checkout: '"$HOME/checkout"', platform: 'darwin' });
+  assert.deepEqual(lines.slice(0, 2), ['cd "$HOME/checkout" && git pull --ff-only && scripts/install.sh', 'cd electron && npm ci && npm run package:local']);
+  assert.match(lines[2], /^rm -rf ~\/Applications\/"WebAiTeX\.app" && mkdir -p ~\/Applications && ditto "out\/WebAiTeX-darwin-/);
+  assert.doesNotMatch(lines.join('\n'), /curl/);
 });
 
 test('the docs say where the apps may be downloaded from', () => {

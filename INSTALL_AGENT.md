@@ -2,12 +2,12 @@
 
 This guide is for a coding agent (Claude Code, Codex or similar) that installs, configures, updates or verifies WebAiTeX on the user's machine. Follow it in order. Human readers can use it too, but the [README](README.md) is the main user documentation.
 
-The WebAiTeX **server and web app are installed from source**: there are no prebuilt packages or installers for them, and you must not download any. You install the dependencies and build them on the target machine. **The Mac desktop apps (Apple Silicon) may be downloaded** from this repository's GitHub Releases (`https://github.com/kirbyr2/webaitex/releases`) and from nowhere else ([6D](#6d-install-the-built-desktop-app)); on other platforms and Intel Macs you build the desktop apps from source.
+The WebAiTeX **server and web app are installed from source**: there are no prebuilt packages or installers for them, and you must not download any. You install the dependencies and build them on the target machine. **Electron Remote for Apple Silicon Macs may be downloaded** from this repository's GitHub Releases (`https://github.com/kirbyr2/webaitex/releases`) and from nowhere else ([6D](#6d-install-the-built-desktop-app)); Electron Local, and Electron Remote on other platforms and Intel Macs, you build from source.
 
 There are three installation options:
 
 - **Browser.** The WebAiTeX server runs as a persistent background service (systemd or launchd), and the user opens it in a web browser or in Electron Remote. This is the server installation, for example on a VPS. It uses authenticated mode.
-- **Electron Local (optional).** A desktop app, downloaded on an Apple Silicon Mac and otherwise built from the repository's `electron/` directory. Opening the app starts its own local WebAiTeX server with `--local` (no sign-in, loopback only), and quitting the app stops it. It is a client-side choice for the user's own computer, independent of any server installation. No background service, no start at login and no external browser are needed. On Windows the app is a native Windows app, and the server runs inside WSL 2.
+- **Electron Local (optional).** A desktop app, built from the repository's `electron/` directory in the checkout that runs its server (on every platform, Apple Silicon Macs included). Opening the app starts its own local WebAiTeX server with `--local` (no sign-in, loopback only), and quitting the app stops it. It is a client-side choice for the user's own computer, independent of any server installation. No background service, no start at login and no external browser are needed. On Windows the app is a native Windows app, and the server runs inside WSL 2.
 - **Electron Remote (optional).** A desktop client for an existing WebAiTeX server, such as one on a VPS. It installs, starts and manages no server, and it needs no WebAiTeX server code, TeX, Python, AI CLIs, WSL or Node.js on this computer once it is built. The user signs in on the server's own page, as in a browser.
 
 Browser and Electron Local run the same WebAiTeX code from the same checkout, with the same features, including the built-in terminal. Electron Remote shows the server's interface, with all of the server's features.
@@ -328,7 +328,7 @@ electron/scripts/       package.mjs (build), icons.js, desktop-config.js (Electr
 
 `npm run package:local` and `npm run package:remote` build the app for the current platform and architecture into `electron/out/`. Each app contains only its own code: the Remote app has no server-management code at all.
 
-**Apple Silicon Macs download the apps instead of building them.** At every release that changes `electron/`, GitHub Actions builds both apps for Apple Silicon (signed ad hoc) and attaches them to that release: `WebAiTeX-Local-<version>-mac-arm64.zip` and `WebAiTeX-Remote-<version>-mac-arm64.zip`. Use them on an Apple Silicon Mac (`uname -m` prints `arm64`), and download them only from this repository's GitHub Releases. Intel Macs, Linux and Windows build the apps as below. If a release has no zips yet, its workflow run may still be going (`gh run list --workflow desktop.yml`) or may have failed; the maintainer can repeat it for that tag (`gh workflow run desktop.yml -f tag=v<version>`). Don't download them from anywhere else meanwhile.
+**Apple Silicon Macs download Electron Remote instead of building it.** At every release that changes `electron/`, GitHub Actions builds Electron Remote for Apple Silicon (signed ad hoc) and attaches it to that release: `WebAiTeX-Remote-<version>-mac-arm64.zip`. Use it on an Apple Silicon Mac (`uname -m` prints `arm64`), and download it only from this repository's GitHub Releases. Electron Local is not downloaded: it runs the server of a checkout on the Mac, which must be updated anyway, so it is built from that checkout everywhere (as below). Intel Macs, Linux and Windows build Electron Remote too. If a release has no zip yet, its workflow run may still be going (`gh run list --workflow desktop.yml`) or may have failed; the maintainer can repeat it for that tag (`gh workflow run desktop.yml -f tag=v<version>`). Don't download it from anywhere else meanwhile.
 
 What both apps do:
 
@@ -372,7 +372,7 @@ node electron/scripts/desktop-config.js --mode local --windows     # Windows: ru
 
 The file holds `checkout`, `node`, `path` (the `PATH` the server gets), `port`, `mode` and, on Windows, `wslDistro` (the WSL distribution). On Windows, `checkout`, `node` and `path` are paths inside WSL. The app reads the file at every start, so changing it never requires a rebuild.
 
-**Step 3. Get the app.** On an Apple Silicon Mac, download the desktop version this checkout requires (as in [6D](#6d-install-the-built-desktop-app), with `v=$(node -p "require('./electron/package.json').version")` run in the checkout and `for app in Local`), and skip step 4. On Linux and Intel Macs, build from the same checkout:
+**Step 3. Build the app** from the same checkout (Linux and macOS, Apple Silicon included):
 
 ```sh
 cd ~/.local/share/webaitex/electron
@@ -414,7 +414,7 @@ Use the same revision as the WSL checkout (`git -C $src checkout <tag or commit>
 
 Electron Remote is a client for an existing WebAiTeX server. It installs, starts and stops no server, and does not need the WebAiTeX checkout's server code.
 
-On an Apple Silicon Mac, skip steps 1 to 3: download the desktop version the server requires (`webaitex status` on the server prints it as *Required desktop app version*; it is also `desktopVersion` in `https://<server>/api/auth`) as in [6D](#6d-install-the-built-desktop-app), with `for app in Remote`. No source clone is needed.
+On an Apple Silicon Mac, skip steps 1 to 3: download the desktop version the server requires (`webaitex status` on the server prints it as *Required desktop app version*; it is also `desktopVersion` in `https://<server>/api/auth`) as in [6D](#6d-install-the-built-desktop-app). No source clone is needed.
 
 **Step 1. Get the source.** Only `electron/` and `branding/` are needed. Linux and Intel Macs:
 
@@ -528,20 +528,15 @@ ditto "$SRC/out/$NAME-darwin-$(node -p process.arch)/$NAME.app" ~/Applications/"
 
 Built locally, the app has no quarantine attribute, so Gatekeeper does not block it.
 
-**macOS, downloaded (Apple Silicon).** Set `v` to the desktop version (the version the server requires, see [section 9](#9-update)). The command downloads the zips from the release `v<version>` with `curl` and replaces the apps in `~/Applications`; the settings folders are kept:
+**macOS, Electron Remote downloaded (Apple Silicon).** Set `v` to the desktop version (the version the server requires, see [section 9](#9-update)). The command downloads the zip from the release `v<version>` with `curl` and replaces the app in `~/Applications`; the settings folder is kept:
 
 ```sh
 v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
 tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-for app in Local Remote; do
-  curl -fLO "$base/WebAiTeX-$app-$v-mac-arm64.zip" || break
-  name=$([ $app = Local ] && echo "WebAiTeX" || echo "WebAiTeX Remote")
-  rm -rf ~/Applications/"$name.app"
-  ditto -x -k "WebAiTeX-$app-$v-mac-arm64.zip" ~/Applications
-done
+curl -fLO "$base/WebAiTeX-Remote-$v-mac-arm64.zip" && rm -rf ~/Applications/"WebAiTeX Remote.app" && ditto -x -k "WebAiTeX-Remote-$v-mac-arm64.zip" ~/Applications
 ```
 
-For one app, write `for app in Local` or `for app in Remote`. `curl` adds no quarantine attribute, so Gatekeeper opens the ad-hoc-signed apps without a prompt. If the user downloaded a zip with a browser instead, remove the attribute after unzipping it into `~/Applications`: `xattr -cr ~/Applications/WebAiTeX*.app`. Never download the apps from anywhere but this repository's GitHub Releases.
+`curl` adds no quarantine attribute, so Gatekeeper opens the ad-hoc-signed app without a prompt. If the user downloaded the zip with a browser instead, remove the attribute after unzipping it into `~/Applications`: `xattr -cr ~/Applications/"WebAiTeX Remote.app"`. Never download it from anywhere but this repository's GitHub Releases. Electron Local is never downloaded: build it from its checkout and copy it with `ditto` as above.
 
 **Windows (PowerShell).** Copy the app and add a Start menu shortcut:
 
@@ -655,7 +650,7 @@ Run the checks for the installed option and report each result.
 
 The server and the desktop apps have separate versions, and each server requires exactly one desktop app version: `electron/package.json`'s version in the server's own release. Find it with `webaitex status` (*Required desktop app version*) on the server's machine, in the desktop app's About, or in `GET /api/auth` (`desktopVersion`). A server release that changes only the server keeps the previous desktop version, so the app needs no rebuild; a release that changes `electron/` sets it to the new server version, so every desktop app must be rebuilt. When they don't match, the app shows a dialog once per launch with these steps for this computer, and suggests handing them to a coding agent with “Update WebAiTeX following INSTALL_AGENT.md section 9”.
 
-**Install the exact desktop release a server requires.** On an Apple Silicon Mac, download that version from GitHub Releases as in [6D](#6d-install-the-built-desktop-app): the release `v<required version>` carries the apps. Elsewhere, build the app from the server's own release, the tag `v<server version>` (for example `v0.2.10`): its `electron/` is exactly the version that server requires, even when the installed app is newer than the server. Electron Local builds from the checkout that runs its server, which is that release once the server is updated. Electron Remote builds in its source clone: `git fetch --tags && git checkout --detach v<server version>`, then `npm ci && npm run package:remote` in `electron/`, and install it as in [6D](#6d-install-the-built-desktop-app).
+**Install the exact desktop release a server requires.** Electron Remote on an Apple Silicon Mac: download that version from GitHub Releases as in [6D](#6d-install-the-built-desktop-app); the release `v<required version>` carries it. Elsewhere, build the app from the server's own release, the tag `v<server version>` (for example `v0.2.10`): its `electron/` is exactly the version that server requires, even when the installed app is newer than the server. Electron Local builds from the checkout that runs its server, which is that release once the server is updated. Electron Remote builds in its source clone: `git fetch --tags && git checkout --detach v<server version>`, then `npm ci && npm run package:remote` in `electron/`, and install it as in [6D](#6d-install-the-built-desktop-app).
 
 WebAiTeX doesn't migrate data from older versions. If something left by an older version misbehaves after an update, reinstall and delete the `.webaitex-local/` folder in each repository (the user's tabs, drafts and per-repository settings start fresh). `.webaitex` project entries are the user's own files: leave them.
 
@@ -669,8 +664,8 @@ Updates keep the authentication mode and all settings. Do not pass `--local` or 
 3. Get the requested revision. Use `git pull --ff-only` for the current branch, or `git fetch --tags && git checkout <tag>` for a specific release. Keep the Windows-side clone at the same revision as the WSL checkout.
 4. Rebuild and restart:
    - **Browser:** `scripts/install.sh --service`. It rebuilds, keeps the existing mode and port, and restarts the service.
-   - **Electron Local:** ask the user to quit the app. Run `scripts/install.sh` (without `--service`; on Windows, inside WSL). On an Apple Silicon Mac, then download the version the checkout requires as in [6D](#6d-install-the-built-desktop-app) (`v=$(node -p "require('./electron/package.json').version")` in the checkout, `for app in Local`). Elsewhere, rebuild the app (`cd electron && npm ci && npm run package:local`, on Windows from the Windows-side clone) and install it again as in [6D](#6d-install-the-built-desktop-app). `desktop.json`, including its mode, is untouched. Reopen the app.
-   - **Electron Remote:** ask the user to quit the app. On an Apple Silicon Mac, download the server's required version as in [6D](#6d-install-the-built-desktop-app) (`for app in Remote`). Elsewhere, in its source clone, check out the connected server's release (`git fetch --tags && git checkout --detach v<server version>`; `webaitex status` on the server prints the version), run `npm ci && npm run package:remote` in `electron/`, and install it again as in [6D](#6d-install-the-built-desktop-app). The server address and the sign-in session are kept.
+   - **Electron Local:** ask the user to quit the app. Run `scripts/install.sh` (without `--service`; on Windows, inside WSL). Then rebuild the app (on every platform, Apple Silicon Macs included) (`cd electron && npm ci && npm run package:local`, on Windows from the Windows-side clone) and install it again as in [6D](#6d-install-the-built-desktop-app). `desktop.json`, including its mode, is untouched. Reopen the app.
+   - **Electron Remote:** ask the user to quit the app. On an Apple Silicon Mac, download the server's required version as in [6D](#6d-install-the-built-desktop-app). Elsewhere, in its source clone, check out the connected server's release (`git fetch --tags && git checkout --detach v<server version>`; `webaitex status` on the server prints the version), run `npm ci && npm run package:remote` in `electron/`, and install it again as in [6D](#6d-install-the-built-desktop-app). The server address and the sign-in session are kept.
 5. Verify as in [section 8](#8-verify). For Browser and Electron Local, the running version from `webaitex status` must be the new one. For a desktop app, About must say it matches the server.
 6. If the update fails, check out the previous commit (recorded in step 2) and rebuild as in step 4.
 

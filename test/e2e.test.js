@@ -15,12 +15,17 @@
 //     another page and after a rebuild, Reset Margins, a wider page at fit
 //     width (same scale, centred), the phone's tap, long press and swipe, Print.
 //   - Settings → Reader defaults: the view new tabs open in.
+//   - A deleted file in an open tab and its Restore (unsaved edits, the trash,
+//     the text held, Git, or only Close); the trash, batch deletes and
+//     Recently Deleted; the Send state, the usage-limit hold line, BTW in
+//     Notes; a page noticing a server update.
 // Run with `npm test`.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findChrome, launchBrowser } from './fixtures/browser.mjs';
@@ -842,7 +847,7 @@ const tabDeleted = (page, name) => page.eval(`[...document.querySelectorAll('[ro
 const barShown = (page) => page.eval(`!!document.querySelector('[data-deleted-bar]')`);
 const clickEl = (page, expr) => page.eval(`(() => { const el = ${expr}; if (!el) throw new Error('not found: ' + ${q(expr)}); el.click(); return true; })()`);
 
-test('a file deleted on disk: its tabs (preview and source) show it at once; typing does not recreate it, Save Again does; back on disk, the bar goes', { skip }, async () => {
+test('a file deleted on disk: its tabs (preview and source) show it at once; typing does not recreate it, Restore (the unsaved edits) does; back on disk, the bar goes', { skip }, async () => {
   fs.writeFileSync(path.join(repo, 'gone-a.md'), '# Gone A\n\nAlpha text.\n');
   fs.writeFileSync(path.join(repo, 'gone-b.md'), '# Gone B\n\nBeta text.\n');
   const page = await openPage(['gone-a.md', 'gone-b.md']);
@@ -854,14 +859,16 @@ test('a file deleted on disk: its tabs (preview and source) show it at once; typ
   // Both tabs at once, without switching: struck-through titles, and the bar above the active one.
   await page.waitFor(`[...document.querySelectorAll('[role=tab][data-tab-id] .tab-title.deleted')].length === 2 && !!document.querySelector('[data-deleted-bar]')`, 8000);
   assert.ok(await page.eval(`document.querySelector('.cm-content').textContent.includes('Beta text.')`), 'the content stays readable');
-  assert.ok(!(await page.eval(`!!document.querySelector('[data-deleted-bar] [data-action=save-again]')`)), 'no unsaved edits: no Save Again');
-  // Typing autosaves no more: the file stays deleted, and the bar offers Save Again.
+  // The tab holds the text: Restore writes it back (case 3); not used here.
+  await page.waitFor(`(document.querySelector('[data-deleted-bar]') || {}).dataset?.restore === 'text'`, 5000);
+  // Typing autosaves no more: the file stays deleted, and Restore now writes the unsaved edits (case 1).
   await page.eval(`document.querySelector('.cm-content').focus()`);
   await page.type('Typed after the delete. ');
-  await page.waitFor(`!!document.querySelector('[data-deleted-bar] [data-action=save-again]')`, 5000);
+  await page.waitFor(`document.querySelector('[data-deleted-bar]').dataset.restore === 'save'`, 5000);
+  assert.equal(await page.eval(`document.querySelector('[data-deleted-bar] [data-action=restore-deleted]').textContent`), 'Restore');
   await new Promise((r) => setTimeout(r, 2500));
   assert.ok(!exists('gone-b.md'), 'not recreated by the autosave');
-  await page.click('[data-deleted-bar] [data-action=save-again]');
+  await page.click('[data-deleted-bar] [data-action=restore-deleted]');
   await page.waitFor(`!document.querySelector('[data-deleted-bar]')`, 5000);
   assert.ok(exists('gone-b.md'));
   assert.match(fs.readFileSync(path.join(repo, 'gone-b.md'), 'utf8'), /Typed after the delete\./);
@@ -992,4 +999,310 @@ test('a failed item left in the queue, nothing running: the panel and a Note say
   for (const c of await queues()) for (const it of c.items) if (it.text === 'A lost draft.') await post('/api/agents/queue', { action: 'remove', agent: 'claude', repo, key: c.key, id: it.id });
   await page.waitFor(`(document.querySelector('.note-card.popup .note-send [data-agent=claude]') || {}).dataset?.sendState === 'send'`, 5000);
   assert.deepEqual(page.errors, []);
+});
+
+// ---------------------------------------------------------------------------
+// update11: the hold line, a server update, Restore in the deleted bar, batch
+// deletes and Recently Deleted, BTW in Notes.
+
+const panelSel = '.agent-panel[data-agent=claude]';
+const openClaude = async (page) => {
+  if (!(await page.eval(`!!document.querySelector(${q(panelSel)})`))) await page.click('[data-activity=claude]');
+  await page.waitFor(`!!document.querySelector(${q(`${panelSel} textarea.general-input`)})`);
+};
+const holdLine = (page) => page.eval(`(() => { const h = document.querySelector(${q(`${panelSel} [data-hold]`)}); return h ? { kind: h.dataset.hold, text: h.textContent, force: !!h.querySelector('[data-action=force-send]'), notices: !!h.querySelector('[data-action=hold-notices]') } : null; })()`);
+const sendButton = (page) => page.eval(`(() => { const b = document.querySelector(${q(`${panelSel} [data-action=send]`)}); return { state: b.dataset.sendState, text: b.textContent }; })()`);
+
+test('the hold line: "1 message sends at" with Force send; after × only "Usage limit reached" and Send at; a new message counts again; gone after the reset', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  await openClaude(page);
+  // A new conversation, refused by a limit that resets in about 25 s (the hold starts a minute after the reset).
+  fs.writeFileSync(scripts, JSON.stringify([{ limit: 'before', resetsAt: Math.floor(Date.now() / 1000) - 35 }]));
+  await sendToClaude(page, 'Held by the limit.');
+  await page.waitFor(`(() => { const h = document.querySelector(${q(`${panelSel} [data-hold]`)}); return h && h.dataset.hold === 'queued'; })()`, 15000);
+  let line = await holdLine(page);
+  assert.match(line.text, /1 message sends at/);
+  assert.ok(line.force && line.notices, 'Force send now and the notice switches');
+  // × on it: still limited, nothing waits.
+  await page.click(`${panelSel} [data-queue-id] [data-action=unqueue]`);
+  await page.waitFor(`(() => { const h = document.querySelector(${q(`${panelSel} [data-hold]`)}); return h && h.dataset.hold === 'limited'; })()`, 5000);
+  line = await holdLine(page);
+  assert.match(line.text, /Usage limit reached · resets at/);
+  assert.ok(!line.force && !line.notices, 'no Force send now, no notice switches');
+  assert.ok(await page.eval(`document.querySelector(${q(`${panelSel} [data-hold]`)}).classList.contains('limited')`), 'muted');
+  // The message came back to the composer: Send at.
+  await page.waitFor(`document.querySelector(${q(`${panelSel} [data-action=send]`)}).dataset.sendState === 'held'`);
+  assert.match((await sendButton(page)).text, /^Send at /);
+  // Sending it queues it again, and the line counts it.
+  await page.click(`${panelSel} [data-action=send]`);
+  await page.waitFor(`(() => { const h = document.querySelector(${q(`${panelSel} [data-hold]`)}); return h && h.dataset.hold === 'queued' && /1 message sends at/.test(h.textContent); })()`, 5000);
+  // At the start time the queue goes out and the line disappears.
+  await page.waitFor(`!document.querySelector(${q(`${panelSel} [data-hold]`)})`, 45000);
+  await idle(page);
+  assert.equal((await sendButton(page)).state, 'send');
+  assert.deepEqual(page.errors, []);
+});
+
+/** A second server on a fixed port (restartable), reporting `version`. */
+async function versionServer(port, version, dir) {
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'webaitex.js'), 'serve', '--local', '--port', String(port)], {
+    env: { ...process.env, WEBAITEX_CONFIG_DIR: dir, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', WEBAITEX_TEST_VERSION: version }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  await new Promise((resolve, reject) => {
+    let out = '';
+    const timer = setTimeout(() => reject(new Error(`server did not start:\n${out}`)), 15000);
+    const onData = (d) => { out += d; if (/listening on/.test(out)) { clearTimeout(timer); resolve(); } };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+  });
+  return child;
+}
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const stopServer = (child) => new Promise((resolve) => { child.once('exit', resolve); child.kill('SIGTERM'); });
+
+test('a server update: a visible page shows "WebAiTeX was updated to X · Reload"; a hidden page reloads by itself, unless an editor has unsaved edits', { skip }, async () => {
+  const dir = path.join(tmp, 'config-update');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(cfg, 'config.json'), path.join(dir, 'config.json'));
+  const port = await freePort();
+  const url = `http://127.0.0.1:${port}/?repo=${encodeURIComponent(repo)}`;
+  let srv = await versionServer(port, '9.9.1', dir);
+  try {
+    const open = async () => {
+      const p = await newPage(url);
+      await p.waitFor('!!document.querySelector("[data-activity=files]")');
+      await p.eval('window.__before = 1');
+      return p;
+    };
+    // Headless Chrome shows only its front page: each page's visibility is set here.
+    const setVisibility = (p, state) => p.eval(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => ${q(state)} }); Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${state === 'hidden'} }); document.dispatchEvent(new Event('visibilitychange')); true`);
+    const hide = (p) => setVisibility(p, 'hidden');
+    const visible = await open();
+    await setVisibility(visible, 'visible');
+    const hidden = await open();
+    await hide(hidden);
+    // An unsaved editor that can't be saved (its file is deleted): a hidden page keeps it.
+    fs.writeFileSync(path.join(repo, 'unsaved-update.md'), '# Unsaved\n');
+    const dirty = await newPage(url);
+    await dirty.waitFor('!!document.querySelector("[data-activity=files]")');
+    if (!(await dirty.eval('!!document.querySelector(".panel-body.tree")'))) await dirty.click('[data-activity=files]');
+    await dirty.waitFor('!!document.querySelector(".panel-body.tree .tree-row[data-path=\\"unsaved-update.md\\"]")');
+    await dirty.click(`.panel-body.tree .tree-row[data-path="unsaved-update.md"]`);
+    await dirty.waitFor(`[...document.querySelectorAll('[role=tab][data-tab-id]')].some((e) => e.getAttribute('aria-selected') === 'true' && e.textContent.includes('unsaved-update.md'))`);
+    await dirty.click('[data-view=source]');
+    await dirty.waitFor(`!!document.querySelector('.cm-content')`);
+    fs.rmSync(path.join(repo, 'unsaved-update.md'));
+    await dirty.waitFor(`!!document.querySelector('[data-deleted-bar]')`, 8000);
+    await dirty.eval(`document.querySelector('.cm-content').focus()`);
+    await dirty.type('kept ');
+    await dirty.waitFor(`document.querySelector('[data-deleted-bar]').dataset.restore === 'save'`, 5000);
+    await dirty.eval('window.__before = 1');
+    await hide(dirty);
+    // The server is updated and restarted.
+    await stopServer(srv);
+    srv = await versionServer(port, '9.9.2', dir);
+    // Visible: the bar, until Reload.
+    await visible.waitFor(`!!document.querySelector('[data-update-bar="9.9.2"]')`, 20000);
+    assert.match(await visible.eval(`document.querySelector('[data-update-bar]').textContent`), /WebAiTeX was updated to 9\.9\.2/);
+    assert.equal(await visible.eval('window.__before'), 1, 'not reloaded by itself');
+    // Hidden: reloaded by itself (the new page has no marker and no bar).
+    await hidden.waitFor(`window.__before === undefined && !!document.querySelector('[data-activity=files]')`, 20000);
+    assert.ok(!(await hidden.eval(`!!document.querySelector('[data-update-bar]')`)));
+    // Hidden with unsaved edits: kept, with the bar for when it is shown.
+    await dirty.waitFor(`!!document.querySelector('[data-update-bar="9.9.2"]')`, 20000);
+    assert.equal(await dirty.eval('window.__before'), 1, 'not reloaded: an editor has unsaved edits');
+    // Reload on the visible page loads the new one.
+    await visible.click('[data-action=reload-update]');
+    await visible.waitFor(`window.__before === undefined && !!document.querySelector('[data-activity=files]')`, 20000);
+    assert.ok(!(await visible.eval(`!!document.querySelector('[data-update-bar]')`)));
+  } finally {
+    await stopServer(srv);
+  }
+});
+
+test('Restore in the deleted bar: the trash item, the text the tab holds, Git (Restore from Git), or only Close', { skip }, async () => {
+  const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.org', ...a], { stdio: 'pipe' });
+  fs.writeFileSync(path.join(repo, 'r-trash.md'), '# From the trash\n');
+  fs.writeFileSync(path.join(repo, 'r-git.md'), '# From Git\n\nCommitted text.\n');
+  fs.copyFileSync(path.join(TRIM, 'article.pdf'), path.join(repo, 'r-git.pdf'));
+  fs.copyFileSync(path.join(TRIM, 'book.pdf'), path.join(repo, 'r-none.pdf'));
+  git('add', 'r-git.md', 'r-git.pdf');
+  git('commit', '-q', '-m', 'restore fixtures');
+  const page = await openPage(['r-trash.md']);
+  const bar = () => page.eval(`(() => { const b = document.querySelector('[data-deleted-bar]'); if (!b) return null; const r = b.querySelector('[data-action=restore-deleted]'); return { restore: b.dataset.restore, label: r ? r.textContent : null }; })()`);
+  const show = async (f) => {
+    await clickEl(page, `[...document.querySelectorAll('[role=tab][data-tab-id]')].find((e) => e.textContent.includes(${q(f)}))`);
+  };
+  // Case 2, the trash: deleted in the file tree (Undo is in the toast; Restore in the bar does the same).
+  await page.click(`.panel-body.tree .tree-row[data-path="r-trash.md"]`, { button: 'right' });
+  await page.waitFor(`!!document.querySelector('.context-menu [data-action=delete]')`);
+  await page.click('.context-menu [data-action=delete]');
+  await page.waitFor(`(document.querySelector('[data-deleted-bar]') || {}).dataset?.restore === 'trash'`, 8000);
+  assert.equal((await bar()).label, 'Restore');
+  await page.click('[data-deleted-bar] [data-action=restore-deleted]');
+  await page.waitFor(`!document.querySelector('[data-deleted-bar]')`, 8000);
+  assert.equal(fs.readFileSync(path.join(repo, 'r-trash.md'), 'utf8'), '# From the trash\n');
+  // Case 3, the text the tab holds (deleted outside WebAiTeX: not in the trash; not in Git).
+  fs.rmSync(path.join(repo, 'r-trash.md'));
+  await page.waitFor(`(document.querySelector('[data-deleted-bar]') || {}).dataset?.restore === 'text'`, 8000);
+  await page.click('[data-deleted-bar] [data-action=restore-deleted]');
+  await page.waitFor(`!document.querySelector('[data-deleted-bar]')`, 8000);
+  assert.equal(fs.readFileSync(path.join(repo, 'r-trash.md'), 'utf8'), '# From the trash\n');
+  // Case 4, Git: a PDF (no text held) tracked at HEAD.
+  await page.click(`.panel-body.tree .tree-row[data-path="r-git.pdf"]`);
+  await page.waitFor(`[...document.querySelectorAll('[role=tab][data-tab-id]')].some((e) => e.getAttribute('aria-selected') === 'true' && e.textContent.includes('r-git.pdf'))`);
+  fs.rmSync(path.join(repo, 'r-git.pdf'));
+  await page.waitFor(`(document.querySelector('[data-deleted-bar]') || {}).dataset?.restore === 'git'`, 8000);
+  assert.equal((await bar()).label, 'Restore from Git');
+  await page.click('[data-deleted-bar] [data-action=restore-deleted]');
+  await page.waitFor(`!document.querySelector('[data-deleted-bar]')`, 8000);
+  assert.ok(fs.readFileSync(path.join(repo, 'r-git.pdf')).equals(fs.readFileSync(path.join(TRIM, 'article.pdf'))));
+  // Case 5, none: an untracked PDF deleted outside WebAiTeX: only Close.
+  await page.click(`.panel-body.tree .tree-row[data-path="r-none.pdf"]`);
+  await page.waitFor(`[...document.querySelectorAll('[role=tab][data-tab-id]')].some((e) => e.getAttribute('aria-selected') === 'true' && e.textContent.includes('r-none.pdf'))`);
+  fs.rmSync(path.join(repo, 'r-none.pdf'));
+  await page.waitFor(`(document.querySelector('[data-deleted-bar]') || {}).dataset?.restore === 'none'`, 8000);
+  assert.equal((await bar()).label, null, 'no Restore');
+  assert.ok(await page.eval(`!!document.querySelector('[data-deleted-bar] [data-action=close-deleted]')`));
+  await page.click('[data-deleted-bar] [data-action=close-deleted]');
+  await page.waitFor(`![...document.querySelectorAll('[role=tab][data-tab-id]')].some((e) => e.textContent.includes('r-none.pdf'))`);
+  await show('r-trash.md');
+  assert.deepEqual(page.errors, []);
+  for (const f of ['r-trash.md', 'r-git.md', 'r-git.pdf']) fs.rmSync(path.join(repo, f), { force: true });
+  git('rm', '-q', '--cached', 'r-git.md', 'r-git.pdf');
+  git('commit', '-q', '-m', 'restore fixtures removed');
+});
+
+test('batch: three picked files deleted at once (one toast, Undo restores all); Recently Deleted: days left, filter, restore two, delete one permanently', { skip }, async () => {
+  const names = ['batch-a.md', 'batch-b.md', 'batch-c.md'];
+  for (const n of names) fs.writeFileSync(path.join(repo, n), `# ${n}\n`);
+  const page = await openPage([]);
+  const row = (f) => `.panel-body.tree .tree-row[data-path=${q(f)}]`;
+  for (const n of names) await page.waitFor(`!!document.querySelector(${q(row(n))})`);
+  // A plain click selects the first; Ctrl+click picks it with the next ones.
+  const pickAll = async () => {
+    await page.click(row(names[0]));
+    await page.waitFor(`document.querySelectorAll('.tree-row.picked').length === 0`);
+    for (const n of names.slice(1)) await page.click(row(n), { modifiers: 2 });
+    await page.waitFor(`document.querySelectorAll('.tree-row.picked').length === 3`);
+  };
+  await pickAll();
+  await page.click(row('batch-b.md'), { button: 'right' });
+  await page.waitFor(`!!document.querySelector('.context-menu [data-action=delete-picked]')`);
+  assert.equal(await page.eval(`document.querySelector('.context-menu [data-action=delete-picked]').textContent.trim()`), 'Delete 3 items');
+  const toasts = () => page.eval(`[...document.querySelectorAll('.toast')].filter((t) => t.querySelector('[data-action=undo-delete]')).map((t) => t.querySelector('.toast-text').textContent)`);
+  const before = (await toasts()).length;
+  await page.click('.context-menu [data-action=delete-picked]');
+  await page.waitFor(`${q(names)}.every((n) => !document.querySelector('.panel-body.tree .tree-row[data-path="' + n + '"]'))`, 8000);
+  assert.ok(names.every((n) => !exists(n)));
+  const after = await toasts();
+  assert.equal(after.length, before + 1, 'one toast');
+  assert.equal(after.at(-1), 'Deleted 3 items');
+  await clickEl(page, `[...document.querySelectorAll('.toast [data-action=undo-delete]')].at(-1)`);
+  await page.waitFor(`${q(names)}.every((n) => !!document.querySelector('.panel-body.tree .tree-row[data-path="' + n + '"]'))`, 8000);
+  assert.ok(names.every((n) => exists(n)), 'Undo restores all three');
+  // The Delete key (Delete here; ⌘⌫ on the Mac) with the tree focused deletes the picked rows too.
+  await pickAll();
+  await page.eval(`document.querySelector('.panel-body.tree').focus()`);
+  await page.key('Delete', 'Delete', 46);
+  await page.waitFor(`${q(names)}.every((n) => !document.querySelector('.panel-body.tree .tree-row[data-path="' + n + '"]'))`, 8000);
+  // Recently Deleted: days left, who, the filter, then two restored and one deleted permanently.
+  await page.click('[data-action=recently-deleted]');
+  await page.waitFor(`${q(names)}.every((n) => !!document.querySelector('.trash-dialog [data-trash-item="' + n + '"]'))`);
+  const item = (n) => `.trash-dialog [data-trash-item=${q(n)}]`;
+  assert.equal(await page.eval(`document.querySelector(${q(`${item('batch-a.md')} [data-days-left]`)}).textContent`), '30 days left');
+  assert.equal(await page.eval(`document.querySelector(${q(`${item('batch-a.md')} [data-trash-who]`)}).textContent`), 'Deleted by you');
+  await page.eval(`document.querySelector('[data-trash-filter]').focus()`);
+  await page.type('batch-c');
+  await page.waitFor(`document.querySelectorAll('.trash-dialog [data-trash-item^="batch-"]').length === 1 && !!document.querySelector(${q(item('batch-c.md'))})`);
+  await page.eval(`(() => { const f = document.querySelector('[data-trash-filter]'); f.select(); return true; })()`);
+  await page.key('Backspace', 'Backspace', 8);
+  await page.waitFor(`document.querySelectorAll('.trash-dialog [data-trash-item^="batch-"]').length === 3`);
+  await page.click(`${item('batch-a.md')} .trash-check`);
+  await page.click(`${item('batch-b.md')} .trash-check`);
+  assert.equal(await page.eval(`document.querySelector('[data-action=restore-selected]').textContent`), 'Restore (2)');
+  await page.click('[data-action=restore-selected]');
+  await page.waitFor(`!document.querySelector(${q(item('batch-a.md'))}) && !document.querySelector(${q(item('batch-b.md'))})`, 8000);
+  assert.ok(exists('batch-a.md') && exists('batch-b.md') && !exists('batch-c.md'));
+  await page.click(`${item('batch-c.md')} .trash-check`);
+  await page.click('[data-action=delete-selected]');
+  await page.waitFor(`document.querySelectorAll('.modal').length === 2`);
+  await clickEl(page, `[...document.querySelectorAll('.modal-back')].at(-1).querySelector('.modal-actions .btn.primary')`);
+  await page.waitFor(`!document.querySelector(${q(item('batch-c.md'))})`, 8000);
+  assert.ok(!exists('batch-c.md'));
+  assert.deepEqual(page.errors, []);
+  for (const n of names) fs.rmSync(path.join(repo, n), { force: true });
+});
+
+test('BTW in a Note: left of Queue while Claude replies; it asks with the Note\'s text and the answer shows in the panel; disabled with an image (Text only); none without a reply running', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  const noteBtw = () => page.eval(`(() => { const b = document.querySelector('.note-card.popup .note-send [data-action=btw]'); if (!b) return null; const send = document.querySelector('.note-card.popup .note-send [data-agent=claude]'); return { disabled: b.disabled, before: !!(send && (b.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING)), tip: b.closest('.tip-wrap').dataset.tip || null }; })()`);
+  // Claude replies slowly.
+  await openClaude(page);
+  fs.writeFileSync(scripts, JSON.stringify([{ pause: 16000, blocks: [{ type: 'text', text: 'Working slowly.' }] }]));
+  await sendToClaude(page, 'Work slowly.');
+  await page.waitFor(`!!document.querySelector('.agent-panel .running-line')`);
+  // A Note with text, Claude's panel open (its button leads): BTW left of it, enabled.
+  await page.click('[data-activity=files]');
+  await writeNote(page, 'Second paragraph');
+  await openClaude(page);
+  await page.waitFor(`(document.querySelector('.note-card.popup .note-send [data-agent=claude]') || { classList: { contains: () => false } }).classList.contains('send-btn')`);
+  await page.eval(`document.querySelector('.note-card.popup textarea').focus()`);
+  await page.type('What does this say?');
+  await page.waitFor(`!!document.querySelector('.note-card.popup .note-send [data-action=btw]')`, 5000);
+  let b = await noteBtw();
+  assert.ok(b.before, 'left of the primary button');
+  assert.equal(b.disabled, false);
+  // With an image in the draft (pasted into the Note): disabled, "Text only".
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await page.eval(`(() => {
+    const bytes = Uint8Array.from(atob(${q(PNG)}), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'dot.png', { type: 'image/png' }));
+    document.querySelector('.note-card.popup textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    return true;
+  })()`);
+  await page.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && b.disabled; })()`, 8000);
+  assert.equal((await noteBtw()).tip, 'Text only');
+  // Without the image again: enabled.
+  await page.waitFor(`!!document.querySelector('.note-card.popup .attach-chip .chip-x')`, 5000);
+  await clickEl(page, `document.querySelector('.note-card.popup .attach-chip .chip-x')`);
+  await page.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && !b.disabled; })()`, 8000);
+  // BTW: the side question with the Note's text; it shows in the panel.
+  await page.click('.note-card.popup [data-action=btw]');
+  await openClaude(page);
+  await page.waitFor(`[...document.querySelectorAll(${q(`${panelSel} [data-btw]`)})].some((e) => e.textContent.includes('What does this say?'))`, 10000);
+  await idle(page);
+  // No reply running: no BTW.
+  await page.click('[data-activity=files]');
+  await writeNote(page, 'Fourth paragraph');
+  await openClaude(page);
+  await page.eval(`document.querySelector('.note-card.popup textarea').focus()`);
+  await page.type('And this?');
+  await page.waitFor(`(document.querySelector('.note-card.popup .note-send [data-agent=claude]') || {}).dataset?.sendState === 'send'`, 5000);
+  b = await noteBtw();
+  assert.equal(b, null);
+  assert.deepEqual(page.errors, []);
+});
+
+test('BTW in a screenshot Note (a PDF box switched to Use screenshot): disabled, "Text only"', { skip }, async () => {
+  const pdf = await openPdf('book.pdf');
+  await openClaude(pdf);
+  fs.writeFileSync(scripts, JSON.stringify([{ pause: 14000, blocks: [{ type: 'text', text: 'Working slowly.' }] }]));
+  await sendToClaude(pdf, 'Work slowly.');
+  await pdf.waitFor(`!!document.querySelector('.agent-panel .running-line')`);
+  await scrollToPage(pdf, 2, 0);
+  const target = await spanRect(pdf, '/^\\w+ \\w+ \\w+ \\w+ \\w+/', 2);
+  await pdfToolbar(pdf);
+  await pdf.click('[data-pdf-toolbar] [data-tool=rect]');
+  await pdf.drag(target.left - 2, target.top - 2, target.left + 120, target.bottom + 2);
+  await pdf.waitFor(`!!document.querySelector('.note-card.popup textarea')`, 8000);
+  await pdf.eval(`document.querySelector('.note-card.popup textarea').focus()`);
+  await pdf.type('About this box?');
+  await pdf.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && !b.disabled; })()`, 8000);
+  await pdf.click('.note-card.popup .use-screenshot');
+  await pdf.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && b.disabled && b.closest('.tip-wrap').dataset.tip === 'Text only'; })()`, 8000);
+  await pdf.click('[data-pdf-toolbar] [data-tool=normal]');
+  await idle(pdf);
+  assert.deepEqual(pdf.errors, []);
 });

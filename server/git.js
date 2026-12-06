@@ -137,3 +137,19 @@ export async function restore(repo, paths, { source = null, staged = false } = {
 export async function discardUntracked(repo, paths) {
   await git(repo, ['clean', '-f', '-q', '--', ...paths.map(safePath)]);
 }
+
+/** Whether HEAD tracks a path (a deleted file Restore from Git can bring back). */
+export async function inHead(repo, rel) {
+  const r = await git(repo, ['cat-file', '-e', `HEAD:${safePath(rel)}`], { allowFail: true });
+  return r.code === 0;
+}
+
+/** A path's content at HEAD, as bytes. */
+export function showHead(repo, rel) {
+  return new Promise((resolve, reject) => {
+    execFile('git', ['show', `HEAD:${safePath(rel)}`], { cwd: repo, encoding: 'buffer', maxBuffer: 512 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } }, (err, stdout, stderr) => {
+      if (err) reject(new HttpError(404, String(stderr || err.message).trim() || 'Not in Git'));
+      else resolve(stdout);
+    });
+  });
+}

@@ -53,6 +53,9 @@ export function loadText(repo, path) {
   return promise;
 }
 
+/** The last text read of a file ({ text, encoding, ... }), also after it was deleted; or null. */
+export const lastKnownText = (repo, path) => lastText.get(key(repo, path)) || null;
+
 /** The last tab showing a file closed: free its text, documents and rendered pages. */
 export function releaseFile(repo, path) {
   text.delete(key(repo, path));

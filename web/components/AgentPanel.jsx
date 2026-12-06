@@ -9,7 +9,7 @@ import {
   CONV_KEY, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
-  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState,
+  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState, holdLineState,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { clickTip, isMac } from '../prefs.js';
@@ -59,15 +59,25 @@ function useMinuteTick(on) {
 function HoldLine({ agent, cKey, hold, queued }) {
   const [open, setOpen] = useState(false);
   useMinuteTick(true);
-  const label = hold.paused
+  const st = holdLineState(hold, queued);
+  if (!st) return null;
+  // Nothing waits: only that the agent is limited until the reset (no Force send, no start/finish notices).
+  if (st.kind === 'limited') {
+    return (
+      <div class="hold-line limited" role="status" data-hold="limited">
+        <span class="hold-text">{t('Usage limit reached · resets at {t}', { t: holdClock(hold.until) })}{' · '}{t('in {d}', { d: holdDuration(hold.until) })}</span>
+      </div>
+    );
+  }
+  const label = st.kind === 'paused'
     ? t('Paused after {n} rejected tries', { n: hold.rejections || 3 })
     : null;
   return (
-    <div class={`hold-line ${hold.paused ? 'paused' : ''}`} role="status" data-hold>
+    <div class={`hold-line ${st.kind === 'paused' ? 'paused' : ''}`} role="status" data-hold={st.kind}>
       {label ? <span class="hold-text">{label}</span> : (
         <span class="hold-text">
           <button class="linkish hold-time" data-action="hold-notices" aria-haspopup="dialog" aria-expanded={open} title={t('Notifications for this hold')} onClick={() => setOpen(!open)}>
-            {t('Sends at {t}', { t: holdClock(hold.until) })}
+            {queued === 1 ? t('1 message sends at {t}', { t: holdClock(hold.until) }) : t('{n} messages send at {t}', { n: queued, t: holdClock(hold.until) })}
           </button>
           {' · '}{t('in {d}', { d: holdDuration(hold.until) })}
         </span>
@@ -89,13 +99,15 @@ function HoldLine({ agent, cKey, hold, queued }) {
 }
 
 /** The limit message in the chat: the same time as the status line, and how to let a run finish unattended. */
-function LimitNotice({ agent, hold }) {
+function LimitNotice({ agent, hold, queued }) {
   useMinuteTick(true);
+  if (!holdLineState(hold, queued)) return null;
   return (
     <div class="limit-note" role="status" data-limit-note>
       <div>{hold.paused
         ? t('{a} refused the queued message {n} times in a row. The queue is paused; use Force send now when the limit is gone.', { a: AGENT_NAMES[agent], n: hold.rejections || 3 })
-        : t('{a} reached its usage limit. The queue sends at {t} (in {d}).', { a: AGENT_NAMES[agent], t: holdClock(hold.until), d: holdDuration(hold.until) })}</div>
+        : queued ? t('{a} reached its usage limit. The queue sends at {t} (in {d}).', { a: AGENT_NAMES[agent], t: holdClock(hold.until), d: holdDuration(hold.until) })
+          : t('{a} reached its usage limit. It resets at {t} (in {d}).', { a: AGENT_NAMES[agent], t: holdClock(hold.until), d: holdDuration(hold.until) })}</div>
       <div class="muted small">{t('For runs that should finish unattended, choose Allow all (in sandbox) in the permission menu: requests that need approval wait for you.')}</div>
     </div>
   );
@@ -782,9 +794,9 @@ export function AgentPanel({ agent }) {
   const numbered = draft.notes;
   const hasImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
   // Send, Queue or Send at: the same decision as sendDraft's (and a Note's Send).
-  const sendState = sendButtonState(chat, { count: numbered.length });
+  const sendState = sendButtonState(chat, { count: numbered.length, agent, sessionId, draftEmpty });
   // While Claude Code works on a nonempty draft: Queue (Enter) and BTW (Cmd/Ctrl+Enter).
-  const btwMode = agent === 'claude' && running && !draftEmpty && !!sessionId;
+  const btwMode = sendState.btw;
 
   const doSend = async (id = null) => {
     if (sending) return;
@@ -925,7 +937,7 @@ export function AgentPanel({ agent }) {
             : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />;
         })}
         {chat && (chat.approvals || []).map((a) => <ApprovalCard key={a.requestId} agent={agent} sessionId={sessionId} req={a} />)}
-        {chat && chat.hold && chat.hold.phase === 'waiting' && <LimitNotice agent={agent} hold={chat.hold} />}
+        {chat && chat.hold && chat.hold.phase === 'waiting' && <LimitNotice agent={agent} hold={chat.hold} queued={(chat.queue || []).length} />}
         {running && <div class="running-line"><span class="spinner" /> {t('{a} is working…', { a: AGENT_NAMES[agent] })} {chat.task && chat.task.paper ? <span class="muted small">({chat.task.paper})</span> : ''}</div>}
         {sessionId && <ReplyMarkers listRef={listRef} agent={agent} sessionId={sessionId} version={historyVersion} />}
       </ChatHistory>

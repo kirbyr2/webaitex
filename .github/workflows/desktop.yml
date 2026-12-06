@@ -1,12 +1,14 @@
-# The Mac desktop apps (Apple Silicon): built for a release tag v<version>
+# Electron Remote for Apple Silicon Macs: built for a release tag v<version>
 # whose electron/package.json is that version (a release that changed
 # electron/), and attached to its GitHub Release as
-#   WebAiTeX-Local-<version>-mac-arm64.zip   (WebAiTeX.app)
 #   WebAiTeX-Remote-<version>-mac-arm64.zip  (WebAiTeX Remote.app)
-# It only builds: the test suite runs before the release, not here (only
-# the desktop apps' smoke test, that their main process loads). The names
-# come from electron/src/shared/releasefiles.js. The server and the
-# web app are not packaged; other platforms and Intel Macs build from source.
+# Electron Local is not built here: it runs the server of a checkout on the
+# Mac, which must be updated anyway, so it is built from that checkout.
+# It only builds: the test suite runs before the release, not here (only the
+# desktop app's smoke test, that its main process loads). Remote contains no
+# web app, so nothing is built at the repository root. The name comes from
+# electron/src/shared/releasefiles.js. Other platforms and Intel Macs build
+# from source.
 # A failed run is repeated for the same tag from the Actions tab (Run
 # workflow, or `gh workflow run desktop.yml -f tag=v<version>`): it builds
 # that tag's commit and replaces the zips on its release.
@@ -58,13 +60,12 @@ jobs:
         with:
           node-version: '22' # ≥ 22.12 (electron/package.json engines)
 
-      - name: Build the apps
+      - name: Build Electron Remote
         if: steps.release.outputs.build == 'true'
         working-directory: electron
         run: |
           npm ci
           node --test test/smoke.test.js # the main process loads (no test suite runs here)
-          npm run package:local
           npm run package:remote
 
       - name: Zip
@@ -73,28 +74,25 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           mkdir -p release
-          for ed in local remote; do
-            app=$(node -p "require('./electron/src/shared/releasefiles.js').APP_NAMES['$ed']")
-            zip=$(node -p "require('./electron/src/shared/releasefiles.js').macZipName('$ed', process.env.VERSION)")
-            ditto -c -k --keepParent "electron/out/$app-darwin-arm64/$app.app" "release/$zip"
-          done
+          app=$(node -p "require('./electron/src/shared/releasefiles.js').REMOTE_APP")
+          zip=$(node -p "require('./electron/src/shared/releasefiles.js').macZipName(process.env.VERSION)")
+          ditto -c -k --keepParent "electron/out/$app-darwin-arm64/$app.app" "release/$zip"
           ls -l release
 
-      - name: Check the zips
+      - name: Check the zip
         if: steps.release.outputs.build == 'true'
         env:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
-          for ed in local remote; do
-            app=$(node -p "require('./electron/src/shared/releasefiles.js').APP_NAMES['$ed']")
-            zip=$(node -p "require('./electron/src/shared/releasefiles.js').macZipName('$ed', process.env.VERSION)")
-            dir=$(mktemp -d)
-            ditto -x -k "release/$zip" "$dir"
-            codesign --verify --deep --strict "$dir/$app.app"
-            got=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$dir/$app.app/Contents/Info.plist")
-            [ "$got" = "$VERSION" ] || { echo "$zip: version $got, expected $VERSION"; exit 1; }
-            echo "$zip: $app.app $got, signature valid"
-          done
+          app=$(node -p "require('./electron/src/shared/releasefiles.js').REMOTE_APP")
+          zip=$(node -p "require('./electron/src/shared/releasefiles.js').macZipName(process.env.VERSION)")
+          dir=$(mktemp -d)
+          ditto -x -k "release/$zip" "$dir"
+          codesign --verify --deep --strict "$dir/$app.app"
+          got=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$dir/$app.app/Contents/Info.plist")
+          [ "$got" = "$VERSION" ] || { echo "$zip: version $got, expected $VERSION"; exit 1; }
+          echo "$zip: $app.app $got, signature valid"
+          [ "$(ls release)" = "$zip" ] || { echo "release/ must hold only $zip"; ls release; exit 1; }
 
       - name: Attach to the GitHub Release
         if: steps.release.outputs.build == 'true'

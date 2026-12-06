@@ -90,8 +90,10 @@ test('every immediate on/off setting is a switch; checkboxes only pick items for
     const src = read(f);
     for (const m of src.matchAll(/<input\b[^>]*type="checkbox"[^>]*>/g)) if (!/role="switch"/.test(m[0])) checkboxes.push(`${f}: ${(m[0].match(/class="([^"]*)"|data-action="([^"]*)"/) || [''])[0]}`);
   }
-  // Selections confirmed with a button (Apply to all, Select all / rows, the transfer list, New repository's options).
-  const PICKERS = ['web/components/Chrome.jsx: data-action="apply-all"', 'web/repository-browser/HomeBrowser.jsx: class="hb-check-all"', 'web/repository-browser/HomeBrowser.jsx: class="hb-row-check"',
+  // Selections confirmed with a button (Apply to all in the conflict and choice dialogs, Select all / rows here and in
+  // Recently Deleted, the transfer list, New repository's options).
+  const PICKERS = ['web/components/Chrome.jsx: data-action="apply-all"', 'web/components/Chrome.jsx: data-action="apply-all"',
+    'web/components/TrashDialog.jsx: class="trash-check"', 'web/components/TrashDialog.jsx: data-action="select-all"', 'web/repository-browser/HomeBrowser.jsx: class="hb-check-all"', 'web/repository-browser/HomeBrowser.jsx: class="hb-row-check"',
     'web/repository-browser/transfer.jsx: ', 'web/repository-browser/NewRepo.jsx: class="create-latexmkrc"', 'web/repository-browser/NewRepo.jsx: class="create-entry"'];
   assert.deepEqual(checkboxes.sort(), PICKERS.sort());
   const css = read('web/styles.css');

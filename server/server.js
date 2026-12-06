@@ -53,7 +53,8 @@ import { localDenial, isLoopbackHost } from './localmode.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
-const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+// WEBAITEX_TEST_VERSION: tests only (a page noticing a server update, test/e2e.test.js).
+const VERSION = process.env.WEBAITEX_TEST_VERSION || JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 // The one desktop version this release works with: electron/package.json's
 // in this checkout (a release check keeps it at most the server version, and
 // equal to it when electron/ changed). Reported before sign-in in both modes.
@@ -775,7 +776,10 @@ route('POST', '/api/trash/restore', async ({ body }) => {
   const t = trashOf(body.repo);
   const ids = await scopedIds(t, body.ids);
   const resolution = ['replace', 'keep'].includes(body.resolution) ? body.resolution : null;
-  return trash.restoreItems(t.dir, t.base, ids, { resolution, trashExisting: (abs) => trashOrRemove(abs).then(() => shares.revokeForPath(abs)) });
+  const r = await trash.restoreItems(t.dir, t.base, ids, { resolution, trashExisting: (abs) => trashOrRemove(abs).then(() => shares.revokeForPath(abs)) });
+  // An agent's deletion restored: rejected in that paper's review too.
+  if (t.base) for (const it of r.restored) if (it.by && it.original === it.path) getRepoContext(t.base).review.markRestored(it.path);
+  return r;
 });
 route('POST', '/api/trash/delete', async ({ body }) => { const t = trashOf(body.repo); return trash.purgeItems(t.dir, await scopedIds(t, body.ids)); });
 route('POST', '/api/trash/empty', async ({ body }) => {
@@ -953,6 +957,41 @@ route('POST', '/api/repo/exists', async ({ body }) => {
     exists[p] = fs.existsSync(abs);
   }
   return { exists };
+});
+// A deleted file's bar (Restore): the newest trash item for each path, and whether Git's HEAD has it.
+route('POST', '/api/repo/restorable', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  const paths = Array.isArray(body.paths) ? body.paths.filter((p) => typeof p === 'string').slice(0, 100) : [];
+  const t = trashOf(body.repo);
+  const items = await trash.listTrash(t.dir); // newest first
+  const tracked = files.isGitRepo(repo);
+  const out = {};
+  for (const p of paths) {
+    let abs;
+    try { abs = repoPath(repo, p); } catch { continue; }
+    const key = t.base ? p : abs;
+    const it = items.find((x) => x.path === key && inTrashScope(t, x));
+    out[p] = { trash: it ? { id: it.id, trash: t.base ? 'repo' : 'server', repo: t.base, by: it.by || null } : null, git: tracked ? await git.inHead(repo, p) : false };
+  }
+  return { restorable: out };
+});
+// A deleted file's Restore: Git's HEAD (source 'git', any file) or the text the tab holds (source 'text').
+// Something there now: 409 conflict unless resolution: 'replace', or 'keep' (Keep Both: " (restored)").
+route('POST', '/api/repo/restore-file', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  let abs = repoPath(repo, body.path);
+  files.assertWritable(repo, abs);
+  if (body.source !== 'git' && (body.source !== 'text' || typeof body.text !== 'string')) throw new HttpError(400, 'Nothing to restore from');
+  const data = body.source === 'git' ? await git.showHead(repo, body.path) : null;
+  if (fs.existsSync(abs)) {
+    if (body.resolution === 'keep') abs = trash.restoredName(abs);
+    else if (body.resolution !== 'replace') throw new HttpError(409, `${body.path} already exists`, { conflict: body.path });
+  }
+  if (data) {
+    await fsp.mkdir(path.dirname(abs), { recursive: true });
+    await fsp.writeFile(abs, data);
+  } else await files.writeText(repo, abs, body.text, { encoding: body.encoding || null, recreate: true });
+  return { path: path.relative(repo, abs).split(path.sep).join('/') };
 });
 route('POST', '/api/repo/create', async ({ body }) => {
   const repo = repoOf(body.repo);
@@ -1516,6 +1555,15 @@ function wireContext(ctx) {
   if (wiredContexts.has(ctx)) return;
   wiredContexts.add(ctx);
   ctx.on('broadcast', (msg) => broadcastRepo(ctx.repo, msg));
+  // A deletion rejected in the review wrote the file back: its trash item goes.
+  ctx.on('deletionRejected', ({ file, since }) => {
+    const abs = path.join(ctx.repo, file);
+    const where = trash.trashFor(abs, SERVER_TRASH);
+    if (where.permanent) return;
+    trash.purgeAgentItems(where.dir, where.base ? file : abs, { since })
+      .then((ids) => { if (ids.length) broadcastRepo(ctx.repo, { type: 'trash-changed' }); })
+      .catch((e) => console.warn(`WebAiTeX: trash: ${e.message}`));
+  });
 }
 
 agents.on('event', (ev) => {
@@ -1537,11 +1585,28 @@ agents.on('taskEnd', async ({ repo, agent, sessionId, task, status, stopReason }
   broadcastRepo(repo, { type: 'task-end', agent, sessionId, task, status, stopReason: stopReason || null });
   // One net comparison per task, recorded when it finished or was stopped (not when it failed).
   const record = status !== 'failed';
-  endMarkdownRound(repo, task, { record }).then((changed) => { if (changed && changed.length) broadcastRepo(repo, { type: 'markdown-round', id: task.id, changed, counts: markdownCounts(repo).counts }); }).catch((e) => console.error('markdown round', e));
+  // Files the task deleted, with the text its start snapshots held (one per file, from either snapshot).
+  const deleted = new Map();
+  const onDeleted = (rel, text) => { if (!deleted.has(rel)) deleted.set(rel, text); };
+  const md = endMarkdownRound(repo, task, { record, onDeleted }).then((changed) => { if (changed && changed.length) broadcastRepo(repo, { type: 'markdown-round', id: task.id, changed, counts: markdownCounts(repo).counts }); }).catch((e) => console.error('markdown round', e));
   if (task && task.roundId) {
-    try { await getRepoContext(repo).review.endRound(task.roundId, { record }); } catch (e) { console.error('review', e); }
+    try { await getRepoContext(repo).review.endRound(task.roundId, { record, onDeleted }); } catch (e) { console.error('review', e); }
   }
+  await md;
+  if (deleted.size) await trashAgentDeletions(repo, deleted, { by: agent, title: (sessionId && (conversationMeta()[`${agent}:${sessionId}`] || {}).title) || (task && task.title) || '' });
 });
+
+/** Files an agent deleted go to the trash, written from its task's snapshots (no file is read for it). */
+async function trashAgentDeletions(repo, deleted, { by, title }) {
+  let n = 0;
+  for (const [rel, text] of deleted) {
+    const abs = path.join(repo, rel);
+    const where = trash.trashFor(abs, SERVER_TRASH);
+    if (where.permanent) continue;
+    try { await trash.addDeletedText(where.dir, where.base, abs, text, { by, title }); n += 1; } catch (e) { console.warn(`WebAiTeX: trash: ${rel}: ${e.message}`); }
+  }
+  if (n) broadcastRepo(repo, { type: 'trash-changed' });
+}
 
 notify.events.on('popup', ({ scope, event }) => {
   const msg = { type: 'notification', event };

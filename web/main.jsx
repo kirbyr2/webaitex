@@ -12,6 +12,8 @@ import { loadSettings, loadCapabilities, openFromUrl, handleLive, scheduleWorksp
 import { Workbench } from './components/Workbench.jsx';
 import { Login, Dialog, Toasts, Lightbox, pageOutboundIp } from './components/Chrome.jsx';
 import { TrashDialog } from './components/TrashDialog.jsx';
+import { rememberLoadedVersion } from './serverupdate.js';
+import { UpdateBar } from './components/UpdateBar.jsx';
 import { ShareApp } from './share/ShareApp.jsx';
 import { initLayoutModes } from './layoutmodes.js';
 import { MobileApp, watchMobile } from './mobile/MobileApp.jsx';
@@ -43,6 +45,7 @@ async function boot() {
   const a = mode.mode === 'local' ? mode : await api.post('/api/session/visit', { browserIp: await pageOutboundIp() });
   // The server's version, shown before sign-in too (kept when a later 401 replaces auth).
   setState({ auth: a, serverVersion: mode.version || a.version || getState().serverVersion || null, settings: { ...getState().settings, language: browserLanguage() } });
+  rememberLoadedVersion(mode.version || a.version);
   if (!a.authenticated) return;
   await loadSettings();
   live.connect();
@@ -105,6 +108,7 @@ function App() {
   if (!auth.authenticated) return <><Login onDone={() => { setState({ revoked: false }); boot(); }} /><Toasts /><OpenInAppPrompt /></>;
   return (
     <>
+      <UpdateBar />
       {mobile ? <MobileApp /> : <Workbench />}
       <TrashDialog />
       <Dialog />

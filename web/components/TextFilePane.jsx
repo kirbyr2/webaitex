@@ -19,6 +19,12 @@ export function saveFileAgain(path) {
   return Promise.all([...liveSaves].filter((e) => e.path === path).map((e) => e.saveAgain()));
 }
 
+/** The text a source pane holds for path ({ text, encoding }), or null: a deleted file's Restore writes it back. */
+export function heldText(path) {
+  for (const e of liveSaves) if (e.path === path) { const h = e.held(); if (h) return h; }
+  return null;
+}
+
 /** Whether a pane has unsaved edits (dirtyFiles: { path: true }, for the deleted file's bar). */
 function markDirty(path, dirty) {
   const cur = !!(getState().dirtyFiles || {})[path];
@@ -104,7 +110,10 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
 
   // Downloads and tab closing save pending edits first.
   useEffect(() => {
-    const entry = { path, flush: () => (dirtyRef.current ? save() : Promise.resolve()), saveAgain: () => save({ again: true }) };
+    const entry = {
+      path, flush: () => (dirtyRef.current ? save() : Promise.resolve()), saveAgain: () => save({ again: true }),
+      held: () => (typeof textRef.current === 'string' ? { text: textRef.current, encoding: encodingRef.current || null } : null),
+    };
     liveSaves.add(entry);
     return () => liveSaves.delete(entry);
   }, [path, save]);

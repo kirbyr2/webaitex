@@ -33,36 +33,35 @@ export async function deleteWithUndo(paths, send) {
 
 /**
  * Restore trash items ({ id, trash: 'repo' | 'server', repo }), all of them
- * (one Undo for several). Something already at a path: Replace, Keep Both or Cancel.
+ * (one Undo for several). Something already at a path: Replace, Keep Both or
+ * Cancel, asked once per conflict, with Apply to all.
  */
 export async function restoreTrashItems(items) {
-  const groups = new Map();
-  for (const it of items) {
-    const k = it.trash === 'repo' ? it.repo : '';
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(it.id);
-  }
   const restored = [];
-  for (const [repo, ids] of groups) {
-    let left = ids;
-    while (left.length) {
-      const id = left[0];
-      let resolution = null;
-      for (;;) {
-        try {
-          const r = await api.post('/api/trash/restore', { ...(repo ? { repo } : {}), ids: [id], resolution });
-          restored.push(...r.restored);
-          break;
-        } catch (e) {
-          if (e.status !== 409 || !(e.data && e.data.conflict) || resolution) { errorToast(e); break; }
-          resolution = await showDialog({
-            kind: 'choice', title: t('Restore'), body: t('{p} already exists.', { p: e.data.conflict }),
-            choices: [{ value: null, label: t('Cancel') }, { value: 'keep', label: t('Keep Both') }, { value: 'replace', label: t('Replace'), danger: true }],
+  let always = null; // Apply to all: 'replace' | 'keep' | 'cancel'
+  for (const it of items) {
+    const repo = it.trash === 'repo' ? it.repo : null;
+    let resolution = null;
+    for (;;) {
+      try {
+        const r = await api.post('/api/trash/restore', { ...(repo ? { repo } : {}), ids: [it.id], resolution });
+        restored.push(...r.restored);
+        break;
+      } catch (e) {
+        if (e.status !== 409 || !(e.data && e.data.conflict) || resolution) { errorToast(e); break; }
+        let pick = always;
+        if (!pick) {
+          const multi = items.length > 1;
+          const answer = await showDialog({
+            kind: 'choice', title: t('Restore'), body: t('{p} already exists.', { p: e.data.conflict }), applyAll: multi,
+            choices: [{ value: 'cancel', label: t('Cancel') }, { value: 'keep', label: t('Keep Both') }, { value: 'replace', label: t('Replace'), danger: true }],
           });
-          if (!resolution) break;
+          pick = (multi ? answer && answer.value : answer) || 'cancel';
+          if (multi && answer && answer.all) always = pick;
         }
+        if (pick === 'cancel') break;
+        resolution = pick;
       }
-      left = left.slice(1);
     }
   }
   setState((s) => ({ treeVersion: (s.treeVersion || 0) + 1, trashVersion: (s.trashVersion || 0) + 1 }));

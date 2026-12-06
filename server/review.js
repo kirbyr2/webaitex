@@ -217,8 +217,10 @@ export class ReviewManager extends EventEmitter {
   /**
    * Called when the agent task has ended: one net comparison from its start.
    * `record` is false for a failed task: the previous round stays.
+   * onDeleted(rel, text): each text file the start snapshot held that the
+   * task deleted (to the trash, from that text; nothing more is read).
    */
-  async endRound(id, { record = true } = {}) {
+  async endRound(id, { record = true, onDeleted = null } = {}) {
     const round = this.pendingRound && this.pendingRound.get(id);
     if (!round) return null;
     this.pendingRound.delete(id);
@@ -233,6 +235,7 @@ export class ReviewManager extends EventEmitter {
       const before = round.snapshot.get(f);
       const after = current.get(f);
       if (before === after) continue;
+      if (onDeleted && before != null && after == null && !before.includes('\uFFFD') && !fs.existsSync(f)) onDeleted(relPath(this.repo, f), before);
       // Per changed file: one modification time per side, and the after text's hash
       // (to tell whether the file still is that version when both sources are rebuilt).
       files[relPath(this.repo, f)] = {
@@ -463,6 +466,8 @@ export class ReviewManager extends EventEmitter {
       if (decision === 'accept') { item.status = 'accepted'; continue; }
       const res = await this.revertItem(round, item);
       item.status = res;
+      // The file is back: the trash item of this deletion goes (server.js).
+      if (res === 'rejected' && item.deleted) this.emit('deletionRejected', { file: item.file, since: round.startedAt });
       if (res === 'conflict') item.conflict = 'The source changed after this edit; the current source was kept.';
       else changed = true;
     }
@@ -474,6 +479,21 @@ export class ReviewManager extends EventEmitter {
       p.sourceChanged(p.mainAbs);
     }
     return this.publicRound(round);
+  }
+
+  /**
+   * A deleted file was restored from the trash: its deletion counts as
+   * rejected in the review (the file is already back; nothing is written).
+   */
+  markRestored(rel) {
+    for (const [paperRoot, round] of this.rounds) {
+      const items = (round.items || []).filter((i) => i.file === rel && i.deleted && i.status === 'pending');
+      if (!items.length) continue;
+      for (const i of items) i.status = 'rejected';
+      if (round.items.every((i) => i.status !== 'pending')) round.status = 'reviewed';
+      this.persist(round);
+      this.emit('round', { paper: paperRoot, round: this.publicRound(round) });
+    }
   }
 
   dismiss(paperRoot) {

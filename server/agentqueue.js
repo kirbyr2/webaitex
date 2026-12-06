@@ -15,8 +15,11 @@
 // turn, in order, each with the conversation's settings at that moment. A
 // queued message refused again moves the time to the new reset; the third
 // refusal in a row pauses the queue. Force send now sends at once and is not
-// counted. Notices: limit hit (always), started and finished (each hold's own
-// switches), paused.
+// counted. Notices: limit hit (once per agent and reset; a limit without a
+// reset time at most once per agent per hour), started and finished (each
+// hold's own switches), paused. A queue emptied while held keeps the hold
+// (the agent is still limited) until its time, then it ends quietly; a paused
+// hold emptied is unpaused first.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -26,6 +29,7 @@ import { holdStart, MAX_REJECTIONS, CONTINUE_TEXT } from '../shared/holdtime.js'
 const FILE = () => path.join(CONFIG_DIR, 'queues.json');
 const newId = () => `q-${crypto.randomBytes(6).toString('hex')}`;
 const SENT_KEEP = 500;
+const NO_RESET_NOTICE_MS = 3600 * 1000;
 
 /** The first line of a message, for notices and titles. */
 export const firstLine = (text) => String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
@@ -49,6 +53,9 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
   const timers = new Map(); // key -> timeout
   const draining = new Set();
   let sent = []; // draft ids the server has sent: { repo, draftId }
+  // The last limitHit per agent ({ resetAt, limitType }) and the last one without a reset time (ms): one notice per limit.
+  const lastLimitHit = new Map();
+  const lastNoReset = new Map();
 
   // ---- persistence
 
@@ -112,6 +119,18 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
     const timer = setTimeout(() => { timers.delete(c.key); reachStart(c.key); }, Math.min(wait, 2 ** 31 - 1));
     timer.unref?.();
     timers.set(c.key, timer);
+  }
+
+  /**
+   * The queue became empty: a held conversation stays held until its time
+   * (the agent is still limited), then ends quietly; a paused hold is unpaused
+   * (nothing is left to refuse) and its rejections reset.
+   */
+  function emptied(c) {
+    if (c.items.length || !c.hold || c.hold.phase !== 'waiting') return;
+    if (c.hold.paused) { c.hold.paused = false; c.hold.rejections = 0; }
+    if (c.hold.until <= now()) { c.hold = null; return; }
+    schedule(c);
   }
 
   /** The start time arrived: the queue sends, or (nothing left) the hold ends quietly. */
@@ -187,6 +206,7 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       for (const c of convs.values()) {
         if (c.agent !== ev.agent || !c.items.some((i) => i.id === ev.clientId)) continue;
         c.items = c.items.filter((i) => i.id !== ev.clientId);
+        emptied(c);
         changed(c);
       }
     }
@@ -208,8 +228,13 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       return;
     }
     if (limit && !limit.resetAt) {
-      // No reset time reported: shown, nothing held.
+      // No reset time reported: shown, nothing held; notified at most once per agent per hour.
       broadcast(repo, { type: 'usage-limit', agent, sessionId: sessionId || null, until: null });
+      const last = lastNoReset.get(agent);
+      if (last == null || now() - last >= NO_RESET_NOTICE_MS) {
+        lastNoReset.set(agent, now());
+        notify('limitHit', { repo, repoName: path.basename(repo || ''), agent, sessionId: sessionId || null, until: null, limitType: limit.type || null, title: task && task.title, first: firstLine((f && f.item && f.item.text) || partsText(task && task.input)) });
+      }
     }
     if (!c) return;
     // A new conversation's first turn failed without a conversation: the queue starts a new one.
@@ -246,7 +271,15 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       c.hold.paused = true;
       notify('queuePaused', noticeOf(c, { rejections: c.hold.rejections, first: firstLine(c.items[0].text) }));
     }
-    if (fresh) notify('limitHit', noticeOf(c, { first: firstLine(c.items[0].text) }));
+    // One notice per agent and reset (holds are per conversation, the limit is the account's).
+    if (fresh) {
+      const last = lastLimitHit.get(c.agent);
+      const same = last && last.resetAt === limit.resetAt && last.limitType === (limit.type || null);
+      if (!same) {
+        lastLimitHit.set(c.agent, { resetAt: limit.resetAt, limitType: limit.type || null });
+        notify('limitHit', noticeOf(c, { first: firstLine(c.items[0].text), title: task && task.title }));
+      }
+    }
     schedule(c);
     changed(c, { limit: { resetAt: limit.resetAt, until, type: limit.type || null } });
   }
@@ -280,6 +313,7 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       const it = c && c.items.find((i) => i.id === id);
       if (!it || it.status === 'steering') return null;
       c.items = c.items.filter((i) => i.id !== id);
+      emptied(c);
       changed(c);
       return publicItem(it);
     },

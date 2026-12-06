@@ -148,13 +148,30 @@ function sendItems(items) {
     .map((a) => ({ label: label[a], icon: icon[a], action: `send-to-${a}`, onClick: () => { setState({ treePicked: [] }); sendToAgent(a, items); } }));
 }
 
+/**
+ * Delete tree entries in one request (to the trash): one toast, one Undo for
+ * all. An entry inside another one deleted with it is left out.
+ */
+export function deleteTreeEntries(paths) {
+  const repo = getState().repo;
+  if (!repo || !paths.length) return Promise.resolve(false);
+  const sorted = [...new Set(paths)].sort();
+  const top = sorted.filter((p) => !sorted.some((q) => q !== p && p.startsWith(`${q}/`)));
+  setState({ treePicked: [] });
+  return deleteWithUndo(top, (permanent) => api.post('/api/repo/delete', { repo: repo.path, paths: top, permanent }));
+}
+
 async function openTreeMenu(ev, e) {
   const repo = getState().repo;
   if (!repo) return;
   // A right-click on one of several picked items: the items together.
   const picked = pickedOf();
   if (picked.length > 1 && picked.some((x) => x.path === e.path)) {
-    openContextMenu(ev, sendItems(picked), { label: t('{n} items', { n: picked.length }), className: 'tree-menu' });
+    const send = sendItems(picked);
+    openContextMenu(ev, [
+      ...send, ...(send.length ? [{ sep: true }] : []),
+      { label: t('Delete {n} items', { n: picked.length }), action: 'delete-picked', danger: true, onClick: () => deleteTreeEntries(picked.map((x) => x.path)) },
+    ], { label: t('{n} items', { n: picked.length }), className: 'tree-menu' });
     return;
   }
   if (picked.length) setState({ treePicked: [] });
@@ -167,7 +184,7 @@ async function openTreeMenu(ev, e) {
     try { await api.post('/api/repo/rename', { repo: repo.path, from: e.path, to }); } catch (err) { errorToast(err); }
   };
   // No confirmation: it goes to the trash, and the toast offers Undo.
-  const del = () => deleteWithUndo([e.path], (permanent) => api.post('/api/repo/delete', { repo: repo.path, path: e.path, permanent }));
+  const del = () => deleteTreeEntries([e.path]);
   const entryItem = e.isDir
     ? { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: repo.path }) }
     : !isEntryName(e.name) ? { label: t('Create WebAiTeX Entry for This File…'), action: 'create-file-entry', onClick: () => openEntryDialog({ repo: repo.path, file: e.path }) } : null;
@@ -282,6 +299,16 @@ export function FileTree() {
       </div>
       <div class="muted small target-dir">{t('Target folder:')} <code>{selectedDir === '.' ? '/' : selectedDir}</code></div>
       <div class="panel-body tree" ref={treeRef} tabIndex={0} onPaste={onPaste}
+        onKeyDown={(e) => {
+          // Delete (⌘⌫ on the Mac): the picked rows, else the selected file, to the trash.
+          const del = isMac ? (e.key === 'Backspace' && e.metaKey) : (e.key === 'Delete' && !e.ctrlKey && !e.metaKey);
+          if (!del || e.altKey || e.shiftKey || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+          const picked = pickedOf().map((x) => x.path);
+          const targets = picked.length ? picked : getState().selectedFile ? [getState().selectedFile] : [];
+          if (!targets.length) return;
+          e.preventDefault();
+          deleteTreeEntries(targets);
+        }}
         onClick={(e) => { if (e.target === e.currentTarget) setState({ selectedDir: '.', selectedFile: null, treePicked: [] }); }}
         onContextMenu={(e) => {
           // Empty space: new files at the top level, and a project entry for the open repository.

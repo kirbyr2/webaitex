@@ -32,6 +32,7 @@ export class RepoContext extends EventEmitter {
     if (SETTING_KEYS.some((k) => !Object.hasOwn(saved, k))) writeJsonAtomic(this.settingsFile, this.settings);
     this.review = new ReviewManager(this);
     this.review.on('round', (ev) => this.emit('broadcast', { type: 'review', ...ev }));
+    this.review.on('deletionRejected', (ev) => this.emit('deletionRejected', ev));
     this.startWatcher();
   }
 

@@ -147,6 +147,112 @@ test('queue manager: continuation vs. the message again, at the head; one per tu
   q2.shutdown();
 });
 
+/** A queue manager on a clock that can be moved: { q, agents, notices, shift(ms), at(ms), limitEnd, refuse }. */
+function heldQueues(name) {
+  const agents = fakeAgents();
+  let offset = 0;
+  const now = () => Date.now() + offset;
+  const notices = [];
+  const q = createQueues({
+    agents, file: path.join(tmp, `${name}.json`), now, startDelayMs: 10,
+    sendItem: async (conv, item) => ({ task: { id: `task-${item.id}` }, sessionId: conv.sessionId }),
+    notify: (type, ev) => notices.push({ type, ev }),
+  });
+  const repo = path.join(tmp, name);
+  fs.mkdirSync(repo, { recursive: true });
+  const end = (sid, taskId, limit, didWork = false) => {
+    const task = { id: taskId };
+    Object.defineProperty(task, 'input', { value: [{ type: 'text', text: `message of ${sid}` }] });
+    agents.emit('taskEnd', { agent: 'claude', repo, sessionId: sid, task, status: 'failed', limit, didWork });
+  };
+  return {
+    q, notices, repo, now,
+    /** Move the clock so that `at` (ms, on this clock) is `ms` from now. */
+    at(instant, ms = 0) { offset = instant - Date.now() - ms; },
+    limitEnd: (sid, resetAt, didWork = false) => end(sid, `t-${sid}-${Math.random()}`, { resetAt, type: 'five_hour' }, didWork),
+    noResetEnd: (sid) => end(sid, `t-${sid}-${Math.random()}`, { resetAt: null, type: null }, true),
+    /** The time came: the head goes out (not forced) and is refused again with a new reset. */
+    async refuse(sid, resetAt) {
+      const c = q.get(`claude:${sid}`);
+      this.at(c.hold.until, -1);
+      const head = c.items[0];
+      assert.ok(await q.drain(`claude:${sid}`), 'sent');
+      end(sid, `task-${head.id}`, { resetAt, type: 'five_hour' }, false);
+    },
+  };
+}
+
+test('× on the last held message: still limited until the reset, then the hold ends quietly (no Queue started)', async () => {
+  const h = heldQueues('q-empty');
+  h.limitEnd('e1', Date.now() + 600_000);
+  let c = h.q.get('claude:e1');
+  // A short way before the time, × on the only message.
+  h.at(c.hold.until, 80);
+  h.q.remove('claude:e1', c.items[0].id);
+  c = h.q.get('claude:e1');
+  assert.equal(c.items.length, 0);
+  assert.equal(c.hold.phase, 'waiting', 'the agent is still limited');
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(h.q.get('claude:e1').hold, null, 'over at its time');
+  assert.deepEqual(h.notices.map((n) => n.type), ['limitHit']);
+  h.q.shutdown();
+});
+
+test('emptying a paused queue unpauses it and resets its rejections; it ends at its time, or at once when that has passed', async () => {
+  const h = heldQueues('q-paused');
+  let reset = Date.now() + 600_000;
+  h.limitEnd('p1', reset);
+  for (let i = 0; i < 3; i++) { reset += 600_000; await h.refuse('p1', reset); }
+  let c = h.q.get('claude:p1');
+  assert.equal(c.hold.paused, true);
+  assert.equal(c.hold.rejections, 3);
+  assert.ok(h.notices.some((n) => n.type === 'queuePaused'));
+  // Before its time: × unpauses, resets the rejections, and it ends at `until`.
+  h.at(c.hold.until, 80);
+  h.q.remove('claude:p1', c.items[0].id);
+  c = h.q.get('claude:p1');
+  assert.deepEqual([c.hold.paused, c.hold.rejections, c.hold.phase], [false, 0, 'waiting']);
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(h.q.get('claude:p1').hold, null);
+  // Paused again, emptied after its time: over at once.
+  h.at(Date.now());
+  reset = Date.now() + 600_000;
+  h.limitEnd('p2', reset);
+  for (let i = 0; i < 3; i++) { reset += 600_000; await h.refuse('p2', reset); }
+  c = h.q.get('claude:p2');
+  assert.equal(c.hold.paused, true);
+  const started = h.notices.filter((n) => n.type === 'queueStarted').length;
+  h.at(c.hold.until, -1000);
+  h.q.remove('claude:p2', c.items[0].id);
+  assert.equal(h.q.get('claude:p2').hold, null);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(h.notices.filter((n) => n.type === 'queueStarted').length, started, 'nothing started after emptying');
+  h.q.shutdown();
+});
+
+test('limitHit: once per agent and reset across conversations; a new reset notifies again; no reset time at most once an hour', async () => {
+  const h = heldQueues('q-notices');
+  const reset = Date.now() + 600_000;
+  h.limitEnd('n1', reset);
+  h.limitEnd('n2', reset);
+  assert.equal(h.notices.filter((n) => n.type === 'limitHit').length, 1, 'two conversations, one limit');
+  assert.equal(h.notices[0].ev.sessionId, 'n1', 'named where it happened first');
+  assert.ok(h.q.get('claude:n2').hold, 'the second conversation is held all the same');
+  h.limitEnd('n3', reset + 3600_000);
+  assert.equal(h.notices.filter((n) => n.type === 'limitHit').length, 2, 'another reset');
+  // Without a reset time: one notice, then none for an hour.
+  h.noResetEnd('x1');
+  h.noResetEnd('x2');
+  let noReset = h.notices.filter((n) => n.type === 'limitHit' && n.ev.until == null);
+  assert.equal(noReset.length, 1);
+  assert.equal(h.q.get('claude:x1'), null, 'nothing held');
+  h.at(Date.now(), -3600_000);
+  h.noResetEnd('x3');
+  noReset = h.notices.filter((n) => n.type === 'limitHit' && n.ev.until == null);
+  assert.equal(noReset.length, 2, 'an hour later');
+  h.q.shutdown();
+});
+
 // ---------------------------------------------------------------------------
 // A real server with the fake Claude Code.
 
@@ -337,7 +443,9 @@ test('the client: Send at, the status line, Force send now, the popover and no C
   // Send at: the panel's label comes from the shared sendButtonState (web/sendstate.js, test/sendstate.test.js).
   assert.match(panel, /sendButtonState\(chat/);
   assert.match(read('web/sendstate.js'), /t\('Send at \{t\}', \{ t: at \}\)/);
-  assert.match(panel, /t\('Sends at \{t\}', \{ t: holdClock\(hold\.until\) \}\)/);
+  // The hold line: "N messages send at" only when something waits, else "Usage limit reached · resets at" (holdLineState).
+  assert.match(panel, /t\('1 message sends at \{t\}', \{ t: holdClock\(hold\.until\) \}\)/);
+  assert.match(panel, /t\('Usage limit reached · resets at \{t\}', \{ t: holdClock\(hold\.until\) \}\)/);
   assert.match(panel, /t\('in \{d\}', \{ d: holdDuration\(hold\.until\) \}\)/);
   assert.match(panel, /t\('Force send now'\)/);
   assert.match(panel, /t\('Paused after \{n\} rejected tries'/);

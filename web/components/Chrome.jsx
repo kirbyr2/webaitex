@@ -322,6 +322,9 @@ export function Dialog() {
               : t('The file is saved in {e}.', { e: curEnc })}</p>
           </div>
         )}
+        {d.kind === 'choice' && d.applyAll && (
+          <label class="check"><input type="checkbox" data-action="apply-all" checked={all} onChange={(e) => setAll(e.currentTarget.checked)} /> {t('Apply to all')}</label>
+        )}
         {d.kind === 'conflict' && (
           <>
             <label class="field"><span>{t('New name (for Rename)')}</span><input ref={inputRef} value={value} onInput={(e) => setValue(e.currentTarget.value)} /></label>
@@ -330,8 +333,8 @@ export function Dialog() {
         )}
         <div class="modal-actions">
           {d.kind === 'choice' ? (
-            // choices: [{ value, label, primary, danger }] (Cancel resolves null)
-            d.choices.map((c) => <button key={c.value} class={`btn${c.primary ? ' primary' : ''}${c.danger ? ' danger' : ''}`} data-choice={c.value} onClick={() => close(c.value)}>{c.label}</button>)
+            // choices: [{ value, label, primary, danger }] (Cancel resolves null); with applyAll: { value, all }
+            d.choices.map((c) => <button key={c.value} class={`btn${c.primary ? ' primary' : ''}${c.danger ? ' danger' : ''}`} data-choice={c.value} onClick={() => close(d.applyAll ? { value: c.value, all } : c.value)}>{c.label}</button>)
           ) : d.kind === 'conflict' ? (
             <>
               <button class="btn" data-choice="cancel" onClick={() => close({ action: 'cancel', all })}>{t('Cancel')}</button>

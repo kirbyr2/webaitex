@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
 import { useStore, setState, getState } from '../store.js';
-import { updateNote, deleteNote, errorToast, findNote, attachmentUrl, addImages, droppedImages, unreadableImageToast, sendButtonState, sendChat } from '../actions.js';
+import { updateNote, deleteNote, errorToast, findNote, attachmentUrl, addImages, droppedImages, unreadableImageToast, sendButtonState, sendChat, CONV_KEY, activeDraftId, isDraftEmpty, draftHasImageIn, draftMessagePreview, askSideQuestion } from '../actions.js';
 import { noteUsesCapture } from '../../shared/draftmodel.js';
 import { captureNote, noteHasText } from '../notes.js';
 import { visibleAgents } from '../../shared/activity.js';
@@ -204,7 +204,23 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   const sendKey = useStore((s) => JSON.stringify(noteSendControls(s)));
   const sendCtl = JSON.parse(sendKey);
   // Each agent's Send, Queue or Send at, as its panel shows it (live: a reply ending turns Queue back into Send).
-  const sendStates = JSON.parse(useStore((s) => JSON.stringify(Object.fromEntries(sendCtl.controls.map(({ agent: a }) => [a, sendButtonState(sendChat(s, a), { count: total > 1 ? total : 0, agent: a })])))));
+  // BTW: the panel's rule (shared sendButtonState) for the conversation and the active draft a Send would use.
+  const sendStates = JSON.parse(useStore((s) => {
+    const conv = ((s.conversations || {})[CONV_KEY]) || {};
+    const did = activeDraftId(s);
+    const draftEmpty = isDraftEmpty(did, s);
+    return JSON.stringify(Object.fromEntries(sendCtl.controls.map(({ agent: a }) => [a, sendButtonState(sendChat(s, a), { count: total > 1 ? total : 0, agent: a, sessionId: conv[a] || null, draftEmpty })])));
+  }));
+  const btwImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
+  const primaryAgent = (sendCtl.controls.find((c) => c.primary) || {}).agent;
+  const btwOn = mode === 'popup' && primaryAgent === 'claude' && !!(sendStates.claude && sendStates.claude.btw);
+  const askBtw = () => {
+    if (!btwOn || btwImage) return;
+    const did = activeDraftId();
+    const sid = ((getState().conversations || {})[CONV_KEY] || {}).claude;
+    const text = draftMessagePreview(did).text;
+    if (text && sid) askSideQuestion('claude', sid, text, { draftId: did });
+  };
   const inputRef = useRef();
   const rootRef = useRef();
   const quoteRef = useRef();
@@ -438,7 +454,11 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
         // A popup already sits at its Note; scrolling there on focus would move the prompt out from under the pointer.
         onFocus={() => { if (mode !== 'popup') onLocate(note, { keepFocus: true }); }}
         onInput={(e) => updateNote(note.id, { comment: e.currentTarget.value })}
-        onKeyDown={sendKeyHandler(() => { if (mode !== 'popup') onSend(); else if (sendCtl.enter) sendTo(sendCtl.enter); }, { onEscape: mode === 'popup' ? hidePopup : null })}
+        onKeyDown={(e) => {
+          // Cmd/Ctrl+Enter: BTW while Claude works (as in the panel's composer); Enter stays Queue or Send.
+          if (e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && btwOn) { e.preventDefault(); e.stopPropagation(); askBtw(); return; }
+          sendKeyHandler(() => { if (mode !== 'popup') onSend(); else if (sendCtl.enter) sendTo(sendCtl.enter); }, { onEscape: mode === 'popup' ? hidePopup : null })(e);
+        }}
         onPaste={(e) => pasteImagesInto(e, owner())}
       />
       <AttachmentChips images={note.images} />
@@ -453,8 +473,13 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
             {sendCtl.controls.filter((c) => !mobile || c.primary).map(({ agent: a, primary }) => {
               const st = sendStates[a] || { kind: 'send', label: t('Send'), iconTip: t('Send to {a}', { a: AGENT_NAMES[a] }) };
               const label = st.kind === 'send' ? t('Send to {a}', { a: AGENT_NAMES[a] }) : st.iconTip;
+              const btwBtn = primary && btwOn && (
+                <span key="btw" class="tip-wrap" data-tip={btwImage ? t('Text only') : undefined}>
+                  <button class="btn btw-btn" data-action="btw" disabled={btwImage || sending} aria-disabled={btwImage} title={btwImage ? undefined : t('Ask a side question about this conversation ({k}+Enter)', { k: isMac ? 'Cmd' : 'Ctrl' })} onClick={(e) => { e.stopPropagation(); askBtw(); }}>BTW</button>
+                </span>
+              );
               return primary
-                ? <button key={a} class={`btn send-btn send-${a}`} data-agent={a} data-send-state={st.kind} disabled={sending} title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); sendTo(a); }}>{st.label}</button>
+                ? [btwBtn, <button key={a} class={`btn send-btn send-${a}`} data-agent={a} data-send-state={st.kind} disabled={sending} title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); sendTo(a); }}>{st.label}</button>]
                 : <button key={a} class={`btn icon send-icon send-${a}${st.kind !== 'send' ? ' queues' : ''}`} data-agent={a} data-send-state={st.kind} disabled={sending} title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); sendTo(a); }}><IconSend size={15} /></button>;
             })}
           </div>

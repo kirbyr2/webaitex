@@ -66,12 +66,22 @@ test('About and the notice: one window; a mismatch gives one sentence and one fi
   const newer = appDialog(en, { edition: 'remote', platform: 'win32', desktop: '0.2.11', server: '0.2.10', required: '0.2.9' });
   assert.equal(newer.commands, 'cd %LOCALAPPDATA%\\WebAiTeX\\src && git fetch --tags && git checkout --detach v0.2.10 && cd electron && npm ci && npm run package:remote');
   assert.doesNotMatch(newer.detail, /older|newer/i);
-  // Electron Local builds from the checkout that runs its server.
+  // Electron Local: update the checkout that runs its server, build from it and install it.
   const local = appDialog(en, { edition: 'local', platform: 'darwin', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', checkout: '/Users/mei/webaitex' });
-  assert.equal(local.commands, 'cd /Users/mei/webaitex && cd electron && npm ci && npm run package:local');
-  assert.match(local.detail, /checkout that runs the server \(release 0\.2\.10, desktop app 0\.2\.9\)/);
-  assert.match(appDialog(en, { edition: 'local', platform: 'win32', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).detail, /Windows-side clone/);
-  assert.deepEqual(updateSteps({ edition: 'local', platform: 'linux', server: '0.2.10' }).commands, ['cd <checkout> && cd electron && npm ci && npm run package:local']);
+  assert.deepEqual(local.commands.split('\n'), [
+    'cd /Users/mei/webaitex && git pull --ff-only && scripts/install.sh',
+    'cd electron && npm ci && npm run package:local',
+    'rm -rf ~/Applications/"WebAiTeX.app" && mkdir -p ~/Applications && ditto "out/WebAiTeX-darwin-$(node -p process.arch)/WebAiTeX.app" ~/Applications/"WebAiTeX.app"',
+  ]);
+  assert.match(local.detail, /Update the checkout that runs the server, then build and install the desktop app from it \(release 0\.2\.10, desktop app 0\.2\.9\)/);
+  assert.match(local.detail, /open the app again/);
+  const win = appDialog(en, { edition: 'local', platform: 'win32', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
+  assert.match(win.detail, /Windows-side clone/);
+  assert.match(win.detail, /INSTALL_AGENT\.md step 6D/);
+  const linux = updateSteps({ edition: 'local', platform: 'linux', server: '0.2.10' }).commands;
+  assert.equal(linux[0], 'cd <checkout> && git pull --ff-only && scripts/install.sh');
+  assert.equal(linux[1], 'cd electron && npm ci && npm run package:local');
+  assert.match(linux[2], /cp -a "out\/WebAiTeX-linux-\$\(node -p process\.arch\)" ~\/\.local\/share\/webaitex-desktop\/app/);
   // A match: About as before, the description and copyright with OK.
   const ok = appDialog(en, { edition: 'local', platform: 'linux', desktop: '0.2.9', server: '0.2.10', required: '0.2.9' });
   assert.equal(ok.mismatch, false);
@@ -82,7 +92,7 @@ test('About and the notice: one window; a mismatch gives one sentence and one fi
   assert.equal(appDialog(en, { edition: 'remote', platform: 'linux', desktop: '0.2.9', status: 'unavailable' }).detail.split('\n').slice(0, 3).join('\n'), 'Desktop app: 0.2.9\nConnected server: version not available\n');
 });
 
-test('an Apple Silicon Mac downloads the required app from the GitHub Release; Intel Macs build it', () => {
+test('an Apple Silicon Mac downloads Electron Remote from the GitHub Release; Local builds from its checkout there too; Intel Macs build Remote', () => {
   const remote = appDialog(en, { edition: 'remote', platform: 'darwin', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' });
   assert.match(remote.commands, /^v=0\.2\.9; base=https:\/\/github\.com\/kirbyr2\/webaitex\/releases\/download\/v\$v$/m);
   assert.match(remote.commands, /curl -fLO "\$base\/WebAiTeX-Remote-\$v-mac-arm64\.zip"/);
@@ -91,14 +101,14 @@ test('an Apple Silicon Mac downloads the required app from the GitHub Release; I
   assert.match(remote.detail, /download desktop app 0\.2\.9/i);
   assert.match(remote.detail, /open the app again/);
   assert.doesNotMatch(remote.detail, /6D/);
-  // Local: update the checkout (and its server) first, then download the version it requires.
+  // Local on Apple Silicon: no download; update the checkout, build and install (ditto).
   const local = appDialog(en, { edition: 'local', platform: 'darwin', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', checkout: '/Users/mei/webaitex' });
   const lines = local.commands.split('\n');
   assert.equal(lines[0], 'cd /Users/mei/webaitex && git pull --ff-only && scripts/install.sh');
-  assert.match(lines[1], /^v=\$\(node -p "require\('\.\/electron\/package\.json'\)\.version"\);/);
-  assert.match(local.commands, /WebAiTeX-Local-\$v-mac-arm64\.zip/);
-  assert.match(local.commands, /~\/Applications\/"WebAiTeX\.app"/);
-  assert.doesNotMatch(local.commands, /Remote/);
+  assert.equal(lines[1], 'cd electron && npm ci && npm run package:local');
+  assert.match(lines[2], /ditto "out\/WebAiTeX-darwin-\$\(node -p process\.arch\)\/WebAiTeX\.app" ~\/Applications\/"WebAiTeX\.app"/);
+  assert.doesNotMatch(local.commands, /curl|mac-arm64\.zip|Remote/);
+  assert.doesNotMatch(local.detail, /GitHub Releases/);
   // Intel Macs (and an x64 app under Rosetta) keep the build commands.
   assert.match(appDialog(en, { edition: 'remote', platform: 'darwin', arch: 'x64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).commands, /npm run package:remote/);
   assert.match(appDialog(en, { edition: 'local', platform: 'linux', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).commands, /npm run package:local/);

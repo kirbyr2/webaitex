@@ -3,12 +3,13 @@
 // package.json's version in its own release (`desktopVersion` in GET
 // /api/auth, before sign-in). The installed app must be that version; nothing
 // else is compared. The one fix, whichever side is newer, is to install the
-// required version: on an Apple Silicon Mac, downloaded from the GitHub
-// Release GitHub built (releasefiles.js); elsewhere, built from the server's
-// release, which always produces it. Nothing here runs an update.
+// required version. Electron Remote on an Apple Silicon Mac: downloaded from
+// the GitHub Release GitHub built (releasefiles.js); elsewhere built from the
+// server's release. Electron Local, everywhere: built from the checkout that
+// runs its server, after updating it. Nothing here runs an update.
 'use strict';
 
-const { downloadsApp, macInstallLines, macLocalUpdateLines } = require('./releasefiles');
+const { downloadsApp, macInstallLines, localBuildLines } = require('./releasefiles');
 
 const GUIDE_URL = 'https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md#9-update';
 const AGENT_PROMPT = 'Update WebAiTeX following INSTALL_AGENT.md section 9';
@@ -21,20 +22,15 @@ const matches = ({ desktop, required }) => !!required && desktop === required;
  *   edition: 'local' | 'remote'; platform, arch: process.platform and process.arch
  *   server, required: the server's version and the desktop version it requires
  *   checkout: Local: the checkout in desktop.json (the server's own checkout)
- * An Apple Silicon Mac downloads the app: Remote the required version, Local
- * the version its updated checkout requires. Elsewhere Electron Local builds
- * from the checkout that runs its server; Remote checks out the server's tag
- * v<server> in its source clone.
+ * Electron Local, on every platform: update the checkout that runs its server,
+ * build the app from it and install it. Electron Remote: an Apple Silicon Mac
+ * downloads the required version; elsewhere it checks out the server's tag
+ * v<server> in its source clone and builds.
  */
 function updateSteps({ edition, platform, arch = null, server, required = null, checkout = null }) {
-  if (downloadsApp({ platform, arch })) {
-    const commands = edition === 'local' ? macLocalUpdateLines(checkout) : macInstallLines(['remote'], required || server);
-    return { commands, note: null, download: true };
-  }
   const win = platform === 'win32';
-  if (edition === 'local') {
-    return { commands: [`cd ${checkout || '<checkout>'} && cd electron && npm ci && npm run package:local`], note: win ? 'compatLocalWindows' : null };
-  }
+  if (edition === 'local') return { commands: localBuildLines({ checkout, platform }), note: win ? 'compatLocalWindows' : null, download: false };
+  if (downloadsApp({ platform, arch })) return { commands: macInstallLines(required || server), note: null, download: true };
   const src = win ? '%LOCALAPPDATA%\\WebAiTeX\\src' : '~/.local/share/webaitex-remote/src';
   return { commands: [`cd ${src} && git fetch --tags && git checkout --detach v${server} && cd electron && npm ci && npm run package:remote`], note: null };
 }
@@ -64,7 +60,9 @@ function appDialog(t, { edition, platform, arch = null, checkout = null, appName
   }
   const steps = updateSteps({ edition, platform, arch, server, required, checkout });
   const commands = steps.commands.join('\n');
-  const lead = steps.download ? (edition === 'local' ? 'compatDownloadLocal' : 'compatDownload') : (edition === 'local' ? 'compatBuildLocal' : 'compatBuild');
+  const lead = steps.download ? 'compatDownload' : (edition === 'local' ? 'compatBuildLocal' : 'compatBuild');
+  // Local's commands install the app too (not on Windows, which builds from its own clone).
+  const after = steps.download || (edition === 'local' && platform !== 'win32') ? 'compatReopen' : 'compatInstall6D';
   const detail = [
     ...lines,
     '',
@@ -72,7 +70,7 @@ function appDialog(t, { edition, platform, arch = null, checkout = null, appName
     t('compatQuitFirst'),
     ...(steps.note ? [t(steps.note)] : []),
     commands,
-    t(steps.download ? 'compatReopen' : 'compatInstall6D'),
+    t(after),
     '',
     t('compatAgent', { prompt: AGENT_PROMPT }),
   ].join('\n');

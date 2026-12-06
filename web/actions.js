@@ -18,9 +18,9 @@ import { newViewPrefs, newTabView } from './prefs.js';
 import { visibleActivities, visibleAgents } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
-import { sendQueues, sendButtonState } from './sendstate.js';
+import { sendQueues, sendButtonState, holdLineState, btwAvailable } from './sendstate.js';
 
-export { sendQueues, sendButtonState };
+export { sendQueues, sendButtonState, holdLineState, btwAvailable };
 
 let uid = 0;
 export const newId = (p = 'id') => `${p}${Date.now().toString(36)}${(uid++).toString(36)}`;
@@ -1062,6 +1062,10 @@ export function handleLive(msg) {
     case 'build-output':
       updateIn('buildOutput', msg.root, (cur) => `${cur || ''}${msg.chunk}`.slice(-200000));
       break;
+    case 'trash-changed':
+      // An agent's deletions went to the trash (or a rejected one left it): Recently Deleted and the deleted bars ask again.
+      setState((st) => ({ trashVersion: (st.trashVersion || 0) + 1 }));
+      break;
     case 'fs':
       if (s.repo) { filesChanged(s.repo.path, msg.paths); historyFilesChanged(s.repo.path, msg.paths); checkDeleted(msg.paths); }
       // A computed repository size (overview) is out of date after a change.
@@ -1146,6 +1150,8 @@ export function handleLive(msg) {
         checkDeleted(open);
       }
       setState({ connected: true });
+      // The server may have been updated meanwhile (serverupdate.js).
+      import('./serverupdate.js').then((m) => m.checkServerVersion()).catch(() => {});
       if (s.repo) for (const tab of s.tabs || []) if (tab.type === 'paper') refreshPaper(tab.root);
       break;
     case 'disconnected':

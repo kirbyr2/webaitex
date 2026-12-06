@@ -44,6 +44,9 @@ async function snapshot(repo) {
   return snap;
 }
 
+/** A snapshot's text that can be written back as it was (not a file decoded with replacement characters). */
+export const deletedText = (text) => typeof text === 'string' && !text.includes('\uFFFD');
+
 const roundFile = (repo) => path.join(repo, LOCAL_DIR, 'markdown-round.json');
 
 export async function startMarkdownRound(repo, task, agent) {
@@ -55,9 +58,11 @@ export async function startMarkdownRound(repo, task, agent) {
 /**
  * The end of a task: one net comparison from its start. `record` is false for
  * a task that failed (only a finished or stopped task replaces the record).
+ * onDeleted(rel, text): each file the start snapshot held that the task
+ * deleted (to the trash, from that text; nothing more is read).
  * Returns the changed paths (none: the previous record stays).
  */
-export async function endMarkdownRound(repo, task, { record = true } = {}) {
+export async function endMarkdownRound(repo, task, { record = true, onDeleted = null } = {}) {
   const p = task && pending.get(task.id);
   if (!p || p.repo !== repo) return null;
   pending.delete(task.id);
@@ -68,6 +73,7 @@ export async function endMarkdownRound(repo, task, { record = true } = {}) {
     const a = p.snap.get(f);
     const b = after.get(f);
     if (a !== b) files[f] = { before: a ?? null, after: b ?? null, beforeMtime: p.snap.mtimes.get(f) ?? null, afterMtime: after.mtimes.get(f) ?? null };
+    if (onDeleted && a != null && b == null && deletedText(a) && !fs.existsSync(path.join(repo, f))) onDeleted(f, a);
   }
   if (!Object.keys(files).length) return [];
   const round = { id: task.id, agent: p.agent, startedAt: p.startedAt, endedAt: Date.now(), files };

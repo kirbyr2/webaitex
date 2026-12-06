@@ -6,8 +6,11 @@
 //
 //   trash/
 //     20261206T113512-k3f9/   deletion time + a random suffix (sorted by time, never colliding)
-//       meta.json             { path, type, deletedAt, size }: path relative to the repository
-//                             (absolute in the server's trash); the only record
+//       meta.json             { path, type, deletedAt, size, by?, title? }: path relative to
+//                             the repository (absolute in the server's trash); the only
+//                             record. by: 'claude' | 'codex' for a file an agent deleted
+//                             (written from the content its task's snapshot held), with
+//                             the conversation's title
 //       content/<name>        the deleted file or folder under its own name
 //
 // No index and no global list: each item describes itself. An item is made
@@ -100,6 +103,30 @@ export async function moveToTrash(dir, base, abs, { now = new Date(), maxBytes =
   return { id, ...meta };
 }
 
+/**
+ * A file an agent deleted, written to the trash from the text a snapshot held
+ * at the task's start (mdrounds.js, review.js): no file is read for it.
+ * Returns { id, path, type, deletedAt, size, by, title }.
+ */
+export async function addDeletedText(dir, base, abs, text, { now = new Date(), by, title = '' } = {}) {
+  const buf = Buffer.from(String(text), 'utf8');
+  const id = `${stamp(now)}-${crypto.randomBytes(4).toString('hex').slice(0, 4)}`;
+  const item = path.join(dir, id);
+  const meta = { path: base ? path.relative(base, abs).split(path.sep).join('/') : abs, type: 'file', deletedAt: now.getTime(), size: buf.length, by, title: String(title || '').slice(0, 200) };
+  await fsp.mkdir(path.join(item, 'content'), { recursive: true });
+  await fsp.writeFile(path.join(item, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o644 });
+  await fsp.writeFile(path.join(item, 'content', path.basename(abs)), buf);
+  return { id, ...meta };
+}
+
+/** Remove an agent's trash items for a path deleted since `since` (the user rejected that deletion in the review). */
+export async function purgeAgentItems(dir, relOrAbs, { since = 0 } = {}) {
+  const ids = (await listTrash(dir)).filter((it) => it.by && it.path === relOrAbs && it.deletedAt >= since).map((it) => it.id);
+  if (ids.length) await purgeItems(dir, ids);
+  return ids;
+}
+
+const AGENTS = ['claude', 'codex'];
 const validMeta = (m) => isObject(m) && typeof m.path === 'string' && m.path && ['file', 'dir'].includes(m.type)
   && Number.isFinite(m.deletedAt) && Number.isFinite(m.size) && m.size >= 0;
 
@@ -128,7 +155,8 @@ async function readItem(dir, id) {
   const name = path.basename(meta.path);
   const content = path.join(item, 'content', name);
   if (!fs.existsSync(content) && !(await fsp.lstat(content).catch(() => null))) return { id, ...meta, name, content: null };
-  return { id, path: meta.path, type: meta.type, deletedAt: meta.deletedAt, size: meta.size, name, content };
+  const who = AGENTS.includes(meta.by) ? { by: meta.by, title: typeof meta.title === 'string' ? meta.title : '' } : {};
+  return { id, path: meta.path, type: meta.type, deletedAt: meta.deletedAt, size: meta.size, ...who, name, content };
 }
 
 /** The items of a trash, newest first (unreadable ones set aside, interrupted ones left out). */
@@ -145,7 +173,7 @@ export async function listTrash(dir) {
 }
 
 /** " (restored)" before the extension, then " (restored 2)", …: a free name beside the original. */
-function restoredName(target) {
+export function restoredName(target) {
   const dir = path.dirname(target);
   const ext = path.extname(target);
   const stem = path.basename(target, ext);
@@ -180,7 +208,7 @@ export async function restoreItems(dir, base, ids, { resolution = null, trashExi
     await fsp.mkdir(path.dirname(target), { recursive: true });
     await moveEntry(it.content, target);
     await fsp.rm(path.join(dir, id), { recursive: true, force: true });
-    restored.push({ id, path: base ? path.relative(base, target).split(path.sep).join('/') : target });
+    restored.push({ id, path: base ? path.relative(base, target).split(path.sep).join('/') : target, original: it.path, ...(it.by ? { by: it.by } : {}) });
   }
   return { restored };
 }
