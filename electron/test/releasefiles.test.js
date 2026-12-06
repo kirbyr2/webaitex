@@ -33,7 +33,7 @@ test('the workflow builds both apps on v* tags with these names, after the tests
   assert.match(wf, /fetch-depth: 0/);
   assert.match(wf, /require\('\.\/electron\/package\.json'\)\.version/);
   assert.match(wf, /no desktop release/);
-  const order = ['npm test', 'npm run package:local', 'npm run package:remote', 'ditto -c -k --keepParent', 'codesign --verify --deep', 'CFBundleShortVersionString', 'gh release upload'];
+  const order = ['npm ci', 'npm run build', 'npm test', 'npm run package:local', 'npm run package:remote', 'ditto -c -k --keepParent', 'codesign --verify --deep', 'CFBundleShortVersionString', 'gh release upload'];
   let at = -1;
   for (const step of order) { const i = wf.indexOf(step); assert.ok(i > at, `${step} in order`); at = i; }
   assert.match(wf, /releasefiles\.js'\)\.macZipName\('\$ed', process\.env\.VERSION\)/);

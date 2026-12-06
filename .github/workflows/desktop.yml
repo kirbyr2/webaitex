@@ -35,7 +35,7 @@ jobs:
           case "$TAG" in v[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: refs/tags/${{ steps.tag.outputs.tag }}
           fetch-depth: 0 # the whole repository: package.mjs reads ../branding and ../LICENSE
@@ -51,7 +51,7 @@ jobs:
           if [ "$d" = "$v" ]; then echo "build=true" >> "$GITHUB_OUTPUT"
           else echo "Desktop app $d, tag $v: no desktop release"; echo "build=false" >> "$GITHUB_OUTPUT"; fi
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: steps.release.outputs.build == 'true'
         with:
           node-version: '22' # ≥ 22.12 (electron/package.json engines)
@@ -60,6 +60,7 @@ jobs:
         if: steps.release.outputs.build == 'true'
         run: |
           npm ci
+          npm run build # the web app (dist/ is not committed): the server's tests serve it
           npm test
 
       - name: Build the apps
