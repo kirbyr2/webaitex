@@ -9,7 +9,7 @@
 // runs its server, after updating it. Nothing here runs an update.
 'use strict';
 
-const { downloadsApp, macInstallLines, localBuildLines } = require('./releasefiles');
+const { downloadsApp, macInstallLines, localBuildLines, releasePage, macXattrCommand } = require('./releasefiles');
 
 const GUIDE_URL = 'https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md#9-update';
 const AGENT_PROMPT = 'Update WebAiTeX following INSTALL_AGENT.md section 9';
@@ -45,8 +45,12 @@ const mismatchText = (t, { desktop, server, required }) => t('compatMismatch', {
  * copyright with OK, or the update steps for this computer with Copy
  * Commands, Open Update Guide, Later and Ignore This Version.
  *   state: { desktop, server, required, status } (versions.js; status 'known' when the server answered)
- * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch }
- * where actions[i] names what buttons[i] does: ok | copy | guide | later | ignore.
+ * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch, onePaste, releaseUrl }
+ * where actions[i] names what buttons[i] does: ok | copy | guide | release | later | ignore.
+ * On macOS, when the commands install the app (Remote's download, Local's
+ * build), they quit and reopen it themselves (onePaste): the text says one
+ * paste does it all. The download also gets Open Release Page (releaseUrl)
+ * in place of Open Update Guide, and the line for a browser download.
  */
 function appDialog(t, { edition, platform, arch = null, checkout = null, appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known' }) {
   const { aboutLines } = require('./versions');
@@ -61,24 +65,39 @@ function appDialog(t, { edition, platform, arch = null, checkout = null, appName
   const steps = updateSteps({ edition, platform, arch, server, required, checkout });
   const commands = steps.commands.join('\n');
   const lead = steps.download ? 'compatDownload' : (edition === 'local' ? 'compatBuildLocal' : 'compatBuild');
+  const onePaste = platform === 'darwin' && (steps.download || edition === 'local');
   // Local's commands install the app too (not on Windows, which builds from its own clone).
   const after = steps.download || (edition === 'local' && platform !== 'win32') ? 'compatReopen' : 'compatInstall6D';
   const detail = [
     ...lines,
     '',
     t(lead, { server, required }),
-    t('compatQuitFirst'),
+    ...(onePaste ? [t('compatOnePaste')] : [t('compatQuitFirst')]),
     ...(steps.note ? [t(steps.note)] : []),
     commands,
-    t(after),
+    ...(onePaste ? [] : [t(after)]),
+    ...(steps.download ? [t('compatBrowserDownload', { command: macXattrCommand() })] : []),
     '',
     t('compatAgent', { prompt: AGENT_PROMPT }),
   ].join('\n');
+  const releaseUrl = steps.download ? releasePage(required || server) : null;
   return {
     title: t('compatMismatchTitle'), message: appName, detail,
-    buttons: [t('copyCommands'), t('openGuide'), t('later'), t('ignoreVersion')], actions: ['copy', 'guide', 'later', 'ignore'],
-    defaultId: 0, cancelId: 2, commands, mismatch: true,
+    buttons: [t('copyUpdateCommands'), releaseUrl ? t('openReleasePage') : t('openGuide'), t('later'), t('ignoreVersion')],
+    actions: ['copy', releaseUrl ? 'release' : 'guide', 'later', 'ignore'],
+    defaultId: 0, cancelId: 2, commands, mismatch: true, onePaste, releaseUrl,
   };
 }
 
-module.exports = { matches, updateSteps, appDialog, GUIDE_URL, AGENT_PROMPT };
+/**
+ * The confirmation after Copy Update Commands: { message, buttons, actions,
+ * defaultId, cancelId }; Open Terminal (the default) only when the commands
+ * are the one-paste macOS ones.
+ */
+function copiedDialog(t, { onePaste }) {
+  return onePaste
+    ? { message: t('updateCopied'), buttons: [t('openTerminal'), t('ok')], actions: ['terminal', 'ok'], defaultId: 0, cancelId: 1 }
+    : { message: t('updateCopied'), buttons: [t('ok')], actions: ['ok'], defaultId: 0, cancelId: 0 };
+}
+
+module.exports = { matches, updateSteps, appDialog, copiedDialog, GUIDE_URL, AGENT_PROMPT };

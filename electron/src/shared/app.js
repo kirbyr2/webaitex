@@ -22,7 +22,7 @@ const { desktopConfigDir } = require('./paths');
 const { setupBackground } = require('./background');
 const { setupProjects } = require('./projects');
 const { createVersionTracker } = require('./versions');
-const { appDialog, GUIDE_URL } = require('./compat');
+const { appDialog, copiedDialog, GUIDE_URL } = require('./compat');
 const { createNotice } = require('./notice');
 const { createRegistry, chooseForActivate, offsetFrom, restorePlan } = require('./windows');
 const { parseLink, serverOrigin, writeDirectLink, writeWebaitexLink } = require('./links');
@@ -257,8 +257,14 @@ function createShell({ edition }) {
         buttons: d.buttons, defaultId: d.defaultId, cancelId: d.cancelId, noLink: true, ...(icon ? { icon } : {}),
       });
       const action = d.actions[r.response] || null;
-      if (action === 'copy') clipboard.writeText(d.commands);
-      else if (action === 'guide') shell.openExternal(GUIDE_URL);
+      if (action === 'copy') {
+        clipboard.writeText(d.commands);
+        // Confirm the copy; on macOS (one paste does it all) offer to open Terminal.
+        const c = copiedDialog(t, { onePaste: d.onePaste });
+        const cr = await dialog.showMessageBox(win || undefined, { type: 'info', message: c.message, buttons: c.buttons, defaultId: c.defaultId, cancelId: c.cancelId, noLink: true, ...(icon ? { icon } : {}) });
+        if (c.actions[cr.response] === 'terminal') execFile('open', ['-a', 'Terminal'], () => {});
+      } else if (action === 'guide') shell.openExternal(GUIDE_URL);
+      else if (action === 'release' && d.releaseUrl) shell.openExternal(d.releaseUrl);
       return action;
     } finally { dialogParent = null; }
   }
@@ -458,7 +464,6 @@ function createShell({ edition }) {
   }));
   ipcMain.handle('desktop:local-root', guard(() => ({ localRoot: serverRecord(appOrigin).localRoot || null, serverRoot: serverRecord(appOrigin).serverRoot || null })));
   ipcMain.handle('desktop:show-root-dialog', guard((ev) => { if (editionHooks.root) editionHooks.root(BrowserWindow.fromWebContents(ev.sender)); return true; }));
-  ipcMain.handle('desktop:show-server-dialog', guard((ev) => { if (editionHooks.changeServer) editionHooks.changeServer(BrowserWindow.fromWebContents(ev.sender)); return true; }));
 
   // ---- links (webaitex:// and https:// direct links): one target, one path
 

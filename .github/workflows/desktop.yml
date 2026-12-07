@@ -2,6 +2,8 @@
 # whose electron/package.json is that version (a release that changed
 # electron/), and attached to its GitHub Release as
 #   WebAiTeX-Remote-<version>-mac-arm64.zip  (WebAiTeX Remote.app)
+# with an "Install on an Apple Silicon Mac" section in the release notes (the
+# same commands as the app's Copy Update Commands; added once).
 # Electron Local is not built here: it runs the server of a checkout on the
 # Mac, which must be updated anyway, so it is built from that checkout.
 # It only builds: the test suite runs before the release, not here (only the
@@ -101,8 +103,18 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           tag="v$VERSION"
+          # The install section (releasefiles.js: the same commands as Copy Update Commands).
+          node -e "process.stdout.write(require('./electron/src/shared/releasefiles.js').releaseNotesSection(process.env.VERSION))" > section.md
+          heading=$(node -p "require('./electron/src/shared/releasefiles.js').NOTES_HEADING")
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            git log -1 --format=%B HEAD > notes.md
+            { git log -1 --format=%B HEAD; echo; cat section.md; } > notes.md
             gh release create "$tag" --verify-tag --title "WebAiTeX $VERSION" --notes-file notes.md
+          else
+            # Run again (workflow_dispatch): add the section only if it isn't there.
+            gh release view "$tag" --json body -q .body > body.md
+            if ! grep -qF "$heading" body.md; then
+              { cat body.md; echo; echo; cat section.md; } > notes.md
+              gh release edit "$tag" --notes-file notes.md
+            fi
           fi
           gh release upload "$tag" release/*.zip --clobber

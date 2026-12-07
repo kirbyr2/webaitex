@@ -5,7 +5,7 @@ import { useStore, setState } from '../store.js';
 import { holdToast } from '../actions.js';
 import { t, LANGUAGES, saveLanguage } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
-import { PasskeySignIn, BrowserPasskeySignIn } from './Passkeys.jsx';
+import { PasskeyChoice } from './Passkeys.jsx';
 import { compareHost } from '../../shared/hostcheck.js';
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
@@ -245,13 +245,12 @@ export function Login({ onDone }) {
         {verify ? (
           <>
             <div class="login-state info" role="status">{t('Your last visit from this browser was more than 30 days ago. Verify to continue.')}</div>
-            <BrowserPasskeySignIn onDone={onDone} blocked={blocked} info={info} />
-            <PasskeySignIn onDone={onDone} blocked={blocked} />
+            <PasskeyChoice onDone={onDone} blocked={blocked} info={info} />
             {channels.length > 0 && <CodeVerification channels={channels} onDone={onDone} blocked={blocked} />}
             {channels.length > 0 && <div class="login-or"><span>{t('or approve over SSH')}</span></div>}
             <SshApproval onDone={onDone} compact={channels.length > 0} blocked={blocked} />
           </>
-        ) : <><BrowserPasskeySignIn onDone={onDone} blocked={blocked} info={info} /><PasskeySignIn onDone={onDone} blocked={blocked} /><SshApproval onDone={onDone} blocked={blocked} /></>}
+        ) : <><PasskeyChoice onDone={onDone} blocked={blocked} info={info} /><SshApproval onDone={onDone} blocked={blocked} /></>}
       </div>
     </div>
   );

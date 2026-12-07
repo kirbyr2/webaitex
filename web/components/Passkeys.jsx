@@ -65,19 +65,32 @@ export function PasskeySignIn({ onDone, blocked = false }) {
 }
 
 /**
+ * Whether the sign-in page offers "Use a passkey in your browser" (Electron
+ * Remote on an HTTPS server with the hand-off and passkeys): true, false, or
+ * null while that is being asked. Where it is offered, the in-page "Sign in
+ * with a passkey" is not shown: Electron can't reach the system's passkeys.
+ */
+export function useBrowserPasskey(info) {
+  const offered = !!(desktop && desktopEdition === 'remote' && info && info.passkeyHandoff && location.protocol === 'https:');
+  const [available, setAvailable] = useState(null);
+  useEffect(() => {
+    if (!offered) return;
+    api.get('/api/passkey/status', { origin: location.origin }).then((r) => setAvailable(!!r.available)).catch(() => setAvailable(false));
+  }, [offered]);
+  return offered ? available : false;
+}
+
+/**
  * Electron Remote: sign in with a passkey in the system browser. The app
  * starts a transaction (its secret stays in the app), shows a matching code,
  * opens the browser at this server's address and waits; once the passkey is
  * approved there, the app receives its own session and reloads its windows.
- * Shown on HTTPS servers that support it, beside the one-time code.
+ * Shown (as the primary button) where useBrowserPasskey says so, in place of
+ * the in-page passkey, above the one-time code.
  */
-export function BrowserPasskeySignIn({ blocked = false, info = null }) {
+export function BrowserPasskeySignIn({ blocked = false }) {
   const [phase, setPhase] = useState(null); // null | { state: 'waiting', code } | { state: 'error', message }
-  const offered = !!(desktop && desktopEdition === 'remote' && info && info.passkeyHandoff && location.protocol === 'https:');
-  const [available, setAvailable] = useState(false);
   useEffect(() => {
-    if (!offered) return undefined;
-    api.get('/api/passkey/status', { origin: location.origin }).then((r) => setAvailable(!!r.available)).catch(() => {});
     return desktop.onBrowserPasskey((ev) => {
       if (!ev || typeof ev !== 'object') return;
       if (ev.state === 'waiting') setPhase({ state: 'waiting', code: String(ev.code || '') });
@@ -85,8 +98,7 @@ export function BrowserPasskeySignIn({ blocked = false, info = null }) {
       else if (ev.state === 'cancelled') setPhase(null);
       else if (ev.state === 'error') setPhase({ state: 'error', message: handoffMessage(ev.reason, ev.message) });
     });
-  }, [offered]);
-  if (!offered || !available) return null;
+  }, []);
   const start = async () => {
     setPhase({ state: 'starting' });
     try {
@@ -97,7 +109,7 @@ export function BrowserPasskeySignIn({ blocked = false, info = null }) {
   const waiting = phase && (phase.state === 'waiting' || phase.state === 'starting');
   return (
     <div class="passkey-signin browser-passkey" data-browser-passkey={phase ? phase.state : 'idle'}>
-      {!waiting && <button type="button" class="btn big" data-action="browser-passkey" disabled={blocked} onClick={start}>{t('Use a passkey in your browser')}</button>}
+      {!waiting && <button type="button" class="btn primary big" data-action="browser-passkey" disabled={blocked} onClick={start}>{t('Use a passkey in your browser')}</button>}
       {waiting && (
         <div class="handoff-wait" role="status">
           <div>{t('Continue in your browser. Check that it shows the same code:')}</div>
@@ -108,8 +120,16 @@ export function BrowserPasskeySignIn({ blocked = false, info = null }) {
       )}
       {phase && phase.state === 'done' && <div class="small" role="status">{t('Signed in. Opening WebAiTeX…')}</div>}
       {phase && phase.state === 'error' && <div class="error small" role="alert">{phase.message}</div>}
+      <div class="login-or"><span>{t('or use a one-time code')}</span></div>
     </div>
   );
+}
+
+/** The sign-in page's passkey: in the browser (the desktop app's hand-off) or in the page, never both. */
+export function PasskeyChoice({ onDone, blocked = false, info = null }) {
+  const browser = useBrowserPasskey(info);
+  if (browser === null) return null;
+  return browser ? <BrowserPasskeySignIn blocked={blocked} /> : <PasskeySignIn onDone={onDone} blocked={blocked} />;
 }
 
 function handoffMessage(reason, fallback) {

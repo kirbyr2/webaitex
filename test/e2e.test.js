@@ -1306,3 +1306,59 @@ test('BTW in a screenshot Note (a PDF box switched to Use screenshot): disabled,
   await idle(pdf);
   assert.deepEqual(pdf.errors, []);
 });
+
+// ---------------------------------------------------------------------------
+// update12: the sign-in page shows only the passkey that works. The built app
+// is served from https://webaitex.test (intercepted) with the sign-in answers
+// stubbed; the desktop app's bridge is stood in for by a script.
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.mjs': 'text/javascript' };
+function signInSite({ verify }) {
+  const json = (o) => ({ status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
+  return async (url, method) => {
+    const u = new URL(url);
+    if (u.origin !== 'https://webaitex.test') return { status: 404, body: '' };
+    if (u.pathname === '/api/auth') return json({ mode: 'authenticated', authenticated: false, version: '9.9.9', desktopVersion: '9.9.9', host: 'webaitex.test', language: 'en', passkeyHandoff: true });
+    if (u.pathname === '/api/session/visit' && method === 'POST') return json(verify ? { authenticated: false, verify: { channels: [] } } : { authenticated: false });
+    if (u.pathname === '/api/passkey/status') return json({ available: true });
+    if (u.pathname.startsWith('/api/')) return json({});
+    const rel = u.pathname === '/' ? 'index.html' : u.pathname.slice(1);
+    const file = path.join(ROOT, 'dist', rel);
+    if (!file.startsWith(path.join(ROOT, 'dist')) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return { status: 404, body: '' };
+    return { status: 200, headers: { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' }, body: fs.readFileSync(file) };
+  };
+}
+// The desktop bridge of Electron Remote: every other call is a no-op.
+const REMOTE_BRIDGE = `(() => {
+  const stub = function () { return stub; };
+  const base = { edition: 'remote', browserPasskeyStart: async () => ({ code: 'K7-42' }), browserPasskeyCancel: () => {}, onBrowserPasskey: () => () => {} };
+  window.webaitexDesktop = new Proxy(base, { get: (o, k) => (k in o ? o[k] : typeof k === 'string' && k !== 'then' && k !== 'toJSON' ? stub : undefined) });
+})();`;
+
+test('sign-in: the desktop app with the browser hand-off shows only "Use a passkey in your browser" (primary), on the normal and the verify page; a browser shows "Sign in with a passkey"', { skip }, async () => {
+  const passkeys = (p) => p.eval(`(() => {
+    const b = document.querySelector('[data-action=browser-passkey]'); const i = document.querySelector('[data-action=passkey-sign-in]');
+    return { browser: b ? b.classList.contains('primary') : null, inPage: i ? i.classList.contains('primary') : null };
+  })()`);
+  for (const verify of [false, true]) {
+    // The desktop app (Electron Remote) with the hand-off.
+    const app = await newPage('https://webaitex.test/', { init: REMOTE_BRIDGE, intercept: signInSite({ verify }) });
+    await app.waitFor(`!!document.querySelector('[data-action=browser-passkey]')`);
+    if (verify) assert.match(await app.eval(`document.querySelector('.login-card').textContent`), /more than 30 days ago/);
+    await new Promise((r) => setTimeout(r, 500));
+    const a = await passkeys(app);
+    assert.equal(a.browser, true, `the browser passkey is the primary button (verify: ${verify})`);
+    assert.equal(a.inPage, null, `no in-page passkey (verify: ${verify})`);
+    assert.ok(await app.eval(`/one-time code|SSH/i.test(document.querySelector('.login-card').textContent)`), 'the SSH one-time code stays');
+    assert.deepEqual(app.errors, []);
+    await app.close();
+    // A browser: as before.
+    const web = await newPage('https://webaitex.test/', { intercept: signInSite({ verify }) });
+    await web.waitFor(`!!document.querySelector('[data-action=passkey-sign-in]')`);
+    const w = await passkeys(web);
+    assert.equal(w.inPage, true, `the in-page passkey shows in a browser (verify: ${verify})`);
+    assert.equal(w.browser, null);
+    assert.deepEqual(web.errors, []);
+    await web.close();
+  }
+});

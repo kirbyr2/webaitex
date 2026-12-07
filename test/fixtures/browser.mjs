@@ -51,9 +51,15 @@ export async function launchBrowser(exe = findChrome()) {
     ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
 
-  /** A page at url; platform: 'mac' emulates macOS (navigator.platform MacIntel). */
+  /**
+   * A page at url; platform: 'mac' emulates macOS (navigator.platform MacIntel).
+   * init: a script run before each document's own (for example a stand-in for
+   * the desktop app's bridge). intercept(url, method): answers the page's
+   * requests itself, { status, headers, body } (a string or Buffer), or null to
+   * let one through; with it, a page can be served from any origin, https too.
+   */
   let current = null; // the session of the page in front
-  async function newPage(url, { platform = null, phone = false } = {}) {
+  async function newPage(url, { platform = null, phone = false, init = null, intercept = null } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
@@ -66,6 +72,19 @@ export async function launchBrowser(exe = findChrome()) {
     });
     await call('Runtime.enable');
     await call('Page.enable');
+    if (init) await call('Page.addScriptToEvaluateOnNewDocument', { source: init });
+    if (intercept) {
+      listeners.add(async (m) => {
+        if (m.sessionId !== sessionId || m.method !== 'Fetch.requestPaused') return;
+        const { requestId, request } = m.params;
+        let r = null;
+        try { r = await intercept(request.url, request.method); } catch { r = { status: 500, body: '' }; }
+        if (!r) { call('Fetch.continueRequest', { requestId }).catch(() => {}); return; }
+        const headers = Object.entries(r.headers || {}).map(([name, value]) => ({ name, value: String(value) }));
+        call('Fetch.fulfillRequest', { requestId, responseCode: r.status || 200, responseHeaders: headers, body: Buffer.from(r.body || '').toString('base64') }).catch(() => {});
+      });
+      await call('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+    }
     // phone: a 390 × 844 touch screen (the phone layout).
     await call('Emulation.setDeviceMetricsOverride', phone ? { width: 390, height: 844, deviceScaleFactor: 2, mobile: true } : { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
     if (phone) await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

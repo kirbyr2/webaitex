@@ -117,7 +117,6 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
     // The local root (Remote) and the menu bar's dialogs.
     localRoot: () => ipcRenderer.invoke('desktop:local-root'),
     showRootDialog: () => ipcRenderer.invoke('desktop:show-root-dialog'),
-    showServerDialog: () => ipcRenderer.invoke('desktop:show-server-dialog'),
     // Passkey sign-in through the system browser (Remote).
     ...(edition === 'remote' ? {
       browserPasskeyStart: () => ipcRenderer.invoke('desktop:browser-passkey-start'),

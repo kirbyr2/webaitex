@@ -8,6 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
@@ -26,9 +27,15 @@ for (const edition of ['local', 'remote']) {
       for (const ev of ['second-instance', 'window-all-closed', 'open-url', 'open-file']) assert.ok(r.on.includes(ev), `${entry}: app.on('${ev}')`);
       assert.ok(r.ipc.includes('desktop:state'), `${entry}: the page API`);
       if (edition === 'remote') assert.ok(r.ipc.includes('connect:connect'), `${entry}: the connection page`);
+      // The page can't change the server (the address bar or File → Change Server Address… does).
+      assert.ok(r.ipc.includes('desktop:show-root-dialog') && !r.ipc.includes('desktop:show-server-dialog'), `${entry}: no server dialog for the page`);
     }
   });
 }
+
+test('the preload has no server-dialog bridge', () => {
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'src/shared/preload.js'), 'utf8'), /showServerDialog|show-server-dialog/);
+});
 
 test('the preload and the connection page parse', () => {
   for (const f of ['src/shared/preload.js', 'src/pages/connect.js']) {
