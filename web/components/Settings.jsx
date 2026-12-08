@@ -9,7 +9,7 @@ import { allAgentsOrdered } from '../../shared/activity.js';
 import { t } from '../i18n.js';
 import { LanguageSelect } from './Chrome.jsx';
 import { shareUrl } from './ShareDialog.jsx';
-import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode } from '../actions.js';
+import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode, resetRepoState } from '../actions.js';
 import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaudeCode, IconTerminal, IconCopy } from './icons.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
 import {
@@ -20,9 +20,9 @@ import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
 import { confirmRisky, cliText, cliValue } from './risky.jsx';
 import { desktop, desktopVersion } from '../desktop.js';
-import { isSingleEmoji, DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
+import { pickAndUploadIcon } from '../iconupload.js';
 import { NATIVE_NAMES, agentListParts } from '../agentnames.js';
-import { AgentIcon } from './AgentIcon.jsx';
+import { AgentIcon, UserMark, userAvatar } from './AgentIcon.jsx';
 
 const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
 const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
@@ -139,6 +139,7 @@ function TemplateSetting({ k, title, help, def, id }) {
 function CategoryList() {
   const agentAuth = useStore((s) => s.agentAuth);
   const repo = useStore((s) => s.repo);
+  const repoOpen = !!(repo && repo.path);
   const cats = [
     { id: 'ui', label: t('UI'), help: t('Language, toolbar, layout defaults, reader and editor defaults') },
     { id: 'shortcuts', label: t('Shortcuts and gestures'), help: t('Mouse gestures for Notes, keyboard shortcuts and tab switching') },
@@ -163,6 +164,8 @@ function CategoryList() {
     <section class="settings-reset">
       <button class="btn" data-action="restore-all-settings" onClick={() => restoreAllDefaultSettings()}
         title={t('Preferences return to their defaults; repositories, documents, conversations, drafts, sign-in and share links are kept')}>{t('Restore all default settings')}</button>
+      {repoOpen && <button class="btn" data-action="reset-repo-state" title={t('Delete this repository’s .webaitex-local/: tabs, reading positions, unsent drafts, its settings, review snapshots and build caches')}
+        onClick={() => resetRepoState(getState().repo.path)}>{t('Reset WebAiTeX state for this repository…')}</button>}
     </section>
     </>
   );
@@ -387,28 +390,42 @@ function ShortcutsPage() {
   return <GestureSettings settings={settings} />;
 }
 
-/** The emoji on your chat messages: paste one emoji (no typing, picker or upload); Restore default brings back ✍🏻. */
-function EmojiSetting({ settings }) {
-  const cur = settings.userEmoji || DEFAULT_USER_EMOJI;
+/**
+ * Upload… for an image setting: pick a file, convert and upload it
+ * (iconupload.js), then save its name; a failure shows under the field.
+ */
+function useIconUpload(save) {
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+  const upload = async () => {
+    setErr(null);
+    setBusy(true);
+    try {
+      const name = await pickAndUploadIcon();
+      if (name) await save(name);
+    } catch (e) {
+      setErr(e.userMessage ? e.message : t('The image could not be uploaded: {e}', { e: e.message || String(e) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, err, setErr, upload };
+}
+
+/** The avatar on your chat messages: the built-in one by default, an uploaded image, or none (Delete). */
+function AvatarSetting() {
+  const cur = useStore(userAvatar);
+  const { busy, err, setErr, upload } = useIconUpload((name) => saveSettings({ userAvatar: name }));
   return (
-    <div class="field emoji-setting" data-setting="user-emoji">
-      <span>{t('Emoji on your messages')}</span>
-      <span class="emoji-row">
-        <input class="emoji-input" value={cur} aria-label={t('Emoji on your messages')} title={t('Paste one emoji here')} inputMode="none" spellcheck={false}
-          onKeyDown={(e) => { if (!['Tab', 'Escape'].includes(e.key) && !((e.metaKey || e.ctrlKey) && ['v', 'V', 'c', 'C', 'a', 'A'].includes(e.key))) { e.preventDefault(); setErr(t('Paste one emoji (typing is not used here).')); } }}
-          onBeforeInput={(e) => { if (e.inputType !== 'insertFromPaste') e.preventDefault(); }}
-          onDrop={(e) => e.preventDefault()}
-          onPaste={(e) => {
-            e.preventDefault();
-            const v = (e.clipboardData && e.clipboardData.getData('text/plain') || '').trim();
-            if (!isSingleEmoji(v)) { setErr(t('That is not a single emoji. Copy one emoji and paste it here.')); return; }
-            setErr(null);
-            saveSettings({ userEmoji: v });
-          }} />
-        <button class="btn small" disabled={cur === DEFAULT_USER_EMOJI} onClick={() => { setErr(null); saveSettings({ userEmoji: null }); }}>{t('Restore default')}</button>
+    <div class="field image-setting" data-setting="user-avatar">
+      <span>{t('Avatar')}</span>
+      <span class="image-setting-row">
+        <span class="image-preview avatar-preview" data-preview={cur ? (cur === 'default' ? 'default' : 'uploaded') : 'none'}>{cur ? <UserMark size={32} /> : <span class="muted small">{t('None')}</span>}</span>
+        <button class="btn small" data-action="upload-avatar" disabled={busy} onClick={upload}>{busy ? t('Uploading…') : t('Upload…')}</button>
+        <button class="btn small" data-action="delete-avatar" disabled={!cur} onClick={() => { setErr(null); saveSettings({ userAvatar: null }); }}>{t('Delete')}</button>
+        <button class="btn small" data-action="restore-avatar" disabled={cur === 'default'} onClick={() => { setErr(null); saveSettings({ userAvatar: 'default' }); }}>{t('Restore default')}</button>
       </span>
-      <span class="muted small">{err || t('Shown at the upper right of your messages in the chat. Copy an emoji and paste it into the box.')}</span>
+      {err ? <span class="error small" role="alert">{err}</span> : <span class="muted small">{t('Shown at the upper right of your messages in the chat. SVG, PNG, JPEG or WebP, up to 5 MB.')}</span>}
     </div>
   );
 }
@@ -425,7 +442,7 @@ function UiPage() {
         </label>
         <div class="muted small" data-note="language-device">{t('Saved on this device (this browser, or this desktop app), not on the server.')}</div>
         <div id="root-setting"><RootSetting settings={settings} info={info} /></div>
-        <EmojiSetting settings={settings} />
+        <AvatarSetting />
       </section>
       <PanelLayout settings={settings} />
       <section id="layout-settings">
@@ -467,7 +484,7 @@ function AgentList() {
         const parts = agentListParts(a, { settings });
         return (
           <button key={a} class={`settings-cat agent-entry ${a}`} data-agent={a} onClick={() => go(`agent:${a}`)} title={t('Open {x} settings', { x: AGENT_NAME[a] })}>
-            {/* "harness + model", each with its icon; a custom emoji is the model's icon. */}
+            {/* "harness + model", each with its icon; an uploaded icon is the model's. */}
             <span class="settings-cat-text"><b data-agent-label class="agent-parts">
               <Harness size={18} data-icon="harness" /><span data-part="harness">{parts.harness}</span>
               <span class="plus">+</span>
@@ -512,31 +529,23 @@ function SignIn({ agent }) {
 }
 
 /**
- * Customize third-party model name and emoji: appearance only, per harness.
- * Off by default; on, a display name and an emoji (typed or pasted). Blank
- * values fall back to the native ones; switching off keeps the values.
+ * Customize third-party model name and icon: appearance only, per harness.
+ * Off by default; on, a display name and an uploaded icon. Blank values fall
+ * back to the native ones; switching off keeps the values.
  */
 function AppearanceSetting({ agent, settings }) {
-  const a = { enabled: false, name: '', emoji: '', ...(((settings.agentAppearance || {})[agent]) || {}) };
+  const a = { enabled: false, name: '', icon: '', ...(((settings.agentAppearance || {})[agent]) || {}) };
   const [name, setName] = useState(a.name);
-  const [emoji, setEmoji] = useState(a.emoji);
-  const [err, setErr] = useState(null);
   useEffect(() => setName(a.name), [a.name]);
-  useEffect(() => setEmoji(a.emoji), [a.emoji]);
   const save = (patch) => saveSettings({ agentAppearance: { [agent]: patch } });
   const commitName = (raw) => { const v = raw.trim(); if (v !== a.name) save({ name: v }); };
-  const commitEmoji = (raw) => {
-    const v = raw.trim();
-    if (v === a.emoji) { setErr(null); return; }
-    if (v && !isSingleEmoji(v)) { setErr(t('Enter one emoji.')); return; }
-    setErr(null);
-    save({ emoji: v });
-  };
+  const { busy, err, setErr, upload } = useIconUpload((icon) => save({ icon }));
   const native = NATIVE_NAMES[agent];
+  const [before, after] = t('Download the model’s SVG logo from an open icon library such as {x}, then upload it.').split('{x}');
   return (
     <section id="agent-appearance" data-agent={agent}>
-      <h4>{t('Customize third-party model name and emoji')}</h4>
-      <Check checked={a.enabled} onChange={(v) => save({ enabled: v })}>{t('Customize third-party model name and emoji')}</Check>
+      <h4>{t('Customize third-party model name and icon')}</h4>
+      <Check checked={a.enabled} onChange={(v) => save({ enabled: v })}>{t('Customize third-party model name and icon')}</Check>
       <p class="muted small">{t('For a compatible model configured in the {a} CLI on this server. Only how the panel looks changes: sign-in, models and conversations stay {a}’s.', { a: native })}</p>
       {a.enabled && (
         <div class="agent-appearance-fields">
@@ -544,12 +553,16 @@ function AppearanceSetting({ agent, settings }) {
             <input type="text" value={name} maxLength={40} placeholder={native} data-setting="agent-name"
               onInput={(e) => setName(e.currentTarget.value)} onBlur={(e) => commitName(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitName(e.currentTarget.value); } }} />
           </label>
-          <label class="field"><span>{t('Emoji')}</span>
-            <input type="text" class="agent-emoji-input" value={emoji} placeholder="🐼" spellcheck={false} data-setting="agent-emoji"
-              onInput={(e) => { const v = e.currentTarget.value; setEmoji(v); if (!v.trim() || isSingleEmoji(v.trim())) commitEmoji(v); }}
-              onBlur={(e) => commitEmoji(e.currentTarget.value)} />
-          </label>
-          {err && <div class="error small" role="alert">{err}</div>}
+          <div class="field image-setting" data-setting="agent-icon">
+            <span>{t('Icon')}</span>
+            <span class="image-setting-row">
+              <span class="image-preview" data-preview={a.icon ? 'uploaded' : 'native'}><AgentIcon agent={agent} size={32} /></span>
+              <button class="btn small" data-action="upload-icon" disabled={busy} onClick={upload}>{busy ? t('Uploading…') : t('Upload…')}</button>
+              <button class="btn small" data-action="remove-icon" disabled={!a.icon} onClick={() => { setErr(null); save({ icon: '' }); }}>{t('Remove')}</button>
+            </span>
+            {err && <span class="error small" role="alert">{err}</span>}
+            <span class="muted small" data-note="icon-library">{before}<a href="https://lobehub.com/icons" target="_blank" rel="noopener">LobeHub Icons</a>{after}</span>
+          </div>
           <span class="help">{t('Blank: the native name and icon.')}</span>
         </div>
       )}

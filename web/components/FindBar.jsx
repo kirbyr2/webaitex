@@ -45,22 +45,25 @@ export function FindBar({ tab, hasSource, viewerApi, onTexMatch, onPdfHighlights
       setMatches(list);
       const i = keepIndex ? Math.min(index, Math.max(0, list.length - 1)) : 0;
       setIndex(i);
-      show(list, i);
+      // A refresh (files changed, a new PDF) keeps the marks current but
+      // moves nothing: the code, its selection and the PDF stay where the
+      // user has them since (a jump from the PDF, a drag).
+      show(list, i, keepIndex);
     } catch (e) {
       if (my === seq.current) { setError(e.message); setMatches([]); }
     }
   }
 
-  function show(list, i) {
+  function show(list, i, quiet = false) {
     const m = list[i];
     if (mode === 'tex') {
       onPdfHighlights([]);
-      onTexMatch(m || null, list);
+      onTexMatch(m || null, list, { quiet });
     } else {
       onTexMatch(null, []);
       const hl = [];
       list.forEach((x, k) => x.rects.forEach((r) => hl.push({ page: x.page, ...r, kind: k === i ? 'search-current' : 'search' })));
-      onPdfHighlights(hl.slice(0, 3000), m ? { page: m.page, y: m.rects[0].y, x: m.rects[0].x } : null);
+      onPdfHighlights(hl.slice(0, 3000), m && !quiet ? { page: m.page, y: m.rects[0].y, x: m.rects[0].x } : null);
     }
   }
 

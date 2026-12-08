@@ -14,11 +14,12 @@ import { updateTab, sendDraft, targetAgent, openPath, openIndependentPreview, up
 import { ReturnControl } from './ReturnControl.jsx';
 import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
 import { editorApis, previewApis } from '../panes.js';
-import { renderMarkdownDocument, resolveRelative } from '../mdrender.js';
+import { renderMarkdownDocument, resolveRelative, toggleTaskAt } from '../mdrender.js';
 import { rectangleHandle, dragRectangle } from '../pdf/rectangle.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
 import { createSourceNote, locateNote, restoreNoteSelection } from '../notes.js';
-import { TextFilePane } from './TextFilePane.jsx';
+import { TextFilePane, flushPendingSaves } from './TextFilePane.jsx';
+import { useEditHistory, editFile } from '../edithistory.js';
 import { usePreviewGestures, usePopupDismissOnPress, selectFromLink } from '../gestures.js';
 import { quoteInRect } from '../rectquote.js';
 import { copyMathSource } from '../math.js';
@@ -31,6 +32,7 @@ import { pressElement } from '../draftdrag.js';
 import { isMac, keyLabel, keyBinding } from '../prefs.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
 import { agentName } from '../agentnames.js';
+import { NotePopup } from './NotePopup.jsx';
 
 const BASE_FONT = 15;
 
@@ -107,6 +109,27 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       return tab.source ? tab.source.raw(rel) : api.rawUrl({ repo: repo.path, path: rel });
     },
   }), [text, tab.path, repo && repo.path]);
+
+  // Task-list checkboxes: clickable in a writable file (not read-only, not a
+  // guest's view); a click writes the tick into that item's source line.
+  const history = useEditHistory(tab);
+  const canTick = !tab.readOnly && !tab.guest && !tab.source && !!history.writable;
+  useLayoutEffect(() => {
+    const d = docRef.current;
+    if (!d) return;
+    for (const b of d.querySelectorAll('input.md-task')) {
+      b.disabled = !canTick;
+      if (canTick) b.removeAttribute('title'); else b.title = t('Read-only');
+    }
+  }, [html, canTick]);
+  const toggleTask = async (box) => {
+    const li = box.closest('li[data-line]');
+    if (!li || !canTick) return;
+    const line = Number(li.dataset.line);
+    const ok = await editFile(repo.path, tab.path, (src) => toggleTaskAt(src, line)).catch(() => false);
+    if (ok) await flushPendingSaves(tab.path);
+    else box.checked = !box.checked; // nothing was written: back as it was
+  };
   const numbered = notes.map((n, i) => ({ ...n, num: i + 1 }));
   const active = numbered.find((n) => n.id === activeId && n.origin === 'source' && n.source?.file === tab.path) || null;
 
@@ -511,6 +534,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     else openPath(rel, { anchor });
   };
   const onClick = (e) => {
+    if (e.target instanceof HTMLInputElement && e.target.classList.contains('md-task')) { toggleTask(e.target); return; }
     const p = press.current;
     const a = e.target.closest('a') || (p && p.link);
     if (!a) return;
@@ -552,7 +576,6 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
 
   const shown = active && geom;
   const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
-  const popupTop = shown ? (geom.y + geom.h) * zoom + 8 : 0;
   return (
     <div class={`md-preview tool-${tool}`} data-find-pane="preview">
       <div class="md-scroll" ref={scrollRef} tabIndex={0}
@@ -572,11 +595,11 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
               onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { toggleElementSelection(active.id, { enter: true }); return; } setState({ popupNoteId: active.id }); }}>{active.num}</button>}
             {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}
             {shown && popupId === active.id && (active.pane === 'preview' || tab.view === 'preview') && (
-              <div class="note-popup md-popup" style={{ top: `${popupTop}px` }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+              <NotePopup key={active.id} class="md-popup" maxWidth={430} sel={{ x: geom.x * zoom, y: geom.y * zoom, w: geom.w * zoom, h: geom.h * zoom }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
                 <NoteEditor note={active} mode="popup" total={numbered.length} onSend={onSend}
                   onDelete={() => restoreNoteSelection(active, { root: docRef.current, resolve: domRange })}
                   onLocate={(n, o) => locateNote(n, o)} />
-              </div>
+              </NotePopup>
             )}
           </div>
         </div>

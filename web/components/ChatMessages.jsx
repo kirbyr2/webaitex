@@ -16,19 +16,22 @@ import { isMac } from '../prefs.js';
 import { replyBase } from '../replynotes.jsx';
 import { effortLabel } from './AgentPanel.jsx';
 import { IconCopy, IconInfo, IconImage, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
-import { DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
-import { AGENT_NAMES, agentName } from '../agentnames.js';
-import { AgentIcon } from './AgentIcon.jsx';
+import { AGENT_NAMES, agentName, agentIcon } from '../agentnames.js';
+import { AgentIcon, UploadedIcon, UserMark } from './AgentIcon.jsx';
 
-// Tiny identity marks: the user's emoji (upper right of their messages) and
-// the model's logo (upper left of replies), the agent's logo when the model
-// has none. Marks of model families (transparent PNG, built by
+// Tiny identity marks: the user's avatar (upper right of their messages) and
+// the model's logo (upper left of replies). With the harness customized and an
+// icon uploaded, always that icon (the model name recorded with a reply is the
+// harness's view of it); otherwise guessed from the model name, else the
+// agent's icon. Marks of model families (transparent PNG, built by
 // branding/build-model-icons.cjs); the OpenAI mark has a variant for dark themes.
 const MODEL_MARKS = [[/claude|opus|sonnet|haiku|fable/i, 'claude', false], [/gpt|codex|openai|^o\d/i, 'openai', true]];
 function ReplyMark({ agent, model }) {
   const [failed, setFailed] = useState(false);
-  const hit = model && !failed ? MODEL_MARKS.find(([re]) => re.test(model)) : null;
+  const custom = useStore((s) => agentIcon(agent, s));
   const title = model || agentName(agent);
+  if (custom) return <span class={`reply-mark custom agent-${agent}`} title={title} aria-hidden="true"><UploadedIcon name={custom} size={11} /></span>;
+  const hit = model && !failed ? MODEL_MARKS.find(([re]) => re.test(model)) : null;
   if (hit) {
     return (
       <span class="reply-mark" title={title} aria-hidden="true">
@@ -38,10 +41,6 @@ function ReplyMark({ agent, model }) {
     );
   }
   return <span class={`reply-mark agent-${agent}`} title={title} aria-hidden="true"><AgentIcon agent={agent} size={11} /></span>;
-}
-function UserMark() {
-  const emoji = useStore((s) => (s.settings && s.settings.userEmoji) || DEFAULT_USER_EMOJI);
-  return <span class="user-mark" aria-hidden="true">{emoji}</span>;
 }
 
 const imageSrc = (im) => (im.url ? im.url : im.data ? `data:${im.mime || 'image/png'};base64,${im.data}` : null);

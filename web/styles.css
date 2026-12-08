@@ -211,6 +211,7 @@
   --c-msg-assistant-line: #e1e4e9;
   --c-aria-pressed-false-text: #64748b;
   --c-reply-marker-text: #111;
+  --c-uploaded-icon-disc: transparent;
   --c-hb-row-sel-bg: #dbe6fd;
   --c-ok-text-text: #1d7a35;
   --c-is-done-upload-item-fill-bg: #1f9d55;
@@ -450,6 +451,7 @@
     --c-msg-assistant-line: #545a64;
     --c-aria-pressed-false-text: #a1abba;
     --c-reply-marker-text: #f1f1f1;
+    --c-uploaded-icon-disc: #ececec;
     --c-hb-row-sel-bg: #172543;
     --c-ok-text-text: #9fdeb0;
     --c-is-done-upload-item-fill-bg: #208049;
@@ -669,6 +671,10 @@ code, pre { font-family: var(--mono); }
 .paper-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .split { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .split-a, .split-b { min-width: 0; display: flex; }
+/* A paper's code pane built ahead, hidden until the split view shows it. */
+.split { position: relative; }
+.split-a.split-prepared { position: absolute; top: 0; bottom: 0; left: 0; visibility: hidden; pointer-events: none; }
+.split.swapped .split-a.split-prepared { left: auto; right: 0; }
 .doc-empty { flex: 1; display: grid; place-items: center; align-content: center; gap: 8px; color: var(--muted); text-align: center; padding: 20px; }
 
 /* Find */
@@ -688,7 +694,9 @@ code, pre { font-family: var(--mono); }
 .pdf-canvas { position: absolute; inset: 0; }
 .pdf-page-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 /* Trimmed reading: the part of the page shown (PdfViewer, trim.js). */
-.pdf-clip { position: absolute; inset: 0; overflow: hidden; }
+/* Pages off screen skip their content's layout and paint (canvas, text layer, marks). Not on .pdf-page:
+   its paint containment would clip what overflows the page, such as a Note popup. */
+.pdf-clip { position: absolute; inset: 0; overflow: hidden; content-visibility: auto; }
 .pdf-break { position: absolute; left: 0; right: 0; top: 100%; height: 12px; z-index: 2; cursor: ns-resize; }
 .pdf-break::after { content: ''; position: absolute; left: 0; right: 0; top: 5.5px; height: 1px; background: var(--accent); }
 .pdf-edge { position: absolute; top: 0; bottom: 0; width: 10px; z-index: 2; cursor: ew-resize; }
@@ -697,7 +705,7 @@ code, pre { font-family: var(--mono); }
 .pdf-scroll.edge-ns, .pdf-scroll.edge-ns * { cursor: ns-resize !important; }
 .pdf-scroll.edge-ew, .pdf-scroll.edge-ew * { cursor: ew-resize !important; }
 .pdf-scroll.edge-dragging { touch-action: none; user-select: none; }
-.pdf-canvas canvas { display: block; }
+.pdf-canvas canvas { display: block; width: 100%; height: 100%; }
 .pdf-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
 .tool-rect .textLayer { pointer-events: none; }
 .tool-rect .pdf-page, .tool-rect .pdf-note-anchor.rect { cursor: var(--rect-cursor, crosshair); }
@@ -746,6 +754,14 @@ code, pre { font-family: var(--mono); }
 .note-head-loc { font-size: 15px; }
 .note-quote { background: var(--c-note-quote-bg); border-radius: 8px; padding: 8px 12px; font-family: var(--serif); font-size: 15.5px; cursor: pointer; line-height: 1.35; max-height: 160px; overflow: auto; white-space: pre-wrap; }
 .note-quote .caret-mark { color: var(--accent); font-weight: 800; }
+/* A Note card's preview (NoteEditor CardPreview): what is sent; a click opens the popup on the document. */
+.note-preview-text { background: var(--c-note-quote-bg); border-radius: 8px; padding: 8px 12px; font-family: var(--serif); font-size: 15.5px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.note-preview-text.code { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
+.note-preview-text:hover { outline: 1px solid var(--border); }
+.note-preview-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.note-preview-more { font-size: 12px; margin-top: 2px; }
+.note-preview.shot { cursor: pointer; }
+.note-preview.shot .note-shot { max-height: 120px; max-width: 100%; border-radius: 6px; display: block; }
 .note-quote .quote-word { border-radius: 3px; }
 .note-quote .quote-word:focus { outline: 2px solid var(--accent); outline-offset: 1px; background: var(--c-note-quote-quote-word-bg); }
 .note-quote.source-quote { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; max-height: calc(6 * 1.5em + 16px); position: relative; cursor: text; }
@@ -2206,7 +2222,8 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 
 /* Identity marks on chat bubbles: tiny, no plate, out of the text's way. */
 .msg.user { padding-right: 17px; }
-.msg.user > .user-mark { position: absolute; top: 2px; right: 3px; font-size: 11px; line-height: 1; pointer-events: none; user-select: none; opacity: .9; }
+.msg.user > .user-mark { position: absolute; top: 3px; right: 3px; width: 11px; height: 11px; display: inline-flex; pointer-events: none; user-select: none; opacity: .9; }
+.user-mark img { display: block; width: 100%; height: 100%; }
 .msg.assistant { padding-left: 15px; }
 .msg.assistant > .reply-mark { position: absolute; top: 3px; left: 3px; width: 11px; height: 11px; display: inline-flex; pointer-events: none; user-select: none; opacity: .9; }
 .msg.assistant > .reply-mark img { width: 11px; height: 11px; display: block; }
@@ -2217,9 +2234,17 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
   .msg.assistant > .reply-mark img.mark-light { display: none; }
   .msg.assistant > .reply-mark img.mark-dark { display: block; }
 }
-.emoji-setting { display: flex; flex-direction: column; gap: 4px; }
-.emoji-setting .emoji-row { display: flex; align-items: center; gap: 8px; }
-.emoji-setting .emoji-input { width: 3.2em; font-size: 18px; text-align: center; padding: 2px 4px; caret-color: transparent; }
+/* An uploaded model icon or avatar (AgentIcon.jsx): scaled into its box; in dark mode on a light disc, so a black logo shows. */
+.uploaded-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--c-uploaded-icon-disc); }
+.uploaded-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
+@media (prefers-color-scheme: dark) {
+  .uploaded-icon { padding: 12%; }
+}
+/* Settings: Avatar, and a model's Icon: a preview, Upload…, Remove / Delete / Restore default. */
+.image-setting { display: flex; flex-direction: column; gap: 4px; }
+.image-setting .image-setting-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.image-setting .image-preview { width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 8px; flex: none; }
+.image-setting .image-preview .user-mark { width: 32px; height: 32px; display: inline-flex; }
 
 /* Source comparison · Read-only (a temporary tab) */
 .excerpt-label.linkish, .md-change-label.linkish { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
@@ -2338,10 +2363,6 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .update-bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2000; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); border: 1px solid var(--border); font-size: 13px; }
 /* A compiled paper's PDF that PDF.js couldn't open twice: the message, Delete PDF and the prompt to copy. */
 .pdf-error.pdf-damaged { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; max-width: calc(100% - 40px); }
-/* A harness's custom emoji in place of its icon. */
-.agent-emoji { display: inline-flex; align-items: center; justify-content: center; flex: none; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
-.agent-emoji::before { content: attr(data-agent-emoji); }
 .agent-entry .agent-parts { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .agent-entry .agent-parts .plus { color: var(--muted); font-weight: 400; }
 .agent-appearance-fields { display: grid; gap: 2px; margin: 6px 0 4px; }
-.agent-appearance-fields .agent-emoji-input { width: 5em; font-size: 18px; text-align: center; }

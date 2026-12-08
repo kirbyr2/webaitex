@@ -136,6 +136,36 @@ export function noteLocation(note) {
  * Quotation text as word spans the keyboard can focus (a roving tab stop):
  * `base` is the text's offset within the quotation's textContent.
  */
+// A Note card's preview folds past this many lines.
+const PREVIEW_LINES = 5;
+/**
+ * A Note card's preview of what it sends: the selected code (without its
+ * context), the PDF text, or the screenshot. A click opens the Note's popup
+ * on the document, where the range and the kind are changed.
+ */
+function CardPreview({ note, code, usingCapture, onOpen }) {
+  const [open, setOpen] = useState(false);
+  const go = (e) => { e.stopPropagation(); onOpen(); };
+  const keys = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } };
+  if (usingCapture) {
+    return (
+      <div class="note-preview shot" role="button" tabIndex={0} title={t('Show in the document')} onClick={go} onKeyDown={keys}>
+        <img class="note-shot" src={attachmentUrl(note.capture.uuid)} alt={t('Screenshot of the selected area')} draggable={false} />
+      </div>
+    );
+  }
+  const text = code ? sentText(note) : note.kind === 'rect' && !(note.quote || '').trim() ? t('Selected region') : (note.quote || '').replace('▏', '');
+  const lines = text.split('\n');
+  const long = lines.length > PREVIEW_LINES;
+  const shown = open || !long ? text : lines.slice(0, PREVIEW_LINES).join('\n');
+  return (
+    <div class="note-preview">
+      <div class={`note-preview-text${code ? ' code' : ''}${long && !open ? ' folded' : ''}`} data-kind={code ? 'code' : 'text'} role="button" tabIndex={0} title={t('Show in the document')} onClick={go} onKeyDown={keys}>{shown}</div>
+      {long && <button class="linkish note-preview-more" onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{open ? t('Collapse') : t('Expand')}</button>}
+    </div>
+  );
+}
+
 function QuoteWords({ text, base, active, onFocusWord }) {
   const out = [];
   let last = 0;
@@ -277,8 +307,10 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(220, el.scrollHeight)}px`; }
   }, [note.comment, collapsed]);
 
-  // While "Edit code here" is open the PDF popup grows toward the side with
-  // room; it returns to its compact width when the editor closes.
+  // While "Edit code here" is open the popup grows wider, away from the side
+  // it is aligned on (NotePopup: a right-aligned popup, or one left of its
+  // Note, keeps its right edge), inside the visible area; it returns to its
+  // compact width when the editor closes.
   useLayoutEffect(() => {
     const el = rootRef.current && rootRef.current.closest('.note-popup');
     if (!el) return;
@@ -291,10 +323,11 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     el.style.left = el.__base.left; el.style.width = el.__base.width;
     const r = el.getBoundingClientRect();
     const box = (el.closest('.pdf-scroll, .md-scroll, .pdf-viewer') || document.documentElement).getBoundingClientRect();
-    const width = Math.min(820, box.width - 24);
+    const width = Math.min(820, box.width - 16);
     const left0 = parseFloat(el.__base.left);
     if (width > r.width && Number.isFinite(left0)) {
-      const left = Math.max(box.left + 12, Math.min(r.left, box.right - 12 - width));
+      const keepRight = el.dataset.align === 'right' || el.dataset.side === 'left';
+      const left = Math.max(box.left + 8, Math.min(keepRight ? r.right - width : r.left, box.right - 8 - width));
       el.style.width = `${width}px`;
       el.style.left = `${left0 + (left - r.left)}px`;
     }
@@ -461,7 +494,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
         <span class="note-num" role="button" tabIndex={0} title={t('Show in the document ({k}-click to select several)', { k: isMac ? '⌘' : 'Ctrl' })} style={{ background: color }} onClick={(e) => { e.stopPropagation(); onLocate(note, {}); }}>{note.num}</span>
         <span class="note-head-loc" role="button" tabIndex={0} title={t('Show in the document')} onClick={(e) => { e.stopPropagation(); onLocate(note, {}); }}>• {noteLocation(note)}</span>
         <span class="spacer" />
-        {choices && (
+        {choices && mode !== 'card' && (
           <span class="quote-as" role="radiogroup" aria-label={t('What this Note sends')}>
             {CHOICES.filter(([as]) => as in choices).map(([as, label, Icon]) => (
               <button key={as} type="button" role="radio" class={`quote-as-${as}`} data-quote-as={as} aria-checked={String(quoteAs === as)}
@@ -471,20 +504,22 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
             ))}
           </span>
         )}
-        {showReset && <button class="btn ghost small reset-range" title={t('Send the whole quotation again')} onClick={(e) => { e.stopPropagation(); updateNote(note.id, { texRange: null }); }}>⟲ {t('Reset')}</button>}
+        {showReset && mode !== 'card' && <button class="btn ghost small reset-range" title={t('Send the whole quotation again')} onClick={(e) => { e.stopPropagation(); updateNote(note.id, { texRange: null }); }}>⟲ {t('Reset')}</button>}
         {mode === 'popup' && <button class="dot-btn yellow" title={t('Hide (Esc)')} aria-label={t('Hide this Note')} onClick={(e) => { e.stopPropagation(); hidePopup(); }}><IconMinus size={13} /></button>}
         {mode === 'card' && onToggle && <button class="dot-btn plain" title={t('Collapse')} aria-label={t('Collapse this Note')} onClick={(e) => { e.stopPropagation(); onToggle(true); }}><IconChevronDown size={14} /></button>}
         <button class="dot-btn red" title={t('Delete note')} aria-label={t('Delete note')} onClick={async (e) => { e.stopPropagation(); if (await confirmDeleteElements([note.id])) onDelete?.(); }}><IconClose size={13} /></button>
       </div>
-      {sourceQuote
+      {mode === 'card'
+        ? <CardPreview note={note} code={sourceQuote && !!note.texSource} usingCapture={usingCapture} onOpen={() => onLocate(note, {})} />
+        : sourceQuote
         ? <SourceQuote note={note} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip} onPress={(on) => setPressedReset(on ? rangeAdjusted(note) : null)}
             words={(text, base) => <QuoteWords text={text} base={base} active={wordFocus != null ? wordFocus : firstWordOffset} onFocusWord={setWordFocus} />}
             boxProps={{ onContextMenu: onQuoteEdit, onKeyDown: onQuoteKey, onPointerMove: onQuoteMove, onPointerLeave: hideTip }} />
         : <div class="note-quote" ref={quoteRef} data-source={note.source ? 'yes' : 'no'} onContextMenu={onQuoteEdit} onKeyDown={onQuoteKey} onPointerMove={onQuoteMove} onPointerLeave={hideTip}>{quoteView()}</div>}
-      {quoteTip && !handleTip && <QuoteTip rect={quoteTip.rect} text={t('Right-click or press {k} to open the source at this word.', { k: keyLabel(keyBinding('sync')) })} />}
+      {mode !== 'card' && quoteTip && !handleTip && <QuoteTip rect={quoteTip.rect} text={t('Right-click or press {k} to open the source at this word.', { k: keyLabel(keyBinding('sync')) })} />}
       {handleTip && <QuoteTip rect={handleTip.rect} text={handleTip.text} />}
-      {quoteMsg && <div class="note-warn">{quoteMsg}</div>}
-      {note.sourceError && !quoteMsg && <div class="note-warn">{note.sourceError}</div>}
+      {mode !== 'card' && quoteMsg && <div class="note-warn">{quoteMsg}</div>}
+      {mode !== 'card' && note.sourceError && !quoteMsg && <div class="note-warn">{note.sourceError}</div>}
       <textarea
         ref={inputRef}
         class="note-input"
@@ -502,7 +537,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
         onPaste={(e) => pasteImagesInto(e, owner())}
       />
       <AttachmentChips images={note.images} />
-      {editing && note.source && <InlineSourceEditor source={note.source} target={editing.target} at={editing.at} autoFocus={!editing.restored} persistKey={note.id} onClose={() => setEditing(null)} onSaved={onSaved} />}
+      {mode !== 'card' && editing && note.source && <InlineSourceEditor source={note.source} target={editing.target} at={editing.at} autoFocus={!editing.restored} persistKey={note.id} onClose={() => setEditing(null)} onSaved={onSaved} />}
       {mode !== 'card' && (
         <div class="note-actions">
           {!mobile && <button class="btn ghost" disabled={!canEdit} title={!note.source ? (note.sourceError || t('No source location')) : (!note.sourceWritable ? t('This source file is read-only here') : '')} onClick={(e) => { e.stopPropagation(); setEditing((x) => (x ? null : { target: null, at: Date.now() })); }}>

@@ -308,8 +308,8 @@ Install it only if the user asks (they usually have it). It is downloaded from t
 | --- | --- | --- |
 | macOS Apple Silicon | `WebAiTeX-<version>-mac-arm64.zip` | `~/Applications/WebAiTeX.app` |
 | macOS Intel | `WebAiTeX-<version>-mac-x64.zip` | `~/Applications/WebAiTeX.app` |
-| Windows x64 | `WebAiTeX-<version>-win-x64-setup.exe` | `%LOCALAPPDATA%\Programs\WebAiTeX`, by the installer |
-| Windows arm64 | `WebAiTeX-<version>-win-arm64-setup.exe` | `%LOCALAPPDATA%\Programs\WebAiTeX`, by the installer |
+| Windows x64 | `WebAiTeX-<version>-win-x64-setup.exe` | `%LOCALAPPDATA%\Programs\WebAiTeX` by default, changeable during installation (the installer records the folder; the commands below read it) |
+| Windows arm64 | `WebAiTeX-<version>-win-arm64-setup.exe` | `%LOCALAPPDATA%\Programs\WebAiTeX` by default, changeable during installation (the installer records the folder; the commands below read it) |
 | Linux x86_64 | `WebAiTeX-<version>-linux-x86_64.tar.gz` | `~/.local/share/webaitex-desktop/app`, plus a `.desktop` launcher |
 | Linux aarch64 | `WebAiTeX-<version>-linux-aarch64.tar.gz` | `~/.local/share/webaitex-desktop/app`, plus a `.desktop` launcher |
 
@@ -350,7 +350,8 @@ Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process 
 $v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"
 Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f
 Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
+Start-Process (Join-Path $d 'webaitex-desktop.exe')
 ```
 
 **Windows (arm64):**
@@ -360,7 +361,8 @@ Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process 
 $v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
 Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
 Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
+Start-Process (Join-Path $d 'webaitex-desktop.exe')
 ```
 
 **Linux (x86_64):**

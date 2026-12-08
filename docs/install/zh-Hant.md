@@ -51,7 +51,8 @@ Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process 
 $v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"
 Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f
 Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
+Start-Process (Join-Path $d 'webaitex-desktop.exe')
 ```
 
 **Windows（arm64）:**
@@ -61,7 +62,8 @@ Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process 
 $v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
 Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
 Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
+Start-Process (Join-Path $d 'webaitex-desktop.exe')
 ```
 
 **Linux（x86_64）:**
@@ -89,7 +91,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 **手動安裝：**
 
 - **macOS：**解壓縮檔案，把 `WebAiTeX.app` 移到 `~/Applications`。應用程式沒有經過註冊開發者簽署，因此用瀏覽器下載後 macOS 會拒絕開啟；在「終端機」中執行一次 `xattr -cr ~/Applications/"WebAiTeX.app"`，然後再開啟。
-- **Windows：**執行安裝程式。它只為你本人安裝，不需要系統管理員權限，並把 WebAiTeX 加入「開始」功能表。由於沒有簽署，Windows SmartScreen 會警告一次：選擇 **其他資訊 → 仍要執行**。
+- **Windows：**執行安裝程式。它只為你本人安裝，不需要系統管理員權限，預設裝到 `%LOCALAPPDATA%\Programs\WebAiTeX`，安裝時可以變更；它把 WebAiTeX 加入「開始」功能表，除非你取消勾選，還會在桌面放一個捷徑。由於沒有簽署，Windows SmartScreen 會警告一次：選擇 **其他資訊 → 仍要執行**。
 - **Linux：**把壓縮檔解壓縮到 `~/.local/share/webaitex-desktop/app`，然後啟動其中的 `webaitex-desktop`。如果它因 *SUID sandbox helper* 相關的訊息而停止，請參閱 [INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app)（一個 AppArmor 設定檔；切勿使用 `--no-sandbox`）。
 
 應用程式第一次開啟時，伺服器清單是空的。選擇清單下方的 **設定伺服器…**，再選擇伺服器執行的位置：這部電腦（第 2 節）或 VPS（第 3 節）。安裝好之後，用 × 關閉指南，再用 **+ 新增伺服器** 加入它。

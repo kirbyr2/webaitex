@@ -1,8 +1,9 @@
 // Tab and view switching shortcuts (Settings → Shortcuts and gestures):
-// previous / next tab in the document or draft strip, chosen by the last
-// clicked area, and Source / Preview / Split for TeX, Markdown and HTML tabs.
-// In the desktop app Ctrl+Tab and Ctrl+Shift+Tab are next and previous tab as
-// well (the Control key on macOS too); in a browser they stay the browser's.
+// previous / next document tab and previous / next prompt tab (the agent
+// panel's), each pair wherever the focus is, and Source / Preview / Split for
+// TeX, Markdown and HTML tabs. In the desktop app Ctrl+Tab and Ctrl+Shift+Tab
+// are next and previous document tab as well (the Control key on macOS too),
+// as browsers switch their tabs; in a browser they stay the browser's.
 // Each press acts once; held-key repeats are ignored.
 import { getState } from './store.js';
 import { matchesKey, keyBinding } from './prefs.js';
@@ -14,11 +15,6 @@ import { tabSourceFile, undoFile, redoFile } from './edithistory.js';
 import { noteKeyAction } from './desktopmenu.js';
 import { desktop } from './desktop.js';
 
-/** The strip the previous / next tab shortcuts move in: drafts while the agent panel has focus. */
-export function shortcutStrip(zone = lastZone()) {
-  return zone && (zone.kind === 'composer' || zone.kind === 'chat') ? 'drafts' : 'documents';
-}
-
 /** The document tab a view shortcut targets: the last clicked pane of a split layout, else the active tab. */
 export function targetTab() {
   const s = getState();
@@ -27,14 +23,16 @@ export function targetTab() {
 }
 
 const ACTIONS = [
-  ['prevTab', () => (shortcutStrip() === 'drafts' ? stepDraftTab(-1) : stepDocumentTab(-1))],
-  ['nextTab', () => (shortcutStrip() === 'drafts' ? stepDraftTab(1) : stepDocumentTab(1))],
+  ['prevTab', () => stepDocumentTab(-1)],
+  ['nextTab', () => stepDocumentTab(1)],
+  ['prevPromptTab', () => stepDraftTab(-1)],
+  ['nextPromptTab', () => stepDraftTab(1)],
   ['viewSource', () => { const t = targetTab(); if (t) switchView(t.id, 'source'); }],
   ['viewPreview', () => { const t = targetTab(); if (t) switchView(t.id, 'preview'); }],
   ['viewSplit', () => { const t = targetTab(); if (t) switchView(t.id, 'split'); }],
 ];
 
-/** Ctrl+Tab → 'nextTab', Ctrl+Shift+Tab → 'prevTab' in the desktop app; else null. */
+/** Ctrl+Tab → 'nextTab', Ctrl+Shift+Tab → 'prevTab' (document tabs) in the desktop app; else null. */
 export function ctrlTabAction(e, inDesktop = !!desktop) {
   if (!inDesktop || e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return null;
   return e.shiftKey ? 'prevTab' : 'nextTab';

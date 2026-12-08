@@ -182,6 +182,18 @@ export async function launchBrowser(exe = findChrome()) {
       /** Type text into the focused element. */
       async type(text) { await toFront(); await call('Input.insertText', { text }); },
       /** A key press; modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift. */
+      /** Answer the file chooser that trigger() opens with these files (absolute paths). */
+      async chooseFile(files, trigger) {
+        await call('Page.setInterceptFileChooserDialog', { enabled: true });
+        const opened = new Promise((resolve) => {
+          const l = (m) => { if (m.sessionId === sessionId && m.method === 'Page.fileChooserOpened') { listeners.delete(l); resolve(m.params); } };
+          listeners.add(l);
+        });
+        await trigger();
+        const { backendNodeId } = await opened;
+        await call('DOM.setFileInputFiles', { files, backendNodeId });
+        await call('Page.setInterceptFileChooserDialog', { enabled: false });
+      },
       async key(key, code = key, keyCode = 0, modifiers = 0) {
         await toFront();
         await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers });

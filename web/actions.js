@@ -237,7 +237,7 @@ export async function restoreDefaultShortcuts() {
  */
 export async function restoreAllDefaultSettings() {
   const ok = await confirmDialog(t('Restore all default settings?'),
-    t('These return to this version’s defaults: UI (theme, toolbar and panel layout, reader and editor defaults, sidebar auto-hide, file-browser sorting, chat emoji), keyboard shortcuts, mouse gestures and tab switching, agent defaults and next-message suggestions, LaTeX build and review options, templates and new-file defaults. Not affected: repositories, documents, conversations, drafts, share links, sign-in and security settings, signed-in devices, notification channels, TeX paths, the file-browser root and this device’s language.'),
+    t('These return to this version’s defaults: UI (theme, toolbar and panel layout, reader and editor defaults, sidebar auto-hide, file-browser sorting, your avatar), keyboard shortcuts, mouse gestures and tab switching, agent defaults and next-message suggestions, LaTeX build and review options, templates and new-file defaults. Uploaded model icons are removed. Not affected: repositories, documents, conversations, drafts, share links, sign-in and security settings, signed-in devices, notification channels, TeX paths, the file-browser root and this device’s language.'),
     { okLabel: t('Restore all defaults') });
   if (!ok) return false;
   try {

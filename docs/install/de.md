@@ -51,7 +51,8 @@ Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process 
 $v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"
 Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f
 Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
+Start-Process (Join-Path $d 'webaitex-desktop.exe')
 ```
 
 **Windows (arm64):**
@@ -61,7 +62,8 @@ Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process 
 $v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
 Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
 Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
+Start-Process (Join-Path $d 'webaitex-desktop.exe')
 ```
 
 **Linux (x86_64):**
@@ -89,7 +91,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 **Von Hand:**
 
 - **macOS:** Entpacken Sie die Datei und verschieben Sie `WebAiTeX.app` nach `~/Applications`. Die App ist nicht von einem registrierten Entwickler signiert, daher öffnet macOS sie nach einem Download im Browser nicht; führen Sie einmal `xattr -cr ~/Applications/"WebAiTeX.app"` im Terminal aus und öffnen Sie sie dann.
-- **Windows:** Starten Sie das Installationsprogramm. Es installiert nur für Sie, ohne Administratorrechte, und fügt WebAiTeX zum Startmenü hinzu. Da es nicht signiert ist, warnt Windows SmartScreen einmal: Wählen Sie **Weitere Informationen → Trotzdem ausführen**.
+- **Windows:** Starten Sie das Installationsprogramm. Es installiert nur für Sie, ohne Administratorrechte, standardmäßig nach `%LOCALAPPDATA%\Programs\WebAiTeX` (während der Installation änderbar), fügt WebAiTeX zum Startmenü hinzu und legt, sofern Sie das Häkchen nicht entfernen, eine Verknüpfung auf dem Desktop an. Da es nicht signiert ist, warnt Windows SmartScreen einmal: Wählen Sie **Weitere Informationen → Trotzdem ausführen**.
 - **Linux:** Entpacken Sie das Archiv nach `~/.local/share/webaitex-desktop/app` und starten Sie dort `webaitex-desktop`. Bricht es mit einer Meldung zum *SUID sandbox helper* ab, siehe [INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app) (ein AppArmor-Profil; verwenden Sie nie `--no-sandbox`).
 
 Beim ersten Öffnen ist die Serverliste der App leer. Wählen Sie unter der Liste **Server einrichten …** und dann, wo Ihr Server läuft: auf diesem Computer (Abschnitt 2) oder auf einem VPS (Abschnitt 3). Ist er installiert, schließen Sie die Anleitung mit × und fügen den Server mit **+ Server hinzufügen** hinzu.

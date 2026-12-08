@@ -14,6 +14,7 @@ import * as auth from './auth.js';
 import * as passkeys from './passkeys.js';
 import * as handoff from './handoff.js';
 import { resolveDesktopOpen } from './desktopresolve.js';
+import { saveIcon, iconPath, pruneIcons } from './icons.js';
 import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
 import { compareHost } from '../shared/hostcheck.js';
 import { relativeTo, completeRepo } from '../shared/links.js';
@@ -534,6 +535,7 @@ route('PUT', '/api/settings', async ({ body }) => {
   const patch = await checkSettings(body, { local: LOCAL() });
   const prev = { ...loadConfig() };
   saveConfig(patch);
+  if ('userAvatar' in patch || 'agentAppearance' in patch) pruneIcons(loadConfig()).catch(() => {});
   broadcastAll({ type: 'settings', settings: settingsView(), root: effectiveRoot() });
   // A different TeX environment can change the output without any source
   // change: mark open papers stale and force latexmk to rerun.
@@ -553,13 +555,24 @@ route('PUT', '/api/settings', async ({ body }) => {
  * data (repositories, documents, conversations, drafts, shares).
  */
 const PREFERENCE_KEYS = ['theme', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'agentDefaults', 'predictNext',
-  'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings', 'reverseTrackpadTabs', 'reverseWheelTabs', 'userEmoji'];
+  'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings', 'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar'];
 route('POST', '/api/settings/restore-defaults', async () => {
   const patch = {};
   for (const k of PREFERENCE_KEYS) if (k in DEFAULTS) patch[k] = structuredClone(DEFAULTS[k]);
+  // The uploaded model icons go (the native ones show); the model names and their switches stay.
+  const cur = loadConfig().agentAppearance;
+  patch.agentAppearance = Object.fromEntries(Object.entries(cur).map(([a, v]) => [a, { ...v, icon: '' }]));
   saveConfig(patch);
+  pruneIcons(loadConfig()).catch(() => {});
   broadcastAll({ type: 'settings', settings: settingsView(), root: effectiveRoot() });
   return { settings: settingsView(), keys: Object.keys(patch) };
+});
+
+// Uploaded model icons and avatars (icons.js): a PNG of at most 256 × 256 and 512 KB in, its name out.
+route('PUT', '/api/icons', async ({ req }) => ({ name: await saveIcon(req) }), { rawBody: true });
+route('GET', '/api/icons', async ({ url, req, res }) => {
+  await streamFile(req, res, iconPath(q(url, 'name')), { contentType: 'image/png' });
+  return undefined;
 });
 
 route('GET', '/api/sessions', async ({ session }) => ({ mode: MODE, current: session.id, sessions: auth.listSessions() }));

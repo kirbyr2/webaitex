@@ -51,7 +51,8 @@ Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process 
 $v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"
 Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f
 Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
+Start-Process (Join-Path $d 'webaitex-desktop.exe')
 ```
 
 **Windows（arm64）:**
@@ -61,7 +62,8 @@ Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process 
 $v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
 Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
 Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
+Start-Process (Join-Path $d 'webaitex-desktop.exe')
 ```
 
 **Linux（x86_64）:**
@@ -89,7 +91,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 **手作業で：**
 
 - **macOS：**ファイルを展開し、`WebAiTeX.app` を `~/Applications` に移動します。アプリは登録済みの開発者によって署名されていないため、ブラウザでダウンロードすると macOS は開くのを拒否します。「ターミナル」で `xattr -cr ~/Applications/"WebAiTeX.app"` を一度実行してから開いてください。
-- **Windows：**インストーラを実行します。管理者権限なしで自分のユーザーだけにインストールし、スタートメニューに WebAiTeX を追加します。署名がないため Windows SmartScreen が一度警告します。**詳細情報 → 実行** を選んでください。
+- **Windows：**インストーラを実行します。管理者権限なしで自分のユーザーだけに、既定では `%LOCALAPPDATA%\Programs\WebAiTeX` にインストールします（インストール時に変更できます）。スタートメニューに WebAiTeX を追加し、チェックを外さない限りデスクトップにショートカットも作ります。署名がないため Windows SmartScreen が一度警告します。**詳細情報 → 実行** を選んでください。
 - **Linux：**アーカイブを `~/.local/share/webaitex-desktop/app` に展開し、そこにある `webaitex-desktop` を起動します。*SUID sandbox helper* に関するメッセージで止まる場合は、[INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app) を参照してください（AppArmor プロファイル。`--no-sandbox` は使わないでください）。
 
 アプリを初めて開くと、サーバーの一覧は空です。一覧の下の **サーバーをセットアップ…** を選び、サーバーを動かす場所を選びます：このコンピュータ（第 2 節）か VPS（第 3 節）です。インストールできたら × でガイドを閉じ、**+ サーバーを追加** で追加します。

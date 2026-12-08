@@ -1,7 +1,7 @@
 // A text file in the editor: loading, autosave, external changes and conflicts.
-import { useEffect, useRef, useState, useCallback } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { api } from '../api.js';
-import { useStore, getState, setState } from '../store.js';
+import { useStore, getState, setState, subscribe } from '../store.js';
 import { t } from '../i18n.js';
 import { errorToast, toast, setDeleted } from '../actions.js';
 import { editorDefaults, viewPref } from '../prefs.js';
@@ -10,6 +10,29 @@ import { settled, editorUpdated } from '../edithistory.js';
 import { IconLock } from './icons.jsx';
 
 const AUTOSAVE_MS = 900;
+
+// Files read ahead (a paper's code pane prepared while idle): the next pane
+// that opens one takes its text from here. A change of the file drops it.
+const prefetched = new Map(); // `${repo}\n${path}` → Promise<file | null>
+let lastFsChange = null;
+subscribe(() => {
+  const c = getState().fsChange;
+  if (!c || c === lastFsChange) return;
+  lastFsChange = c;
+  for (const k of [...prefetched.keys()]) if ((c.paths || []).includes(k.slice(k.indexOf('\n') + 1))) prefetched.delete(k);
+});
+/** Read a text file ahead of the pane that will show it. */
+export function prefetchFile(repo, path) {
+  const k = `${repo}\n${path}`;
+  if (!repo || !path || prefetched.has(k)) return;
+  prefetched.set(k, api.get('/api/repo/file', { repo, path }).catch(() => null));
+}
+async function readFile(repo, path) {
+  const k = `${repo}\n${path}`;
+  const pre = prefetched.get(k);
+  prefetched.delete(k);
+  return (pre && await pre) || api.get('/api/repo/file', { repo, path });
+}
 
 // Panes with unsaved edits, so downloads and "Close other tabs" can save first.
 const liveSaves = new Set();
@@ -58,13 +81,13 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
   const load = useCallback(async ({ keepCursor = false } = {}) => {
     try {
       await settled(repo.path, path); // an Undo or Redo from the preview being saved
-      const r = await api.get('/api/repo/file', { repo: repo.path, path });
+      const r = await readFile(repo.path, path);
       saved.current = { text: r.text, mtimeMs: r.mtimeMs }; editorUpdated(repo.path, path, { mtimeMs: r.mtimeMs, writable: !!r.writable });
       textRef.current = r.text;
       dirtyRef.current = false;
       markDirty(path, false);
       encodingRef.current = r.encoding || 'UTF-8';
-      setFile({ loading: false, text: r.text, writable: r.writable, realPath: r.realPath, mtimeMs: r.mtimeMs, conflict: false, encoding: r.encoding || 'UTF-8' });
+      setFile({ loading: false, path, text: r.text, writable: r.writable, realPath: r.realPath, mtimeMs: r.mtimeMs, conflict: false, encoding: r.encoding || 'UTF-8' });
       onTextRef.current?.(r.text);
     } catch (e) {
       setFile({ loading: false, error: e.message });
@@ -138,12 +161,17 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
 
   useEffect(() => () => { if (dirtyRef.current) save(); markDirty(path, false); }, [path]);
 
-  useEffect(() => {
-    if (reveal && reveal.line && editorApi.current && !file.loading) {
-      const timer = setTimeout(() => editorApi.current?.gotoLine(reveal.line, reveal.column || 0, { flash: reveal.flash !== false, length: reveal.length || 0 }), 30);
-      return () => clearTimeout(timer);
-    }
-  }, [reveal && reveal.at, file.loading]);
+  // The line to show: in the same task as the render that brings it when the
+  // editor is there already (a prepared code pane), else once it is created.
+  const revealed = useRef(null);
+  const doReveal = () => {
+    if (!reveal || !reveal.line || !editorApi.current || file.loading || file.path !== path || revealed.current === reveal.at) return;
+    if (reveal.file && reveal.file !== path) return;
+    revealed.current = reveal.at;
+    editorApi.current.gotoLine(reveal.line, reveal.column || 0, { flash: reveal.flash !== false, length: reveal.length || 0 });
+  };
+  useLayoutEffect(doReveal, [reveal && reveal.at, file.loading, file.path]);
+  useEffect(doReveal, [reveal && reveal.at, file.loading, file.path]);
 
   useEffect(() => {
     if (searchMarks && editorApi.current && !file.loading) editorApi.current.setSearchMarks(searchMarks.matches, searchMarks.current);

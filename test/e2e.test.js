@@ -25,6 +25,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -135,6 +136,8 @@ async function openPage(files, opts) {
     await page.click(`.panel-body.tree .tree-row[data-path=${q(f)}]`);
     await page.waitFor(`[...document.querySelectorAll('[role=tab][data-tab-id]')].some((e) => e.getAttribute('aria-selected') === 'true' && e.textContent.includes(${q(f)}))`);
   }
+  // The new tab has finished growing in: while it is only a few pixels wide, its middle is its close button.
+  await page.waitFor(`!document.getAnimations().some((a) => a.animationName === 'tab-in')`);
   return page;
 }
 const activeTitle = (page) => page.eval(`(document.querySelector('[role=tab][data-tab-id][aria-selected=true]') || {}).textContent || ''`);
@@ -1568,11 +1571,14 @@ test('the handles: a tooltip on hover; dragging inward sends less (the rest grey
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('charlie'))`, 20000);
   if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
   await page.waitFor(`!!document.querySelector('.agent-panel .note-card')`);
-  await page.click('.agent-panel .note-card');
-  await page.waitFor(`!!document.querySelector('.agent-panel .note-card .source-quote')`);
-  assert.equal(await page.eval(`[...document.querySelectorAll('.agent-panel .note-card .quote-part.sent')].map((e) => e.textContent).join('')`), 'mike\nnovember oscar papa quebec romeo sierra tango', 'after a reload');
-  await page.eval(`document.querySelector('.agent-panel .note-card .quote-handle.start').focus()`);
-  assert.match(await page.eval(`document.querySelector('.agent-panel .note-card .source-quote').textContent`), /Alpha bravo/, 'the context comes from the snapshot');
+  if (await page.eval(`document.querySelector('.agent-panel .note-card').classList.contains('collapsed')`)) await page.click('.agent-panel .note-card');
+  await page.waitFor(`!!document.querySelector('.agent-panel .note-card .note-preview-text')`);
+  assert.equal(await page.eval(`document.querySelector('.agent-panel .note-card .note-preview-text').textContent`), 'mike\nnovember oscar papa quebec romeo sierra tango', 'after a reload');
+  // The card's preview opens the popup, where the handles are.
+  await page.click('.agent-panel .note-card .note-preview-text');
+  await page.waitFor(`!!document.querySelector('.note-popup .source-quote .quote-handle.start')`, 10000);
+  await page.eval(`document.querySelector('.note-popup .quote-handle.start').focus()`);
+  assert.match(await page.eval(`document.querySelector('.note-popup .source-quote').textContent`), /Alpha bravo/, 'the context comes from the snapshot');
   await page.eval(`document.activeElement.blur()`);
   fs.writeFileSync(texFile, NOTE_PAPER);
   assert.deepEqual(page.errors, []);
@@ -1945,11 +1951,25 @@ test('Settings → Codex → Defaults → Model: one click opens a visible menu 
   }
 });
 
-// update14: a custom display name and emoji per harness (appearance only).
-/** A Settings → Agents row, in order: its icons ('harness' | 'model:svg' | 'model:🐳') and texts; its status. */
+// update14: a custom display name and icon per harness (appearance only).
+/** A filled w × h PNG (a model icon to upload through the API). */
+function pngIcon(w, h, rgba = [200, 30, 30, 255]) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const row = Buffer.concat([Buffer.from([0]), ...Array.from({ length: w }, () => Buffer.from(rgba))]);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(Array.from({ length: h }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
+}
+/** Upload a PNG through the API; its icon name. */
+const uploadIcon = async (buf) => (await (await fetch(`${base}/api/icons`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', Origin: base }, body: buf })).json()).name;
+/** A Settings → Agents row, in order: its icons ('harness' | 'model:<svg length>' | 'model:<uploaded icon name>') and texts; its status. */
 const agentRow = (page, a) => page.eval(`(() => {
   const row = document.querySelector('.settings-cat.agent-entry[data-agent=${a}]'); const label = row.querySelector('[data-agent-label]');
-  const parts = [...label.children].map((e) => e.dataset.icon === 'harness' ? 'harness:' + e.innerHTML.length : e.dataset.icon === 'model' ? (e.dataset.agentEmoji ? 'model:' + e.dataset.agentEmoji : 'model:' + e.innerHTML.length) : e.textContent);
+  const parts = [...label.children].map((e) => e.dataset.icon === 'harness' ? 'harness:' + e.innerHTML.length : e.dataset.icon === 'model' ? (e.dataset.uploadedIcon ? 'model:' + e.dataset.uploadedIcon : 'model:' + e.innerHTML.length) : e.textContent);
   return { parts, text: label.textContent, status: row.querySelector('.status-pill').textContent };
 })()`);
 /** Open Settings → Agents (the list). */
@@ -1964,8 +1984,9 @@ async function openAgentList(page) {
 
 test('Settings → Agents shows "harness + model" with an icon each; everywhere else the model\'s name; Customize: the list, the sidebar, the panel; off restores the native look and keeps the values', { skip }, async () => {
   const setAppearance = (v) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ agentAppearance: v }) });
+  const PANDA = await uploadIcon(pngIcon(64, 64, [20, 20, 20, 255]));
   try {
-    await setAppearance({ codex: { enabled: false, name: '', emoji: '' }, claude: { enabled: false, name: '', emoji: '' } });
+    await setAppearance({ codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' } });
     const page = await openPage([]);
     await openAgentList(page);
     // Without customizing: (Codex) Codex + (OpenAI) GPT, (Claude Code) Claude Code + (Claude) Claude; the two icons differ.
@@ -1982,25 +2003,24 @@ test('Settings → Agents shows "harness + model" with an icon each; everywhere 
     // The sidebar, the panel title and input: the model's name.
     assert.equal(await page.eval(`document.querySelector('[data-activity=codex]').title`), 'GPT');
     assert.equal(await page.eval(`document.querySelector('[data-activity=claude]').title`), 'Claude');
-    // Customized: Qwen and 🐼 for Codex: the native harness icon, "Codex", "+", the 🐼 icon, "Qwen"; no emoji in the text.
-    assert.ok((await setAppearance({ codex: { enabled: true, name: 'Qwen', emoji: '🐼' } })).ok);
+    // Customized: Qwen and an uploaded icon for Codex: the native harness icon, "Codex", "+", the uploaded icon, "Qwen".
+    assert.ok((await setAppearance({ codex: { enabled: true, name: 'Qwen', icon: PANDA } })).ok);
     await page.waitFor(`(document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-part=model]') || {}).textContent === 'Qwen'`);
     let r = await agentRow(page, 'codex');
-    assert.deepEqual([r.parts[0], ...r.parts.slice(1)], [codex.parts[0], 'Codex', '+', 'model:🐼', 'Qwen']);
-    assert.doesNotMatch(r.text, /🐼/);
+    assert.deepEqual([r.parts[0], ...r.parts.slice(1)], [codex.parts[0], 'Codex', '+', `model:${PANDA}`, 'Qwen']);
     assert.match(r.status, /^(Signed in|Not signed in)$/);
-    // A name only: the native model icon and "Qwen"; an emoji only: the 🐼 icon and "GPT".
-    await setAppearance({ codex: { enabled: true, name: 'Qwen', emoji: '' } });
-    await page.waitFor(`!document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-agent-emoji]')`);
+    // A name only: the native model icon and "Qwen"; an icon only: the uploaded icon and "GPT".
+    await setAppearance({ codex: { enabled: true, name: 'Qwen', icon: '' } });
+    await page.waitFor(`!document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-uploaded-icon]')`);
     r = await agentRow(page, 'codex');
     assert.deepEqual(r.parts.slice(3), [codex.parts[3], 'Qwen']);
-    await setAppearance({ codex: { enabled: true, name: '', emoji: '🐼' } });
+    await setAppearance({ codex: { enabled: true, name: '', icon: PANDA } });
     await page.waitFor(`(document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-part=model]') || {}).textContent === 'GPT'`);
     r = await agentRow(page, 'codex');
-    assert.deepEqual(r.parts.slice(3), ['model:🐼', 'GPT']);
+    assert.deepEqual(r.parts.slice(3), [`model:${PANDA}`, 'GPT']);
     await setAppearance({ codex: { enabled: false } });
 
-    // Claude, through the form: DeepSeek and 🐳.
+    // Claude, through the form: DeepSeek and an uploaded SVG.
     await page.click('.settings-cat.agent-entry[data-agent=claude]');
     await page.waitFor('!!document.querySelector("#agent-appearance input[type=checkbox]") && !!document.querySelector("#sign-in")', 30000);
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('.settings-panel section[id]')].map((s) => s.id).filter((id) => ['sign-in', 'agent-appearance', 'agent-defaults'].includes(id))`), ['sign-in', 'agent-appearance', 'agent-defaults']);
@@ -2010,24 +2030,29 @@ test('Settings → Agents shows "harness + model" with an icon each; everywhere 
     await page.waitFor('!!document.querySelector("[data-setting=agent-name]")');
     const type = (sel, v) => page.eval(`(() => { const el = document.querySelector(${q(sel)}); el.focus(); el.value = ${q(v)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.blur(); return true; })()`);
     await type('[data-setting=agent-name]', 'DeepSeek');
-    await type('[data-setting=agent-emoji]', '🐳');
     const saved = async () => (await (await fetch(`${base}/api/settings`)).json()).settings.agentAppearance.claude;
-    for (let i = 0; i < 30 && (await saved()).emoji !== '🐳'; i++) await new Promise((r) => setTimeout(r, 100));
-    assert.deepEqual(await saved(), { enabled: true, name: 'DeepSeek', emoji: '🐳' });
-    // Not one emoji: refused with a message, nothing saved.
-    await type('[data-setting=agent-emoji]', 'ab');
-    await page.waitFor(`!!document.querySelector('#agent-appearance [role=alert]')`);
-    assert.equal((await saved()).emoji, '🐳');
-    await type('[data-setting=agent-emoji]', '🐳');
+    const svg = path.join(tmp, 'whale.svg');
+    fs.writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#1e5ac8"/></svg>');
+    await page.chooseFile([svg], () => page.click('[data-setting=agent-icon] [data-action=upload-icon]'));
+    for (let i = 0; i < 50 && !(await saved()).icon; i++) await new Promise((r) => setTimeout(r, 100));
+    const WHALE_SVG = (await saved()).icon;
+    assert.deepEqual(await saved(), { enabled: true, name: 'DeepSeek', icon: WHALE_SVG });
+    assert.match(WHALE_SVG, /^[0-9a-f]{20}\.png$/);
+    // Not an image: refused with a message, nothing saved.
+    const txt = path.join(tmp, 'not-an-image.txt');
+    fs.writeFileSync(txt, 'hello');
+    await page.chooseFile([txt], () => page.click('[data-setting=agent-icon] [data-action=upload-icon]'));
+    await page.waitFor(`/SVG, PNG, JPEG or WebP/.test((document.querySelector('#agent-appearance [role=alert]') || {}).textContent || '')`);
+    assert.equal((await saved()).icon, WHALE_SVG);
     // The list.
     await page.click('.settings-back');
     await page.waitFor(`(document.querySelector('.settings-cat.agent-entry[data-agent=claude] [data-part=model]') || {}).textContent === 'DeepSeek'`);
-    assert.deepEqual((await agentRow(page, 'claude')).parts.slice(1), ['Claude Code', '+', 'model:🐳', 'DeepSeek']);
+    assert.deepEqual((await agentRow(page, 'claude')).parts.slice(1), ['Claude Code', '+', `model:${WHALE_SVG}`, 'DeepSeek']);
     assert.deepEqual((await agentRow(page, 'codex')).parts.slice(1), ['Codex', '+', codex.parts[3], 'GPT']);
-    // The sidebar: the emoji, and the name in its tooltip.
-    assert.equal(await page.eval(`document.querySelector('[data-activity=claude] [data-agent-emoji]').dataset.agentEmoji`), '🐳');
+    // The sidebar: the uploaded icon, and the name in its tooltip.
+    assert.equal(await page.eval(`document.querySelector('[data-activity=claude] [data-uploaded-icon]').dataset.uploadedIcon`), WHALE_SVG);
     assert.equal(await page.eval(`document.querySelector('[data-activity=claude]').title`), 'DeepSeek');
-    assert.equal(await page.eval(`!!document.querySelector('[data-activity=codex] [data-agent-emoji]')`), false);
+    assert.equal(await page.eval(`!!document.querySelector('[data-activity=codex] [data-uploaded-icon]')`), false);
     // The panel: the name in the input; the model field shows the model, not the name.
     await page.click('[data-activity=claude]');
     await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] textarea, .agent-panel[data-agent=claude] [contenteditable]')].some((e) => /Message DeepSeek/.test(e.getAttribute('aria-label') || ''))`);
@@ -2045,11 +2070,11 @@ test('Settings → Agents shows "harness + model" with an icon each; everywhere 
     // Off: native everywhere, the values kept.
     assert.ok((await setAppearance({ claude: { enabled: false } })).ok);
     await page.mouseTo(700, 600); // a hovered icon's title is in its tooltip
-    await page.waitFor(`!document.querySelector('[data-activity=claude] [data-agent-emoji]') && document.querySelector('[data-activity=claude]').title === 'Claude'`);
-    assert.deepEqual(await saved(), { enabled: false, name: 'DeepSeek', emoji: '🐳' });
+    await page.waitFor(`!document.querySelector('[data-activity=claude] [data-uploaded-icon]') && document.querySelector('[data-activity=claude]').title === 'Claude'`);
+    assert.deepEqual(await saved(), { enabled: false, name: 'DeepSeek', icon: WHALE_SVG });
     assert.deepEqual(page.errors, []);
   } finally {
-    await setAppearance({ codex: { enabled: false, name: '', emoji: '' }, claude: { enabled: false, name: '', emoji: '' } });
+    await setAppearance({ codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' } });
   }
 });
 
@@ -2383,7 +2408,7 @@ async function pressChecks(page, card) {
   samePlaces(s0, await quoteSnap(page, card), 'blurred');
 }
 
-test('pressing a handle moves nothing on screen: in a popup, in a card, near the top of the window, and with Tab', { skip: paperSkip }, async () => {
+test('pressing a handle moves nothing on screen: in a popup, near the top of the window, and with Tab', { skip: paperSkip }, async () => {
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
   await resetMargins('notepaper/paper.pdf'); // an earlier test's drag may have moved an edge by hand, hiding the first line
   const page = await openNotePaper('text');
@@ -2406,21 +2431,14 @@ test('pressing a handle moves nothing on screen: in a popup, in a card, near the
   await page.waitFor(`!document.querySelector('.note-popup .source-quote.pressed')`);
   samePlaces(s0, await quoteSnap(page, '.note-popup'), 'clamped, released');
   await page.key('Escape', 'Escape', 27);
-  // In the panel's card.
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
-  const card = '.agent-panel .note-card.card';
-  await page.waitFor(`!!document.querySelector(${q(card)})`);
-  if (await page.eval(`document.querySelector(${q(card)}).classList.contains('collapsed')`)) await page.click(card);
-  await page.waitFor(`!!document.querySelector(${q(`${card} .source-quote`)})`);
-  await pressChecks(page, card);
   await page.click('[data-pdf-toolbar] [data-tool=normal]');
   assert.deepEqual(page.errors, []);
 });
 
 // ---------------------------------------------------------------------------
-// Ctrl+Tab (§10): next / previous tab in the desktop app; nothing in a browser.
+// Ctrl+Tab: next / previous document tab in the desktop app (from the prompt box too); nothing in a browser.
 
-test('Ctrl+Tab and Ctrl+Shift+Tab: in the desktop app the prompt tabs from the prompt box, else the document tabs; in a browser nothing', { skip }, async () => {
+test('Ctrl+Tab and Ctrl+Shift+Tab: in the desktop app the document tabs, also from the prompt box; in a browser nothing', { skip }, async () => {
   fs.writeFileSync(path.join(repo, 'tab-one.md'), '# One\n');
   fs.writeFileSync(path.join(repo, 'tab-two.md'), '# Two\n');
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
@@ -2464,19 +2482,625 @@ test('Ctrl+Tab and Ctrl+Shift+Tab: in the desktop app the prompt tabs from the p
     await page.waitFor('document.querySelectorAll(".draft-tab[role=tab]").length >= 2');
     await page.click('.agent-panel[data-agent=claude] textarea');
     const d0 = await selectedDraft(page);
-    const docBefore = await activeTitle(page);
+    const i1 = await selectedDoc();
     await page.key(...TAB, 2);
     if (inDesktop) {
-      await page.waitFor(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos !== ${q(d0)}`);
-      assert.equal(await activeTitle(page), docBefore, 'the document tabs stay');
+      await page.waitFor(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true') === ${(i1 + 1) % n}`);
+      assert.equal(await selectedDraft(page), d0, 'the prompt tabs stay');
+      assert.ok(await page.eval(`document.activeElement === document.querySelector('.agent-panel[data-agent=claude] textarea')`), 'the prompt keeps the focus');
       await page.key(...TAB, 2 | 8);
-      await page.waitFor(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos === ${q(d0)}`);
+      await page.waitFor(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true') === ${i1}`);
     } else {
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(await selectedDraft(page), d0, 'a browser: nothing');
+      assert.equal(await selectedDoc(), i1, 'a browser: nothing');
     }
     assert.deepEqual(page.errors, []);
     await page.close();
     opened.splice(opened.indexOf(page), 1);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 0.3.2
+
+/** The text lines of page n as the text layer lays them out: { top, bottom, left, right, text } (client px), top to bottom. */
+const pageLines = (page, n) => page.eval(`(() => {
+  const spans = [...document.querySelectorAll('.pdf-page[data-page="${n}"] .textLayer span')].filter((s) => s.textContent.trim() && s.getBoundingClientRect().height > 4);
+  const rs = spans.map((s) => ({ s, r: s.getBoundingClientRect() })).sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
+  const lines = [];
+  for (const { s, r } of rs) {
+    const l = lines.find((x) => Math.abs(x.top - r.top) < 2);
+    if (l) { l.parts.push({ left: r.left, text: s.textContent }); l.left = Math.min(l.left, r.left); l.right = Math.max(l.right, r.right); l.bottom = Math.max(l.bottom, r.bottom); }
+    else lines.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right, parts: [{ left: r.left, text: s.textContent }] });
+  }
+  return lines.map((l) => ({ top: l.top, bottom: l.bottom, left: l.left, right: l.right, text: l.parts.sort((a, b) => a.left - b.left).map((p) => p.text).join(' ') }));
+})()`);
+const squeeze = (s) => s.replace(/\s+/g, '');
+/** A point at x between client heights y0 and y1 that hits no text (the middle of that run): the space between two lines. */
+const blankBetween = (page, x, y0, y1, at = 0.5) => page.eval(`(() => {
+  const ys = [];
+  for (let y = ${y0}; y <= ${y1}; y += 0.25) { const e = document.elementFromPoint(${x}, y); if (e && e.closest('.textLayer') && !e.closest('.textLayer span')) ys.push(y); }
+  return ys.length ? { x: ${x}, y: ys[Math.min(ys.length - 1, Math.floor(ys.length * ${at}))] } : null;
+})()`);
+const selectedText = (page) => page.eval('String(window.getSelection())');
+
+test('PDF selection: a press in the space between lines starts at the next line, a release there ends at the nearest line; a drag from the blank bottom of a page; a drag on text as before', { skip }, async () => {
+  const page = await openPdf('article.pdf');
+  // Page 2: a full page of lines. A line well inside the view.
+  await scrollToPage(page, 2, 0.15);
+  await page.waitFor(`document.querySelectorAll('.pdf-page[data-page="2"] .textLayer span').length > 20`);
+  const view = await page.eval(`(() => { const r = document.querySelector('.pdf-scroll').getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })()`);
+  const lines = (await pageLines(page, 2)).filter((l) => l.top > view.top + 80 && l.bottom < view.bottom - 80 && l.right - l.left > 300);
+  assert.ok(lines.length > 6, `lines in view: ${lines.length}`);
+  const [k, k1, k2, k3] = lines;
+  // Consecutive lines of one paragraph.
+  assert.ok(k1.top - k.bottom < 12 && k2.top - k1.bottom < 12 && k3.top - k2.bottom < 12, 'consecutive lines');
+  // Pressed at the left of the space, nearer the next line.
+  const gap = await blankBetween(page, k1.left + 3, k.top + (k.bottom - k.top) / 2, k1.top + (k1.bottom - k1.top) / 2, 0.75);
+  assert.ok(gap, 'a point between the lines hits no text');
+  const mid3 = { x: (k3.left + k3.right) / 2, y: (k3.top + k3.bottom) / 2 };
+  await page.drag(gap.x, gap.y, mid3.x, mid3.y, 12);
+  const s1 = squeeze(await selectedText(page));
+  assert.ok(s1.startsWith(squeeze(k1.text) + squeeze(k2.text)), `starts at the start of the next line: ${s1.slice(0, 200)}`);
+  const tail = s1.slice(squeeze(k1.text).length + squeeze(k2.text).length);
+  assert.ok(tail.length > 0 && tail.length < squeeze(k3.text).length && squeeze(k3.text).startsWith(tail), `ends in the middle of the third line: ${JSON.stringify(tail)} of ${JSON.stringify(k3.text)}`);
+  assert.equal(await page.eval(`document.querySelectorAll('.textLayer.selecting').length`), 0, 'no selecting class after the release');
+  // Released in the space between two lines: the nearest line, not the end of the page.
+  const k4 = lines[4];
+  const gap34 = await blankBetween(page, (k4.left + k4.right) / 2, (k3.top + k3.bottom) / 2, (k4.top + k4.bottom) / 2);
+  await page.eval('getSelection().removeAllRanges()'); // a press on selected text would drag it
+  await page.drag(mid3.x, mid3.y, gap34.x, gap34.y, 12);
+  const s2 = squeeze(await selectedText(page));
+  assert.ok(s2.length < squeeze(k3.text).length + squeeze(k4.text).length && squeeze(k3.text).endsWith(s2.slice(0, Math.min(s2.length, 10))), `released between lines: ${s2.slice(0, 300)}`);
+  // A drag starting on text, as before: from the middle of a line to the middle of the one two below.
+  await page.eval('getSelection().removeAllRanges()');
+  await page.drag((k.left + k.right) / 2, (k.top + k.bottom) / 2, (k2.left + k2.right) / 2, (k2.top + k2.bottom) / 2, 12);
+  const s3 = squeeze(await selectedText(page));
+  assert.ok(s3.includes(squeeze(k1.text)) && squeeze(k.text).endsWith(s3.slice(0, s3.indexOf(squeeze(k1.text)))) && s3.length < squeeze(k.text).length + squeeze(k1.text).length + squeeze(k2.text).length, `on text: ${s3.slice(0, 300)}`);
+  // The last page: a drag up from the blank space below its last line.
+  const last = await page.eval('document.querySelectorAll(".pdf-page").length');
+  await scrollToPage(page, last, 0);
+  await page.waitFor(`document.querySelectorAll('.pdf-page[data-page="${last}"] .textLayer span').length > 3`);
+  const pr = await pageRect(page, last);
+  const ll = (await pageLines(page, last)).filter((l) => l.right - l.left > 100);
+  const body = ll.filter((l) => l.bottom < pr.bottom - 40);
+  const end = body[body.length - 1];
+  const up = body[body.length - 3];
+  const blankY = Math.min(end.bottom + 60, pr.bottom - 20);
+  await page.eval(`document.querySelector('.pdf-scroll').scrollTop += ${Math.max(0, blankY - view.bottom + 40)}`);
+  await new Promise((r) => setTimeout(r, 300));
+  const shift = await page.eval(`document.querySelector('.pdf-page[data-page="${last}"]').getBoundingClientRect().top`) - pr.top;
+  assert.ok(await page.eval(`!document.elementFromPoint(${(end.left + end.right) / 2}, ${blankY + shift}).closest('.textLayer span')`), 'the press is below the text');
+  await page.eval('getSelection().removeAllRanges()');
+  await page.drag((end.left + end.right) / 2, blankY + shift, (up.left + up.right) / 2, (up.top + up.bottom) / 2 + shift, 12);
+  const s4 = squeeze(await selectedText(page));
+  assert.ok(s4.endsWith(squeeze(end.text)), `ends at the end of the last line: ${s4.slice(-200)}`);
+  assert.ok(s4.length < squeeze(up.text).length + squeeze(body[body.length - 2].text).length + squeeze(end.text).length, `starts in the middle of the line dragged to: ${s4.slice(0, 200)}`);
+  assert.ok(!s4.includes(squeeze(ll[0].text)), 'not from the top of the page');
+  assert.equal(await page.eval(`document.querySelectorAll('.textLayer.selecting').length`), 0);
+  assert.deepEqual(page.errors, []);
+});
+
+const codeShown = `!!document.querySelector('.split-a:not(.split-prepared) .tex-pane .cm-editor')`;
+const codeLine = (page) => page.eval(`(document.querySelector('.split-a:not(.split-prepared) .tex-pane .cm-activeLineGutter') || {}).textContent || null`);
+test('Cmd/Ctrl+click on the PDF: the split view before the source lookup returns, then the code at the line; nothing found: back to the PDF view with the message', { skip: paperSkip }, async () => {
+  await buildPaper('citepaper/paper.tex', CITE_PAPER);
+  const lookup = { held: false, fail: false, waiters: [], requests: 0 };
+  const intercept = async (url, method) => {
+    if (!url.includes('/api/paper/reverse') || method !== 'POST') return null;
+    lookup.requests += 1;
+    if (lookup.held) await new Promise((r) => lookup.waiters.push(r));
+    if (lookup.fail) return { status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ found: false, reason: 'No source location at this point' }) };
+    return null;
+  };
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('citepaper/paper.tex')}`, { intercept });
+  await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Results'))`, 20000);
+  // The code is prepared while the PDF is read, hidden.
+  await page.waitFor(`!!document.querySelector('.split-a.split-prepared .cm-editor')`, 15000);
+  assert.equal(await page.eval(codeShown), false);
+  await scrollToPage(page, 1, 0);
+  const r = await wordsRect(page, 'bound', 'bound', 'holds');
+  lookup.held = true;
+  await page.clickAt(r.left + 2, (r.top + r.bottom) / 2, { modifiers: 2 });
+  // The split view while the lookup is still on its way.
+  await page.waitFor(codeShown, 5000);
+  assert.equal(lookup.waiters.length, 1, 'the lookup has not returned');
+  // It returns: the code at the line.
+  lookup.held = false; for (const w of lookup.waiters.splice(0)) w();
+  await page.waitFor(`(document.querySelector('.split-a:not(.split-prepared) .tex-pane .cm-activeLineGutter') || {}).textContent === '3'`, 10000);
+
+  // Nothing found (after the split view appeared): the PDF view again, with the message.
+  await page.click('[data-view=pdf]');
+  await page.waitFor(`!${codeShown}`);
+  lookup.held = true; lookup.fail = true;
+  const n = lookup.requests;
+  await page.clickAt(r.left + 2, (r.top + r.bottom) / 2, { modifiers: 2 });
+  await page.waitFor(codeShown, 5000);
+  assert.equal(lookup.requests, n + 1);
+  lookup.held = false; for (const w of lookup.waiters.splice(0)) w();
+  await page.waitFor(`!${codeShown} && [...document.querySelectorAll('.toast.error')].some((t) => t.textContent.includes('No source location at this point'))`, 10000);
+  // Without a wait, nothing found: no split view at all, the message.
+  const shown = await page.eval(`[...document.querySelectorAll('.toast')].map((t) => t.dataset.toastId)`);
+  await page.clickAt(r.left + 2, (r.top + r.bottom) / 2, { modifiers: 2 });
+  await page.waitFor(`[...document.querySelectorAll('.toast.error')].some((t) => !${q(shown)}.includes(t.dataset.toastId) && t.textContent.includes('No source location at this point'))`, 10000);
+  assert.equal(await page.eval(codeShown), false);
+  lookup.fail = false;
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+/** Client rectangle of `text` in the visible code pane's line that contains it. */
+const codeRect = (page, text) => page.waitFor(`(() => {
+  const line = [...document.querySelectorAll('.split-a:not(.split-prepared) .cm-line')].find((l) => l.textContent.includes(${q(text)}));
+  if (!line) return null;
+  const w = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    const i = n.nodeValue.indexOf(${q(text)});
+    if (i < 0) continue;
+    const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + ${q(text)}.length);
+    const b = r.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+  }
+  return null;
+})()`);
+const codeSelection = (page) => page.eval(`(() => { const s = window.getSelection(); return s && document.querySelector('.split-a:not(.split-prepared) .cm-content').contains(s.anchorNode) ? s.toString() : null; })()`);
+test('after Cmd/Ctrl+click on the PDF, the line jumped to can be drag-selected right away and after the flash; search marks stay; no second jump', { skip: paperSkip }, async () => {
+  await buildPaper('citepaper/paper.tex', CITE_PAPER);
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('citepaper/paper.tex')}`);
+  await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Results'))`, 20000);
+  await scrollToPage(page, 1, 0);
+  const jump = async () => {
+    await scrollToPage(page, 1, 0);
+    const r = await wordsRect(page, 'bound', 'bound', 'holds');
+    await page.clickAt(r.left + 2, (r.top + r.bottom) / 2, { modifiers: 2 });
+    await page.waitFor(`(document.querySelector('.split-a:not(.split-prepared) .tex-pane .cm-activeLineGutter') || {}).textContent === '3'`, 10000);
+  };
+  const dragOver = async (text) => {
+    const a = await codeRect(page, text);
+    await page.drag(a.left + 1, (a.top + a.bottom) / 2, a.right - 1, (a.top + a.bottom) / 2);
+    await new Promise((res) => setTimeout(res, 100));
+    return codeSelection(page);
+  };
+  const marks = `!!document.querySelector('.split-a:not(.split-prepared) .cm-search-hit, .split-a:not(.split-prepared) .cm-search-current')`;
+  await jump();
+  // Right away (the line still flashing): a drag selects what it went over.
+  assert.equal(await dragOver('Results of'), 'Results of', 'right after the jump');
+  // After the flash: again.
+  await new Promise((res) => setTimeout(res, 1700));
+  assert.equal(await dragOver('the bound holds'), 'the bound holds', 'after the flash');
+  // The file changes on disk (reloaded): no second jump (the cursor, put on line 5, stays there).
+  const other = await codeRect(page, 'Another');
+  await page.clickAt(other.left + 2, (other.top + other.bottom) / 2);
+  await page.waitFor(`(document.querySelector('.split-a:not(.split-prepared) .cm-activeLineGutter') || {}).textContent === '5'`);
+  const file = path.join(repo, 'citepaper', 'paper.tex');
+  fs.writeFileSync(file, `${CITE_PAPER}\n`);
+  await page.waitFor(`[...document.querySelectorAll('.split-a:not(.split-prepared) .cm-line')].length > ${CITE_PAPER.split('\n').length}`, 5000);
+  await new Promise((res) => setTimeout(res, 800));
+  assert.equal(await codeLine(page), '5', 'no jump after a reload');
+  fs.writeFileSync(file, CITE_PAPER);
+  await new Promise((res) => setTimeout(res, 1000));
+
+  // With search marks ("paragraph", line 5): the flash leaves them, and the search does not take the selection back.
+  await page.click('[data-view=pdf]');
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-action=find]');
+  await page.waitFor('!!document.querySelector(".findbar .find-input")');
+  await page.eval(`document.querySelector('.findbar .find-input').focus()`);
+  await page.type('paragraph');
+  await page.waitFor(marks.replaceAll(':not(.split-prepared)', '.split-prepared'), 5000);
+  await jump();
+  assert.ok(await page.eval(marks), 'the search marks stay during the flash');
+  assert.equal(await dragOver('Results of'), 'Results of', 'right after the jump, with a search');
+  await new Promise((res) => setTimeout(res, 1700));
+  assert.ok(await page.eval(marks), 'the search marks stay after the flash');
+  assert.equal(await dragOver('the bound holds'), 'the bound holds', 'after the flash, with a search');
+  // A file changes in the repository (an agent, a build): the search is run again, and moves nothing.
+  fs.writeFileSync(path.join(repo, 'citepaper', 'notes.txt'), `${Date.now()}\n`);
+  await new Promise((res) => setTimeout(res, 1500));
+  assert.equal(await codeSelection(page), 'the bound holds', 'the search does not take the selection back');
+  fs.rmSync(path.join(repo, 'citepaper', 'notes.txt'), { force: true });
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+const FILLER = (n, from = 1) => Array.from({ length: n }, (_, i) => `Filler paragraph ${i + from} goes on for a while so that its lines break and the page fills up with ordinary words.\n`).join('\n');
+const POPUP_PAPER = String.raw`\documentclass{article}
+\begin{document}
+` + FILLER(12) + String.raw`
+\noindent Pivotword alpha bravo charlie\hfill Endword
+
+\noindent Secondword delta echo\hfill Sideword
+
+` + FILLER(24, 13) + String.raw`
+\end{document}
+`;
+/** Client rectangle of `word` in the PDF text layer (any page). */
+const pdfWord = (page, word) => page.waitFor(`(() => {
+  for (const s of document.querySelectorAll('.textLayer span')) {
+    const n = s.firstChild; if (!n || n.nodeType !== 3) continue;
+    const i = n.nodeValue.indexOf(${q(word)}); if (i < 0) continue;
+    const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + ${q(word)}.length);
+    const b = r.getBoundingClientRect(); if (!b.width) continue;
+    return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+  }
+  return null;
+})()`);
+/** Scroll the PDF so that `word` is at this fraction of the visible area's height. */
+async function wordAt(page, word, frac) {
+  const w = await pdfWord(page, word);
+  await page.eval(`(() => { const sc = document.querySelector('.pdf-scroll'); const a = sc.getBoundingClientRect(); sc.scrollTop += ${(w.top + w.bottom) / 2} - (a.top + a.height * ${frac}); })()`);
+  await new Promise((r) => setTimeout(r, 400));
+  return pdfWord(page, word);
+}
+const rectOf = (page, sel) => page.eval(`(() => { const e = document.querySelector(${q(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, scrollH: e.scrollHeight, clientH: e.clientHeight, side: e.dataset.side, align: e.dataset.align }; })()`);
+/** A text Note on `word`, its popup open: { popup, sel (the Note's mark), area }. */
+async function wordNote(page, word) {
+  if (!(await page.eval(`document.querySelector('[data-pdf-toolbar] [data-tool=text]').classList.contains('on')`))) await clickInPlace(page, '[data-pdf-toolbar] [data-tool=text]');
+  const w = await pdfWord(page, word);
+  const y = (w.top + w.bottom) / 2;
+  await page.drag(w.left + 1, y, w.right - 1, y);
+  await page.waitFor(`!!document.querySelector('.note-popup') && getComputedStyle(document.querySelector('.note-popup')).visibility === 'visible'`, 15000);
+  return { popup: await rectOf(page, '.note-popup'), sel: await rectOf(page, '.pdf-note-anchor:last-of-type'), area: await rectOf(page, '.pdf-scroll') };
+}
+/** Click an element where it is (page.click scrolls it to the centre first). */
+async function clickInPlace(page, sel) {
+  const r = await rectOf(page, sel);
+  await page.clickAt((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+}
+const inside = (r, a) => r.top >= a.top - 0.5 && r.bottom <= a.bottom + 0.5 && r.left >= a.left - 0.5 && r.right <= a.right + 0.5;
+const near = (a, b, d = 1.5) => Math.abs(a - b) <= d;
+
+test('Note popups: above a Note in the lower half, below one in the upper half, right-aligned on the right, beside the selection without room; anchored and scrolling inside', { skip: paperSkip }, async () => {
+  await buildPaper('popuppaper/paper.tex', POPUP_PAPER);
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  let page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`);
+  await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Pivotword'))`, 20000);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+
+  // Lower half: above, wholly inside the document area.
+  await wordAt(page, 'Pivotword', 0.8);
+  let n = await wordNote(page, 'Pivotword');
+  assert.equal(n.popup.side, 'above');
+  assert.ok(inside(n.popup, n.area), `inside: ${JSON.stringify(n)}`);
+  assert.ok(n.popup.bottom <= n.sel.top - 9, 'above the selection');
+  assert.equal(n.popup.align, 'left', 'a Note on the left: left edges');
+  assert.ok(near(n.popup.left, n.sel.left), 'left edges line up');
+  // Switching Code/PDF and dragging a handle: the bottom edge, the selection and the document stay.
+  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
+  const still = async (label) => {
+    await new Promise((r) => setTimeout(r, 300));
+    const p = await rectOf(page, '.note-popup'); const s = await rectOf(page, '.pdf-note-anchor:last-of-type');
+    assert.ok(near(p.bottom, n.popup.bottom) && near(s.top, n.sel.top) && near(s.left, n.sel.left), `${label}: ${JSON.stringify({ p, s, before: n })}`);
+    assert.equal(p.side, 'above', label);
+  };
+  const top0 = await page.eval(`document.querySelector('.pdf-scroll').scrollTop`);
+  await clickInPlace(page, '.note-popup [data-quote-as=pdf]');
+  await still('PDF');
+  await clickInPlace(page, '.note-popup [data-quote-as=code]');
+  await page.waitFor(`!!document.querySelector('.note-popup .quote-handle.end')`, 10000);
+  await still('Code');
+  const h = await rectOf(page, '.note-popup .quote-handle.end');
+  await page.drag(h.left + 2, (h.top + h.bottom) / 2, h.left - 40, (h.top + h.bottom) / 2, 10);
+  await still('a handle dragged');
+  assert.equal(await page.eval(`document.querySelector('.pdf-scroll').scrollTop`), top0, 'the document did not scroll');
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup')`);
+
+  // Upper half: below.
+  await wordAt(page, 'Secondword', 0.2);
+  n = await wordNote(page, 'Secondword');
+  assert.equal(n.popup.side, 'below');
+  assert.ok(n.popup.top >= n.sel.bottom + 9 && inside(n.popup, n.area), JSON.stringify(n));
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup')`);
+
+  // On the right: right edges line up, inside the visible area.
+  await wordAt(page, 'Endword', 0.3);
+  n = await wordNote(page, 'Endword');
+  assert.equal(n.popup.align, 'right');
+  assert.ok(near(n.popup.right, n.sel.right) && inside(n.popup, n.area), JSON.stringify(n));
+  await page.key('Escape', 'Escape', 27);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+
+  // A short window: no room above or below; beside the selection (the wider side), its top level with it; the rest scrolls inside.
+  page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`, { height: 400 });
+  await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Sideword'))`, 20000);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+  await wordAt(page, 'Sideword', 0.5);
+  n = await wordNote(page, 'Sideword');
+  assert.ok(n.area.bottom - n.area.top < 2 * 258, `a short area: ${JSON.stringify(n.area)}`);
+  assert.equal(n.popup.side, 'left', JSON.stringify(n));
+  assert.ok(n.popup.right <= n.sel.left - 9 && near(n.popup.top, n.sel.top, 2) && inside(n.popup, n.area), JSON.stringify(n));
+  assert.ok(n.popup.scrollH > n.popup.clientH, 'taller content scrolls inside the popup');
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+test('Note cards: only a preview of what is sent and the prompt; the preview opens the popup on the document, and follows the range and the kind chosen there', { skip: paperSkip }, async () => {
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await openNotePaper('text');
+  await textNote(page, 'charlie', 'charlie', 'echo');
+  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
+  const sent = await sentPart(page);
+  assert.equal(sent, 'charlie delta echo');
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup')`);
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  const card = '.agent-panel .note-card.card';
+  await page.waitFor(`!!document.querySelector(${q(card)})`);
+  if (await page.eval(`document.querySelector(${q(card)}).classList.contains('collapsed')`)) await page.click(card);
+  const preview = `${card} .note-preview-text`;
+  await page.waitFor(`!!document.querySelector(${q(preview)})`);
+  // No switch, handles, Reset or context; the title row and the prompt stay.
+  assert.deepEqual(await page.eval(`['.quote-as', '.quote-handle', '.reset-range', '.source-quote', '.quote-rows'].filter((s) => document.querySelector(${q(card)} + ' ' + s))`), []);
+  assert.ok(await page.eval(`!!document.querySelector(${q(`${card} .note-head .note-num`)}) && !!document.querySelector(${q(`${card} .note-input`)})`));
+  assert.deepEqual(await page.eval(`(() => { const e = document.querySelector(${q(preview)}); return [e.dataset.kind, e.textContent]; })()`), ['code', sent]);
+  // The preview opens the popup on the document.
+  await page.click(preview);
+  await page.waitFor(`!!document.querySelector('.note-popup .source-quote .quote-handle.end')`, 10000);
+  // A narrower range there: the card follows.
+  await page.eval(`document.querySelector('.note-popup .quote-handle.end').focus()`);
+  await page.key('ArrowLeft', 'ArrowLeft', 37);
+  assert.equal(await sentPart(page), 'charlie delta');
+  await page.waitFor(`document.querySelector(${q(preview)}).textContent === 'charlie delta'`);
+  await page.eval(`document.activeElement.blur()`); // a focused handle shows the context over the popup
+  await page.waitFor(`!document.querySelector('.note-popup .source-quote.pressed')`);
+  // PDF: the PDF text; Screenshot: a thumbnail.
+  await clickInPlace(page, '.note-popup [data-quote-as=pdf]');
+  await page.waitFor(`(() => { const e = document.querySelector(${q(preview)}); return !!e && e.dataset.kind === 'text' && e.textContent === 'charlie delta echo'; })()`);
+  await clickInPlace(page, '.note-popup [data-quote-as=screenshot]');
+  await page.waitFor(`!!document.querySelector(${q(`${card} .note-preview.shot img.note-shot`)})`, 10000);
+  await page.key('Escape', 'Escape', 27);
+  await page.click('[data-pdf-toolbar] [data-tool=normal]');
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+/** Click the first visible element matching sel, where it is. */
+async function clickVisible(page, sel) {
+  const r = await page.waitFor(`(() => { const e = [...document.querySelectorAll(${q(sel)})].find((x) => x.offsetParent); if (!e) return null; const b = e.getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 }; })()`);
+  await page.clickAt(r.x, r.y);
+}
+const visibleEl = (sel, expr) => `(() => { const e = [...document.querySelectorAll(${q(sel)})].find((x) => x.offsetParent); return e ? ${expr} : null; })()`;
+
+test('Markdown task lists: a click in the preview ticks the box in the file (split and preview), Cmd/Ctrl+Z undoes it; a read-only file\'s boxes cannot be clicked', { skip }, async () => {
+  const TASKS = '# Tasks\n\n- [ ] alpha\n- [x] bravo\n\nText after the list.\n';
+  const file = path.join(repo, 'tasks.md');
+  fs.writeFileSync(file, TASKS);
+  const outside = path.join(tmp, 'outside-tasks');
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(outside, 'ro.md'), '- [ ] locked\n');
+  try { fs.symlinkSync(path.join(outside, 'ro.md'), path.join(repo, 'ro-tasks.md')); } catch { /* there */ }
+  const page = await openPage(['tasks.md']);
+  const box = (line) => `.md-doc li[data-line="${line}"] > input.md-task`;
+  const onDisk = () => fs.readFileSync(file, 'utf8');
+  const until = async (cond, label) => { const end = Date.now() + 8000; while (!cond()) { if (Date.now() > end) assert.fail(`${label}: ${JSON.stringify(onDisk())}`); await new Promise((r) => setTimeout(r, 100)); } };
+  const UNDO = ['z', 'KeyZ', 90, process.platform === 'darwin' ? 4 : 2];
+
+  // Split: the file and the source beside it.
+  await clickVisible(page, '[data-view=split]');
+  await page.waitFor(`[...document.querySelectorAll('.md-source .cm-line')].some((l) => l.textContent === '- [ ] alpha')`);
+  await page.waitFor(visibleEl(box(3), '!e.disabled'));
+  await clickVisible(page, box(3));
+  await until(() => onDisk() === TASKS.replace('- [ ] alpha', '- [x] alpha'), 'ticked');
+  await page.waitFor(`[...document.querySelectorAll('.md-source .cm-line')].some((l) => l.textContent === '- [x] alpha')`);
+  await page.waitFor(visibleEl(box(3), 'e.checked'));
+  await clickVisible(page, box(3));
+  await until(() => onDisk() === TASKS, 'unticked');
+  await clickVisible(page, box(3));
+  await until(() => onDisk() === TASKS.replace('- [ ] alpha', '- [x] alpha'), 'ticked again');
+  await page.key(...UNDO);
+  await until(() => onDisk() === TASKS, 'undone in split');
+
+  // Preview only (no editor): the same, through the file's history.
+  await clickVisible(page, '[data-view=preview]');
+  await page.waitFor(`!document.querySelector('.md-source .cm-editor')`);
+  await page.waitFor(visibleEl(box(4), '!e.disabled && e.checked'));
+  const top = await page.eval(visibleEl('.md-scroll', 'e.scrollTop'));
+  await clickVisible(page, box(4));
+  await until(() => onDisk() === TASKS.replace('- [x] bravo', '- [ ] bravo'), 'unticked in the preview');
+  await page.waitFor(visibleEl(box(4), '!e.checked'));
+  assert.equal(await page.eval(visibleEl('.md-scroll', 'e.scrollTop')), top, 'the page does not jump');
+  await page.key(...UNDO);
+  await until(() => onDisk() === TASKS, 'undone in the preview');
+  await page.waitFor(visibleEl(box(4), 'e.checked'));
+  await clickVisible(page, '[data-view=split]');
+
+  // A read-only file: disabled, "Read-only", a click changes nothing.
+  await page.click(`.panel-body.tree .tree-row[data-path="ro-tasks.md"]`);
+  await page.waitFor(visibleEl(box(1), 'e.disabled && e.title === "Read-only"'));
+  await clickVisible(page, box(1));
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(fs.readFileSync(path.join(outside, 'ro.md'), 'utf8'), '- [ ] locked\n');
+  assert.equal(await page.eval(visibleEl(box(1), 'e.checked')), false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('Settings home: Reset WebAiTeX state for this repository…, with the confirmation; it deletes .webaitex-local/ and reopens the repository; not there without a repository', { skip }, async () => {
+  const other = path.join(tmp, 'reset-repo');
+  fs.mkdirSync(path.join(other, '.webaitex-local'), { recursive: true });
+  if (!fs.existsSync(path.join(other, '.git'))) execFileSync('git', ['init', '-q', other]);
+  fs.writeFileSync(path.join(other, 'notes.md'), '# Notes\n');
+  const marker = path.join(other, '.webaitex-local', 'marker.txt');
+  fs.writeFileSync(marker, 'old state\n');
+  const openSettings = (p) => p.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); return !!b; })()`);
+  let page = await newPage(`${base}/?repo=${encodeURIComponent(other)}`);
+  await page.waitFor('!!document.querySelector("[data-activity=files]")');
+  await openSettings(page);
+  const btn = '.settings-reset [data-action=reset-repo-state]';
+  await page.waitFor(`!!document.querySelector(${q(btn)})`);
+  assert.equal(await page.eval(`document.querySelector(${q(btn)}).title`), 'Delete this repository’s .webaitex-local/: tabs, reading positions, unsent drafts, its settings, review snapshots and build caches');
+  assert.ok(await page.eval(`!!document.querySelector('.settings-reset [data-action=restore-all-settings]')`), 'beside Restore all default settings');
+  await page.click(btn);
+  await page.waitFor(`!!document.querySelector('.modal .modal-title') && document.querySelector('.modal .modal-title').textContent.includes('reset-repo')`);
+  await page.click('.modal .modal-actions .btn.primary');
+  await page.waitFor(`[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('reset'))`, 10000);
+  assert.equal(fs.existsSync(marker), false, 'the old state is gone');
+  await page.waitFor('!!document.querySelector("[data-activity=files]")'); // the repository is open again
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  // No repository open: no such button.
+  page = await newPage(`${base}/`);
+  await new Promise((r) => setTimeout(r, 1000));
+  if (await openSettings(page)) {
+    await page.waitFor(`!!document.querySelector('.settings-reset')`);
+    assert.equal(await page.eval(`!!document.querySelector(${q(btn)})`), false);
+  }
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('tab shortcuts: the document pair switches document tabs from the prompt box (text and focus stay), the prompt pair switches prompt tabs from the document area; Settings lists all four, changeable', { skip }, async () => {
+  fs.writeFileSync(path.join(repo, 'tab-one.md'), '# One\n');
+  fs.writeFileSync(path.join(repo, 'tab-two.md'), '# Two\n');
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await openPage(['tab-one.md', 'tab-two.md']);
+  const ALT_SHIFT = 1 | 8;
+  const docTabs = `[...document.querySelectorAll('[role=tab][data-tab-id]')]`;
+  const selectedDoc = () => page.eval(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true')`);
+  const selectedDraft = () => page.eval(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos || null`);
+  const n = await page.eval(`${docTabs}.length`);
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await page.waitFor('!!document.querySelector(".draft-plus")');
+  const box = '.agent-panel[data-agent=claude] textarea';
+  // Two prompt tabs.
+  await page.click(box);
+  await page.type('first draft');
+  await new Promise((r) => setTimeout(r, 600));
+  await page.eval(`document.querySelector('.draft-plus').click()`);
+  await page.waitFor('document.querySelectorAll(".draft-tab[role=tab]").length >= 2');
+  await page.click(box);
+  await page.type('second draft');
+  await new Promise((r) => setTimeout(r, 600));
+  // Focus in the prompt: Alt+Shift+S → the next document tab; the text, caret and focus stay.
+  await page.click(box);
+  const before = await page.eval(`(() => { const t = document.querySelector(${q(box)}); return { v: t.value, s: t.selectionStart }; })()`);
+  const d0 = await selectedDraft();
+  const i0 = await selectedDoc();
+  await page.key('S', 'KeyS', 83, ALT_SHIFT);
+  await page.waitFor(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true') === ${(i0 + 1) % n}`);
+  assert.deepEqual(await page.eval(`(() => { const t = document.querySelector(${q(box)}); return { v: t.value, s: t.selectionStart }; })()`), before, 'the prompt text stays');
+  assert.ok(await page.eval(`document.activeElement === document.querySelector(${q(box)})`), 'the prompt keeps the focus');
+  assert.equal(await selectedDraft(), d0, 'the prompt tabs stay');
+  await page.key('A', 'KeyA', 65, ALT_SHIFT);
+  await page.waitFor(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true') === ${i0}`);
+  // Focus in the document area: Alt+Shift+W → the next prompt tab, Alt+Shift+Q back; the document tab stays.
+  await page.click('[role=tab][data-tab-id][aria-selected=true]');
+  await page.key('W', 'KeyW', 87, ALT_SHIFT);
+  await page.waitFor(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos !== ${q(d0)}`);
+  assert.equal(await selectedDoc(), i0, 'the document tabs stay');
+  await page.key('Q', 'KeyQ', 81, ALT_SHIFT);
+  await page.waitFor(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos === ${q(d0)}`);
+  // Settings → Shortcuts: the four, each changeable.
+  await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
+  const pageId = await page.waitFor(`(() => { const b = [...document.querySelectorAll('.settings-cat')].find((x) => /shortcut/i.test(x.textContent)); return b ? b.dataset.page : null; })()`);
+  await page.click(`.settings-cat[data-page=${q(pageId)}]`);
+  await page.waitFor(`document.body.textContent.includes('Prompt: Next tab')`);
+  const rows = await page.eval(`(() => [...document.querySelectorAll('.shortcut-row[data-action]')].map((r) => ({ id: r.dataset.action, text: r.textContent, edit: !!r.querySelector('button.key-capture') })))()`);
+  for (const [id, label, where] of [['prevTab', 'Documents: Previous tab', 'Document tabs, wherever the focus is'], ['nextTab', 'Documents: Next tab', 'Document tabs, wherever the focus is'],
+    ['prevPromptTab', 'Prompt: Previous tab', 'The current agent panel’s prompt tabs, wherever the focus is'], ['nextPromptTab', 'Prompt: Next tab', 'The current agent panel’s prompt tabs, wherever the focus is']]) {
+    const r = rows.find((x) => x.id === id);
+    assert.ok(r, `${id} listed: ${JSON.stringify(rows.map((x) => x.id))}`);
+    assert.ok(r.text.includes(label) && r.text.includes(where), `${id}: ${r.text}`);
+    assert.ok(r.edit, `${id} changeable`);
+  }
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('icons and avatar: a 1000×400 SVG uploaded as Codex\'s icon is stored as a PNG of at most 256×256 and shows in the sidebar, panel title, Agents list and the reply mark (also over GPT); Remove brings GPT back; the avatar: default, Delete, Restore default', { skip }, async () => {
+  const api = (method, url, body) => fetch(`${base}${url}`, { method, headers: { 'Content-Type': 'application/json', Origin: base }, body: body && JSON.stringify(body) });
+  const settings = async () => (await (await fetch(`${base}/api/settings`)).json()).settings;
+  const reset = { codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' } };
+  await api('PUT', '/api/settings', { agentAppearance: { ...reset, codex: { enabled: true, name: '', icon: '' } }, userAvatar: 'default' });
+  try {
+    // A reply recorded with a GPT model name: the GPT mark beside it.
+    fs.writeFileSync(scripts, JSON.stringify([{ model: 'gpt-5', blocks: [{ type: 'text', text: 'A reply for the icon test.' }] }]));
+    const page = await openPage([]);
+    await sendToClaude(page, 'Icon test message');
+    await page.waitFor(`[...document.querySelectorAll('.msg.assistant')].some((m) => /A reply for the icon test/.test(m.textContent))`, 20000);
+    await idle(page);
+    const lastMark = `[...document.querySelectorAll('.msg.assistant')].filter((m) => /A reply for the icon test/.test(m.textContent)).pop().querySelector('.reply-mark')`;
+    await page.waitFor(`(() => { const m = ${lastMark}; const i = m && m.querySelector('img'); return i && /openai/.test(i.getAttribute('src')); })()`);
+    // The default avatar on the user's message, as an <img> of user-avatar.svg that loaded.
+    const userMark = `[...document.querySelectorAll('.msg.user')].filter((m) => /Icon test message/.test(m.textContent)).pop().querySelector('.user-mark')`;
+    await page.waitFor(`(() => { const i = (${userMark}).querySelector('img'); return i && i.getAttribute('src') === '/user-avatar.svg' && i.complete && i.naturalWidth > 0; })()`);
+
+    // Settings → Agents → Codex: upload the SVG.
+    await openAgentList(page);
+    await page.click('.settings-cat.agent-entry[data-agent=codex]');
+    await page.waitFor('!!document.querySelector("[data-setting=agent-icon] [data-action=upload-icon]")', 30000);
+    assert.match(await page.eval(`document.querySelector('#agent-appearance [data-note=icon-library] a').href`), /^https:\/\/lobehub\.com\/icons/);
+    const svg = path.join(tmp, 'wide-logo.svg');
+    fs.writeFileSync(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="400"><rect width="1000" height="400" fill="#e0457b"/></svg>');
+    await page.chooseFile([svg], () => page.click('[data-setting=agent-icon] [data-action=upload-icon]'));
+    let icon = '';
+    for (let i = 0; i < 50 && !icon; i++) { icon = (await settings()).agentAppearance.codex.icon; if (!icon) await new Promise((r) => setTimeout(r, 100)); }
+    assert.match(icon, /^[0-9a-f]{20}\.png$/);
+    // Stored: a PNG of at most 256 × 256 (256 × 256, the logo centred and undistorted: transparent above and below).
+    const stored = fs.readFileSync(path.join(cfg, 'icons', icon));
+    assert.equal(stored.subarray(1, 4).toString(), 'PNG');
+    const [w, h] = [stored.readUInt32BE(16), stored.readUInt32BE(20)];
+    assert.ok(w <= 256 && h <= 256, `${w}×${h}`);
+    const alpha = await page.eval(`new Promise((resolve) => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); const a = (px, py) => x.getImageData(px, py, 1, 1).data[3]; resolve({ w: im.width, top: a(128, 30), mid: a(128, 128), left: a(2, 128), bottom: a(128, 226) }); }; im.src = '/api/icons?name=${icon}'; })`);
+    assert.deepEqual(alpha, { w: 256, top: 0, mid: 255, left: 255, bottom: 0 });
+    // Shown: the preview, the sidebar, the panel title, the Agents list's model half.
+    await page.waitFor(`!!document.querySelector('[data-setting=agent-icon] .image-preview [data-uploaded-icon="${icon}"]')`);
+    await page.waitFor(`!!document.querySelector('[data-activity=codex] [data-uploaded-icon="${icon}"]')`);
+    await page.click('.settings-back');
+    await page.waitFor(`!!document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-icon=model][data-uploaded-icon="${icon}"]')`);
+    await page.click('[data-activity=codex]');
+    await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=codex] .agent-icon [data-uploaded-icon="${icon}"]')`);
+    assert.ok(await page.eval(`document.querySelector('.agent-panel[data-agent=codex] .agent-icon img').naturalWidth > 0`), 'the image loads');
+    // The reply mark (the test server's agent is the fake Claude Code): the custom icon replaces the GPT mark.
+    assert.ok((await api('PUT', '/api/settings', { agentAppearance: { claude: { enabled: true, icon } } })).ok);
+    await page.click('[data-activity=claude]');
+    await page.waitFor(`!!(${lastMark}).querySelector('[data-uploaded-icon="${icon}"]')`);
+    // Remove (Settings → Agents → Codex): GPT's mark comes back.
+    await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
+    await page.waitFor('!!document.querySelector(".settings-back, .settings-cat")');
+    await openAgentList(page);
+    await page.click('.settings-cat.agent-entry[data-agent=codex]');
+    await page.waitFor('!!document.querySelector("[data-setting=agent-icon] [data-action=remove-icon]:not([disabled])")', 30000);
+    await page.click('[data-setting=agent-icon] [data-action=remove-icon]');
+    await page.waitFor(`!document.querySelector('[data-activity=codex] [data-uploaded-icon]') && !!document.querySelector('[data-activity=codex] svg')`);
+    assert.equal((await settings()).agentAppearance.codex.icon, '');
+    assert.ok((await api('PUT', '/api/settings', { agentAppearance: { claude: { icon: '' } } })).ok);
+    await page.click('[data-activity=claude]');
+    await page.waitFor(`(() => { const i = (${lastMark}).querySelector('img'); return i && /openai/.test(i.getAttribute('src')) && !(${lastMark}).querySelector('[data-uploaded-icon]'); })()`);
+
+    // The avatar: Delete leaves no avatar; Restore default brings it back.
+    await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
+    for (let i = 0; i < 4; i++) { if (!(await page.eval(`(() => { const b = document.querySelector('.settings-back'); if (b) b.click(); return !!b; })()`))) break; await new Promise((r) => setTimeout(r, 100)); }
+    await page.click('.settings-cat[data-page="ui"]');
+    await page.waitFor(`document.querySelector('[data-setting=user-avatar] .image-preview').dataset.preview === 'default'`);
+    assert.ok(await page.eval(`document.querySelector('[data-setting=user-avatar] [data-action=restore-avatar]').disabled`));
+    await page.click('[data-setting=user-avatar] [data-action=delete-avatar]');
+    await page.waitFor(`document.querySelector('[data-setting=user-avatar] .image-preview').dataset.preview === 'none'`);
+    assert.equal((await settings()).userAvatar, null);
+    await page.click('[data-activity=claude]');
+    await page.waitFor(`(() => { const m = ${userMark}; return !m || !m.querySelector('img'); })()`);
+    await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
+    await page.waitFor('!!document.querySelector("[data-setting=user-avatar] [data-action=restore-avatar]")');
+    await page.click('[data-setting=user-avatar] [data-action=restore-avatar]');
+    await page.waitFor(`document.querySelector('[data-setting=user-avatar] .image-preview').dataset.preview === 'default'`);
+    assert.equal((await settings()).userAvatar, 'default');
+    await page.click('[data-activity=claude]');
+    await page.waitFor(`!!(${userMark}).querySelector('img[src="/user-avatar.svg"]')`);
+    // The server refuses what isn't a PNG, and a PNG that is too big.
+    const put = (body) => fetch(`${base}/api/icons`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', Origin: base }, body });
+    assert.equal((await put(fs.readFileSync(svg))).status, 400);
+    assert.equal((await put(pngIcon(300, 300))).status, 400);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  } finally {
+    await api('PUT', '/api/settings', { agentAppearance: reset, userAvatar: 'default' });
+    fs.writeFileSync(scripts, '[]');
   }
 });

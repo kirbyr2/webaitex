@@ -63,8 +63,8 @@ let browser = null;
 test.before(async () => { if (!skip) browser = await (await fixture()).launchBrowser(CHROME); });
 test.after(async () => { if (browser) await browser.close(); });
 
-const open = async (state) => {
-  const page = await browser.newPage(PAGE, { init: stub(state) });
+const open = async (state, { height } = {}) => {
+  const page = await browser.newPage(PAGE, { init: stub(state), ...(height ? { height } : {}) });
   await page.waitFor('!document.getElementById("app").hidden');
   return page;
 };
@@ -121,6 +121,48 @@ test('the rows: Connect and a ⋯ menu each, a click on the address edits, "This
     await page.click('li[data-id="v"] .addr');
     assert.equal(await page.eval('document.querySelector("h1").textContent'), S.editTitle.replace('{address}', 'tex.example.org'));
     assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+/** Each item of the open menu inside the window, and the item itself under its centre (elementFromPoint). */
+const menuItems = (page) => page.eval(`[...document.querySelectorAll('.pop button')].map((b) => {
+  const r = b.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return { text: b.textContent, inside: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth, hit: !!hit && (hit === b || b.contains(hit)) };
+})`);
+test('the ⋯ menu is inside the window and every item can be clicked; in a short window it opens upward; so does + Add Server', { skip }, async () => {
+  // One server, in the server window's size: the menu is not cut off by the list.
+  let page = await open({ servers: [VPS], defaultId: 'v' }, { height: 640 });
+  try {
+    await page.click('li[data-id="v"] .more');
+    const items = await menuItems(page);
+    assert.deepEqual(items.map((i) => i.text), [S.editServer, S.noDefault, S.clearCookies, S.removeMenu]);
+    for (const i of items) assert.ok(i.inside && i.hit, `${i.text}: ${JSON.stringify(i)}`);
+    assert.equal(await page.eval(`document.querySelector('.pop').classList.contains('up')`), false, 'below, where it fits');
+    // A click on the last item reaches it.
+    const r = await page.eval(`(() => { const b = [...document.querySelectorAll('.pop button')].at(-1).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+    await page.clickAt(r.x, r.y);
+    assert.deepEqual((await calls(page)).at(-1), ['remove', 'v']);
+  } finally { await page.close(); }
+  // A short window, the last of several rows: above its button, inside the window.
+  const many = ['a', 'b', 'c', 'd', 'e'].map((id, i) => server({ id, kind: 'remote', address: { protocol: 'https', host: `s${i}.example.org`, port: 443 }, display: `s${i}.example.org` }));
+  page = await open({ servers: many }, { height: 420 });
+  try {
+    await page.eval(`document.querySelector('li[data-id="e"] .more').scrollIntoView({ block: 'end' })`);
+    const b = await page.eval(`(() => { const r = document.querySelector('li[data-id="e"] .more').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, top: r.top }; })()`);
+    await page.clickAt(b.x, b.y);
+    await page.waitFor(`!!document.querySelector('li[data-id="e"] .pop')`);
+    assert.equal(await page.eval(`document.querySelector('.pop').classList.contains('up')`), true, 'opens upward');
+    const pop = await page.eval(`(() => { const r = document.querySelector('.pop').getBoundingClientRect(); return { bottom: r.bottom }; })()`);
+    assert.ok(pop.bottom <= b.top, 'above its button');
+    for (const i of await menuItems(page)) assert.ok(i.inside && i.hit, `${i.text}: ${JSON.stringify(i)}`);
+    await page.key('Escape', 'Escape', 27);
+    // + Add Server below the list, at the bottom of the short window: the same rule.
+    await page.eval(`document.getElementById('add-server').scrollIntoView({ block: 'end' })`);
+    const a = await page.eval(`(() => { const r = document.getElementById('add-server').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await page.clickAt(a.x, a.y);
+    await page.waitFor(`!!document.querySelector('.actions .pop')`);
+    assert.equal(await page.eval(`document.querySelector('.actions .pop').classList.contains('up')`), true, '+ Add Server opens upward');
+    for (const i of await menuItems(page)) assert.ok(i.inside && i.hit, `${i.text}: ${JSON.stringify(i)}`);
   } finally { await page.close(); }
 });
 

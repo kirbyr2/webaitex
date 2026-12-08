@@ -194,6 +194,35 @@ async function saveStored(e) {
   try { await run; } finally { if (e.saving === run) e.saving = null; notify(e.key); }
 }
 
+/**
+ * An edit made outside the source editor (a task-list checkbox in the
+ * preview): change(text) gives { from, to, insert } or null. With the file's
+ * editor open (split), a change in that editor, saved like typing; otherwise
+ * an undoable change of the stored state, saved at once (a file changed on
+ * disk meanwhile is a conflict: the disk version is taken, nothing is
+ * overwritten). Resolves to whether the change was made.
+ */
+export async function editFile(repo, path, change) {
+  const e = entries.get(historyKey(repo, path));
+  if (!e) return false;
+  if (e.ready) await e.ready;
+  if (e.saving) await e.saving.catch(() => {});
+  if (!e.writable) return false;
+  if (e.view) {
+    const spec = change(e.view.state.doc.toString());
+    if (!spec) return false;
+    e.view.dispatch({ changes: spec, userEvent: 'input.preview', annotations: isolateHistory.of('full') });
+    return true;
+  }
+  if (!e.state) return false;
+  const spec = change(e.state.doc.toString());
+  if (!spec) return false;
+  e.state = e.state.update({ changes: spec, annotations: isolateHistory.of('full') }).state;
+  notify(e.key);
+  await saveStored(e);
+  return true;
+}
+
 function step(repo, path, which) {
   const e = entries.get(historyKey(repo, path));
   if (!e || !e.writable) return false;

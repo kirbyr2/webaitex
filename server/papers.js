@@ -12,6 +12,7 @@ import { repoFiles } from './fileindex.js';
 import { directiveProgram } from './encoding.js';
 import { texEnv } from './texenv.js';
 import { readStateFile } from './localstate.js';
+import { loadSynctexIndex, synctexIndex, synctexEditQuery, synctexViewQuery } from './synctex.js';
 
 // latexmk options for an engine named by a `% !TeX program` directive on the root.
 const ENGINE_FLAGS = { pdflatex: '-pdf', xelatex: '-pdfxe', lualatex: '-pdflua' };
@@ -222,7 +223,33 @@ function run(cmd, args, opts = {}) {
   });
 }
 
+/** The SyncTeX file `synctex` reads for a PDF: <name>.synctex(.gz) in the given folder, else beside the PDF. */
+export function synctexFileFor(pdf, synctexDir) {
+  const job = path.basename(pdf).replace(/\.pdf$/i, '');
+  for (const d of [synctexDir, path.dirname(pdf)]) {
+    if (!d) continue;
+    for (const ext of ['.synctex.gz', '.synctex']) {
+      const f = path.join(d, job + ext);
+      if (fs.existsSync(f)) return f;
+    }
+  }
+  return null;
+}
+/** The parsed SyncTeX data for a PDF when it is current; otherwise starts parsing it (for the next query) and returns null. */
+function synctexData(pdf, synctexDir) {
+  const file = synctexFileFor(pdf, synctexDir);
+  if (!file) return null;
+  const sx = synctexIndex(file);
+  if (!sx) loadSynctexIndex(file);
+  return sx;
+}
+
+// Forward and reverse searches answer from the parsed SyncTeX data
+// (server/synctex.js); before it is parsed, or when it cannot be, the
+// `synctex` command answers.
 export async function synctexForward(pdf, synctexDir, texAbs, line, column = 0) {
+  const sx = synctexData(pdf, synctexDir);
+  if (sx) return synctexViewQuery(sx, texAbs, line, 0, pdf);
   const args = ['view', '-i', `${line}:${column}:${texAbs}`, '-o', pdf];
   if (synctexDir) args.push('-d', synctexDir);
   const r = await run(loadConfig().synctexPath, args, { env: texEnv() });
@@ -241,6 +268,12 @@ export async function synctexForward(pdf, synctexDir, texAbs, line, column = 0) 
 }
 
 export async function synctexReverse(pdf, synctexDir, page, x, y) {
+  const sx = synctexData(pdf, synctexDir);
+  if (sx) {
+    const r = synctexEditQuery(sx, page, x, y)[0];
+    if (!r || !r.input || !r.line) return null;
+    return { input: path.normalize(r.input), line: r.line, column: r.column };
+  }
   const args = ['edit', '-o', `${page}:${x}:${y}:${pdf}`];
   if (synctexDir) args.push('-d', synctexDir);
   const r = await run(loadConfig().synctexPath, args, { env: texEnv() });
@@ -373,6 +406,11 @@ export class Paper extends EventEmitter {
     return null;
   }
 
+  /** Parse the SyncTeX data in the background, so the next search is a lookup. */
+  indexSynctex() {
+    setTimeout(() => { const f = this.synctexFile(); if (f) loadSynctexIndex(f); }, 50).unref?.();
+  }
+
   synctexFile() {
     for (const d of [this.outDir, this.auxDir]) {
       for (const ext of ['.synctex.gz', '.synctex']) {
@@ -400,6 +438,7 @@ export class Paper extends EventEmitter {
       const log = await fsp.readFile(path.join(this.auxDir, `${this.jobname}.log`), 'utf8');
       this.lastResult = { ok: fs.existsSync(this.pdfPath), log: '', diagnostics: parseLog(log, this.mainDir, this.repo), finishedAt: null };
     } catch { /* none */ }
+    this.indexSynctex();
     // Detect stale output.
     const v = this.pdfVersion();
     const builtWith = this.readEnvRecord()[this.root];
@@ -596,6 +635,7 @@ export class Paper extends EventEmitter {
     this.watchExternal();
     if (!ok && !pdfOk && pendingAtStart) this.pending = this.pending || false;
     this.state = 'idle';
+    this.indexSynctex();
     this.emit('built', this.lastResult);
     this.emit('state');
     const waiters = this.waiters.splice(0);

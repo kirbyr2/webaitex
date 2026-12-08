@@ -76,15 +76,20 @@ export function splitSwapped(tab, s = getState()) {
  * Swapping only reverses the visual order, so both panes keep their state.
  * `below` (the review panel) spans both panes.
  */
-export function SplitBody({ tab, source, rendered, showSource, showRendered, below = null }) {
+/**
+ * keepSource: the source pane stays built while hidden (a paper's code pane
+ * prepared ahead), laid out at the width it will have in the split.
+ */
+export function SplitBody({ tab, source, rendered, showSource, showRendered, keepSource = false, below = null }) {
   const swapped = useStore((s) => splitSwapped(tab, s));
   const ref = useRef();
   const ratio = tab.splitRatio || 0.5;
   const both = showSource && showRendered;
+  const hidden = !showSource && keepSource;
   return (
     <div class="paper-body" ref={ref}>
       <div class={`split ${swapped ? 'swapped' : ''}`}>
-        {showSource && <div key="source" style={{ flex: `${both ? ratio : 1} 1 0` }} class="split-a">{source}</div>}
+        {(showSource || keepSource) && <div key="source" style={hidden ? { width: `${ratio * 100}%` } : { flex: `${both ? ratio : 1} 1 0` }} class={`split-a${hidden ? ' split-prepared' : ''}`} aria-hidden={hidden || undefined} inert={hidden || undefined}>{source}</div>}
         {both && <Splitter onDrag={(e) => {
           const r = ref.current.getBoundingClientRect();
           const x = swapped ? r.right - e.clientX : e.clientX - r.left;

@@ -185,7 +185,7 @@ function createApp() {
     const run = async () => {
       const s = server(id);
       // The machine's architecture: an x64 app on arm64 hardware moves to the arm64 build.
-      const d = appDialog(t, { platform: process.platform, arch: machineArch({ arch: process.arch, translated: !!app.runningUnderARM64Translation }), run: !!(s && s.run), kind: kindOf(s), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, ...state });
+      const d = appDialog(t, { platform: process.platform, arch: machineArch({ arch: process.arch, translated: !!app.runningUnderARM64Translation }), run: !!(s && s.run), kind: kindOf(s), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, exe: app.isPackaged ? process.execPath : null, ...state });
       // The window: the focused one when it shows this server, else the last used one on it.
       const f = focusedEntry();
       const onServer = liveEntries().filter((e) => e.serverId === id).sort((a, b) => b.lastUsed - a.lastUsed);

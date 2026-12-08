@@ -9,7 +9,7 @@ export const NATIVE_NAMES = { codex: 'Codex', claude: 'Claude Code' };
 /** The native models behind them. */
 export const MODEL_NAMES = { codex: 'GPT', claude: 'Claude' };
 
-/** The model's name, from the harness's appearance setting ({ enabled, name, emoji } or undefined). */
+/** The model's name, from the harness's appearance setting ({ enabled, name, icon } or undefined). */
 export function modelName(agent, appearance) {
   return (appearance && appearance.enabled && appearance.name) || MODEL_NAMES[agent] || agent || '';
 }

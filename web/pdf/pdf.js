@@ -61,7 +61,6 @@ export function cachedPage(doc, num, scale, dpr, rotation) {
   if (!e.canvas.isConnected) return e.canvas;
   const copy = document.createElement('canvas');
   copy.width = e.canvas.width; copy.height = e.canvas.height;
-  copy.style.width = e.canvas.style.width; copy.style.height = e.canvas.style.height;
   copy.getContext('2d').drawImage(e.canvas, 0, 0);
   return copy;
 }

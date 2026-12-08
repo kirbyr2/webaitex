@@ -24,9 +24,12 @@ input[aria-invalid=true] { border-color: var(--err); }
 code, pre { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; word-break: break-word; margin: 8px 0; user-select: text; }
 .icon { display: inline-flex; width: 16px; height: 16px; color: var(--muted); flex: none; }
-.list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+/* No overflow: hidden here: a row's ⋯ menu reaches out of the list. The first
+   and last rows draw the rounded corners themselves. */
+.list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 9px; }
 .list li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-top: 1px solid var(--line); cursor: default; }
-.list li:first-child { border-top: 0; }
+.list li:first-child { border-top: 0; border-top-left-radius: 8px; border-top-right-radius: 8px; }
+.list li:last-child { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
 .list li.dragging { opacity: .5; }
 .list li.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .list .addr { font-weight: 600; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border: 0; background: none; padding: 2px 4px; margin-left: -4px; }
@@ -40,6 +43,9 @@ pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px
 .menu { position: relative; display: inline-block; }
 .menu .pop { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 22px rgba(0,0,0,.18); padding: 4px; min-width: 220px; }
 .menu .pop.right { left: auto; right: 0; min-width: 180px; }
+/* Placed by placeMenus() (servers.js): above its button when it does not fit below; scrolls when it fits neither way. */
+.menu .pop.up { top: auto; bottom: calc(100% + 4px); }
+.menu .pop { overflow-y: auto; }
 .menu .pop button { display: block; width: 100%; text-align: left; border: 0; border-radius: 5px; padding: 6px 10px; }
 .menu .pop button:hover { background: var(--sel); }
 .menu .pop .sub { display: block; color: var(--muted); font-size: 12px; }

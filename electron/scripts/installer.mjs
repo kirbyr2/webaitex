@@ -5,12 +5,19 @@
 // --arch: Node's name (default: this computer's); the file is named from the
 // platform table (releasefiles.js). Both architectures install to the same
 // folder, with the same AppUserModelID and Start menu shortcut.
-// One click, for the current user only, into %LOCALAPPDATA%\Programs\WebAiTeX,
-// without admin rights; a Start menu shortcut carrying the AppUserModelID
-// (notifications need it), no desktop shortcut; listed in Settings → Apps;
-// /S installs silently (the update commands) after closing a running app;
-// uninstalling keeps %APPDATA%\webaitex-desktop. It also registers webaitex://
-// (scripts/installer.nsh). The configuration is installerConfig() (tested).
+// A wizard, for the current user only, without admin rights: the folder
+// (%LOCALAPPDATA%\Programs\WebAiTeX by default, changeable; one this user
+// can't write is refused), then "Create a desktop shortcut" (on by default),
+// then the finish page's "Run WebAiTeX". The Start menu shortcut, carrying the
+// AppUserModelID (notifications need it), is always made. Installing again
+// proposes the previous folder; /S (the update commands) shows nothing,
+// installs into the previous folder and keeps the desktop shortcut as it was
+// (a first silent install: the default folder, with a shortcut). Listed in
+// Settings → Apps as WebAiTeX, with InstallLocation in its uninstall entry
+// (the docs' commands read it). Uninstalling removes the desktop shortcut and
+// keeps %APPDATA%\webaitex-desktop. The shortcut page, the folder check and
+// webaitex:// are scripts/installer.nsh. The installer speaks WebAiTeX's six
+// languages. The configuration is installerConfig() (tested).
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -22,6 +29,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const { APP_NAME, BUNDLE_ID, EXECUTABLE } = require('../src/shared/identity.js');
 const { fileName, platformOf } = require('../src/shared/releasefiles.js');
+
+/** WebAiTeX's languages (installer.nsh has its strings in each). */
+export const INSTALLER_LANGUAGES = ['en_US', 'zh_CN', 'zh_TW', 'ja_JP', 'fr_FR', 'de_DE'];
 
 /** The Windows build of a Node arch (releasefiles.js's table), or an error. */
 function windowsBuild(arch) {
@@ -41,14 +51,19 @@ export function installerConfig({ version, out, icon = null, arch = process.arch
     directories: { output: out },
     win: { target: [{ target: 'nsis', arch: [p.arch] }], ...(icon ? { icon } : {}), signAndEditExecutable: false },
     nsis: {
-      oneClick: true,
+      oneClick: false,
+      allowToChangeInstallationDirectory: true,
       perMachine: false,
       allowElevation: false,
+      // The desktop shortcut is installer.nsh's (its own page), not electron-builder's.
       createDesktopShortcut: false,
       createStartMenuShortcut: true,
       shortcutName: APP_NAME,
+      uninstallDisplayName: APP_NAME,
       deleteAppDataOnUninstall: false,
       runAfterFinish: true,
+      installerLanguages: INSTALLER_LANGUAGES,
+      multiLanguageInstaller: true,
       artifactName: fileName(version, p.key),
       include: path.join(here, 'installer.nsh'),
     },

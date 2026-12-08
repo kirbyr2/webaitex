@@ -123,8 +123,11 @@ export const keyName = (k) => (k ? t('Hold {k} and left-drag', { k: k === 'Alt' 
 export const KEY_ACTIONS = [
   { id: 'sync', label: 'Jump between source and preview', where: 'TeX, PDF and Markdown views', def: isMac ? 'Mod+Ctrl+J' : 'Mod+Alt+J', editable: true },
   { id: 'returnSwap', label: 'Swap with the return position', where: 'Chat history, PDF, Markdown, HTML and DjVu readers', def: isMac ? 'Mod+Ctrl+Z' : 'Alt+Shift+Z', editable: true },
-  { id: 'prevTab', label: 'Previous tab', where: 'Document tabs, or draft tabs while the agent panel has focus', def: isMac ? 'Mod+Ctrl+A' : 'Alt+Shift+A', editable: true },
-  { id: 'nextTab', label: 'Next tab', where: 'Document tabs, or draft tabs while the agent panel has focus', def: isMac ? 'Mod+Ctrl+S' : 'Alt+Shift+S', editable: true },
+  { id: 'prevTab', label: 'Documents: Previous tab', where: 'Document tabs, wherever the focus is', def: isMac ? 'Mod+Ctrl+A' : 'Alt+Shift+A', editable: true },
+  { id: 'nextTab', label: 'Documents: Next tab', where: 'Document tabs, wherever the focus is', def: isMac ? 'Mod+Ctrl+S' : 'Alt+Shift+S', editable: true },
+  // The document pair plus Shift on macOS (⌘⌃Q, ⌘⌃D and ⌘⌃F are the system's); Q / W elsewhere (no Ctrl+Alt: AltGr types characters).
+  { id: 'prevPromptTab', label: 'Prompt: Previous tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', def: isMac ? 'Mod+Ctrl+Shift+A' : 'Alt+Shift+Q', editable: true },
+  { id: 'nextPromptTab', label: 'Prompt: Next tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', def: isMac ? 'Mod+Ctrl+Shift+S' : 'Alt+Shift+W', editable: true },
   { id: 'viewSource', label: 'Show source', where: 'TeX, Markdown and HTML tabs', def: isMac ? 'Mod+Ctrl+X' : 'Alt+Shift+X', editable: true },
   { id: 'viewPreview', label: 'Show preview', where: 'TeX (PDF), Markdown and HTML tabs', def: isMac ? 'Mod+Ctrl+C' : 'Alt+Shift+C', editable: true },
   { id: 'viewSplit', label: 'Show split view', where: 'TeX, Markdown and HTML tabs', def: isMac ? 'Mod+Ctrl+V' : 'Alt+Shift+V', editable: true },

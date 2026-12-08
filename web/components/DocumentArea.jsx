@@ -14,7 +14,7 @@ import {
 } from '../actions.js';
 import { DeletedBar } from './DeletedBar.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
-import { flushPendingSaves } from './TextFilePane.jsx';
+import { flushPendingSaves, prefetchFile } from './TextFilePane.jsx';
 import { clickTip, viewPref, keyLabel, keyBinding } from '../prefs.js';
 import { toggleDocFullscreen, toggleFocus, setDocHidden } from '../layoutmodes.js';
 import { IconReturn } from './icons.jsx';
@@ -316,14 +316,32 @@ function ReviewPanel({ tab, round }) {
   return <div class="changes-dock empty"><div class="dock-head"><span class="dock-title">{t('Other changes')}</span></div><div class="muted pad">{t('No agent edits to review yet. Changes appear here after an agent edits this paper.')}</div></div>;
 }
 
+/**
+ * Cmd/Ctrl+click on the PDF: the split view at once (its code pane shows the
+ * TeX file viewed last, else the main file), then the line SyncTeX names.
+ * An answer within a few frames (the server's SyncTeX index) comes with the
+ * split view in one step; a slower one (the `synctex` command) after it.
+ * Nothing found: back to the previous view, with the message.
+ */
+const SPLIT_WAIT = 50;
 export async function reverseSync(tab, pt) {
   if (tab.type !== 'paper') return;
+  const before = tab.view || 'pdf';
+  const switchable = before === 'pdf';
+  let switched = false;
+  const timer = switchable ? setTimeout(() => { switched = true; updateTab(tab.id, { view: 'split' }); }, SPLIT_WAIT) : null;
+  const back = () => {
+    clearTimeout(timer);
+    const live = getState().tabs.find((x) => x.id === tab.id);
+    if (switched && live && live.view === 'split') updateTab(tab.id, { view: before });
+  };
   try {
     const r = await api.post('/api/paper/reverse', { repo: getState().repo.path, root: tab.root, page: pt.page, x: pt.x, y: pt.y });
-    if (!r.found) { toast(r.reason || t('No source location here'), 'error'); return; }
-    if (r.file.startsWith('/')) { toast(t('The source is outside this repository: {f}', { f: r.file }), 'error'); return; }
-    updateTab(tab.id, { texFile: r.file, view: tab.view === 'pdf' ? 'split' : tab.view, reveal: { file: r.file, line: r.line, at: Date.now() } });
-  } catch (e) { errorToast(e); }
+    if (!r.found) { back(); toast(r.reason || t('No source location here'), 'error'); return; }
+    if (r.file.startsWith('/')) { back(); toast(t('The source is outside this repository: {f}', { f: r.file }), 'error'); return; }
+    clearTimeout(timer);
+    updateTab(tab.id, (live) => ({ texFile: r.file, view: live.view === 'pdf' && (switchable || switched) ? 'split' : live.view, reveal: { file: r.file, line: r.line, at: Date.now() } }));
+  } catch (e) { back(); errorToast(e); }
 }
 
 export async function forwardSync(tab, file, line, column = 0) {
@@ -437,10 +455,11 @@ function PaperTab({ tab }) {
   let emptyMessage = t('Building the PDF…');
   if (status && status.state !== 'building' && !status.pdf) emptyMessage = status.ok === false ? t('The build failed. Open Build Diagnostics for the log.') : t('No PDF yet. Press Build to compile.');
 
-  const onTexMatch = async (m, all) => {
+  const onTexMatch = async (m, all, { quiet = false } = {}) => {
     if (!m) { setTexMarks(null); return; }
     const sameFile = all.filter((x) => x.file === m.file);
     setTexMarks({ file: m.file, matches: sameFile, current: m });
+    if (quiet) return;
     if (!m.file.startsWith('/') && (tab.view !== 'pdf')) updateTab(tab.id, { texFile: m.file, reveal: { file: m.file, line: m.line, column: m.column, length: m.length, at: Date.now() } });
     // Locate the match in the PDF via SyncTeX, highlighting the word when possible.
     if (!status || !status.synctex) return;
@@ -464,15 +483,41 @@ function PaperTab({ tab }) {
   const pdf = <PdfPane tab={tab} url={url} version={version} pdfPath={status && status.pdfRel} round={round} status={status} emptyMessage={emptyMessage} findHighlights={findHl} onUserScroll={() => follow('rendered')} />;
   const tex = <TexPane tab={tab} sources={sources} searchMarks={texMarks && texMarks.file === file ? texMarks : null} onUserScroll={() => follow('source')} />;
   const view = tab.view || 'pdf';
+  const prepared = usePreparedSource(tab, view, url);
 
   return (
     <div class="paper-tab" data-tab-pane={tab.id}>
       <Toolbar tab={tab} kind="paper" status={status} pdfUrl={url} pageInfo={pageInfo} round={round} onFind={() => setFind({ at: Date.now() })} />
       {find && <FindBar tab={tab} hasSource viewerApi={viewerApis.get(tab.id) || { current: null }} focusAt={find.at} onClose={() => { setFind(null); setFindHl([]); setTexMarks(null); }} onTexMatch={onTexMatch} onPdfHighlights={onPdfHighlights} />}
       {status && status.ok === false && status.pdf && <div class="file-banner warn small">{t('The last build failed; showing the last readable PDF.')} <button class="linkish" onClick={() => setState({ activity: 'diagnostics' })}>{t('Show diagnostics')}</button></div>}
-      <SplitBody tab={tab} source={tex} rendered={pdf} showSource={view !== 'pdf'} showRendered={view !== 'tex'} below={<ReviewPanel tab={tab} round={round} />} />
+      <SplitBody tab={tab} source={tex} rendered={pdf} showSource={view !== 'pdf'} keepSource={prepared} showRendered={view !== 'tex'} below={<ReviewPanel tab={tab} round={round} />} />
     </div>
   );
+}
+
+const idle = (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 400));
+const cancelIdle = (h) => (typeof cancelIdleCallback === 'function' ? cancelIdleCallback(h) : clearTimeout(h));
+
+/**
+ * With the PDF view open, the code pane is prepared while the browser is
+ * idle: the paper's TeX sources are read ahead (the file viewed last and the
+ * main file) and the pane is built hidden, so Cmd/Ctrl+click or Split only
+ * show it. File changes keep it current like a shown pane (fsChange).
+ */
+function usePreparedSource(tab, view, url) {
+  const repoPath = useStore((s) => s.repo && s.repo.path);
+  const [prepared, setPrepared] = useState(false);
+  useEffect(() => {
+    if (prepared || view !== 'pdf' || !url) return undefined;
+    const h = idle(() => {
+      const file = tab.texFile || tab.root;
+      prefetchFile(repoPath, file);
+      if (tab.root !== file) prefetchFile(repoPath, tab.root);
+      setPrepared(true);
+    });
+    return () => cancelIdle(h);
+  }, [prepared, view, !!url]);
+  return prepared;
 }
 
 /**

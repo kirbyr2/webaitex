@@ -25,6 +25,7 @@ export function rotationTransform(rot, w, h) {
   if (rot === 270) return `translate(0, ${w}px) rotate(270deg)`;
   return undefined;
 }
+import { NotePopup } from '../components/NotePopup.jsx';
 /** Page point (unrotated, y down) → display point in the rotated box. */
 export function toDisplay(rot, size, x, y) {
   if (rot === 90) return { x: size.h - y, y: x };
@@ -48,21 +49,172 @@ export function rectToDisplay(rot, size, r, inverse = false) {
 }
 export const normRotation = (r) => ((Math.round((Number(r) || 0) / 90) * 90) % 360 + 360) % 360;
 
+// ---- Text selection between lines (as pdf.js's TextLayerBuilder). The text
+// layer holds only the text spans: pressed or dragged over the space between
+// lines, the browser would take the nearest selectable position, often the
+// start or end of the layer, and select half a page. Each layer gets an
+// .endOfContent element: while selecting, the layer has the class `selecting`
+// and the element covers it (styles.css), not selectable; during the drag it
+// sits right after the span holding the moving end of the selection, so the
+// space between lines extends the selection no further than the text reached.
+// How long a page shown at a new scale waits before it is drawn again (ms).
+const REDRAW_DELAY = 300;
+const textLayers = new Map(); // text layer → its endOfContent
+let selectionListening = false;
+let modernSelection = null;
+function resetTextLayer(end, layer) {
+  layer.append(end);
+  end.style.width = '';
+  end.style.height = '';
+  end.style.userSelect = '';
+  layer.classList.remove('selecting');
+}
+function listenToSelection() {
+  if (selectionListening) return;
+  selectionListening = true;
+  let pointerDown = false;
+  let prevRange = null;
+  const resetAll = () => { textLayers.forEach(resetTextLayer); prevRange = null; };
+  document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+  // Captured, so the selection is settled before a Note reads it on release.
+  window.addEventListener('pointerup', () => { pointerDown = false; resetAll(); }, true);
+  window.addEventListener('pointercancel', () => { pointerDown = false; resetAll(); }, true);
+  window.addEventListener('blur', () => { pointerDown = false; resetAll(); });
+  document.addEventListener('keyup', () => { if (!pointerDown) resetAll(); });
+  document.addEventListener('selectionchange', () => {
+    if (!textLayers.size) return;
+    const sel = document.getSelection();
+    if (!sel.rangeCount) { resetAll(); return; }
+    const active = new Set();
+    for (let i = 0; i < sel.rangeCount; i += 1) {
+      const range = sel.getRangeAt(i);
+      if (range.collapsed && !pointerDown) continue;
+      for (const layer of textLayers.keys()) if (!active.has(layer) && range.intersectsNode(layer)) active.add(layer);
+    }
+    for (const [layer, end] of textLayers) {
+      if (active.has(layer)) layer.classList.add('selecting');
+      else resetTextLayer(end, layer);
+    }
+    // Firefox and Chromium 148+ keep the selection on the text by themselves
+    // once the layer is covered; moving the element there would break the drag.
+    if (modernSelection == null) {
+      const v = navigator.userAgentData ? navigator.userAgentData.brands.find((x) => x.brand === 'Chromium')?.version : /\bChrome\/(\d+)\b/.exec(navigator.userAgent)?.[1];
+      modernSelection = /\bFirefox\//.test(navigator.userAgent) || (!!v && parseInt(v, 10) >= 148);
+    }
+    if (modernSelection) return;
+    // The moving end: the start when it changed, else the end.
+    const range = sel.getRangeAt(0);
+    const modifyStart = !!prevRange && (range.compareBoundaryPoints(Range.END_TO_END, prevRange) === 0 || range.compareBoundaryPoints(Range.START_TO_END, prevRange) === 0);
+    let anchor = modifyStart ? range.startContainer : range.endContainer;
+    if (anchor.nodeType === Node.TEXT_NODE) anchor = anchor.parentNode;
+    if (!modifyStart && range.endOffset === 0) {
+      // At the very start of a span: the text reached is the span before.
+      do {
+        while (anchor && !anchor.previousSibling) anchor = anchor.parentNode;
+        anchor = anchor && anchor.previousSibling;
+      } while (anchor && !anchor.childNodes.length);
+    }
+    const layer = anchor && anchor.parentElement?.closest('.textLayer');
+    const end = layer && textLayers.get(layer);
+    if (end) {
+      end.style.userSelect = 'text';
+      anchor.parentElement.insertBefore(end, modifyStart ? anchor : anchor.nextSibling);
+    }
+    prevRange = range.cloneRange();
+  });
+}
+/** Give a rendered text layer its endOfContent (once per render). */
+function bindTextLayer(layer) {
+  const end = document.createElement('div');
+  end.className = 'endOfContent';
+  layer.append(end);
+  if (!layer.dataset.selectBound) {
+    layer.dataset.selectBound = '1';
+    layer.addEventListener('mousedown', () => layer.classList.add('selecting'));
+  }
+  textLayers.set(layer, end);
+  listenToSelection();
+}
+
+/**
+ * The caret for a client point in a text layer: on text, that character; in
+ * the space between lines, the nearest line at the point's x; below the last
+ * line shown (or above the first), that line's end (or start). Text hidden by
+ * trimmed reading doesn't count.
+ */
+function layerCaret(layer, x, y) {
+  const hit = document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y) : null;
+  if (hit && hit.offsetNode && hit.offsetNode.nodeType === 3 && layer.contains(hit.offsetNode) && hit.offsetNode.parentElement.closest('.textLayer span')) return { node: hit.offsetNode, offset: hit.offset };
+  const page = layer.closest('.pdf-page');
+  const shown = page ? page.getBoundingClientRect() : null;
+  const r = document.createRange();
+  const boxes = [];
+  for (const span of layer.querySelectorAll('span')) {
+    const n = span.firstChild;
+    if (!n || n.nodeType !== 3 || !n.nodeValue.trim()) continue;
+    r.selectNodeContents(n);
+    const b = r.getBoundingClientRect();
+    if (!b.width || !b.height) continue;
+    const cy = (b.top + b.bottom) / 2;
+    if (shown && (cy < shown.top || cy > shown.bottom)) continue;
+    boxes.push({ n, b });
+  }
+  let best = null;
+  for (const it of boxes) {
+    const { b } = it;
+    const dy = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0;
+    const dx = x < b.left ? b.left - x : x > b.right ? x - b.right : 0;
+    const d = dy * 4 + dx;
+    if (!best || d < best.d) best = { ...it, d };
+  }
+  if (!best) return null;
+  const sameLine = boxes.filter((it) => Math.abs(it.b.top - best.b.top) < 2 || Math.abs(it.b.bottom - best.b.bottom) < 2);
+  if (y > best.b.bottom && !boxes.some((it) => it.b.top > y)) {
+    const last = sameLine.reduce((a, c) => (c.b.right > a.b.right ? c : a));
+    return { node: last.n, offset: last.n.nodeValue.length };
+  }
+  if (y < best.b.top && !boxes.some((it) => it.b.bottom < y)) {
+    const first = sameLine.reduce((a, c) => (c.b.left < a.b.left ? c : a));
+    return { node: first.n, offset: 0 };
+  }
+  const len = best.n.nodeValue.length;
+  const off = x <= best.b.left ? 0 : x >= best.b.right ? len : Math.round(((x - best.b.left) / Math.max(1, best.b.width)) * len);
+  return { node: best.n, offset: Math.max(0, Math.min(len, off)) };
+}
+
 /**
  * One page. crop: the part shown, in display coordinates (rotated, unscaled);
  * the page itself keeps its page coordinates inside (.pdf-page-inner).
  */
-function PdfPage({ doc, num, size, crop, box, scale, visible, children, flat, rotation = 0, onTextReady, onLinks }) {
+function PdfPage({ doc, num, size, crop, box, scale, visible, onScreen, children, flat, rotation = 0, onTextReady, onLinks }) {
   const hostRef = useRef();
   const textRef = useRef();
   const renderTask = useRef(null);
   const rendered = useRef({ doc: null, scale: 0 });
+  // The scale shown now: a render begun at an older one may still lay out its text (its
+  // cancellation, a passive effect's cleanup, comes after paint) and is stretched to this.
+  const shownScale = useRef(scale);
 
+  // Near the view, a page is drawn. At another scale (the view got narrower or
+  // wider) its canvas and text are scaled with CSS at once, and only a page on
+  // the screen is drawn again; the others when they are scrolled to.
   useEffect(() => {
     if (!visible || !doc) return undefined;
     if (rendered.current.doc === doc && rendered.current.scale === scale) return undefined;
+    if (rendered.current.doc === doc && !onScreen) return undefined;
     let cancelled = false;
+    let wait = null;
     (async () => {
+      // A page shown at another scale is drawn again a moment later, when the
+      // browser is idle: what caused the change (a split view and the jump
+      // to its code) goes first. pdf.js paints on this thread.
+      if (rendered.current.doc === doc) {
+        await new Promise((r) => { wait = { timer: setTimeout(r, REDRAW_DELAY) }; });
+        if (cancelled) return;
+        await new Promise((r) => { wait = { idle: typeof requestIdleCallback === 'function' ? requestIdleCallback(r, { timeout: 600 }) : setTimeout(r, 0) }; });
+        wait = null;
+        if (cancelled) return;
+      }
       const page = await doc.getPage(num);
       if (cancelled) return;
       const viewport = page.getViewport({ scale });
@@ -73,8 +225,6 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, children, flat, ro
         canvas = document.createElement('canvas');
         canvas.width = Math.floor(viewport.width * dpr);
         canvas.height = Math.floor(viewport.height * dpr);
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
         const ctx = canvas.getContext('2d');
         if (renderTask.current) { try { renderTask.current.cancel(); } catch { /* done */ } }
         const task = page.render({ canvas, canvasContext: ctx, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
@@ -88,9 +238,17 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, children, flat, ro
       // Text layer.
       const content = await getTextContent(doc, num);
       if (cancelled || !textRef.current) return;
+      textLayers.delete(textRef.current);
       textRef.current.replaceChildren();
+      // The text is laid out at this scale; at another, it is stretched (below).
+      textRef.current.style.setProperty('--total-scale-factor', scale);
+      textRef.current.style.setProperty('--scale-factor', scale);
+      rendered.current.textScale = scale;
+      textRef.current.style.transform = shownScale.current !== scale ? `scale(${shownScale.current / scale})` : '';
       const tl = new pdfjsLib.TextLayer({ textContentSource: content, container: textRef.current, viewport });
       await tl.render().catch(() => {});
+      if (cancelled || !textRef.current) return;
+      bindTextLayer(textRef.current);
       if (onTextReady) onTextReady(num);
       if (onLinks) {
         try {
@@ -108,16 +266,30 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, children, flat, ro
         } catch { /* no annotations */ }
       }
     })();
-    return () => { cancelled = true; };
-  }, [doc, num, scale, visible]);
+    return () => {
+      cancelled = true;
+      if (!wait) return;
+      if (wait.timer != null) clearTimeout(wait.timer);
+      if (wait.idle != null) (typeof cancelIdleCallback === 'function' ? cancelIdleCallback(wait.idle) : clearTimeout(wait.idle));
+    };
+  }, [doc, num, scale, visible, onScreen]);
+  useEffect(() => { const layer = textRef.current; return () => textLayers.delete(layer); }, []);
+  // Until a page is drawn again at a new scale, its text layer keeps the scale
+  // it was laid out at and is stretched: no page's text is laid out again.
+  useLayoutEffect(() => {
+    shownScale.current = scale;
+    const el = textRef.current;
+    const at = rendered.current.textScale;
+    if (el) el.style.transform = at && at !== scale ? `scale(${scale / at})` : '';
+  }, [scale]);
 
   return (
     <div class={`pdf-page${box && box.trimmed ? ' trimmed' : ''}`} data-page={num} data-rotation={rotation} data-box={box && box.trimmed ? [box.x, box.y, box.w, box.h].map((v) => Math.round(v * 10) / 10).join(',') : undefined}
-      style={{ width: `${crop.w * scale}px`, height: `${crop.h * scale}px`, '--total-scale-factor': scale, '--scale-factor': scale, '--scale-round-x': '1px', '--scale-round-y': '1px' }}>
+      style={{ width: `${crop.w * scale}px`, height: `${crop.h * scale}px` }}>
       <div class="pdf-clip">
         <div class="pdf-page-inner" style={{ width: `${size.w * scale}px`, height: `${size.h * scale}px`, transform: [crop.x || crop.y ? `translate(${-crop.x * scale}px, ${-crop.y * scale}px)` : '', rotationTransform(rotation, size.w * scale, size.h * scale) || ''].join(' ').trim() || undefined }}>
           <div class="pdf-canvas" ref={hostRef} />
-          <div class="textLayer" ref={textRef} />
+          <div class="textLayer" ref={textRef} style={{ '--scale-round-x': '1px', '--scale-round-y': '1px' }} />
           <div class="pdf-overlay">{children}</div>
         </div>
       </div>
@@ -157,6 +329,7 @@ export function PdfViewer({
   const [width, setWidth] = useState(800);
   const [height, setHeight] = useState(600);
   const [visible, setVisible] = useState(() => new Set([1, 2]));
+  const [onScreen, setOnScreen] = useState(() => new Set([1]));
   const [error, setError] = useState(null);
   const [drag, setDrag] = useState(null);
   const [textTick, setTextTick] = useState(0);
@@ -341,11 +514,15 @@ export function PdfViewer({
     const top = el.scrollTop - 800;
     const bottom = el.scrollTop + el.clientHeight + 800;
     const vis = new Set();
+    const screen = new Set();
     sizes.forEach((s, i) => {
       const a = pageTops[i]; const b = a + shown(i + 1).h * scale;
       if (b >= top && a <= bottom) vis.add(i + 1);
+      if (b >= el.scrollTop && a <= el.scrollTop + el.clientHeight) screen.add(i + 1);
     });
-    setVisible((old) => (old.size === vis.size && [...vis].every((x) => old.has(x)) ? old : vis));
+    const same = (old, n) => old.size === n.size && [...n].every((x) => old.has(x));
+    setVisible((old) => (same(old, vis) ? old : vis));
+    setOnScreen((old) => (same(old, screen) ? old : screen));
     // Edges shown for now are hidden again once their page is out of reach.
     // (Not the page a target is being shown on: it may still be far away.)
     const gone = Object.keys(revealRef.current).filter((p) => !vis.has(Number(p)) && Number(p) !== revealTarget.current);
@@ -1013,6 +1190,7 @@ export function PdfViewer({
     // A press on a link (Option / Alt ignores links): plain follows it here;
     // Cmd/Ctrl or Shift opens it in a new tab. Off links, Cmd/Ctrl+click stays inverse SyncTeX.
     start.link = !e.altKey ? linkAt(e.clientX, e.clientY) : null;
+    if (!rectTool && !start.link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && !e.defaultPrevented) selectFromBlank(e);
     if (rectTool) {
       start.hit = rectAt(pt);
       start.el = scrollRef.current.querySelector(`.pdf-page[data-page="${pt.page}"]`);
@@ -1021,6 +1199,45 @@ export function PdfViewer({
       start.captured = true;
     }
     mouseRef.current = start;
+  }
+
+  /**
+   * A press in the space between lines (or below the text) selects from the
+   * nearest line: browsers would start at the nearest selectable position,
+   * often the start or end of the text layer (half a page), and Chromium
+   * doesn't reliably anchor a drag that starts on the covering endOfContent.
+   * The selection then follows the pointer, as a native one would.
+   */
+  function selectFromBlank(e) {
+    const t = e.target;
+    const layer = t.classList?.contains('textLayer') ? t : t.classList?.contains('endOfContent') ? t.parentElement : null;
+    if (!layer) return;
+    const anchor = layerCaret(layer, e.clientX, e.clientY);
+    if (!anchor) return;
+    e.preventDefault(); // no native selection from the blank
+    scrollRef.current.focus({ preventScroll: true });
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    const x0 = e.clientX, y0 = e.clientY;
+    let moved = false;
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      const sc = scrollRef.current;
+      // A Note gesture (a key held during the drag) takes over.
+      if (!sc || sc.classList.contains('gesture-text') || sc.classList.contains('gesture-rect')) { stop(); return; }
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 3) return;
+      moved = true;
+      const box = sc.getBoundingClientRect();
+      if (ev.clientY > box.bottom - 16) sc.scrollTop += Math.min(40, ev.clientY - box.bottom + 16);
+      else if (ev.clientY < box.top + 16) sc.scrollTop -= Math.min(40, box.top + 16 - ev.clientY);
+      const at = pageElAt(ev.clientX, ev.clientY);
+      const focus = layerCaret((at && at.el.querySelector('.textLayer')) || layer, ev.clientX, ev.clientY);
+      if (focus) try { sel.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset); } catch { /* detached */ }
+    };
+    const stop = () => { document.removeEventListener('pointermove', move, true); document.removeEventListener('pointerup', stop, true); document.removeEventListener('pointercancel', stop, true); };
+    document.addEventListener('pointermove', move, true);
+    document.addEventListener('pointerup', stop, true);
+    document.addEventListener('pointercancel', stop, true);
   }
 
   function handleMouseMove(e) {
@@ -1193,7 +1410,7 @@ export function PdfViewer({
           {sizes.map((sz, i) => {
             const p = i + 1;
             return (
-              <PdfPage key={p} doc={doc} num={p} size={sz} crop={shown(p)} box={views[i]} scale={scale} rotation={rot} visible={visible.has(p)}
+              <PdfPage key={p} doc={doc} num={p} size={sz} crop={shown(p)} box={views[i]} scale={scale} rotation={rot} visible={visible.has(p)} onScreen={onScreen.has(p)}
                 flat={<>
                 {breakBelow(p) && <div class="pdf-break" data-break={p} title={edgeTip(true)} />}
                 {views[i].trimmed && model && rot === 0 && onMargins && <><div class="pdf-edge left" title={edgeTip(false)} /><div class="pdf-edge right" title={edgeTip(false)} /></>}
@@ -1210,10 +1427,7 @@ export function PdfViewer({
                 })}
                 {notes.filter((n) => n.id === popupNoteId && n.page === p).map((n) => {
                   const b = rectView(p, noteBounds(n) || { x: 40, y: 40, w: 10, h: 10 });
-                  const pw = shown(p).w * scale;
-                  const w = Math.min(440, pw - 16);
-                  const left = Math.max(8, Math.min(b.x * scale, pw - w - 8));
-                  return <div key={`p${n.id}`} class="note-popup" style={{ left: `${left}px`, top: `${(b.y + b.h) * scale + 10}px`, width: `${w}px` }} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</div>;
+                  return <NotePopup key={`p${n.id}`} sel={{ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale }} areaRef={scrollRef} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</NotePopup>;
                 })}
                 </>}
                 onTextReady={() => setTextTick((x) => x + 1)}

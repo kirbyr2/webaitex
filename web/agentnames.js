@@ -3,11 +3,11 @@
 // beside the model's icon; the harness's own name stays where the harness is
 // meant (Settings → Agents shows "harness + model", signing in, installing,
 // messages about its CLI). A third-party model can have a custom display name
-// and emoji (Settings → Agents → <harness> → Customize third-party model name
-// and emoji; the server's agentAppearance): appearance only, authentication,
+// and icon (Settings → Agents → <harness> → Customize third-party model name
+// and icon; the server's agentAppearance): appearance only, authentication,
 // models, execution and conversations stay the harness's own. A blank name
-// shows the native model's name, a blank emoji its icon; switched off, both
-// are native and the values are kept. "GPT" and "Claude" are names, not translated.
+// shows the native model's name, no uploaded icon its icon; switched off,
+// both are native and the values are kept. "GPT" and "Claude" are names, not translated.
 import { getState, useStore } from './store.js';
 import { NATIVE_NAMES, MODEL_NAMES, modelName } from '../shared/agentnames.js';
 
@@ -24,21 +24,21 @@ export function agentName(agent, s = getState()) {
   return modelName(agent, agentAppearance(agent, s));
 }
 
-/** The custom emoji, or null for the native icon. */
-export function agentEmoji(agent, s = getState()) {
+/** The uploaded icon's name, or null for the native icon. */
+export function agentIcon(agent, s = getState()) {
   const a = agentAppearance(agent, s);
-  return (a && a.emoji) || null;
+  return (a && a.icon) || null;
 }
 
 /** Whether the harness shows a custom name. */
 export const hasCustomName = (agent, s = getState()) => !!(agentAppearance(agent, s) || {}).name;
 
 /**
- * A Settings → Agents row: { harness, model, emoji }: the harness's name (with
- * its own icon), and the model's name with its emoji (null: the model's icon).
+ * A Settings → Agents row: { harness, model, icon }: the harness's name (with
+ * its own icon), and the model's name with its icon (null: the native one).
  */
 export function agentListParts(agent, s = getState()) {
-  return { harness: NATIVE_NAMES[agent] || agent, model: agentName(agent, s), emoji: agentEmoji(agent, s) };
+  return { harness: NATIVE_NAMES[agent] || agent, model: agentName(agent, s), icon: agentIcon(agent, s) };
 }
 
 /** The display name, re-rendering when the appearance changes. */

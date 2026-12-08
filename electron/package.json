@@ -1,7 +1,7 @@
 {
   "name": "webaitex-desktop",
   "productName": "WebAiTeX",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "The WebAiTeX desktop app: windows on saved WebAiTeX servers, and a server on this computer run with the app.",
   "license": "MIT",
   "author": "kirbyr2",

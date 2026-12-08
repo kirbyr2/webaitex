@@ -29,12 +29,12 @@ const matches = ({ desktop, required }) => !!required && desktop === required;
  * The update commands for a server: { shell, lines, releaseUrl } (lines null
  * when nothing is built for this platform: only the release page helps).
  */
-function updateSteps({ platform, arch, run = false, checkout = null, server, required = null }) {
+function updateSteps({ platform, arch, run = false, checkout = null, server, required = null, exe = null }) {
   if (run) {
-    const r = runUpdateLines({ platform, arch, checkout });
+    const r = runUpdateLines({ platform, arch, checkout, exe });
     return { shell: r ? r.shell : null, lines: r ? r.lines : null, releaseUrl: releasePage(null) };
   }
-  const r = installLines({ platform, arch, version: required || server });
+  const r = installLines({ platform, arch, version: required || server, exe });
   return { shell: r ? r.shell : null, lines: r ? r.lines : null, releaseUrl: releasePage(required || server) };
 }
 
@@ -55,11 +55,12 @@ function aboutLines(t, s) {
  *   state: { desktop, server, required, status, address } (versions.js, plus the server's shown address)
  *   run, checkout: the server is run with the app, from that checkout
  *   kind: the server's ('local': This computer, 'remote': Another server)
+ *   exe: the running app's executable (process.execPath): the Windows update commands open it from there
  * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch, shell, releaseUrl, guide }
  * where actions[i] names what buttons[i] does: ok | copy | guide | release | later | ignore, and
  * guide is the setup guide's tab Update Guide… opens ('local' or 'vps'), or null.
  */
-function appDialog(t, { platform, arch = null, run = false, checkout = null, kind = 'remote', appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null }) {
+function appDialog(t, { platform, arch = null, run = false, checkout = null, kind = 'remote', appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null, exe = null }) {
   const lines = aboutLines(t, { desktop, server, status, address });
   const known = status === 'known';
   const mismatch = known && !matches({ desktop, required });
@@ -79,7 +80,7 @@ function appDialog(t, { platform, arch = null, run = false, checkout = null, kin
       defaultId: 0, cancelId: actions.indexOf('later'), commands: null, mismatch: true, shell: null, releaseUrl: null, guide: tab,
     };
   }
-  const steps = updateSteps({ platform, arch, run, checkout, server, required });
+  const steps = updateSteps({ platform, arch, run, checkout, server, required, exe });
   const commands = steps.lines ? steps.lines.join('\n') : null;
   const note = unsignedNote(platform);
   const detail = [

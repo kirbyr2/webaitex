@@ -2,8 +2,8 @@
 // one file per platform and architecture, attached to the GitHub Release of the tag:
 //   WebAiTeX-<v>-mac-arm64.zip           ~/Applications/WebAiTeX.app
 //   WebAiTeX-<v>-mac-x64.zip             ~/Applications/WebAiTeX.app
-//   WebAiTeX-<v>-win-x64-setup.exe       %LOCALAPPDATA%\Programs\WebAiTeX (the installer)
-//   WebAiTeX-<v>-win-arm64-setup.exe     %LOCALAPPDATA%\Programs\WebAiTeX
+//   WebAiTeX-<v>-win-x64-setup.exe       %LOCALAPPDATA%\Programs\WebAiTeX by default (the installer; the folder can be changed)
+//   WebAiTeX-<v>-win-arm64-setup.exe     the same
 //   WebAiTeX-<v>-linux-x86_64.tar.gz     ~/.local/share/webaitex-desktop/app, plus a .desktop launcher
 //   WebAiTeX-<v>-linux-aarch64.tar.gz    ~/.local/share/webaitex-desktop/app
 // A file's architecture is named in the platform's own words (its label:
@@ -73,16 +73,25 @@ const LINUX_LAUNCHER = `~/.local/share/applications/${EXECUTABLE}.desktop`;
 const linuxQuitLine = () => `pkill -x ${EXECUTABLE}; while pgrep -x ${EXECUTABLE} >/dev/null; do sleep 1; done`;
 
 // ---- Windows (PowerShell)
-const WIN_DIR = `$env:LOCALAPPDATA\\Programs\\${APP_NAME}`;
+// The installer's default folder; the user may choose another, which the
+// installer records as InstallLocation in its uninstall entry (scripts/installer.nsh).
+const WIN_DEFAULT_DIR = `$env:LOCALAPPDATA\\Programs\\${APP_NAME}`;
+const WIN_UNINSTALL_KEYS = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*';
 const winQuitLine = () => `Stop-Process -Name ${EXECUTABLE} -ErrorAction SilentlyContinue; Wait-Process -Name ${EXECUTABLE} -ErrorAction SilentlyContinue`;
+/** $d = the installed folder, from the registry (the default when not found). */
+const winLocationLine = () => `$d = (Get-ItemProperty '${WIN_UNINSTALL_KEYS}' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq '${APP_NAME}' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "${WIN_DEFAULT_DIR}" }`;
+/** A PowerShell string literal (single quotes: nothing in it is expanded). */
+const psQuote = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 /**
  * The lines that quit the app, download and install a version for this
  * platform and open it again: { shell: 'sh' | 'powershell', lines }, or null
  * when nothing is built for it. version: a version; with versionSet the lines
- * before have set $v already.
+ * before have set $v already. exe (Windows): the running app's executable
+ * (process.execPath), which a silent install updates in place; without it
+ * (docs, release notes) the lines find the installed folder in the registry.
  */
-function installLines({ platform, arch, version = null, versionSet = false }) {
+function installLines({ platform, arch, version = null, versionSet = false, exe = null }) {
   const p = platformOf({ platform, arch });
   if (!p) return null;
   const file = fileName('$v', p.key);
@@ -120,7 +129,7 @@ function installLines({ platform, arch, version = null, versionSet = false }) {
       `${versionSet ? '' : `$v = '${version}'; `}$f = Join-Path $env:TEMP "${wfile}"`,
       `Invoke-WebRequest "https://github.com/${REPO}/releases/download/v$v/${wfile}" -OutFile $f`,
       'Start-Process $f -ArgumentList \'/S\' -Wait; Remove-Item $f',
-      `Start-Process "${WIN_DIR}\\${EXECUTABLE}.exe"`,
+      ...(exe ? [`Start-Process ${psQuote(exe)}`] : [winLocationLine(), `Start-Process (Join-Path $d '${EXECUTABLE}.exe')`]),
     ],
   };
 }
@@ -130,9 +139,9 @@ function installLines({ platform, arch, version = null, versionSet = false }) {
  * version that checkout now requires, then install that app and open it.
  * checkout: as saved (~/… allowed; inside WSL on Windows).
  */
-function runUpdateLines({ platform, arch, checkout }) {
+function runUpdateLines({ platform, arch, checkout, exe = null }) {
   const dir = checkout || '~/.local/share/webaitex';
-  const install = installLines({ platform, arch, versionSet: true });
+  const install = installLines({ platform, arch, versionSet: true, exe });
   if (!install) return null;
   const [quit, ...rest] = install.lines;
   if (install.shell === 'powershell') {
@@ -195,5 +204,5 @@ function releaseNotesSection(version) {
 
 module.exports = {
   REPO, PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, installLines, runUpdateLines, unsignedNote, UNSIGNED_EN, WHICH_EN,
-  macQuitLine, macXattrCommand, NOTES_HEADING, releaseNotesSection, LINUX_DIR, WIN_DIR,
+  macQuitLine, macXattrCommand, NOTES_HEADING, releaseNotesSection, LINUX_DIR, WIN_DEFAULT_DIR, winLocationLine, psQuote,
 };

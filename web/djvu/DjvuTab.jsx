@@ -25,6 +25,7 @@ import { keyBinding, keyLabel, matchesKey, isMac } from '../prefs.js';
 import { toggleElementSelection } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 import { IconReturn, IconChevronLeft, IconChevronRight, IconClose } from '../components/icons.jsx';
+import { NotePopup } from '../components/NotePopup.jsx';
 
 const GUTTER = 44;
 const GAP = 12;
@@ -453,12 +454,9 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
                 })}
                 {visibleNotes.filter((n) => n.id === popupNoteId && n.page === p).map((n) => {
                   const b = rectToDisplay(rot, sz, noteBounds(n) || { x: 40, y: 40, w: 10, h: 10 });
-                  const pw = dsize(sz).w * scale;
-                  const w = Math.min(440, pw - 16);
-                  const left = Math.max(8, Math.min(b.x * scale, pw - w - 8));
-                  return <div key={`p${n.id}`} class="note-popup" style={{ left: `${left}px`, top: `${(b.y + b.h) * scale + 10}px`, width: `${w}px` }} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+                  return <NotePopup key={`p${n.id}`} sel={{ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
                     <NoteEditor note={n} mode="popup" total={total} onSend={onSend} onLocate={(note, o) => locateNote(note, o)} screenshotFn={screenshotNote} />
-                  </div>;
+                  </NotePopup>;
                 })}
                 </div>}>
                 {visible.has(i) && doc.links(i).map((l, k) => (

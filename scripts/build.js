@@ -51,6 +51,8 @@ fs.copyFileSync(path.join(root, 'branding/webaitex-logo-small-64.png'), path.joi
 fs.copyFileSync(path.join(root, 'branding/webaitex-logo-medium.svg'), path.join(dist, 'logo.svg'));
 // The model marks on agent replies (branding/build-model-icons.cjs).
 fs.cpSync(path.join(root, 'branding/model-icons'), path.join(dist, 'model-icons'), { recursive: true });
+// The default user avatar on the user's chat messages (shown with <img>: its clipPath id stays its own).
+fs.copyFileSync(path.join(root, 'branding/user-avatar.svg'), path.join(dist, 'user-avatar.svg'));
 // Precompressed copies of the compressible files (served by Accept-Encoding).
 if (!watch) {
   const zlib = await import('node:zlib');

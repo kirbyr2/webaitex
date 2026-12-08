@@ -3,7 +3,7 @@
 // Also which settings need a restart and which can lock the user out.
 import fs from 'node:fs';
 import { validActivityLayout } from '../shared/activity.js';
-import { isSingleEmoji } from '../shared/emoji.js';
+import { isIconName } from './icons.js';
 import { loadConfig, saveConfig, DEFAULTS } from './config.js';
 import { THEMES } from '../shared/themes.js';
 import { HttpError } from './files.js';
@@ -14,7 +14,7 @@ import { isLoopbackHost } from './localmode.js';
 /** Settings that web Settings may change. */
 export const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSplit', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
   'predictNext', 'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings',
-  'reverseTrackpadTabs', 'reverseWheelTabs', 'userEmoji', 'agentAppearance']);
+  'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar', 'agentAppearance']);
 
 /** Settings only the command line (or config.json) changes. */
 export const CLI_ONLY_SETTINGS = new Set(['tlsCert', 'tlsKey', 'trustedProxies', 'sandbox', 'latexmkPath', 'synctexPath', 'claudePath', 'codexPath', 'passkey', 'recentRepositories']);
@@ -81,22 +81,19 @@ function checkPreferences(patch) {
     if (!plainObject(v) || !Object.values(v).every((x) => x === null || (typeof x === 'string' && x.length < 40))) throw bad('Invalid keyboard shortcuts');
   }
   for (const k of ['reverseTrackpadTabs', 'reverseWheelTabs']) if (k in patch && typeof patch[k] !== 'boolean') throw bad('Invalid tab-switching direction');
-  if ('userEmoji' in patch) {
-    if (patch.userEmoji === null) patch.userEmoji = DEFAULTS.userEmoji;
-    else if (!isSingleEmoji(patch.userEmoji)) throw bad('Paste a single emoji');
-  }
-  // { codex?: { enabled?, name?, emoji? }, claude?: … }: merged per harness; a blank emoji is allowed (the native icon).
+  // 'default' (the built-in avatar), null (none) or an uploaded image's name (icons.js).
+  if ('userAvatar' in patch && !(patch.userAvatar === 'default' || patch.userAvatar === null || isIconName(patch.userAvatar))) throw bad('Upload the image first');
+  // { codex?: { enabled?, name?, icon? }, claude?: … }: merged per harness; a blank icon is the native one, else an uploaded image's name.
   if ('agentAppearance' in patch) {
     const v = patch.agentAppearance;
-    if (!plainObject(v) || !Object.keys(v).every((k) => ['codex', 'claude'].includes(k) && plainObject(v[k]))) throw bad('Invalid model name and emoji');
+    if (!plainObject(v) || !Object.keys(v).every((k) => ['codex', 'claude'].includes(k) && plainObject(v[k]))) throw bad('Invalid model name and icon');
     const next = { ...cur.agentAppearance };
     for (const [agent, a] of Object.entries(v)) {
-      if (!Object.keys(a).every((k) => ['enabled', 'name', 'emoji'].includes(k))) throw bad('Invalid model name and emoji');
-      if ('enabled' in a && typeof a.enabled !== 'boolean') throw bad('Invalid model name and emoji');
+      if (!Object.keys(a).every((k) => ['enabled', 'name', 'icon'].includes(k))) throw bad('Invalid model name and icon');
+      if ('enabled' in a && typeof a.enabled !== 'boolean') throw bad('Invalid model name and icon');
       if ('name' in a && (typeof a.name !== 'string' || a.name.length > 40 || /[\u0000-\u001f]/.test(a.name))) throw bad('The display name can have at most 40 characters');
-      const emoji = 'emoji' in a && typeof a.emoji === 'string' ? a.emoji.trim() : a.emoji;
-      if ('emoji' in a && emoji !== '' && !isSingleEmoji(emoji)) throw bad('Paste a single emoji');
-      next[agent] = { ...next[agent], ...a, ...('name' in a ? { name: a.name.trim() } : {}), ...('emoji' in a ? { emoji } : {}) };
+      if ('icon' in a && !(a.icon === '' || isIconName(a.icon))) throw bad('Upload the image first');
+      next[agent] = { ...next[agent], ...a, ...('name' in a ? { name: a.name.trim() } : {}) };
     }
     patch.agentAppearance = next;
   }

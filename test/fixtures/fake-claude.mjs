@@ -13,7 +13,8 @@
 // { blocks: [{ type: 'thinking', thinking } | { type: 'text', text } |
 // { type: 'tool_use', name, input }], pause: ms } answers like Claude Code
 // with --include-partial-messages: stream events for each block, then each
-// block as its own assistant event (one message id), pausing after each.
+// block as its own assistant event (one message id), pausing after each;
+// model: the model name recorded with it (default 'fake').
 // With $CLAUDE_CONFIG_DIR set (never the real ~/.claude), each user message is
 // also appended to the session's transcript there, as Claude Code does, so the
 // conversation reloads with it. FAKE_CLAUDE_SESSION=unique: each new
@@ -74,10 +75,10 @@ function endTurnIfDone() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** One assistant message, block by block (see the header). */
-async function reply(blocks, pause) {
+async function reply(blocks, pause, model = 'fake') {
   const id = `msg_fake_${turn}_${Date.now().toString(36)}`;
   const stream = (event) => out({ type: 'stream_event', event, session_id: sessionId, parent_tool_use_id: null });
-  stream({ type: 'message_start', message: { id, role: 'assistant', model: 'fake', content: [], usage: { input_tokens: 1, output_tokens: 0 } } });
+  stream({ type: 'message_start', message: { id, role: 'assistant', model, content: [], usage: { input_tokens: 1, output_tokens: 0 } } });
   for (const [index, b0] of blocks.entries()) {
     const b = b0.type === 'tool_use' ? { id: `toolu_fake_${turn}_${index}`, input: {}, ...b0 } : b0.type === 'thinking' ? { signature: 'fake', ...b0 } : b0;
     stream({ type: 'content_block_start', index, content_block: b.type === 'text' ? { type: 'text', text: '' } : b.type === 'thinking' ? { type: 'thinking', thinking: '' } : { ...b, input: {} } });
@@ -88,7 +89,7 @@ async function reply(blocks, pause) {
     } else if (b.type === 'thinking') stream({ type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking: b.thinking } });
     stream({ type: 'content_block_stop', index });
     if (pause) await sleep(pause / 2);
-    const message = { id, type: 'message', role: 'assistant', model: 'fake', content: [b], usage: { input_tokens: 1, output_tokens: 1 } };
+    const message = { id, type: 'message', role: 'assistant', model, content: [b], usage: { input_tokens: 1, output_tokens: 1 } };
     out({ type: 'assistant', message, session_id: sessionId, parent_tool_use_id: null });
     record({ type: 'assistant', message });
     if (b.type === 'tool_use') {
@@ -136,7 +137,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       for (const [rel, content] of Object.entries(script.write)) fs.writeFileSync(rel, content);
     }
     if (script && script.blocks) {
-      reply(script.blocks, script.pause || 0).then(endTurnIfDone);
+      reply(script.blocks, script.pause || 0, script.model).then(endTurnIfDone);
       return;
     }
     if (script && script.limit) {

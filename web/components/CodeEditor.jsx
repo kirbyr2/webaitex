@@ -41,6 +41,19 @@ const marksField = StateField.define({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+// The line flashed after a jump (gotoLine): a field of its own, so that its
+// end leaves the search marks alone.
+const setFlash = StateEffect.define();
+const flashField = StateField.define({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    deco = deco.map(tr.changes);
+    for (const e of tr.effects) if (e.is(setFlash)) deco = e.value;
+    return deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 // The live range of a right-drag (or key + drag) Note gesture.
 const setGestureRange = StateEffect.define();
 const gestureMark = Decoration.mark({ class: 'source-gesture-range' });
@@ -135,6 +148,7 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
   const numbers = useRef(new Compartment());
   const wrap = useRef(new Compartment());
   const programmatic = useRef(0);
+  const flashTimer = useRef(null);
   const ro = useRef(new Compartment());
   const lang = useRef(new Compartment());
   const theme = useRef(new Compartment());
@@ -157,7 +171,7 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
       const p = props.current;
       return [
         numbers.current.of(p.showNumbers ? [lineNumbers(p.firstLine === 1 ? {} : { formatNumber: (n) => String(n + p.firstLine - 1) }), highlightActiveLineGutter()] : []), noteRangeField, highlightActiveLine(), drawSelection(), historyExtension(), indentOnInput(), bracketMatching(),
-        syntaxHighlighting(highlightStyle, { fallback: true }), scheme.current.of(schemeTheme(isDark())), highlightSelectionMatches(), wrap.current.of(p.wordWrap ? EditorView.lineWrapping : []), marksField, gestureField,
+        syntaxHighlighting(highlightStyle, { fallback: true }), scheme.current.of(schemeTheme(isDark())), highlightSelectionMatches(), wrap.current.of(p.wordWrap ? EditorView.lineWrapping : []), marksField, flashField, gestureField,
         indent.current.of(indentConfig(p.tabWidth, p.indentWithTabs)),
         ...(assist && assist.kind === 'tex' ? [texCompletion(() => cbs.current.assist), texHover(() => cbs.current.assist)] : []),
         ...(assist && assist.kind === 'markdown' ? [markdownHover(() => cbs.current.assist)] : []),
@@ -435,8 +449,9 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
         const from = Math.min(ln.from + Math.max(0, col), ln.to);
         v.dispatch({ selection: { anchor: from, head: Math.min(from + length, ln.to) }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
         if (flash) {
-          v.dispatch({ effects: setMarks.of(Decoration.set([lineFlash.range(ln.from)])) });
-          setTimeout(() => { if (view.current) view.current.dispatch({ effects: setMarks.of(Decoration.none) }); }, 1500);
+          v.dispatch({ effects: setFlash.of(Decoration.set([lineFlash.range(ln.from)])) });
+          clearTimeout(flashTimer.current);
+          flashTimer.current = setTimeout(() => { if (view.current) view.current.dispatch({ effects: setFlash.of(Decoration.none) }); }, 1500);
         }
       },
       setSearchMarks(matches, current) {

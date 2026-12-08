@@ -5,7 +5,7 @@
 // action applies to right now, which the desktop app's menu shows as enabled
 // or disabled items.
 import { getState } from './store.js';
-import { shortcutStrip, targetTab } from './shortcuts.js';
+import { targetTab } from './shortcuts.js';
 import { stepDocumentTab, switchView } from './actions.js';
 import { stepDraftTab } from './drafts.js';
 import { hasReturn, swapReturn } from './returnpos.js';
@@ -20,8 +20,11 @@ export function registerKeyAction(id, run) {
 }
 
 const VIEW_TYPES = new Set(['paper', 'markdown', 'html']);
-runners.set('prevTab', () => (shortcutStrip() === 'drafts' ? stepDraftTab(-1) : stepDocumentTab(-1)));
-runners.set('nextTab', () => (shortcutStrip() === 'drafts' ? stepDraftTab(1) : stepDocumentTab(1)));
+const AGENT_PANELS = new Set(['claude', 'codex']);
+runners.set('prevTab', () => stepDocumentTab(-1));
+runners.set('nextTab', () => stepDocumentTab(1));
+runners.set('prevPromptTab', () => stepDraftTab(-1));
+runners.set('nextPromptTab', () => stepDraftTab(1));
 for (const [id, view] of [['viewSource', 'source'], ['viewPreview', 'preview'], ['viewSplit', 'split']]) {
   runners.set(id, () => { const t = targetTab(); if (t && VIEW_TYPES.has(t.type)) switchView(t.id, view); });
 }
@@ -40,7 +43,8 @@ export function runKeyAction(id) {
 /**
  * Which actions apply now: nothing before sign-in or without a repository
  * (Open Settings and the sidebar excepted); view items only in a TeX,
- * Markdown or HTML tab; tab items only with tabs open.
+ * Markdown or HTML tab; document tab items only with tabs open; prompt tab
+ * items only with an agent panel shown.
  */
 export function availableActions(s = getState()) {
   const signedIn = !!(s.auth && s.auth.authenticated);
@@ -48,6 +52,7 @@ export function availableActions(s = getState()) {
   const tabs = s.tabs || [];
   const tab = repo && (targetTab() || null);
   const docTab = !!tab && VIEW_TYPES.has(tab.type);
+  const agentPanel = AGENT_PANELS.has(s.activity);
   return {
     openSettings: signedIn,
     toggleSidebar: signedIn,
@@ -60,6 +65,8 @@ export function availableActions(s = getState()) {
     focusMode: signedIn && !!repo,
     prevTab: signedIn && !!repo && tabs.length > 0,
     nextTab: signedIn && !!repo && tabs.length > 0,
+    prevPromptTab: signedIn && !!repo && agentPanel,
+    nextPromptTab: signedIn && !!repo && agentPanel,
     save: signedIn && !!tab && ['paper', 'markdown'].includes(tab.type),
     find: signedIn && !!repo,
     print: signedIn && !!tab && printability(tab, tab.type === 'paper' ? (s.paperStatus || {})[tab.root] : null).ok,

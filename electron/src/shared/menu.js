@@ -18,6 +18,7 @@
 const PAGE_ACTIONS = {
   viewSource: 'showSource', viewPreview: 'showPreview', viewSplit: 'showSplit', sync: 'syncJump', returnSwap: 'returnSwap',
   toggleSidebar: 'toggleSidebar', docFullscreen: 'docFullscreen', focusMode: 'focusMode', prevTab: 'prevTab', nextTab: 'nextTab',
+  prevPromptTab: 'prevPromptTab', nextPromptTab: 'nextPromptTab',
   openSettings: 'settings', save: 'save', find: 'find', print: 'print',
 };
 /** Fixed keys of the page (Settings → Keyboard shortcuts lists them as reference). */
@@ -220,7 +221,7 @@ function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInB
     { id: 'devtools', label: t('toggleDevTools'), click: actions.toggleDevTools },
   ];
 
-  const windowActions = ['toggleSidebar', 'docFullscreen', 'focusMode', 'prevTab', 'nextTab'].map(pageItem);
+  const windowActions = ['toggleSidebar', 'docFullscreen', 'focusMode', 'prevTab', 'nextTab', 'prevPromptTab', 'nextPromptTab'].map(pageItem);
   const windowItems = mac
     ? [...windowActions, sep, { role: 'minimize', label: t('minimize') }, { role: 'zoom', label: t('zoom') }, sep, { role: 'front', label: t('front') }]
     : [...windowActions, sep, { role: 'minimize', label: t('minimize') }, { id: 'close-window-2', label: t('closeWindow'), click: actions.closeWindow }];

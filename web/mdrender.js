@@ -5,6 +5,7 @@
 // the source and the rendered document. Raw HTML is escaped, never rendered.
 
 import { replaceMath, displayBlock } from './math.js';
+import { t } from './i18n.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -164,7 +165,8 @@ function blocks(lines, base, ctx) {
         const tight = !buf.some(isBlank);
         let body = blocks(buf, lineNo(itemStart), ctx);
         if (tight) body = body.replace(/^<p([^>]*)>([\s\S]*?)<\/p>/, '<span class="li-text"$1>$2</span>');
-        const box = task ? `<input type="checkbox" disabled${task[1].trim() ? ' checked' : ''}> ` : '';
+        // A task's checkbox: read-only here; the Markdown tab enables it in a writable file (MarkdownTab toggleTask).
+        const box = task ? `<input type="checkbox" class="md-task" disabled title="${esc(t('Read-only'))}"${task[1].trim() ? ' checked' : ''}> ` : '';
         items.push(`<li${attrs(lineNo(itemStart), lineNo(itemStart + buf.length - 1))}>${box}${body}</li>`);
         while (i < lines.length && isBlank(lines[i]) && (() => { const n = lines.slice(i + 1).find((x) => !isBlank(x)); const nm = n && LIST.exec(n); return nm && nm[1].length === indent && /\d/.test(nm[2]) === ordered; })()) i += 1;
       }
@@ -235,4 +237,23 @@ export function resolveRelative(file, rel) {
     if (seg === '..') { if (parts.length) parts.pop(); else return null; } else parts.push(seg);
   }
   return parts.join('/');
+}
+
+/**
+ * The change ticking or unticking the task on (1-based) line `line`: its
+ * "[ ]" becomes "[x]", "[x]" or "[X]" becomes "[ ]"; nothing else changes.
+ */
+export function toggleTaskAt(src, line) {
+  let from = 0;
+  for (let n = 1; n < line; n += 1) {
+    const i = src.indexOf('\n', from);
+    if (i < 0) return null;
+    from = i + 1;
+  }
+  const end = src.indexOf('\n', from);
+  const text = src.slice(from, end < 0 ? src.length : end);
+  const m = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+)\[([ xX])\]/.exec(text);
+  if (!m) return null;
+  const at = from + m[1].length + 1;
+  return { from: at, to: at + 1, insert: m[2] === ' ' ? 'x' : ' ' };
 }

@@ -146,7 +146,7 @@ function sendItems(items) {
   // A custom display name (Settings → Agents) replaces the native one: Send to Qwen.
   const named = (a) => (hasCustomName(a) ? t('Send to {a}', { a: agentName(a) }) : null);
   const label = { claude: named('claude') || t('Send to Claude'), codex: named('codex') || t('Send to Codex') };
-  // The sidebar's logos (or custom emoji), in its order, without a hidden agent.
+  // The sidebar's logos (or uploaded icons), in its order, without a hidden agent.
   const icon = { claude: <AgentIcon agent="claude" size={15} />, codex: <AgentIcon agent="codex" size={15} /> };
   return visibleAgents((getState().settings || {}).activityIcons)
     .map((a) => ({ label: label[a], icon: icon[a], action: `send-to-${a}`, onClick: () => { setState({ treePicked: [] }); sendToAgent(a, items); } }));

@@ -8,9 +8,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const {
-  PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, installLines, runUpdateLines, releaseNotesSection, NOTES_HEADING, macXattrCommand, unsignedNote, WHICH_EN,
+  PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, installLines, runUpdateLines, releaseNotesSection, NOTES_HEADING, macXattrCommand, unsignedNote, WHICH_EN, winLocationLine,
 } = require('../src/shared/releasefiles');
-const { installerConfig, parseArgs, builderArgs } = require('../scripts/installer.mjs');
+const { installerConfig, parseArgs, builderArgs, INSTALLER_LANGUAGES } = require('../scripts/installer.mjs');
 
 const root = path.join(__dirname, '..', '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -47,8 +47,38 @@ test('the names: six files; Linux says x86_64 / aarch64, Windows and macOS x64 /
   assert.equal(cfg.appId, 'io.github.kirbyr2.webaitex');
   assert.equal(cfg.nsis.artifactName, 'WebAiTeX-0.3.0-win-x64-setup.exe');
   assert.deepEqual(cfg.win.target, [{ target: 'nsis', arch: ['x64'] }]);
-  assert.deepEqual([cfg.nsis.oneClick, cfg.nsis.perMachine, cfg.nsis.allowElevation, cfg.nsis.createDesktopShortcut, cfg.nsis.deleteAppDataOnUninstall], [true, false, false, false, false]);
+  assert.equal(cfg.nsis.deleteAppDataOnUninstall, false);
   assert.equal(cfg.publish, null);
+});
+
+test('the installer is a wizard: the folder (changeable, current user only, no elevation), a desktop shortcut page, Run WebAiTeX at the end; six languages', () => {
+  const { nsis } = installerConfig({ version: '0.3.2', out: '/x', icon: null, arch: 'x64' });
+  assert.equal(nsis.oneClick, false, 'a wizard');
+  assert.equal(nsis.allowToChangeInstallationDirectory, true, 'the folder can be changed');
+  assert.deepEqual([nsis.perMachine, nsis.allowElevation], [false, false], 'for the current user only, without admin rights');
+  assert.deepEqual([nsis.createStartMenuShortcut, nsis.createDesktopShortcut, nsis.runAfterFinish], [true, false, true], 'the Start menu always; the desktop shortcut is installer.nsh\'s');
+  assert.equal(nsis.uninstallDisplayName, 'WebAiTeX', 'the name the docs\' commands look for in the registry');
+  assert.deepEqual(nsis.installerLanguages, INSTALLER_LANGUAGES);
+  assert.deepEqual(INSTALLER_LANGUAGES, ['en_US', 'zh_CN', 'zh_TW', 'ja_JP', 'fr_FR', 'de_DE']);
+  const raw = fs.readFileSync(path.join(root, 'electron', 'scripts', 'installer.nsh'));
+  assert.deepEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 with a BOM, for the translations');
+  const nsh = raw.toString('utf8');
+  assert.match(nsh, /!macro customPageAfterChangeDir[\s\S]*Page custom webaitexShortcutPage webaitexShortcutPageLeave/);
+  assert.match(nsh, /NSD_CreateCheckbox[^\n]*\$\(webaitexDesktopShortcut\)/);
+  // A first install: on; installed before: as it was (also for /S, which shows no page).
+  assert.match(nsh, /!macro customInit\s+StrCpy \$webaitexDesktopShortcut "1"[\s\S]*InstallLocation[\s\S]*FileExists\} "\$DESKTOP\\\$\{SHORTCUT_NAME\}\.lnk"[\s\S]*StrCpy \$webaitexDesktopShortcut "0"/);
+  // The folder must be writable, else back to the folder page.
+  assert.match(nsh, /FileOpen \$0 "\$INSTDIR\\\.webaitex-write-test" w[\s\S]*MessageBox[^\n]*webaitexNotWritable[\s\S]*SendMessage \$HWNDPARENT 0x408 -1 0\s+Abort/);
+  // InstallLocation in the uninstall entry; the desktop shortcut made or removed by the choice; gone on uninstall.
+  assert.match(nsh, /WriteRegStr HKCU "\$\{UNINSTALL_REGISTRY_KEY\}" InstallLocation "\$INSTDIR"/);
+  assert.match(nsh, /\$\{if\} \$webaitexDesktopShortcut == "1"\s+CreateShortCut "\$DESKTOP/);
+  assert.match(nsh, /!macro customUnInstall[\s\S]*\$\{ifNot\} \$\{isUpdated\}\s+WinShell::UninstShortcut "\$DESKTOP[^\n]*\s+Delete "\$DESKTOP/);
+  // Each string in each language; installer-only parts stay out of the uninstaller (-WX makes an unused one an error).
+  for (const name of ['webaitexShortcutsTitle', 'webaitexShortcutsSubtitle', 'webaitexDesktopShortcut', 'webaitexStartMenuNote', 'webaitexNotWritable']) {
+    for (const lang of ['ENGLISH', 'SIMPCHINESE', 'TRADCHINESE', 'JAPANESE', 'FRENCH', 'GERMAN']) assert.match(nsh, new RegExp(`LangString ${name} \\$\\{LANG_${lang}\\} "[^"\\n]+"`), `${name} ${lang}`);
+  }
+  assert.match(nsh, /!ifndef BUILD_UNINSTALLER\s+Var webaitexDesktopShortcut/);
+  assert.match(nsh, /!macro customHeader\s+!ifndef BUILD_UNINSTALLER/);
 });
 
 test('the installer with --arch arm64: the arm64 config and file, the same place and identity', () => {
@@ -181,14 +211,40 @@ test('Linux: the tarball into ~/.local/share/webaitex-desktop/app, a launcher, s
 test('Windows: quit, download the installer, run it silently, open the app; arm64 the same into the same folder', () => {
   const arm = installLines({ platform: 'win32', arch: 'arm64', version: '0.9.1' }).lines;
   assert.equal(arm[1], '$v = \'0.9.1\'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"');
-  assert.equal(arm[4], 'Start-Process "$env:LOCALAPPDATA\\Programs\\WebAiTeX\\webaitex-desktop.exe"');
+  assert.deepEqual(arm.slice(4), [winLocationLine(), "Start-Process (Join-Path $d 'webaitex-desktop.exe')"]);
   const { shell, lines } = installLines({ platform: 'win32', arch: 'x64', version: '0.9.1' });
   assert.equal(shell, 'powershell');
   assert.match(lines[0], /^Stop-Process -Name webaitex-desktop .*; Wait-Process -Name webaitex-desktop /);
   assert.equal(lines[1], '$v = \'0.9.1\'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"');
   assert.equal(lines[2], 'Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f');
   assert.equal(lines[3], 'Start-Process $f -ArgumentList \'/S\' -Wait; Remove-Item $f');
-  assert.equal(lines[4], 'Start-Process "$env:LOCALAPPDATA\\Programs\\WebAiTeX\\webaitex-desktop.exe"');
+  // The docs and release notes: the folder the installer recorded (InstallLocation in its uninstall entry), else the default.
+  assert.equal(lines[4], winLocationLine());
+  assert.equal(lines[4], "$d = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = \"$env:LOCALAPPDATA\\Programs\\WebAiTeX\" }");
+  assert.equal(lines[5], "Start-Process (Join-Path $d 'webaitex-desktop.exe')");
+  assert.equal(lines.length, 6);
+});
+
+test('Windows: the update commands the app makes open it from where it is (process.execPath), not a fixed folder', () => {
+  const exe = "D:\\Tools\\O'Neil $x\\WebAiTeX\\webaitex-desktop.exe";
+  const { lines } = installLines({ platform: 'win32', arch: 'x64', version: '0.9.1', exe });
+  assert.equal(lines.length, 5);
+  assert.equal(lines[3], 'Start-Process $f -ArgumentList \'/S\' -Wait; Remove-Item $f');
+  assert.equal(lines[4], "Start-Process 'D:\\Tools\\O''Neil $x\\WebAiTeX\\webaitex-desktop.exe'", 'single quotes: nothing expanded');
+  assert.doesNotMatch(lines.join('\n'), /LOCALAPPDATA|Get-ItemProperty/);
+  const run = runUpdateLines({ platform: 'win32', arch: 'x64', checkout: '~/.local/share/webaitex', exe }).lines;
+  assert.equal(run.at(-1), lines[4]);
+  // The notice (compat.js) passes the app's path through; macOS and Linux are unchanged.
+  const { appDialog } = require('../src/shared/compat');
+  const t = (k, v) => (v ? `${k} ${JSON.stringify(v)}` : k);
+  const d = appDialog(t, { platform: 'win32', arch: 'x64', desktop: '0.9.0', server: '0.9.1', required: '0.9.1', exe });
+  assert.ok(d.commands.includes(lines[4]), d.commands);
+  const d2 = appDialog(t, { platform: 'win32', arch: 'x64', run: true, checkout: '~/w', desktop: '0.9.0', server: '0.9.1', required: '0.9.1', exe });
+  assert.ok(d2.commands.includes(lines[4]), d2.commands);
+  assert.deepEqual(installLines({ platform: 'darwin', arch: 'arm64', version: '1', exe }), installLines({ platform: 'darwin', arch: 'arm64', version: '1' }));
+  // The app passes process.execPath when packaged; no fixed Windows folder is left in the code.
+  assert.match(read('electron/src/shared/app.js'), /exe: app\.isPackaged \? process\.execPath : null/);
+  assert.doesNotMatch(read('electron/src/shared/releasefiles.js'), /\bWIN_DIR\b/);
 });
 
 test('a server the app runs: update its checkout, then install the desktop version it now requires', { skip: process.platform === 'win32' }, () => {

@@ -384,8 +384,32 @@
     root.replaceChildren(view === 'form' && form ? formView() : view === 'setup' ? setupView() : listView());
     root.hidden = false;
     if (view === 'form') { renderPreview(); renderCheckout(); }
+    placeMenus();
     if (focus) { const el = document.getElementById(focus); if (el) el.focus(); }
   }
+
+  /**
+   * An open menu (a row's ⋯, + Add Server) inside the window: below its
+   * button when it fits there, else above; when it fits neither way, on the
+   * side with more room, scrolling inside.
+   */
+  function placeMenus() {
+    const MARGIN = 8;
+    const GAP = 4;
+    for (const pop of root.querySelectorAll('.menu .pop')) {
+      pop.classList.remove('up');
+      pop.style.maxHeight = '';
+      const b = pop.parentElement.getBoundingClientRect();
+      const height = pop.getBoundingClientRect().height;
+      const below = window.innerHeight - b.bottom - GAP - MARGIN;
+      const above = b.top - GAP - MARGIN;
+      const up = height > below && (height <= above || above > below);
+      pop.classList.toggle('up', up);
+      const room = up ? above : below;
+      if (height > room) pop.style.maxHeight = `${Math.max(0, Math.floor(room))}px`;
+    }
+  }
+  window.addEventListener('resize', placeMenus);
 
   document.addEventListener('click', () => { if (addMenu || rowMenu) { addMenu = false; rowMenu = null; render(); } });
   document.addEventListener('keydown', (ev) => {

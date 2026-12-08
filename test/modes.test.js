@@ -7,6 +7,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
+import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
@@ -283,20 +285,90 @@ test('the server stores no interface language: each device keeps its own', async
   assert.notEqual(r.status, 0);
 });
 
-test('agentAppearance: per harness, off by default, merged, validated; switching off keeps the values', async () => {
+/** A real PNG of w × h (transparent), with extra bytes in a text chunk to make it bigger. */
+function png(w, h, pad = 0) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr),
+    ...(pad ? [chunk('tEXt', Buffer.concat([Buffer.from('pad\0'), crypto.randomBytes(pad)]))] : []), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+test('agentAppearance: per harness, off by default, merged, validated; switching off keeps the values; an icon must be uploaded first', async () => {
   const { base, cfg } = await startServer(['--local']);
   const put = async (v) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentAppearance: v }) });
   const initial = (await (await get(`${base}/api/settings`)).json()).settings.agentAppearance;
-  assert.deepEqual(initial, { codex: { enabled: false, name: '', emoji: '' }, claude: { enabled: false, name: '', emoji: '' } });
-  let r = await put({ codex: { enabled: true, name: '  Qwen ', emoji: '🐼' } });
+  assert.deepEqual(initial, { codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' } });
+  const icon = (await (await fetch(`${base}/api/icons`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: png(256, 256) })).json()).name;
+  assert.match(icon, /^[0-9a-f]{20}\.png$/);
+  let r = await put({ codex: { enabled: true, name: '  Qwen ', icon } });
   assert.equal(r.status, 200);
-  assert.deepEqual((await r.json()).settings.agentAppearance.codex, { enabled: true, name: 'Qwen', emoji: '🐼' });
+  assert.deepEqual((await r.json()).settings.agentAppearance.codex, { enabled: true, name: 'Qwen', icon });
   r = await (await put({ codex: { enabled: false } })).json();
-  assert.deepEqual(r.settings.agentAppearance.codex, { enabled: false, name: 'Qwen', emoji: '🐼' }, 'the values are kept');
-  assert.deepEqual(r.settings.agentAppearance.claude, { enabled: false, name: '', emoji: '' }, 'each harness its own');
-  assert.equal((await put({ claude: { emoji: '' } })).status, 200, 'a blank emoji: the native icon');
-  for (const bad of [{ codex: { emoji: 'ab' } }, { codex: { emoji: '🐼🐼' } }, { codex: { name: 'x'.repeat(41) } }, { codex: { enabled: 'yes' } }, { opencode: {} }, { codex: { model: 'x' } }]) {
+  assert.deepEqual(r.settings.agentAppearance.codex, { enabled: false, name: 'Qwen', icon }, 'the values are kept');
+  assert.deepEqual(r.settings.agentAppearance.claude, { enabled: false, name: '', icon: '' }, 'each harness its own');
+  assert.equal((await put({ claude: { icon: '' } })).status, 200, 'a blank icon: the native one');
+  for (const bad of [{ codex: { icon: '🐼' } }, { codex: { icon: 'ffffffffffffffffffff.png' } }, { codex: { icon: '../config.json' } }, { codex: { emoji: '🐼' } },
+    { codex: { name: 'x'.repeat(41) } }, { codex: { enabled: 'yes' } }, { opencode: {} }, { codex: { model: 'x' } }]) {
     assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
   }
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cfg, 'config.json'), 'utf8')).agentAppearance.codex, { enabled: false, name: 'Qwen', emoji: '🐼' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cfg, 'config.json'), 'utf8')).agentAppearance.codex, { enabled: false, name: 'Qwen', icon });
+});
+
+test('icons: the server takes only a PNG of at most 256 × 256 and 512 KB, stores it in icons/ and serves it; the avatar is default, none or an upload', async () => {
+  const { base, cfg } = await startServer(['--local']);
+  const upload = (body) => fetch(`${base}/api/icons`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body });
+  const ok = await upload(png(200, 80));
+  assert.equal(ok.status, 200);
+  const { name } = await ok.json();
+  const stored = path.join(cfg, 'icons', name);
+  assert.ok(fs.existsSync(stored));
+  const served = await get(`${base}/api/icons?name=${name}`);
+  assert.equal(served.status, 200);
+  assert.equal(served.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), fs.readFileSync(stored));
+  assert.equal((await upload(png(200, 80))).status, 200, 'the same image again: the same name');
+  assert.deepEqual(fs.readdirSync(path.join(cfg, 'icons')), [name]);
+  // Refused: not a PNG (SVG, JPEG, text), larger than 256 px, larger than 512 KB.
+  assert.equal((await upload(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'))).status, 400);
+  assert.equal((await upload(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))).status, 400);
+  assert.equal((await upload(png(257, 10))).status, 400);
+  assert.equal((await upload(png(10, 300))).status, 400);
+  assert.equal((await upload(png(64, 64, 600 * 1024))).status, 413);
+  assert.deepEqual(fs.readdirSync(path.join(cfg, 'icons')), [name], 'nothing refused was stored');
+  assert.equal((await get(`${base}/api/icons?name=..%2Fconfig.json`)).status, 404);
+  assert.equal((await get(`${base}/api/icons?name=ffffffffffffffffffff.png`)).status, 404);
+  // The avatar.
+  const set = (v) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userAvatar: v }) });
+  assert.equal((await (await get(`${base}/api/settings`)).json()).settings.userAvatar, 'default');
+  assert.equal((await (await set(name)).json()).settings.userAvatar, name);
+  assert.equal((await (await set(null)).json()).settings.userAvatar, null);
+  assert.equal((await (await set('default')).json()).settings.userAvatar, 'default');
+  for (const bad of ['✍🏻', 'ffffffffffffffffffff.png', '', 3]) assert.equal((await set(bad)).status, 400, JSON.stringify(bad));
+  const emoji = await (await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userEmoji: '✍🏻' }) })).json();
+  assert.ok(!('userEmoji' in emoji.settings), 'no emoji setting any more');
+  assert.ok(!('userEmoji' in JSON.parse(fs.readFileSync(path.join(cfg, 'config.json'), 'utf8'))));
+});
+
+test('Restore all default settings: the default avatar, no uploaded model icons (names and switches stay); old emoji settings are ignored', async () => {
+  const cfg = tempConfig();
+  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ userEmoji: '🐼', agentAppearance: { codex: { enabled: true, name: 'Qwen', emoji: '🐼' } } }));
+  const { base } = await startServer(['--local'], { WEBAITEX_CONFIG_DIR: cfg });
+  let s = (await (await get(`${base}/api/settings`)).json()).settings;
+  assert.equal(s.userAvatar, 'default', 'an old emoji: the default avatar');
+  assert.ok(!('userEmoji' in s));
+  assert.deepEqual(s.agentAppearance.codex, { enabled: true, name: 'Qwen', icon: '' }, 'an old emoji: the native icon');
+  const json = { 'Content-Type': 'application/json' };
+  const up = async (w) => (await (await fetch(`${base}/api/icons`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: png(w, w) })).json()).name;
+  const a = await up(32);
+  const b = await up(48);
+  await fetch(`${base}/api/settings`, { method: 'PUT', headers: json, body: JSON.stringify({ userAvatar: a, agentAppearance: { codex: { icon: b }, claude: { enabled: true, icon: b } } }) });
+  const r = await (await fetch(`${base}/api/settings/restore-defaults`, { method: 'POST', headers: json, body: '{}' })).json();
+  assert.equal(r.settings.userAvatar, 'default');
+  assert.deepEqual(r.settings.agentAppearance, { codex: { enabled: true, name: 'Qwen', icon: '' }, claude: { enabled: true, name: '', icon: '' } });
 });

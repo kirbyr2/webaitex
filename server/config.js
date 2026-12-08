@@ -71,8 +71,8 @@ export const DEFAULTS = {
   agentDefaults: { codex: { model: null, effort: null, speed: null }, claude: { model: null, effort: null, speed: null } },
   // Next-message suggestions after each assistant turn, per agent.
   predictNext: { codex: true, claude: true },
-  // Per harness: a display name and emoji for a third-party model behind it (appearance only; off by default, values kept when off).
-  agentAppearance: { codex: { enabled: false, name: '', emoji: '' }, claude: { enabled: false, name: '', emoji: '' } },
+  // Per harness: a display name and icon (an uploaded image's name, icons.js) for a third-party model behind it (appearance only; off by default, values kept when off).
+  agentAppearance: { codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' } },
   // Defaults for newly opened views (each view's … menu can override them).
   readerDefaults: { ...READER_DEFAULTS },
   // Source editors (TeX and Markdown).
@@ -90,8 +90,8 @@ export const DEFAULTS = {
   // direction of trackpad swipes (on by default) or of a mouse wheel (off).
   reverseTrackpadTabs: true,
   reverseWheelTabs: false,
-  // The emoji at the upper right of your chat messages (one emoji, pasted in Settings → UI).
-  userEmoji: '✍🏻',
+  // The avatar at the upper right of your chat messages: 'default' (branding/user-avatar.svg), null (none) or an uploaded image's name (icons.js).
+  userAvatar: 'default',
 };
 
 let cache = null;
@@ -112,7 +112,8 @@ export function loadConfig() {
   cache.readerDefaults = { ...READER_DEFAULTS, ...(data.readerDefaults || {}) };
   cache.editorDefaults = { ...EDITOR_DEFAULTS, ...(data.editorDefaults || {}) };
   cache.predictNext = { ...DEFAULTS.predictNext, ...(data.predictNext || {}) };
-  cache.agentAppearance = { codex: { ...DEFAULTS.agentAppearance.codex, ...((data.agentAppearance || {}).codex || {}) }, claude: { ...DEFAULTS.agentAppearance.claude, ...((data.agentAppearance || {}).claude || {}) } };
+  const appearance = (a) => { const v = { ...a }; for (const k of Object.keys(v)) if (!(k in DEFAULTS.agentAppearance.codex)) delete v[k]; return v; };
+  cache.agentAppearance = { codex: { ...DEFAULTS.agentAppearance.codex, ...appearance((data.agentAppearance || {}).codex) }, claude: { ...DEFAULTS.agentAppearance.claude, ...appearance((data.agentAppearance || {}).claude) } };
   cache.newTexDefaults = { ...DEFAULTS.newTexDefaults, ...(data.newTexDefaults || {}) };
   cache.gestures = { enabled: true, bindings: {}, ...(data.gestures || {}) };
   return cache;
