@@ -16,9 +16,13 @@ WebAiTeX は 2 つの部分からなります。ダウンロードする**デス
 | macOS、Apple Silicon | `WebAiTeX-<version>-mac-arm64.zip` |
 | macOS、Intel | `WebAiTeX-<version>-mac-x64.zip` |
 | Windows（x64） | `WebAiTeX-<version>-win-x64-setup.exe` |
-| Linux（x64） | `WebAiTeX-<version>-linux-x64.tar.gz` |
+| Windows（arm64） | `WebAiTeX-<version>-win-arm64-setup.exe` |
+| Linux（x86_64） | `WebAiTeX-<version>-linux-x86_64.tar.gz` |
+| Linux（aarch64） | `WebAiTeX-<version>-linux-aarch64.tar.gz` |
 
-**コマンドで**（推奨）：`<version>` を `0.3.0` のようなリリースのバージョンに置き換え、プラットフォームに合ったブロックをターミナル（Windows では PowerShell）に貼り付けます。アプリをダウンロードしてインストールし、開きます。あとでもう一度実行すると、設定を残したままアプリを置き換えます。
+どれを選ぶか：Windows では **設定 → システム → バージョン情報 → システムの種類** に「x64 ベース プロセッサ」または「ARM ベース プロセッサ」と表示されます。Linux では `uname -m` が `x86_64` または `aarch64` を出力します。Mac では **Apple メニュー → この Mac について** にチップが表示されます（Apple M… なら Apple Silicon）。
+
+**コマンドで**（推奨）：`<version>` を `0.3.1` のようなリリースのバージョンに置き換え、プラットフォームに合ったブロックをターミナル（Windows では PowerShell）に貼り付けます。アプリをダウンロードしてインストールし、開きます。あとでもう一度実行すると、設定を残したままアプリを置き換えます。
 
 **macOS（Apple Silicon）:**
 
@@ -50,13 +54,34 @@ Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
 Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
 ```
 
-**Linux（x64）:**
+**Windows（arm64）:**
+
+```powershell
+Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
+$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
+Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
+Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
+Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+```
+
+**Linux（x86_64）:**
 
 ```sh
 pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
 v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
 tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-x64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x64 ~/.local/share/webaitex-desktop/app
+curl -fLO "$base/WebAiTeX-$v-linux-x86_64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x86_64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x86_64 ~/.local/share/webaitex-desktop/app
+printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
+nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
+```
+
+**Linux（aarch64）:**
+
+```sh
+pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
+v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
+tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
+curl -fLO "$base/WebAiTeX-$v-linux-aarch64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-aarch64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-aarch64 ~/.local/share/webaitex-desktop/app
 printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
 nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
 ```
@@ -67,7 +92,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 - **Windows：**インストーラを実行します。管理者権限なしで自分のユーザーだけにインストールし、スタートメニューに WebAiTeX を追加します。署名がないため Windows SmartScreen が一度警告します。**詳細情報 → 実行** を選んでください。
 - **Linux：**アーカイブを `~/.local/share/webaitex-desktop/app` に展開し、そこにある `webaitex-desktop` を起動します。*SUID sandbox helper* に関するメッセージで止まる場合は、[INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app) を参照してください（AppArmor プロファイル。`--no-sandbox` は使わないでください）。
 
-アプリを初めて開くと、サーバーがまだないので **サーバーをセットアップ** が表示されます。サーバーを動かす場所を選びます：このコンピュータ（第 2 節）か VPS（第 3 節）です。
+アプリを初めて開くと、サーバーの一覧は空です。一覧の下の **サーバーをセットアップ…** を選び、サーバーを動かす場所を選びます：このコンピュータ（第 2 節）か VPS（第 3 節）です。インストールできたら × でガイドを閉じ、**+ サーバーを追加** で追加します。
 
 <a id="this-computer"></a>
 ## 2. このコンピュータのサーバー

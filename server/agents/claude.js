@@ -14,6 +14,7 @@ import readline from 'node:readline';
 import { loadConfig } from '../config.js';
 import { wrapForRepo, bwrapAvailable, CLAUDE_STATE_DIRS, sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { COMPILE_INSTRUCTION } from './instructions.js';
+import { isBuildCommand } from '../agentbuild.js';
 import { FULL_ACCESS, autoDecision, modeKind, networkOn } from '../../shared/permission-modes.js';
 import { claudeLimit, claudeResultLimit } from './ratelimit.js';
 
@@ -490,6 +491,8 @@ export class ClaudeSession extends EventEmitter {
           if (block.type === 'text') this.emit('event', { type: 'item', item: { id: `${msg.id}:${first + i}`, kind: 'assistant', text: block.text } });
           else if (block.type === 'tool_use') {
             this.turnItems.set(block.id, block);
+            // An agent's own TeX build: WebAiTeX's builds wait for it.
+            if (block.name === 'Bash' && block.input && isBuildCommand(block.input.command)) this.emit('event', { type: 'build_command', id: block.id, running: true });
             this.emit('event', { type: 'item', item: { id: block.id, kind: 'tool', title: toolTitle(block.name, block.input), detail: JSON.stringify(block.input, null, 2), status: 'running' } });
           }
         });
@@ -520,6 +523,7 @@ export class ClaudeSession extends EventEmitter {
           for (const b of msg.content) {
             if (b.type === 'tool_result') {
               const block = this.turnItems.get(b.tool_use_id);
+              if (block && block.name === 'Bash') this.emit('event', { type: 'build_command', id: b.tool_use_id, running: false });
               const out = Array.isArray(b.content) ? b.content.map((c) => c.text || '').join('\n') : String(b.content || '');
               this.emit('event', { type: 'item', item: { id: b.tool_use_id, kind: 'tool', title: block ? toolTitle(block.name, block.input) : 'Tool', detail: block ? JSON.stringify(block.input, null, 2) : '', output: out.slice(0, 20000), status: b.is_error ? 'failed' : 'completed' } });
               toolResultImages(b.content, block && block.name).forEach((img, k) => this.emit('event', { type: 'item', item: { id: `${b.tool_use_id}:image${k}`, kind: 'image', ...img } }));

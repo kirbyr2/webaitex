@@ -7,7 +7,7 @@ import { visibleAgents } from '../../shared/activity.js';
 import { useStore, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { openDirectoryWorkspace, repoCreationPrompt, errorToast, toast } from '../actions.js';
-import { IconCodex, IconClaude } from '../components/icons.jsx';
+import { IconGpt, IconClaude } from '../components/icons.jsx';
 import { agentName } from '../agentnames.js';
 import { AgentIcon } from '../components/AgentIcon.jsx';
 

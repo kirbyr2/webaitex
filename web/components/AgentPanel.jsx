@@ -25,7 +25,7 @@ import { useReplyGestures, ReplyMarkers } from '../replynotes.jsx';
 import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
-import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconCodex, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
+import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
 import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';

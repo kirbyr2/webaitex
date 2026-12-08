@@ -1,18 +1,19 @@
 // Preload of every desktop window (sandboxed, context-isolated). WebAiTeX's
 // pages get a small API (window.webaitexDesktop: notifications, opening
 // projects and links, the menu bar's state and actions, windows, the local
-// root, this device's language); the main process answers it only for the
-// window's own server and the main frame. The server list bundled with the
-// app (file:) gets its own API. Each server window also gets a small badge
-// with the server's kind and address, which stays visible in full screen.
+// root, the server's kind, this device's language); the main process answers
+// it only for the window's own server and the main frame. The server list
+// bundled with the app (file:) gets its own API.
 'use strict';
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const arg = (name) => { const a = (process.argv || []).find((x) => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : null; };
 const version = arg('webaitex-version');
-const serverArg = arg('webaitex-server'); // "<kind>|<address>"
-const server = serverArg ? { kind: serverArg.split('|')[0] === 'local' ? 'local' : 'remote', address: serverArg.slice(serverArg.indexOf('|') + 1) } : null;
+// How projects are opened on this window's server: 'same' (This computer: one folder,
+// the system's dialogs) or 'server' (Another server: its repository browser).
+const kindArg = arg('webaitex-kind');
+const files = kindArg === 'local' ? 'same' : kindArg === 'remote' ? 'server' : null;
 
 // This device's language (the app's choice, for every window and server): read
 // once before the page renders; changes arrive as events.
@@ -30,37 +31,6 @@ const languageApi = {
   setLanguage: (code) => ipcRenderer.invoke('desktop:set-language', typeof code === 'string' ? code : null),
   onLanguage: (fn) => { if (typeof fn !== 'function') return () => {}; languageHandlers.add(fn); return () => languageHandlers.delete(fn); },
 };
-
-// The window's badge: the server's kind icon and address, bottom left, above
-// the page (a closed shadow root keeps the page's styles out). Drawn in the
-// app's icon style; it never takes clicks.
-const ICONS = {
-  local: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="8.5" rx="1.2"/><path d="M5.5 14h5M8 11v3"/></svg>',
-  remote: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.8 12.5 8 14.2M8 1.8C6.2 3.5 5.3 5.6 5.3 8s.9 4.5 2.7 6.2"/></svg>',
-};
-function addBadge() {
-  if (!server || !(location.protocol === 'http:' || location.protocol === 'https:') || window.top !== window) return;
-  const host = document.createElement('webaitex-server-badge');
-  host.setAttribute('data-webaitex-server', server.address);
-  const root = host.attachShadow({ mode: 'closed' });
-  root.innerHTML = `<style>
-    :host { all: initial; position: fixed; left: 6px; bottom: 6px; z-index: 2147483647; pointer-events: none; }
-    span { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px 1px 5px; border-radius: 6px;
-      font: 500 10.5px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      color: rgba(60, 64, 72, 0.9); background: rgba(246, 247, 249, 0.82); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08); }
-    @media (prefers-color-scheme: dark) { span { color: rgba(220, 223, 228, 0.9); background: rgba(40, 43, 50, 0.82); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1); } }
-    svg { flex: none; }
-  </style><span title="">${ICONS[server.kind]}<b style="font-weight:500"></b></span>`;
-  root.querySelector('b').textContent = server.address;
-  const place = () => { if (document.documentElement && !host.isConnected) document.documentElement.appendChild(host); };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place, { once: true }); else place();
-  // Full screen of an element (the PDF, a preview) shows only that element: the badge follows it.
-  document.addEventListener('fullscreenchange', () => {
-    const fs = document.fullscreenElement;
-    if (fs && fs !== document.documentElement) fs.appendChild(host); else place();
-  });
-}
-addBadge();
 
 // Windows and Linux: releasing Alt alone moves the keyboard focus to the menu
 // bar. After an Alt+drag (a WebAiTeX Note gesture) that release is consumed,
@@ -80,7 +50,7 @@ if (location.protocol === 'file:' && /\/pages\/servers\.html$/.test(location.pat
   const plain = (v) => (v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
   contextBridge.exposeInMainWorld('webaitexServers', {
     state: () => ipcRenderer.invoke('servers:state'),
-    preview: (address, exceptId) => ipcRenderer.invoke('servers:preview', plain(address), exceptId || null),
+    preview: (address, exceptId, kind) => ipcRenderer.invoke('servers:preview', plain(address), exceptId || null, kind === 'local' ? 'local' : 'remote'),
     add: (input) => ipcRenderer.invoke('servers:add', plain(input)),
     update: (id, patch) => ipcRenderer.invoke('servers:update', String(id), plain(patch)),
     remove: (id) => ipcRenderer.invoke('servers:remove', String(id)),
@@ -89,9 +59,9 @@ if (location.protocol === 'file:' && /\/pages\/servers\.html$/.test(location.pat
     clearCookies: (id) => ipcRenderer.invoke('servers:clear-cookies', String(id)),
     connect: (id) => ipcRenderer.invoke('servers:connect', String(id)),
     cancel: () => ipcRenderer.invoke('servers:cancel'),
+    changeRoot: (id) => ipcRenderer.invoke('servers:change-root', String(id)),
     chooseFolder: (purpose, current) => ipcRenderer.invoke('servers:choose-folder', purpose === 'checkout' ? 'checkout' : 'localRoot', typeof current === 'string' ? current : null),
     checkCheckout: (dir) => ipcRenderer.invoke('servers:check-checkout', typeof dir === 'string' ? dir : null),
-    refreshRoot: (id) => ipcRenderer.invoke('servers:refresh-root', String(id)),
     copy: (text) => ipcRenderer.invoke('servers:copy', String(text)),
     openGuide: (section) => ipcRenderer.invoke('servers:open-guide', String(section || '')),
     openLog: () => ipcRenderer.invoke('servers:open-log'),
@@ -136,7 +106,7 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
   contextBridge.exposeInMainWorld('webaitexDesktop', {
     version,
     platform: process.platform,
-    server,
+    files,
     ...languageApi,
     state: () => ipcRenderer.invoke('desktop:state'),
     notify: (n) => ipcRenderer.invoke('desktop:notify', n && { id: n.id, title: n.title, body: n.body, silent: n.silent, repo: str(n.repo) || null, event: n.event && typeof n.event === 'object' ? JSON.parse(JSON.stringify(n.event)) : null }),

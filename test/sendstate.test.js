@@ -11,7 +11,7 @@ test('each state: Send, Queue (a reply running or a queue), Send at (a usage-lim
   assert.deepEqual(sendButtonState(null), { kind: 'send', label: 'Send', tip: 'send', iconTip: 'Send to ', btw: false });
   assert.equal(sendButtonState({ running: false, queue: [] }, { count: 2 }).label, 'Send (2)');
   const running = sendButtonState({ running: true, queue: [] }, { agent: 'codex' });
-  assert.deepEqual([running.kind, running.label, running.iconTip], ['queue', 'Queue', 'Queue for Codex']);
+  assert.deepEqual([running.kind, running.label, running.iconTip], ['queue', 'Queue', 'Queue for GPT']);
   assert.match(running.tip, /sent when the reply finishes/);
   assert.equal(sendButtonState({ running: true }, { count: 3 }).label, 'Queue (3)');
   // A paused or failed item left in the queue, nothing running: it still queues (the panel used to say Send).
@@ -21,7 +21,7 @@ test('each state: Send, Queue (a reply running or a queue), Send at (a usage-lim
   const held = sendButtonState({ running: false, queue: [], hold: { phase: 'waiting', until: later } }, { agent: 'claude' });
   assert.equal(held.kind, 'held');
   assert.match(held.label, /^Send at /);
-  assert.match(held.iconTip, /^Send to Claude Code at /);
+  assert.match(held.iconTip, /^Send to Claude at /);
   assert.match(held.tip, /usage limit resets/);
   // Held with messages waiting: Queue (they go first, at the reset).
   const heldQueue = sendButtonState({ queue: [{ id: 'q' }], hold: { phase: 'waiting', until: later } }, { count: 2 });

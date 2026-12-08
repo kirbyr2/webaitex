@@ -10,7 +10,7 @@ import { t } from '../i18n.js';
 import { LanguageSelect } from './Chrome.jsx';
 import { shareUrl } from './ShareDialog.jsx';
 import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode } from '../actions.js';
-import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaude, IconTerminal, IconCopy } from './icons.jsx';
+import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaudeCode, IconTerminal, IconCopy } from './icons.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
 import {
   readerDefaults, editorDefaults, GESTURE_ACTIONS, MOUSE_CHOICES, KEY_CHOICES, gestureBindings, gestureConflicts, gesturesEnabled,
@@ -21,7 +21,8 @@ import { PasskeySettings } from './Passkeys.jsx';
 import { confirmRisky, cliText, cliValue } from './risky.jsx';
 import { desktop, desktopVersion } from '../desktop.js';
 import { isSingleEmoji, DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
-import { NATIVE_NAMES, agentEmoji, agentListLabel } from '../agentnames.js';
+import { NATIVE_NAMES, agentListParts } from '../agentnames.js';
+import { AgentIcon } from './AgentIcon.jsx';
 
 const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
 const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
@@ -75,9 +76,9 @@ function TextSetting({ k, label, help, placeholder, type = 'text', settings, min
 
 /**
  * The server root (web Settings → Root): where links and entries are relative
- * to, and where the repository browser starts. In the desktop app, the
- * computer's own root for this server (the local root) is shown beside it,
- * read-only.
+ * to, and where the repository browser starts. In the desktop app on Another
+ * server, this computer's optional root for it (the local root, for links) is
+ * shown beside it, read-only; on This computer there is one folder.
  */
 function RootSetting({ settings, info }) {
   const [local, setLocal] = useState(null);
@@ -100,14 +101,14 @@ function RootSetting({ settings, info }) {
     <TextSetting k="fileBrowserRoot" settings={settings} label={t('Root')} placeholder={info.home} confirm={confirm}
       help={t('The root of your WebAiTeX tree on the server. Links and entries store paths relative to it, and the repository browser starts here. Empty = home directory of the service user.')}>
       <span class="help root-scope">{t('The root is not a security boundary: AI agents can read anything the WebAiTeX user can, and the Terminal is an unrestricted shell. Files outside the root open normally; only their link, share and entry items are disabled.')}</span>
-      {desktop ? (
+      {desktop && desktop.files === 'server' ? (
         <span class="root-other" data-local-root>
-          <span class="muted small">{t('This computer’s root (the desktop app’s local root)')}</span>
-          {local && local.localRoot ? <code>{local.localRoot}</code> : <span class="muted small">{t('not set')}</span>}
-          <span class="muted small">{t('The folder on this computer that holds the same tree. It defaults to the server root when that folder exists on this computer; otherwise set it in the desktop app (File → Root…), for this server only.')}</span>
+          <span class="muted small">{t('This computer’s root (optional)')}</span>
+          {local && local.localRoot ? <code>{local.localRoot}</code> : <span class="muted small">{t('Not set')}</span>}
+          <span class="muted small">{t('Optional. A folder on this computer with the same tree as the server root, for example one synced with Syncthing. It’s used only for links: opening WebAiTeX links and project entries (.webaitex) that are on this computer, and Copy Link. Projects on this server are opened in the repository browser either way. WebAiTeX doesn’t sync files.')}</span>
           <button type="button" class="btn small" data-action="set-local-root" onClick={() => desktop.showRootDialog()}>{t('Set this computer’s root…')}</button>
         </span>
-      ) : <span class="help">{t('The desktop app keeps a local root for this server: the folder on its computer that holds the same tree. It defaults to the server root when that folder exists there, and is set in the app (File → Root…).')}</span>}
+      ) : !desktop ? <span class="help">{t('In the desktop app, a server on another computer can have a local root: a folder there with the same tree as this root, used only for links. It is set in the app, under Manage Servers.')}</span> : null}
     </TextSetting>
   );
 }
@@ -462,12 +463,16 @@ function AgentList() {
       {/* Both agents, also a hidden one (it can still be signed in and configured), in the sidebar's order. */}
       {allAgentsOrdered(getState().settings?.activityIcons).map((a) => {
         const st = agentAuth && agentAuth[a];
-        const Icon = a === 'codex' ? IconCodex : IconClaude;
+        const Harness = a === 'codex' ? IconCodex : IconClaudeCode;
+        const parts = agentListParts(a, { settings });
         return (
           <button key={a} class={`settings-cat agent-entry ${a}`} data-agent={a} onClick={() => go(`agent:${a}`)} title={t('Open {x} settings', { x: AGENT_NAME[a] })}>
-            {/* With a custom emoji, the label starts with it ("🐼 Codex + Qwen") in place of the icon. */}
-            {!agentEmoji(a, { settings }) && <Icon size={18} />}
-            <span class="settings-cat-text"><b data-agent-label>{agentListLabel(a, { settings })}</b>
+            {/* "harness + model", each with its icon; a custom emoji is the model's icon. */}
+            <span class="settings-cat-text"><b data-agent-label class="agent-parts">
+              <Harness size={18} data-icon="harness" /><span data-part="harness">{parts.harness}</span>
+              <span class="plus">+</span>
+              <AgentIcon agent={a} size={18} data-icon="model" /><span data-part="model">{parts.model}</span>
+            </b>
               <span class={`status-pill ${st && st.signedIn ? 'accepted' : 'rejected'}`}>{st ? (st.signedIn ? t('Signed in') : t('Not signed in')) : '…'}</span>
             </span>
             <IconChevronRight size={14} />
@@ -672,7 +677,7 @@ function AgentPage({ agent }) {
         <Check checked={predict} onChange={(v) => { saveSettings({ predictNext: { [agent]: v } }); if (!v) clearSuggestions(agent); }}>
           {t('Suggest my next message in the empty composer')}
         </Check>
-        <p class="muted small">{t('After each reply, a likely next message appears as faint text. Tab or a click accepts it; typing dismisses it.')}</p>
+        <p class="muted small">{t('After each reply, a likely next message appears as faint text. Tab or a click accepts it (on a phone: a space or a tap); typing anything else dismisses it.')}</p>
       </section>
     </>
   );

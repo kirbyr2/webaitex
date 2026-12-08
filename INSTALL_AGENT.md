@@ -2,7 +2,7 @@
 
 This guide is for a coding agent (Claude Code, Codex or similar) that installs, configures, updates or verifies WebAiTeX on the user's machine. Follow it in order. People have their own, shorter guide, [docs/install/en.md](docs/install/en.md) (also in other languages under `docs/install/`); the [README](README.md) is the main user documentation.
 
-The WebAiTeX **server and web app are installed from source**: there are no prebuilt packages or installers for them, and you must not download any. You install the dependencies and build them on the target machine. **The desktop app, WebAiTeX, is downloaded** from this repository's GitHub Releases (`https://github.com/kirbyr2/webaitex/releases`) and from nowhere else ([6B](#6b-the-desktop-app)): macOS (Apple Silicon and Intel), Windows x64 and Linux x64.
+The WebAiTeX **server and web app are installed from source**: there are no prebuilt packages or installers for them, and you must not download any. You install the dependencies and build them on the target machine. **The desktop app, WebAiTeX, is downloaded** from this repository's GitHub Releases (`https://github.com/kirbyr2/webaitex/releases`) and from nowhere else ([6B](#6b-the-desktop-app)): macOS (Apple Silicon and Intel), Windows (x64 and arm64) and Linux (x86_64 and aarch64).
 
 What there is:
 
@@ -104,10 +104,9 @@ wsl --status; wsl --list --verbose       # a server on this computer: a WSL 2 di
 
 | Target | Server as a service | Server run by the desktop app | Desktop app (download) |
 | --- | --- | --- | --- |
-| Linux x64 / arm64 | systemd user unit | yes | x64 only |
+| Linux x86_64 / aarch64 | systemd user unit | yes | yes |
 | macOS Intel / Apple Silicon | launchd LaunchAgent | yes | yes |
-| Windows x64 | systemd inside WSL 2 | yes, inside WSL 2 (the default distribution) | yes (installer) |
-| Windows ARM64 | systemd inside WSL 2 | yes, inside WSL 2 | no build (the release page has none) |
+| Windows x64 / ARM64 | systemd inside WSL 2 | yes, inside WSL 2 (the default distribution) | yes (installer) |
 
 Use the architecture of the environment that actually runs the program. On Apple Silicon, `node -p process.arch` must print `arm64`. If it prints `x64`, Node.js is an Intel build running under emulation: install the arm64 build. Never copy `node_modules` or `dist/` between machines or architectures. `npm ci` fetches the right builds for the machine it runs on.
 
@@ -310,7 +309,15 @@ Install it only if the user asks (they usually have it). It is downloaded from t
 | macOS Apple Silicon | `WebAiTeX-<version>-mac-arm64.zip` | `~/Applications/WebAiTeX.app` |
 | macOS Intel | `WebAiTeX-<version>-mac-x64.zip` | `~/Applications/WebAiTeX.app` |
 | Windows x64 | `WebAiTeX-<version>-win-x64-setup.exe` | `%LOCALAPPDATA%\Programs\WebAiTeX`, by the installer |
-| Linux x64 | `WebAiTeX-<version>-linux-x64.tar.gz` | `~/.local/share/webaitex-desktop/app`, plus a `.desktop` launcher |
+| Windows arm64 | `WebAiTeX-<version>-win-arm64-setup.exe` | `%LOCALAPPDATA%\Programs\WebAiTeX`, by the installer |
+| Linux x86_64 | `WebAiTeX-<version>-linux-x86_64.tar.gz` | `~/.local/share/webaitex-desktop/app`, plus a `.desktop` launcher |
+| Linux aarch64 | `WebAiTeX-<version>-linux-aarch64.tar.gz` | `~/.local/share/webaitex-desktop/app`, plus a `.desktop` launcher |
+
+**Which file.** Pick by the machine, not by what an app already installed was built for:
+
+- **macOS:** `sysctl -n hw.optional.arm64` prints `1` on Apple Silicon (`mac-arm64`), even in a shell under Rosetta where `uname -m` says `x86_64`; otherwise it is an Intel Mac (`mac-x64`).
+- **Windows:** in PowerShell, `$env:PROCESSOR_ARCHITECTURE` is `AMD64` (`win-x64`) or `ARM64` (`win-arm64`).
+- **Linux:** `uname -m` prints `x86_64` (`linux-x86_64`) or `aarch64` (`linux-aarch64`).
 
 **Which version.** Each server requires exactly one desktop version (`webaitex status` prints it as *Required desktop app version*; in a checkout, `node -p "require('./electron/package.json').version"`). For a first install without a server yet, use the newest release on <https://github.com/kirbyr2/webaitex/releases> that lists these files (a release that changed only the server has none). If they differ later, the app says so and gives the update commands.
 
@@ -346,13 +353,34 @@ Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
 Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
 ```
 
-**Linux (x64):**
+**Windows (arm64):**
+
+```powershell
+Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
+$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
+Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
+Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
+Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+```
+
+**Linux (x86_64):**
 
 ```sh
 pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
 v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
 tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-x64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x64 ~/.local/share/webaitex-desktop/app
+curl -fLO "$base/WebAiTeX-$v-linux-x86_64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x86_64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x86_64 ~/.local/share/webaitex-desktop/app
+printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
+nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
+```
+
+**Linux (aarch64):**
+
+```sh
+pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
+v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
+tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
+curl -fLO "$base/WebAiTeX-$v-linux-aarch64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-aarch64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-aarch64 ~/.local/share/webaitex-desktop/app
 printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
 nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
 ```
@@ -376,7 +404,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 
   *Shared libraries:* `ldd ~/.local/share/webaitex-desktop/app/webaitex-desktop | grep "not found"` must print nothing. On Debian/Ubuntu the usual missing packages are `libnss3`, `libgtk-3-0`, `libgbm1`, `libasound2` and `libxss1` (newer Ubuntu releases add a `t64` suffix to some, such as `libgtk-3-0t64`).
 
-On first launch the app has no servers and shows **Set Up a Server**, with the prompts that lead here. **File → Show “Open in WebAiTeX” in …** adds file-manager actions (*Open in WebAiTeX*, *Copy WebAiTeX Link*) and the `webaitex://` handler where no other program has it; turn it on only with the user's consent.
+On first launch the app's server list is empty; **Set Up a Server…** under it opens the guide with the prompts that lead here. **File → Show “Open in WebAiTeX” in …** adds file-manager actions (*Open in WebAiTeX*, *Copy WebAiTeX Link*) and the `webaitex://` handler where no other program has it; turn it on only with the user's consent.
 
 ### 6C. A server on this computer
 
@@ -484,7 +512,7 @@ Run the checks for what you installed and report each result.
 
 6. **TeX** (if installed):
    - Check that `latexmk -v` and `kpsewhich article.cls` work in the server's environment. WebAiTeX shows the detected tools under Settings → LaTeX → LaTeX environment.
-   - For an end-to-end check, create a small test repository, for example `~/webaitex-test` with `git init` and a `main.tex` containing `\documentclass{article}\begin{document}Hello $x^2$.\end{document}`. Open it in WebAiTeX and confirm that the PDF builds. WebAiTeX builds in the repository's `.webaitex-local/build/` and publishes the PDF next to the main file (or in the output directory `.latexmkrc` names).
+   - For an end-to-end check, create a small test repository, for example `~/webaitex-test` with `git init` and a `main.tex` containing `\documentclass{article}\begin{document}Hello $x^2$.\end{document}`. Open it in WebAiTeX and confirm that the PDF builds. WebAiTeX writes the PDF next to the main file (or in the output directory `.latexmkrc` names).
    - Then Cmd/Ctrl+click in the PDF: it should jump to the source line (SyncTeX).
    - Delete the test repository afterwards if the user wishes.
 
@@ -565,7 +593,7 @@ Repositories keep WebAiTeX's state in `.webaitex-local/`, which Git ignores. Rem
 | Electron aborts on Linux: "SUID sandbox helper … not configured correctly" | Add the AppArmor profile from [6B](#6b-the-desktop-app). Do not use `--no-sandbox`. |
 | Electron on Linux: "error while loading shared libraries" | Install the libraries that `ldd ~/.local/share/webaitex-desktop/app/webaitex-desktop \| grep "not found"` lists. |
 | The app: "certificate is not trusted" | The server's certificate is self-signed, expired, or for another name. Fix the certificate, or add the private certificate authority to the system trust store. Do not disable certificate checks. |
-| The app: "runs in local mode" | That server accepts only its own computer. Switch it to authenticated mode, or use an SSH tunnel and connect to `127.0.0.1`. |
+| The app: "runs in local mode" | That server accepts only its own computer. Switch it to authenticated mode, or use an SSH tunnel and connect to `127.0.0.1`, added as **Another server** (the kind says where the server runs, not the address). |
 | The app: "not a WebAiTeX server (HTTP 301/302/404)" | The address points to something else, such as a reverse proxy that redirects HTTP to HTTPS (use `https://` and port 443), or another site on that port. |
 | 403 `Cross-origin request rejected` when signing in or saving, behind a proxy on a port other than 443 | The proxy drops the port from `Host` (nginx's `$host` does). Use `proxy_set_header Host $http_host;` and reload the proxy. The sign-in page names the mismatch. |
 | Passkeys are not offered on the VPS | The page is not opened at an origin listed in the passkey settings, or not over HTTPS. Check `webaitex config get passkey` against the address. |
@@ -573,7 +601,7 @@ Repositories keep WebAiTeX's state in `.webaitex-local/`, which Git ignores. Rem
 | A `webaitex://` link does nothing | Another program owns the scheme (the app never replaces it), or the file-manager item is off. Check with `xdg-mime query default x-scheme-handler/webaitex` (Linux), `HKCU\Software\Classes\webaitex` (Windows), or turn the item off and on (macOS). |
 | A link for a server that isn't in the app's list | The app offers *Add Server* (prefilled) or *Open in Browser*. It never adds or switches servers silently. |
 | Papers do not build | TeX is not on the server's `PATH`. Set Settings → LaTeX → LaTeX environment → TeX bin directory, or fix `PATH` (a service: rerun `scripts/install.sh --service`; a server the app runs: the login shell's profile). |
-| A PDF shows as damaged | Another program (often an agent's own `latexmk`) wrote it at the same time. Use **Rebuild** in the viewer. Agents should build in their temporary directory with `-outdir`. |
+| A PDF shows as damaged | Another program (often an agent's own `latexmk`) wrote it at the same time. Use **Delete PDF** in the viewer, which deletes it and builds again. To stop an agent from building the paper itself, paste it the prompt from **Copy a prompt for the agent**. Agents should check compilation in their temporary directory with `-outdir`. |
 | An AI CLI is "not found" | It was installed after setup. Set up again as above, or set `claudePath` or `codexPath` in the configuration. |
 | Apple Silicon is slow, or esbuild fails | Node.js is an x64 build under Rosetta. Install arm64 Node.js, delete `node_modules`, and rerun the installer. |
 

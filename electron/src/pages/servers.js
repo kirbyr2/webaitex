@@ -1,10 +1,14 @@
 // The server list bundled with the app: the saved servers (each known by its
-// address), Add Server (This computer or Another server), the server form
-// (address, Run this server with the app and its checkout, the roots, Clear
-// Cookies, Remove), the default, a reorder by drag, and Set Up a Server…
-// with the prompts for a coding agent. In a window it also shows that
-// window's connection: connecting, or the error with Retry. Everything it
-// changes goes through the main process (window.webaitexServers).
+// address, with its kind: This computer or Another server), each with its own
+// Connect and ⋯ menu (Edit…, Set as Default / No Default, Clear Cookies…,
+// Remove…), Add Server (the kind first), the server form (kind, address with
+// an empty port for the kind's default, Run this server with the app and its
+// checkout or the local root, the server root read-only with Change on the
+// Server…), a reorder by drag, and the setup guide (Set Up a Server…, or
+// Update the Server from the version notice) with the prompts for a coding
+// agent, closed with × or Esc. In a window it also shows that window's
+// connection: connecting, or the error with Retry. Everything it changes goes
+// through the main process (window.webaitexServers).
 'use strict';
 
 (() => {
@@ -13,10 +17,12 @@
   let st = null; // the main process's state
   let S = {};
   let view = 'list'; // list | form | setup
-  let selected = null;
-  let form = null; // { id | null, address, run, checkout, localRoot, preview, checkoutStatus, focus }
-  let setupTab = 'local';
+  let form = null; // { id | null, kind, address, run, checkout, localRoot, preview, checkoutStatus, error }
+  // The guide's tab, kept while the window is open (the page reloads in a server window).
+  let setupTab = (() => { try { return sessionStorage.getItem('setupTab') === 'vps' ? 'vps' : 'local'; } catch { return 'local'; } })();
+  let setupUpdate = false; // opened from the version notice: Update the Server
   let addMenu = false;
+  let rowMenu = null; // the id of the row whose ⋯ menu is open
   let flash = null;
 
   const ICONS = {
@@ -45,9 +51,10 @@
     st = await api.state();
     S = st.strings;
     document.documentElement.lang = st.lang;
-    if (selected && !server(selected)) selected = null;
-    if (!selected && st.servers.length) selected = st.windowServer && server(st.windowServer) ? st.windowServer : st.servers[0].id;
+    if (rowMenu && !server(rowMenu)) rowMenu = null;
   }
+  /** The default port of the kind (an empty port field means it). */
+  const defaultPort = (protocol, kind) => String(kind === 'local' ? st.defaultPorts.local : st.defaultPorts[protocol] || st.defaultPorts.https);
 
   // ---- the views
 
@@ -80,37 +87,66 @@
 
   function listView() {
     const rows = st.servers.map((s) => {
+      const open = rowMenu === s.id;
       const li = h('li', {
-        draggable: 'true', 'data-id': s.id, class: s.id === selected ? 'selected' : null, tabindex: '0',
-        onClick: () => { selected = s.id; render(); },
-        onDblclick: () => api.connect(s.id),
-        onKeydown: (ev) => { if (ev.key === 'Enter') api.connect(s.id); },
+        draggable: 'true', 'data-id': s.id, 'data-kind': s.kind,
+        onDblclick: (ev) => { if (!ev.target.closest('button')) api.connect(s.id); },
+        // The row's context-menu key, or Shift+F10: its ⋯ menu.
+        onKeydown: (ev) => {
+          if (ev.key === 'ContextMenu' || (ev.key === 'F10' && ev.shiftKey)) { ev.preventDefault(); openRowMenu(s.id); }
+        },
+        onContextmenu: (ev) => { ev.preventDefault(); openRowMenu(s.id); },
       },
       icon(s.kind),
-      h('span', { class: 'addr', title: s.display }, s.display),
+      h('button', { class: 'addr', 'data-action': 'edit', title: fill('editTitle', { address: s.display }), onClick: () => openForm(s.id) }, s.display),
+      s.id === st.windowServer ? h('span', { class: 'tag this-window' }, S.thisWindow) : null,
       s.isDefault ? h('span', { class: 'tag' }, S.defaultTag) : null,
       s.run ? h('span', { class: 'tag' }, S.runsWithApp) : null,
-      h('button', { onClick: (ev) => { ev.stopPropagation(); api.connect(s.id); } }, S.connect));
+      h('button', { 'data-action': 'connect', onClick: (ev) => { ev.stopPropagation(); api.connect(s.id); } }, S.connect),
+      h('div', { class: 'menu row-menu' },
+        h('button', { class: 'more', 'data-action': 'more', title: fill('moreActions', { address: s.display }), 'aria-label': fill('moreActions', { address: s.display }), 'aria-haspopup': 'menu', 'aria-expanded': String(open), onClick: (ev) => { ev.stopPropagation(); if (open) { rowMenu = null; render(); } else openRowMenu(s.id); } }, '⋯'),
+        open ? h('div', { class: 'pop right', role: 'menu', onKeydown: menuKeys },
+          h('button', { role: 'menuitem', 'data-action': 'edit', onClick: () => { rowMenu = null; openForm(s.id); } }, S.editServer),
+          s.isDefault
+            ? h('button', { role: 'menuitem', 'data-action': 'no-default', onClick: () => { rowMenu = null; render(); api.setDefault(null); } }, S.noDefault)
+            : h('button', { role: 'menuitem', 'data-action': 'set-default', onClick: () => { rowMenu = null; render(); api.setDefault(s.id); } }, S.setDefault),
+          h('button', { role: 'menuitem', 'data-action': 'clear-cookies', onClick: () => { rowMenu = null; render(); api.clearCookies(s.id); } }, S.clearCookies),
+          h('button', { role: 'menuitem', 'data-action': 'remove', onClick: () => { rowMenu = null; render(); api.remove(s.id); } }, S.removeMenu)) : null));
       dragRow(li);
       return li;
     });
-    const sel = server(selected);
+    const empty = !rows.length;
     return h('section', { class: 'card' },
       header(),
       st.mode === 'window' ? connectionBanner() : null,
-      h('ul', { class: 'list', 'aria-label': S.serversTitle }, rows.length ? rows : h('li', { class: 'empty' }, S.noServers)),
+      h('ul', { class: 'list', 'aria-label': S.serversTitle }, empty ? h('li', { class: 'empty' }, S.noServers) : rows),
       h('div', { class: 'actions' },
         h('div', { class: 'menu' },
-          h('button', { class: rows.length ? null : 'primary', 'aria-haspopup': 'menu', 'aria-expanded': String(addMenu), onClick: (ev) => { ev.stopPropagation(); addMenu = !addMenu; render(); } }, `+ ${S.addServer}`),
-          addMenu ? h('div', { class: 'pop', role: 'menu' },
-            h('button', { role: 'menuitem', onClick: () => openForm(null, st.starts.local) }, S.thisComputer, h('span', { class: 'sub' }, S.thisComputerSub)),
-            h('button', { role: 'menuitem', onClick: () => openForm(null, st.starts.remote) }, S.anotherServer, h('span', { class: 'sub' }, S.anotherServerSub))) : null),
+          h('button', { id: 'add-server', class: empty ? 'primary' : null, 'aria-haspopup': 'menu', 'aria-expanded': String(addMenu), onClick: (ev) => { ev.stopPropagation(); rowMenu = null; addMenu = !addMenu; render(); } }, `+ ${S.addServer}`),
+          addMenu ? h('div', { class: 'pop', role: 'menu', onKeydown: menuKeys },
+            h('button', { role: 'menuitem', 'data-kind': 'local', onClick: () => openForm(null, st.starts.local) }, S.thisComputer, h('span', { class: 'sub' }, S.thisComputerSub)),
+            h('button', { role: 'menuitem', 'data-kind': 'remote', onClick: () => openForm(null, st.starts.remote) }, S.anotherServer, h('span', { class: 'sub' }, S.anotherServerSub))) : null),
         h('span', { class: 'spacer' }),
-        sel && !sel.isDefault ? h('button', { onClick: () => api.setDefault(sel.id) }, S.setDefault) : null,
-        sel && sel.isDefault ? h('button', { onClick: () => api.setDefault(null) }, S.noDefault) : null,
-        h('button', { disabled: !sel, onClick: () => openForm(sel.id) }, S.editServer),
-        h('button', { disabled: !sel, onClick: async () => { await api.remove(sel.id); } }, S.remove)),
-      h('p', { class: 'small mt' }, `${S.noServerYet} `, h('button', { class: 'link', id: 'set-up', onClick: () => { view = 'setup'; render(); } }, S.setUpServer)));
+        h('span', { class: 'small' }, empty ? `${S.noServerYet} ` : null, h('button', { class: 'link', id: 'set-up', onClick: () => openSetup() }, S.setUpServer))));
+  }
+
+  /** A row's ⋯ menu, with the keyboard focus on its first item. */
+  function openRowMenu(id) {
+    addMenu = false;
+    rowMenu = id;
+    render();
+    const first = root.querySelector(`li[data-id="${CSS.escape(id)}"] .pop button`);
+    if (first) first.focus();
+  }
+  /** Arrow keys move in an open menu; Esc closes it (back to its button). */
+  function menuKeys(ev) {
+    const items = [...ev.currentTarget.querySelectorAll('button')];
+    const i = items.indexOf(document.activeElement);
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      const next = items[(i + (ev.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length];
+      if (next) next.focus();
+    }
   }
 
   // Reorder by drag.
@@ -130,21 +166,25 @@
 
   // ---- the form
 
+  /** The port field: empty when it is the kind's default port. */
+  const portField = (address, kind) => (String(address.port || '') === defaultPort(address.protocol, kind) ? '' : String(address.port || ''));
+
   function openForm(id, start = null) {
     const s = id ? server(id) : null;
     form = s
-      ? { id: s.id, address: { ...s.address }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, preview: null, checkoutStatus: null, focus: null, error: null }
-      : { id: null, address: { ...start.address }, run: !!start.run, checkout: '', localRoot: null, preview: null, checkoutStatus: null, focus: null, error: null };
+      ? { id: s.id, kind: s.kind, address: { ...s.address, port: portField(s.address, s.kind) }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, preview: null, checkoutStatus: null, error: null }
+      : { id: null, kind: start.kind, address: { ...start.address, port: start.address.port ? portField(start.address, start.kind) : '' }, run: !!start.run, checkout: '', localRoot: null, preview: null, checkoutStatus: null, error: null };
     view = 'form';
     addMenu = false;
+    rowMenu = null;
     render();
     preview(false);
-    if (form.run) checkCheckout();
+    if (form.kind === 'local' && form.run) checkCheckout();
   }
 
   async function preview(showErrors) {
     if (!form) return null;
-    const r = await api.preview({ protocol: form.address.protocol, host: form.address.host, port: form.address.port }, form.id);
+    const r = await api.preview({ protocol: form.address.protocol, host: form.address.host, port: form.address.port }, form.id, form.kind);
     form.preview = r;
     form.showErrors = showErrors || form.showErrors;
     renderPreview();
@@ -160,14 +200,11 @@
     if (portEl) portEl.setAttribute('aria-invalid', String(!r.ok && r.field === 'port' && !!show));
     const err = root.querySelector('#address-error');
     if (err) err.textContent = !r.ok && show ? r.message : '';
+    // The address as the app shows it: no default port.
     const url = root.querySelector('#url');
-    if (url) url.textContent = r.ok ? r.url : '—';
+    if (url) url.textContent = r.ok ? r.display : '—';
     const warn = root.querySelector('#http-warning');
     if (warn) warn.hidden = !(r.ok && r.insecure);
-    // Run this server with the app follows the address: offered only on this computer.
-    const runBox = root.querySelector('#run-section');
-    const local = r.ok ? r.local : false;
-    if (runBox && (runBox.hidden !== !local)) { runBox.hidden = !local; }
   }
 
   async function checkCheckout() {
@@ -190,21 +227,42 @@
         h('button', { class: 'link', onClick: () => api.openGuide('this-computer') }, S.openInstallGuide)));
   }
 
+  /**
+   * The kind changes: Another server turns off Run with the app; This computer
+   * drops the local root. A new server takes the kind's usual protocol
+   * (http on This computer, https elsewhere), so an empty port is its default.
+   */
+  function setKind(kind) {
+    if (!form || form.kind === kind) return;
+    form.kind = kind;
+    if (!form.id) form.address.protocol = st.starts[kind].address.protocol;
+    if (kind === 'remote') form.run = false;
+    else form.localRoot = null;
+    render();
+    preview(false);
+  }
+
   function formView() {
     const f = form;
     const s = f.id ? server(f.id) : null;
-    const DEFAULTS = { http: '80', https: '443' };
+    const local = f.kind === 'local';
+    const kindChoice = h('div', { class: 'kinds', role: 'radiogroup', 'aria-label': S.serverKind },
+      ...['local', 'remote'].map((k) => h('label', { class: `kind${f.kind === k ? ' on' : ''}`, 'data-kind': k },
+        h('input', { type: 'radio', name: 'kind', value: k, checked: f.kind === k, onChange: () => setKind(k) }),
+        icon(k),
+        h('span', {}, h('strong', {}, k === 'local' ? S.thisComputer : S.anotherServer), h('span', { class: 'sub muted small' }, k === 'local' ? S.thisComputerSub : S.anotherServerSub)))));
     const protocol = h('select', { id: 'protocol', 'aria-label': S.protocol, onChange: (ev) => {
-      const old = f.address.protocol;
+      // An empty port stays empty: its placeholder shows the new default.
       f.address.protocol = ev.target.value;
-      if (!String(f.address.port).trim() || String(f.address.port) === DEFAULTS[old]) { f.address.port = DEFAULTS[f.address.protocol]; root.querySelector('#port').value = f.address.port; }
+      const portEl = root.querySelector('#port');
+      if (portEl) portEl.placeholder = defaultPort(f.address.protocol, f.kind);
       preview(false);
     } }, h('option', { value: 'https' }, 'HTTPS'), h('option', { value: 'http' }, 'HTTP'));
     protocol.value = f.address.protocol === 'http' ? 'http' : 'https';
     const host = h('input', { id: 'host', type: 'text', value: f.address.host, placeholder: S.hostPlaceholder, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'address-error', onInput: (ev) => { f.address.host = ev.target.value; preview(false); }, onBlur: () => { if (f.address.host.trim()) preview(true); } });
-    const port = h('input', { id: 'port', type: 'number', min: '1', max: '65535', value: String(f.address.port), onInput: (ev) => { f.address.port = ev.target.value; preview(false); } });
+    const port = h('input', { id: 'port', type: 'number', min: '1', max: '65535', value: String(f.address.port || ''), placeholder: defaultPort(f.address.protocol, f.kind), onInput: (ev) => { f.address.port = ev.target.value; preview(false); } });
 
-    const runSection = h('div', { id: 'run-section', class: 'section', hidden: true },
+    const runSection = local ? h('div', { id: 'run-section', class: 'section' },
       h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'run', checked: f.run, onChange: (ev) => { f.run = ev.target.checked; render(); if (f.run) checkCheckout(); } }), h('strong', {}, S.runWithApp)),
       h('p', { class: 'muted small' }, S.runWithAppHelp, ' ', h('button', { class: 'link', onClick: () => api.openGuide('this-computer') }, S.openInstallGuide)),
       f.run ? h('div', { class: 'field' }, h('span', {}, S.checkoutLabel),
@@ -216,32 +274,35 @@
             if (p.error) { f.checkoutStatus = { ok: false, message: p.error, command: '' }; renderCheckout(); return; }
             f.checkout = p; root.querySelector('#checkout').value = p; checkCheckout();
           } }, S.chooseFolder)),
-        h('div', { id: 'checkout-status', class: 'small', 'aria-live': 'polite' })) : null);
+        h('div', { id: 'checkout-status', class: 'small', 'aria-live': 'polite' })) : null) : null;
 
-    // The roots: the local root (this computer's folder for the server root), and the server root, read-only.
-    const effective = f.localRoot || (s && s.effectiveLocalRoot) || null;
+    // The roots: the server root (read-only, changed on the server) for both kinds; Another server's optional local root.
     const rootSection = h('div', { id: 'root-section', class: 'section' },
       h('h2', {}, S.rootTitle),
-      h('p', { class: 'muted small' }, S.rootHelp),
-      h('div', { class: 'field' }, h('span', {}, S.localRootLabel),
+      local ? null : h('p', { class: 'muted small', id: 'root-help' }, S.rootHelpRemote),
+      local ? null : h('div', { class: 'field' }, h('span', {}, S.localRootOptional),
         h('div', { class: 'pathrow' },
-          h('code', { id: 'local-root' }, effective || S.rootNotSet),
-          !f.localRoot && effective ? h('span', { class: 'muted small' }, S.localRootDefault) : null,
-          h('button', { id: 'choose-local-root', onClick: async () => { const p = await api.chooseFolder('localRoot', effective); if (p && !p.error) { f.localRoot = p; render(); } } }, S.chooseFolder),
-          f.localRoot ? h('button', { onClick: () => { f.localRoot = null; render(); } }, S.reset) : null)),
-      h('div', { class: 'field mt' }, h('span', {}, S.serverRootLabel),
+          h('code', { id: 'local-root' }, f.localRoot || S.rootNotSetCap),
+          h('button', { id: 'choose-local-root', onClick: async () => { const p = await api.chooseFolder('localRoot', f.localRoot); if (p && !p.error) { f.localRoot = p; render(); } } }, S.chooseFolder),
+          f.localRoot ? h('button', { id: 'clear-local-root', onClick: () => { f.localRoot = null; render(); } }, S.clear) : null)),
+      h('div', { class: local ? 'field' : 'field mt' }, h('span', {}, S.serverRootLabel),
         h('div', { class: 'pathrow' },
           h('code', { id: 'server-root' }, (s && s.serverRoot) || S.rootUnknown),
-          s ? h('button', { onClick: async (ev) => { ev.target.disabled = true; const r = await api.refreshRoot(s.id); ev.target.disabled = false; if (!r.ok) { f.error = r.message; render(); } } }, S.refresh) : null),
+          s ? h('button', { id: 'change-root', onClick: () => api.changeRoot(s.id) }, S.changeOnServer) : null),
         h('p', { class: 'muted small' }, S.serverRootHint)));
 
     const save = async () => {
       const r = await preview(true);
       if (!r || !r.ok) { (r && r.field === 'port' ? root.querySelector('#port') : root.querySelector('#host')).focus(); return; }
-      const input = { address: { protocol: f.address.protocol, host: f.address.host, port: f.address.port }, run: !!(r.local && f.run), checkout: r.local && f.run ? f.checkout || null : null, localRoot: f.localRoot };
+      const input = {
+        kind: f.kind,
+        address: { protocol: f.address.protocol, host: f.address.host, port: f.address.port },
+        run: local && !!f.run,
+        checkout: local && f.run ? f.checkout || null : null,
+        localRoot: local ? null : f.localRoot,
+      };
       const res = f.id ? await api.update(f.id, input) : await api.add(input);
       if (!res.ok) { f.preview = { ...res, ok: false }; f.showErrors = true; renderPreview(); return; }
-      selected = res.server.id;
       form = null;
       view = 'list';
       await load();
@@ -250,14 +311,15 @@
 
     return h('section', { class: 'card' },
       h('h1', { class: 'mb' }, f.id ? fill('editTitle', { address: s ? s.display : '' }) : S.addServer),
-      h('div', { class: 'row' },
+      kindChoice,
+      h('div', { class: 'row mt' },
         h('label', { class: 'field' }, h('span', {}, S.protocol), protocol),
         h('label', { class: 'field host' }, h('span', {}, S.host), host),
         h('label', { class: 'field port' }, h('span', {}, S.port), port)),
       h('p', { class: 'field-error', id: 'address-error', role: 'alert' }),
       h('p', { class: 'small' }, h('span', { class: 'muted' }, `${S.address} `), h('code', { id: 'url' }, '—')),
       h('p', { class: 'warning small', id: 'http-warning', hidden: true }, S.httpWarning),
-      !f.id && !f.run ? h('p', { class: 'small' }, h('button', { class: 'link', onClick: () => api.openGuide('vps') }, S.vpsGuideLink)) : null,
+      !f.id && !local ? h('p', { class: 'small' }, h('button', { class: 'link', onClick: () => api.openGuide('vps') }, S.vpsGuideLink)) : null,
       runSection,
       rootSection,
       f.error ? h('p', { class: 'field-error' }, f.error) : null,
@@ -269,17 +331,38 @@
         h('button', { class: 'primary', id: 'save', onClick: save }, f.id ? S.saveServer : S.addServer)));
   }
 
-  // ---- Set Up a Server…
+  // ---- Set Up a Server… (and Update the Server, from the version notice)
+
+  function openSetup({ tab = null, update = false } = {}) {
+    if (tab) setTab(tab);
+    setupUpdate = update;
+    view = 'setup';
+    addMenu = false;
+    rowMenu = null;
+    render();
+    const x = document.getElementById('close-setup');
+    if (x) x.focus();
+  }
+  function setTab(tab) {
+    setupTab = tab === 'vps' ? 'vps' : 'local';
+    try { sessionStorage.setItem('setupTab', setupTab); } catch { /* not kept */ }
+  }
+  function closeSetup() {
+    view = 'list';
+    setupUpdate = false;
+    render();
+  }
 
   function setupView() {
     const local = setupTab === 'local';
-    const prompt = st.prompts[local ? 'local' : 'vps'];
-    return h('section', { class: 'card' },
-      h('h1', {}, S.setUpTitle),
+    const prompt = setupUpdate ? st.updatePrompt : st.prompts[local ? 'local' : 'vps'];
+    return h('section', { class: 'card setup' },
+      h('button', { class: 'close-x', id: 'close-setup', title: S.close, 'aria-label': S.closeSetup, onClick: closeSetup }, '×'),
+      h('h1', {}, setupUpdate ? S.updateTitle : S.setUpTitle),
       h('p', { class: 'muted' }, S.setUpIntro),
       h('div', { class: 'tabs', role: 'tablist' },
-        h('button', { role: 'tab', 'aria-selected': String(local), onClick: () => { setupTab = 'local'; render(); } }, S.setUpLocal),
-        h('button', { role: 'tab', 'aria-selected': String(!local), onClick: () => { setupTab = 'vps'; render(); } }, S.setUpVps)),
+        h('button', { role: 'tab', 'data-tab': 'local', 'aria-selected': String(local), onClick: () => { setTab('local'); render(); } }, S.setUpLocal),
+        h('button', { role: 'tab', 'data-tab': 'vps', 'aria-selected': String(!local), onClick: () => { setTab('vps'); render(); } }, S.setUpVps)),
       h('p', {}, local ? S.setUpLocalHow : S.setUpVpsHow),
       h('pre', { id: 'prompt' }, prompt),
       h('div', { class: 'actions' },
@@ -287,11 +370,7 @@
       h('p', { class: 'small' }, local ? S.setUpLocalInstalls : S.setUpVpsInstalls),
       !local ? h('p', { class: 'small muted' }, S.setUpVpsWhere) : null,
       h('p', { class: 'small' }, h('button', { class: 'link', onClick: () => api.openGuide(local ? 'this-computer' : 'vps') }, S.openInstallGuide)),
-      h('div', { class: 'actions section' },
-        h('span', { class: 'muted small' }, S.setUpDone),
-        h('span', { class: 'spacer' }),
-        st.servers.length ? h('button', { onClick: () => { view = 'list'; render(); } }, S.back) : null,
-        h('button', { id: 'setup-add', onClick: () => openForm(null, st.starts[local ? 'local' : 'remote']) }, S.addServer)));
+      h('p', { class: 'muted small section', id: 'setup-done' }, S.setUpDone));
   }
 
   async function copy(text, key = null) {
@@ -308,18 +387,26 @@
     if (focus) { const el = document.getElementById(focus); if (el) el.focus(); }
   }
 
-  document.addEventListener('click', () => { if (addMenu) { addMenu = false; render(); } });
+  document.addEventListener('click', () => { if (addMenu || rowMenu) { addMenu = false; rowMenu = null; render(); } });
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    if (addMenu) { addMenu = false; render(); } else if (view !== 'list' && st.servers.length) { view = 'list'; form = null; render(); }
+    if (addMenu || rowMenu) {
+      // The menu closes; the focus goes back to its button.
+      const id = rowMenu;
+      addMenu = false; rowMenu = null; render();
+      const el = id ? root.querySelector(`li[data-id="${CSS.escape(id)}"] .more`) : document.getElementById('add-server');
+      if (el) el.focus();
+    } else if (view === 'setup') closeSetup();
+    else if (view === 'form') { view = 'list'; form = null; render(); }
   });
 
-  /** What the main process asks the page to show: { edit, focus, add }. */
+  /** What the main process asks the page to show: { edit, focus, add, guide, update }. */
   function apply(state) {
     if (state && state.add) openForm(null, state.add);
+    else if (state && state.guide) openSetup({ tab: state.guide, update: !!state.update });
     else if (state && state.edit && server(state.edit)) {
       openForm(state.edit);
-      if (state.focus === 'root') requestAnimationFrame(() => { const el = document.getElementById('root-section'); if (el) { el.scrollIntoView({ block: 'start' }); const b = document.getElementById('choose-local-root'); if (b) b.focus(); } });
+      if (state.focus === 'root') requestAnimationFrame(() => { const el = document.getElementById('root-section'); if (el) { el.scrollIntoView({ block: 'start' }); const b = document.getElementById('choose-local-root') || document.getElementById('change-root'); if (b) b.focus(); } });
     }
   }
 
@@ -329,8 +416,7 @@
 
   (async () => {
     await load();
-    // The first launch (no server yet): Set Up a Server… right away.
-    if (!st.servers.length && !st.error) view = 'setup';
+    // The list comes first, also with no server (the guide opens from Set Up a Server…).
     render();
     apply(st);
   })();

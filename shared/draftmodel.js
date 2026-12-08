@@ -164,9 +164,42 @@ export function draftHasImage(store, draftId) {
   return v.images.length > 0 || v.notes.some((n) => n.images.length > 0 || noteUsesCapture(n));
 }
 
-/** A Note sends its region capture: chosen explicitly, or its rectangle yields no text. */
+/**
+ * What a text or rectangle Note on a PDF can send, each true (enabled) or
+ * false (disabled): { code, pdf, screenshot }.
+ *   code: the TeX source between the handles, only on a compiled paper, once
+ *     the source is found (texSource);
+ *   pdf: the text as typeset (note.quote), when the selection has text;
+ *   screenshot: the capture of the selection, always.
+ * null for Notes with no choice: points, Notes made in the source editor,
+ * agent-reply quotes, Notes on a Markdown or HTML preview.
+ */
+export function noteQuoteChoices(n) {
+  if (!n || n.reply || n.origin === 'source' || !n.pdfUrl || (n.kind !== 'text' && n.kind !== 'rect')) return null;
+  const paper = typeof n.doc === 'string' ? n.doc.startsWith('paper:') : !!(n.mapping || n.texSource || n.source || n.sourceError);
+  return { ...(paper ? { code: !!n.texSource } : {}), pdf: !!(n.quote && n.quote.trim()), screenshot: true };
+}
+
+/**
+ * What a Note sends: 'code' | 'pdf' | 'screenshot', or null (no choice).
+ * The user's choice (quoteAs) while it is available; else the default: a
+ * screenshot for a box with no text, Code once the source is found, else the
+ * PDF text. The default
+ * is computed, never stored, so a kept choice returns when it is available again.
+ */
+export function noteQuoteAs(n) {
+  const c = noteQuoteChoices(n);
+  if (!c) return null;
+  if (n.quoteAs && c[n.quoteAs]) return n.quoteAs;
+  // A box with no text: a screenshot (SyncTeX still names a nearby line, which is not what was selected).
+  if (n.kind === 'rect' && !c.pdf) return 'screenshot';
+  if (c.code) return 'code';
+  if (c.pdf) return 'pdf';
+  return 'screenshot';
+}
+
+/** A Note sends its region capture: Screenshot is chosen or is its default, and the capture is there. */
 export function noteUsesCapture(n) {
   if (!n || !n.capture || !n.capture.uuid) return false;
-  if (n.useScreenshot) return true;
-  return n.kind === 'rect' && !!n.autoScreenshot;
+  return noteQuoteAs(n) === 'screenshot';
 }

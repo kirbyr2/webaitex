@@ -1,6 +1,6 @@
-// The desktop app GitHub builds for four platforms: the workflow, the release
-// notes' Install section, the update commands and the install guides agree on
-// the file names and lines (src/shared/releasefiles.js).
+// The desktop app GitHub builds for six platforms and architectures: the
+// workflow, the release notes' Install section, the update commands and the
+// install guides agree on the file names and lines (src/shared/releasefiles.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,43 +8,100 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const {
-  PLATFORMS, platformOf, fileName, releaseBase, releasePage, installLines, runUpdateLines, releaseNotesSection, NOTES_HEADING, macXattrCommand, unsignedNote,
+  PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, installLines, runUpdateLines, releaseNotesSection, NOTES_HEADING, macXattrCommand, unsignedNote, WHICH_EN,
 } = require('../src/shared/releasefiles');
-const { installerConfig } = require('../scripts/installer.mjs');
+const { installerConfig, parseArgs, builderArgs } = require('../scripts/installer.mjs');
 
 const root = path.join(__dirname, '..', '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 
-test('the names', () => {
-  assert.deepEqual(PLATFORMS.map((p) => fileName('0.3.0', p.key)), [
-    'WebAiTeX-0.3.0-mac-arm64.zip', 'WebAiTeX-0.3.0-mac-x64.zip', 'WebAiTeX-0.3.0-win-x64-setup.exe', 'WebAiTeX-0.3.0-linux-x64.tar.gz',
+test('the names: six files; Linux says x86_64 / aarch64, Windows and macOS x64 / arm64; never Node\'s arch', () => {
+  assert.equal(PLATFORMS.length, 6);
+  assert.deepEqual(PLATFORMS.map((p) => fileName('0.3.1', p.key)), [
+    'WebAiTeX-0.3.1-mac-arm64.zip', 'WebAiTeX-0.3.1-mac-x64.zip', 'WebAiTeX-0.3.1-win-x64-setup.exe', 'WebAiTeX-0.3.1-win-arm64-setup.exe',
+    'WebAiTeX-0.3.1-linux-x86_64.tar.gz', 'WebAiTeX-0.3.1-linux-aarch64.tar.gz',
   ]);
+  assert.deepEqual(PLATFORMS.map((p) => [p.key, p.arch, p.title]), [
+    ['mac-arm64', 'arm64', 'macOS (Apple Silicon)'], ['mac-x64', 'x64', 'macOS (Intel)'], ['win-x64', 'x64', 'Windows (x64)'], ['win-arm64', 'arm64', 'Windows (arm64)'],
+    ['linux-x86_64', 'x64', 'Linux (x86_64)'], ['linux-aarch64', 'arm64', 'Linux (aarch64)'],
+  ]);
+  for (const p of PLATFORMS) assert.ok(p.key.endsWith(`-${p.label}`), p.key);
+  assert.deepEqual([linuxFolder('linux-x86_64'), linuxFolder('linux-aarch64')], ['WebAiTeX-linux-x86_64', 'WebAiTeX-linux-aarch64']);
+  // Only fileName and linuxFolder make names, from the label.
+  const src = read('electron/src/shared/releasefiles.js');
+  assert.doesNotMatch(src.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, ''), /\$\{(p\.)?arch\}|\+ ?arch\b/, 'no name from Node\'s arch');
   assert.equal(releaseBase('0.3.0'), 'https://github.com/kirbyr2/webaitex/releases/download/v0.3.0');
   assert.equal(releasePage('0.3.0'), 'https://github.com/kirbyr2/webaitex/releases/tag/v0.3.0');
   assert.equal(releasePage(), 'https://github.com/kirbyr2/webaitex/releases/latest');
   assert.equal(macXattrCommand(), 'xattr -cr ~/Applications/"WebAiTeX.app"');
-  assert.equal(platformOf({ platform: 'linux', arch: 'arm64' }), null, 'nothing built for Linux on ARM');
-  assert.equal(installLines({ platform: 'win32', arch: 'arm64', version: '1' }), null);
+  assert.equal(platformOf({ platform: 'linux', arch: 'arm64' }).key, 'linux-aarch64');
+  assert.equal(platformOf({ platform: 'linux', arch: 'ia32' }), null);
+  assert.equal(installLines({ platform: 'freebsd', arch: 'x64', version: '1' }), null);
   assert.deepEqual(unsignedNote('linux'), null);
   assert.throws(() => fileName('1', 'mac-ppc'));
   // The packager builds the app the zips hold; the installer names its file the same way.
   const pkg = read('electron/scripts/package.mjs');
   assert.match(pkg, /APP_NAME/);
   assert.match(pkg, /BUNDLE_ID/);
-  const cfg = installerConfig({ version: '0.3.0', out: '/x', icon: null });
+  const cfg = installerConfig({ version: '0.3.0', out: '/x', icon: null, arch: 'x64' });
   assert.equal(cfg.appId, 'io.github.kirbyr2.webaitex');
   assert.equal(cfg.nsis.artifactName, 'WebAiTeX-0.3.0-win-x64-setup.exe');
+  assert.deepEqual(cfg.win.target, [{ target: 'nsis', arch: ['x64'] }]);
   assert.deepEqual([cfg.nsis.oneClick, cfg.nsis.perMachine, cfg.nsis.allowElevation, cfg.nsis.createDesktopShortcut, cfg.nsis.deleteAppDataOnUninstall], [true, false, false, false, false]);
   assert.equal(cfg.publish, null);
 });
 
-test('the workflow: four builds on v* tags, a trial build from a branch, the release notes once', () => {
+test('the installer with --arch arm64: the arm64 config and file, the same place and identity', () => {
+  const arm = installerConfig({ version: '0.3.1', out: '/x', icon: null, arch: 'arm64' });
+  const x64 = installerConfig({ version: '0.3.1', out: '/x', icon: null, arch: 'x64' });
+  assert.deepEqual(arm.win.target, [{ target: 'nsis', arch: ['arm64'] }]);
+  assert.equal(arm.nsis.artifactName, 'WebAiTeX-0.3.1-win-arm64-setup.exe');
+  assert.deepEqual([arm.appId, arm.productName, arm.executableName, arm.nsis.shortcutName, arm.nsis.perMachine], [x64.appId, x64.productName, x64.executableName, x64.nsis.shortcutName, x64.nsis.perMachine]);
+  const o = parseArgs(['--arch', 'arm64']);
+  assert.equal(path.basename(o.app), 'WebAiTeX-win32-arm64');
+  assert.equal(parseArgs(['--arch=x64']).app.endsWith('WebAiTeX-win32-x64'), true);
+  assert.deepEqual(builderArgs({ arch: 'arm64', app: 'A', config: 'C' }), ['--win', 'nsis', '--arm64', '--prepackaged', 'A', '--config', 'C', '--publish', 'never']);
+  assert.equal(builderArgs({ arch: 'x64', app: 'A', config: 'C' })[2], '--x64');
+  assert.throws(() => parseArgs(['--arch', 'ia32']), /no Windows build/);
+  // No x64 written into the installer or the Linux install line: only through the platform table.
+  assert.doesNotMatch(read('electron/scripts/installer.mjs').replace(/^\/\/.*$/gm, ''), /x64/);
+  for (const arch of ['x64', 'arm64']) {
+    const line = installLines({ platform: 'linux', arch, version: '1' }).lines.join('\n');
+    assert.doesNotMatch(line, /x64/);
+    assert.ok(line.includes(`mv ${linuxFolder(platformOf({ platform: 'linux', arch }).key)} ~/.local/share/webaitex-desktop/app`));
+  }
+});
+
+test('the file for the machine, not the running app: arm64 hardware gets arm64 even under translation', () => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    assert.equal(machineArch({ arch: 'arm64' }), 'arm64', platform);
+    assert.equal(machineArch({ arch: 'x64', translated: true }), 'arm64', platform);
+    assert.equal(machineArch({ arch: 'x64', translated: false }), 'x64', platform);
+    const key = platformOf({ platform, arch: machineArch({ arch: 'x64', translated: true }) }).key;
+    assert.match(key, /arm64|aarch64/);
+  }
+  // The version notice asks for the machine's file.
+  assert.match(read('electron/src/shared/app.js'), /arch: machineArch\(\{ arch: process\.arch, translated: !!app\.runningUnderARM64Translation \}\)/);
+});
+
+test('the workflow: six builds on v* tags (arm64 on arm64 runners), a trial build from a branch, the release notes once', () => {
   const wf = read('.github/workflows/desktop.yml');
   assert.match(wf, /tags: \['v\*'\]/);
   assert.match(wf, /workflow_dispatch:\n\s+inputs:\n\s+tag:[\s\S]*\n\s+ref:/);
-  for (const [key, os] of [['mac-arm64', 'macos-latest'], ['mac-x64', 'macos-latest'], ['win-x64', 'windows-latest'], ['linux-x64', 'ubuntu-latest']]) {
-    assert.match(wf, new RegExp(`\\{ key: ${key}, os: ${os},`), key);
+  const rows = [['mac-arm64', 'macos-latest'], ['mac-x64', 'macos-latest'], ['win-x64', 'windows-latest'], ['win-arm64', 'windows-11-arm'], ['linux-x86_64', 'ubuntu-latest'], ['linux-aarch64', 'ubuntu-24.04-arm']];
+  for (const [key, os] of rows) {
+    const p = PLATFORMS.find((x) => x.key === key);
+    assert.match(wf, new RegExp(`\\{ key: ${key}, os: ${os}, platform: ${p.platform}, arch: ${p.arch} \\}`), key);
   }
+  assert.equal((wf.match(/^\s+- \{ key: /gm) || []).length, 6);
+  // $ARCH throughout the steps; each row checks what it built.
+  assert.match(wf, /installer\.mjs --arch "\$ARCH" --app "out\/WebAiTeX-win32-\$ARCH"/);
+  assert.match(wf, /linuxFolder\(process\.env\.KEY\)/);
+  assert.match(wf, /file -b/);
+  assert.match(wf, /0x8664/);
+  assert.match(wf, /0xAA64/);
+  assert.match(wf, /app-arm64/);
+  assert.doesNotMatch(wf, /WebAiTeX-linux-x64|WebAiTeX-win32-x64/);
   assert.match(wf, /fail-fast: false/);
   assert.match(wf, /retention-days: 3/);
   assert.match(wf, /if: needs\.plan\.outputs\.mode == 'release'/, 'only a release tag publishes');
@@ -59,7 +116,7 @@ test('the workflow: four builds on v* tags, a trial build from a branch, the rel
   assert.match(wf, /must hold only/);
   assert.match(wf, /io\.github\.kirbyr2\.webaitex/);
   assert.match(wf, /--title "WebAiTeX \$VERSION"/);
-  assert.match(wf, /tar -czf "release\/\$file" -C electron\/out WebAiTeX-linux-x64/);
+  assert.match(wf, /tar -czf "release\/\$file" -C electron\/out "\$folder"/);
 });
 
 /** Run shell lines with the network and the desktop stubbed; returns their calls and ~/Applications. */
@@ -70,7 +127,7 @@ function runSh(script, { running = 0, checkout = false } = {}) {
     const stubs = [
       `curl() { echo "curl $*" >> "${log}"; touch "$(basename "\${@: -1}")"; }`,
       `ditto() { echo "ditto $*" >> "${log}"; }`,
-      `tar() { echo "tar $*" >> "${log}"; mkdir -p WebAiTeX-linux-x64; }`,
+      `tar() { echo "tar $*" >> "${log}"; mkdir -p WebAiTeX-linux-x86_64 WebAiTeX-linux-aarch64; }`,
       `git() { echo "git $*" >> "${log}"; }`,
       `node() { echo 0.9.1; }`,
       `osascript() { echo "osascript $*" >> "${log}"; }`,
@@ -109,17 +166,22 @@ test('macOS: quit (waiting for it), download this version\'s zip, replace the ap
   }
 });
 
-test('Linux: the tarball into ~/.local/share/webaitex-desktop/app, a launcher, started in the background', { skip: process.platform === 'win32' }, () => {
-  const { lines } = installLines({ platform: 'linux', arch: 'x64', version: '0.9.1' });
-  const r = runSh(lines.join('\n'));
-  assert.deepEqual(r.calls, ['pkill -x webaitex-desktop', `curl -fLO ${releaseBase('0.9.1')}/WebAiTeX-0.9.1-linux-x64.tar.gz`, 'tar -xzf WebAiTeX-0.9.1-linux-x64.tar.gz',
-    'nohup ~/.local/share/webaitex-desktop/app/webaitex-desktop']);
-  assert.ok(r.linuxApp);
-  assert.match(r.launcher, /^Exec=~\/\.local\/share\/webaitex-desktop\/app\/webaitex-desktop %U$/m);
-  assert.match(r.launcher, /^MimeType=x-scheme-handler\/webaitex;application\/x-webaitex-entry;$/m);
+test('Linux: the tarball into ~/.local/share/webaitex-desktop/app, a launcher, started in the background; both architectures', { skip: process.platform === 'win32' }, () => {
+  for (const [arch, label] of [['x64', 'x86_64'], ['arm64', 'aarch64']]) {
+    const { lines } = installLines({ platform: 'linux', arch, version: '0.9.1' });
+    const r = runSh(lines.join('\n'));
+    assert.deepEqual(r.calls, ['pkill -x webaitex-desktop', `curl -fLO ${releaseBase('0.9.1')}/WebAiTeX-0.9.1-linux-${label}.tar.gz`, `tar -xzf WebAiTeX-0.9.1-linux-${label}.tar.gz`,
+      'nohup ~/.local/share/webaitex-desktop/app/webaitex-desktop']);
+    assert.ok(r.linuxApp, label);
+    assert.match(r.launcher, /^Exec=~\/\.local\/share\/webaitex-desktop\/app\/webaitex-desktop %U$/m);
+    assert.match(r.launcher, /^MimeType=x-scheme-handler\/webaitex;application\/x-webaitex-entry;$/m);
+  }
 });
 
-test('Windows: quit, download the installer, run it silently, open the app', () => {
+test('Windows: quit, download the installer, run it silently, open the app; arm64 the same into the same folder', () => {
+  const arm = installLines({ platform: 'win32', arch: 'arm64', version: '0.9.1' }).lines;
+  assert.equal(arm[1], '$v = \'0.9.1\'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"');
+  assert.equal(arm[4], 'Start-Process "$env:LOCALAPPDATA\\Programs\\WebAiTeX\\webaitex-desktop.exe"');
   const { shell, lines } = installLines({ platform: 'win32', arch: 'x64', version: '0.9.1' });
   assert.equal(shell, 'powershell');
   assert.match(lines[0], /^Stop-Process -Name webaitex-desktop .*; Wait-Process -Name webaitex-desktop /);
@@ -139,11 +201,19 @@ test('a server the app runs: update its checkout, then install the desktop versi
   assert.equal(win[3], '$f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"');
 });
 
-test('the release notes\' install section: four blocks, the same lines as Copy Update Commands, the unsigned-app notes', () => {
+test('the release notes\' install section: six blocks, the same lines as Copy Update Commands, how to tell which, the unsigned-app notes', () => {
   const sec = releaseNotesSection('0.9.1');
   assert.ok(sec.startsWith(`${NOTES_HEADING}\n`));
   assert.equal(NOTES_HEADING, '## Install the desktop app');
-  assert.equal(sec.match(/^### /gm).length, 4);
+  assert.deepEqual(sec.match(/^### .*$/gm), PLATFORMS.map((p) => `### ${p.title}`));
+  // The Windows and Linux blocks say how to tell which one is needed.
+  for (const block of sec.split(/^### /m).slice(1)) {
+    const p = PLATFORMS.find((x) => block.startsWith(x.title));
+    if (p.platform === 'darwin') assert.ok(!block.includes('Which one'), p.key);
+    else assert.ok(block.includes(WHICH_EN[p.platform]), p.key);
+  }
+  assert.match(WHICH_EN.win32, /Settings → System → About → System type/);
+  assert.match(WHICH_EN.linux, /uname -m.*x86_64.*aarch64/);
   for (const p of PLATFORMS) {
     const { lines } = installLines({ platform: p.platform, arch: p.arch, version: '0.9.1' });
     assert.ok(sec.includes(lines.join('\n')), p.key);

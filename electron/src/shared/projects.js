@@ -4,13 +4,15 @@
 // macOS open-file, drops on a window), links (their targets), Open Recent,
 // Copy WebAiTeX Link from the file manager, and the file-manager integration.
 //
-// The same for every server: the app sends the server one request (the
-// native path, the path relative to the server's local root, an entry's
-// content) and the server resolves it (POST /api/desktop/resolve). Which
-// window gets it: the focused window, if its server resolves the path; else
-// the most recently used window whose server does; else a new window on the
-// default server, if it resolves it there; else an error naming the folder
-// and the roots.
+// What a server can open follows its kind (servers.js). This computer: the
+// app sends the native path and the server resolves it (POST
+// /api/desktop/resolve). Another server: its projects are on the server and
+// open in its repository browser (File → Open Repository or Folder… shows
+// it); only project entries, which are links, resolve through its local root.
+// Which window gets an open: the focused window, if its server resolves it;
+// else the most recently used window whose server does; else a new window on
+// the default server, if it resolves it there; else an error naming the
+// folder and why each server refused it.
 //
 // Each window has its own queue: an open is delivered to that window's page
 // once it is ready (loaded, signed in), so an open that launches the app or
@@ -42,7 +44,7 @@ function run(cmd, args) {
  * no sign-in, 'unreachable' when the server didn't answer).
  */
 async function resolveWith(fetchImpl, base, req) {
-  const body = JSON.stringify({ native: req.native || null, rel: req.rel || null, isEntry: !!req.isEntry, entry: req.entry == null ? null : req.entry });
+  const body = JSON.stringify({ native: req.native || null, rel: req.rel || null, isEntry: !!req.isEntry, entry: req.entry == null ? null : req.entry, kind: req.kind === 'remote' ? 'remote' : 'local' });
   let res;
   try {
     res = await fetchImpl(new URL('api/desktop/resolve', base).href, { method: 'POST', credentials: 'include', cache: 'no-store', headers: { 'content-type': 'application/json', accept: 'application/json' }, body });
@@ -59,7 +61,8 @@ async function resolveWith(fetchImpl, base, req) {
 /**
  * electron: the Electron module; shell: the app's view for projects:
  *   store, t, entries(), entryOf(win), lastEntry(), showEntry(e), newWindow({ serverId, near }),
- *   fromApp(ev), isServerUrl(entry, url), server(id), defaultId(), localRoot(id), serverRoot(id),
+ *   fromApp(ev), isServerUrl(entry, url), server(id), defaultId(), kind(id), localRoot(id) (the folder here
+ *   for the server root, servers.js linkRoot), serverRoot(id),
  *   fetchFor(id) (a fetch in that server's session), baseUrl(id), ensure(id) → Promise (a server run
  *   with the app is started), display(id), rebuildMenu, showRoot(id)
  */
@@ -125,7 +128,7 @@ function setupProjects(electron, shell) {
 
   /** Resolve a path with one server: the server's answer (see resolveWith). */
   async function resolveOn(serverId, native, info) {
-    const req = openRequest({ native, isEntry: info.isEntry, entryText: info.entryText, localRoot: shell.localRoot(serverId), platform });
+    const req = openRequest({ native, isEntry: info.isEntry, entryText: info.entryText, kind: shell.kind(serverId), localRoot: shell.localRoot(serverId), platform });
     try { await shell.ensure(serverId); } catch (e) { return { ok: false, reason: 'unreachable', message: String((e && e.message) || e), req }; }
     const r = await resolveWith(shell.fetchFor(serverId), shell.baseUrl(serverId), req);
     return { ...r, req };
@@ -157,7 +160,7 @@ function setupProjects(electron, shell) {
       }
       if (r.reason === 'sign-in' && !windowId) {
         // The default server without a window and without a sign-in: its new window resolves it after signing in.
-        enqueueIn(shell.newWindow({ serverId, near: parent() }), { request: { kind: 'resolve', ...r.req } });
+        enqueueIn(shell.newWindow({ serverId, near: parent() }), { request: { ...r.req, kind: 'resolve' } });
         return true;
       }
       misses.push({ serverId, root: r.root || null, reason: r.reason, message: r.message || null });
@@ -172,9 +175,11 @@ function setupProjects(electron, shell) {
     for (const m of misses) {
       lines.push('', shell.display(m.serverId));
       lines.push(t('openServerRoot', { path: m.root || shell.serverRoot(m.serverId) || t('rootUnknown') }));
-      lines.push(t('openLocalRoot', { path: shell.localRoot(m.serverId) || t('rootNotSet') }));
+      if (shell.kind(m.serverId) === 'remote') lines.push(t('openLocalRoot', { path: shell.localRoot(m.serverId) || t('rootNotSet') }));
       if (m.reason === 'sign-in') lines.push(t('openSignIn'));
       else if (m.reason === 'unreachable') lines.push(t('openUnreachable', { message: m.message || '' }));
+      else if (m.reason === 'repository-browser') lines.push(t('openRepositoryBrowser'));
+      else if (m.reason === 'no-local-root') lines.push(t('openNoLocalRoot'));
     }
     dialog.showMessageBox(parent(), { type: 'warning', title: t('openFailedTitle'), message: t('openFailedTitle'), detail: `${message}\n\n${lines.join('\n')}`, buttons: [t('ok')], noLink: true }).catch(() => {});
   }
@@ -317,12 +322,20 @@ function setupProjects(electron, shell) {
     refreshIntegration();
   });
 
+  /** The focused window's server is Another server: its projects are on the server. */
+  const focusedRemote = () => { const id = focusedServer(); return !!id && shell.kind(id) === 'remote'; };
   const menuActions = {
-    openFolder: async () => openNative([await pick({ title: t('pickFolder'), defaultPath: focusedServer() && shell.localRoot(focusedServer()) })]),
+    // Another server: its repository browser (the window's home), since its projects are on the server.
+    openFolder: async () => {
+      if (focusedRemote()) { menu('browse'); return; }
+      openNative([await pick({ title: t('pickFolder'), defaultPath: focusedServer() && shell.localRoot(focusedServer()) })]);
+    },
+    // An entry is a link: Another server resolves it through its local root.
     openEntry: async () => openNative([await pick({ title: t('pickEntry'), files: true, defaultPath: focusedServer() && shell.localRoot(focusedServer()) })]),
     newRepo: async () => {
       const serverId = focusedServer();
       if (!serverId) return;
+      if (focusedRemote()) { menu('browse'); return; }
       const r = await forPage(serverId, await pick({ title: t('pickNewRepo'), defaultPath: shell.localRoot(serverId) }));
       if (r) menu('new-repo', r);
     },
@@ -332,9 +345,16 @@ function setupProjects(electron, shell) {
     setIntegration,
   };
 
+  /** Change on the Server…: a window on the server (the last used, else a new one) opens Settings at the Root field once signed in. */
+  function openRootSetting(serverId) {
+    const list = serverWindows(serverId).sort((a, b) => b.lastUsed - a.lastUsed);
+    enqueueIn(list[0] || shell.newWindow({ serverId, near: parent() }), { menu: { action: 'root-setting' } });
+  }
+
   return {
     menuActions,
     openNative,
+    openRootSetting,
     copyLinkFromArgv,
     /** A link's target ({ repo relative to the server root or absolute, file }) in a window of its server. */
     openTarget(serverId, target, { entry = null } = {}) {

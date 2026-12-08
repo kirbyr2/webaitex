@@ -172,16 +172,21 @@ test('folder checks and the recent list', async () => {
   r = await get('/api/fs/dir-info', { path: path.join(papers, 'plain') });
   assert.equal(r.data.repoRoot, null);
   assert.equal((await get('/api/fs/dir-info', { path: path.join(papers, 'nope') })).data.reason, 'missing');
-  // The desktop app's open: a native path inside the root, else the path relative to the local root, else an error.
+  // The desktop app's open, one step for the kind it says: This computer, a native path inside the root;
+  // Another server, an entry relative to the local root (a folder goes to the repository browser).
   const inRoot = path.join(tmp, 'elsewhere', 'Thesis');
   git(inRoot);
-  r = await post('/api/desktop/resolve', { native: inRoot });
+  r = await post('/api/desktop/resolve', { native: inRoot, kind: 'local' });
   assert.deepEqual([r.data.ok, r.data.kind, r.data.path, r.data.via], [true, 'folder', inRoot, 'native']);
-  r = await post('/api/desktop/resolve', { native: '/Users/mei/Sync/Thesis', rel: 'Thesis' });
-  assert.deepEqual([r.data.ok, r.data.path, r.data.via], [true, inRoot, 'relative'], 'a synced root: the relative path');
-  r = await post('/api/desktop/resolve', { native: algebra });
+  r = await post('/api/desktop/resolve', { native: '/Users/mei/Sync/Thesis', rel: 'Thesis', kind: 'local' });
+  assert.deepEqual([r.data.ok, r.data.reason], [false, 'not-found'], 'This computer: no relative path');
+  r = await post('/api/desktop/resolve', { native: '/Users/mei/Sync/Thesis', rel: 'Thesis', kind: 'remote' });
+  assert.deepEqual([r.data.ok, r.data.reason], [false, 'repository-browser'], 'Another server: a folder goes to the repository browser');
+  r = await post('/api/desktop/resolve', { native: algebra, kind: 'local' });
   assert.deepEqual([r.data.ok, r.data.reason, r.data.root], [false, 'not-found', path.join(tmp, 'elsewhere')], 'outside the root');
-  r = await post('/api/desktop/resolve', { native: '/Users/mei/Sync/Thesis/x.webaitex', rel: 'Thesis/x.webaitex', isEntry: true, entry: '{"repository":".","open":"main.tex"}' });
+  r = await post('/api/desktop/resolve', { native: '/Users/mei/Sync/Thesis/x.webaitex', rel: null, isEntry: true, entry: '{"repository":"."}', kind: 'remote' });
+  assert.deepEqual([r.data.ok, r.data.reason], [false, 'no-local-root']);
+  r = await post('/api/desktop/resolve', { native: '/Users/mei/Sync/Thesis/x.webaitex', rel: 'Thesis/x.webaitex', isEntry: true, entry: '{"repository":".","open":"main.tex"}', kind: 'remote' });
   assert.deepEqual([r.data.ok, r.data.kind, r.data.repo, r.data.open], [true, 'entry', inRoot, 'main.tex'], 'an entry not on the server: the sent content');
 
   await post('/api/repo/open', { repo: algebra });

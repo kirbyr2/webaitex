@@ -15,7 +15,7 @@ import { fileRefClick } from '../filerefs.js';
 import { isMac } from '../prefs.js';
 import { replyBase } from '../replynotes.jsx';
 import { effortLabel } from './AgentPanel.jsx';
-import { IconCopy, IconInfo, IconImage, IconEdit, IconRefresh, IconCodex, IconClaude } from './icons.jsx';
+import { IconCopy, IconInfo, IconImage, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
 import { DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
 import { AGENT_NAMES, agentName } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';

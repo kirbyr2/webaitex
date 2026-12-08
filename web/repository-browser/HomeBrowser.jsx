@@ -21,7 +21,7 @@ import { startMoveDrag, endMoveDrag, dropTargetProps } from './dragmove.js';
 import { NewRepoScreen } from './NewRepo.jsx';
 import { isEntryName, openEntryFile, openEntryDialog } from '../components/Projects.jsx';
 import {
-  IconFolder, IconFile, IconRepo, IconLink, IconNewFolder, IconPlus, IconUpload, IconDownload, IconMove, IconArchive, IconTrash, IconRefresh, IconPdf, IconChevronLeft, IconCodex, IconClaude,
+  IconFolder, IconFile, IconRepo, IconLink, IconNewFolder, IconPlus, IconUpload, IconDownload, IconMove, IconArchive, IconTrash, IconRefresh, IconPdf, IconChevronLeft, IconGpt, IconClaude,
   IconCopy, IconUndo, IconSearch, IconReveal, IconSort,
 } from '../components/icons.jsx';
 import { agentName } from '../agentnames.js';

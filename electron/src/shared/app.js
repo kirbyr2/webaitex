@@ -6,11 +6,13 @@
 // window to another server replaces it with a window on that server, in the
 // same place.
 //
-// The only thing the app treats differently is Run this server with the app
-// (an address on this computer): the app starts that server when a window
-// needs it and stops it 30 s after its last window (runner.js). Everything
-// else is one behaviour for every server: opening folders (the server
-// resolves them, projects.js), links, printing, the File menu, sign-in.
+// Each saved server has a kind, chosen when it's added (servers.js): This
+// computer (one folder: projects open with the system's dialogs, and the app
+// may run it: it starts that server when a window needs it and stops it 30 s
+// after its last window, runner.js) or Another server (its projects open in
+// its repository browser; a local root, if set, serves links). The page
+// learns it from the bridge (desktop.files). Everything else is one
+// behaviour for every server: links, printing, the File menu, sign-in.
 //
 // Menu actions, About and dialogs go to the focused window and its server; a
 // window's own errors and navigation stay with it; a notification's click
@@ -34,14 +36,15 @@ const { desktopConfigDir } = require('./paths');
 const { setupBackground } = require('./background');
 const { setupProjects } = require('./projects');
 const { createVersionTracker } = require('./versions');
-const { appDialog, copiedDialog } = require('./compat');
+const { appDialog, copiedDialog, AGENT_PROMPT } = require('./compat');
+const { machineArch } = require('./releasefiles');
 const { createNotice } = require('./notice');
 const { createRegistry, chooseForActivate, offsetFrom } = require('./windows');
 const { parseLink, writeDirectLink } = require('./links');
 const { routeLink } = require('./linkroute');
 const { openPdf } = require('./printpdf');
-const { createServerList, displayAddress, originOf, urlOf, partitionOf, kindOf, isThisComputer, effectiveLocalRoot, serverLabel, KIND_ICONS, DEFAULT_CHECKOUT } = require('./servers');
-const { normalizeConnection, isLoopbackHost } = require('./connection');
+const { createServerList, displayAddress, originOf, urlOf, partitionOf, kindOf, linkRoot, serverLabel, KINDS, DEFAULT_CHECKOUT } = require('./servers');
+const { isLoopbackHost, DEFAULT_PORTS } = require('./connection');
 const { checkServer } = require('./check');
 const { createRunner, RunError } = require('./runner');
 const { prepareServer, hostFor } = require('./localserver');
@@ -104,9 +107,10 @@ function createApp() {
   // ---- the saved servers
   const servers = createServerList(path.join(configDir, 'servers.json'), { onChange: () => { rebuildMenu(); broadcastServers(); } });
   const server = (id) => (id ? servers.get(id) : null);
-  const display = (id) => { const s = server(id); return s ? displayAddress(s.address) : ''; };
+  const display = (id) => { const s = server(id); return s ? displayAddress(s.address, s.kind) : ''; };
   const serverRoot = (id) => { const s = server(id); return s ? s.serverRoot : null; };
-  const localRoot = (id) => effectiveLocalRoot(server(id));
+  /** The folder here for the server root (links, dialogs): This computer's server root, Another server's local root. */
+  const localRoot = (id) => linkRoot(server(id));
   const logFile = (id) => path.join(configDir, 'servers', id, 'backend.log');
   const sessionOf = (id) => {
     const ses = session.fromPartition(id ? partitionOf(id) : LIST_PARTITION);
@@ -144,7 +148,7 @@ function createApp() {
     }
     const ses = sessionOf(s.id);
     const r = await checkServer(url, { fetchImpl: (u, init) => ses.fetch(u, init) });
-    if (!r.ok) throw { message: r.cancelled ? t('errTimeout') : t(r.key, r.vars), guide: s.address.host && isThisComputer(s.address.host) ? 'this-computer' : 'vps' };
+    if (!r.ok) throw { message: r.cancelled ? t('errTimeout') : t(r.key, r.vars), guide: s.kind === 'local' ? 'this-computer' : 'vps' };
     return url;
   }
 
@@ -180,7 +184,8 @@ function createApp() {
   function presentAppDialog(id, state, kind) {
     const run = async () => {
       const s = server(id);
-      const d = appDialog(t, { platform: process.platform, arch: process.arch, run: !!(s && s.run), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, ...state });
+      // The machine's architecture: an x64 app on arm64 hardware moves to the arm64 build.
+      const d = appDialog(t, { platform: process.platform, arch: machineArch({ arch: process.arch, translated: !!app.runningUnderARM64Translation }), run: !!(s && s.run), kind: kindOf(s), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, ...state });
       // The window: the focused one when it shows this server, else the last used one on it.
       const f = focusedEntry();
       const onServer = liveEntries().filter((e) => e.serverId === id).sort((a, b) => b.lastUsed - a.lastUsed);
@@ -198,7 +203,8 @@ function createApp() {
           const c = copiedDialog(t, { platform: process.platform });
           const cr = await dialog.showMessageBox(win || undefined, { type: 'info', message: c.message, buttons: c.buttons, defaultId: c.defaultId, cancelId: c.cancelId, noLink: true, ...(icon ? { icon } : {}) });
           if (c.actions[cr.response] === 'terminal') execFile('open', ['-a', 'Terminal'], () => {});
-        } else if (action === 'release' && d.releaseUrl) shell.openExternal(d.releaseUrl);
+        } else if (action === 'guide' && d.guide) openManager({ guide: d.guide, update: true });
+        else if (action === 'release' && d.releaseUrl) shell.openExternal(d.releaseUrl);
         return action;
       } finally { dialogParent = null; }
     };
@@ -274,8 +280,8 @@ function createApp() {
     return {
       preload: path.join(__dirname, 'preload.js'),
       partition: serverId ? partitionOf(serverId) : LIST_PARTITION,
-      // The preload tells the page the app's version and draws the window's badge (the server's kind and address).
-      additionalArguments: [`--webaitex-version=${app.getVersion()}`, ...(s ? [`--webaitex-server=${kindOf(s.address)}|${displayAddress(s.address)}`] : [])],
+      // The preload tells the page the app's version and the server's kind (desktop.files).
+      additionalArguments: [`--webaitex-version=${app.getVersion()}`, ...(s ? [`--webaitex-kind=${s.kind}`] : [])],
       // Hidden or minimized, the page keeps its connection and timers so that notifications arrive.
       backgroundThrottling: false,
       contextIsolation: true,
@@ -381,6 +387,14 @@ function createApp() {
     w.destroy();
     return next;
   }
+  /** A window on the same server again, in the same place (its kind changed: the bridge says so only to a new page). */
+  function replaceWindow(e) {
+    if (!e || e.win.isDestroyed()) return null;
+    const w = e.win;
+    const next = createWindow({ serverId: e.serverId, bounds: w.isMaximized() || w.isFullScreen() ? w.getNormalBounds() : w.getBounds(), maximized: w.isMaximized(), fullscreen: w.isFullScreen() });
+    w.destroy();
+    return next;
+  }
   /** New Window, and opening the app: a window on the default server, or the server list without one. */
   const newWindow = ({ near = focusedWin() } = {}) => createWindow({ serverId: servers.defaultId, near });
 
@@ -442,9 +456,10 @@ function createApp() {
     isServerUrl,
     server,
     defaultId: () => servers.defaultId,
+    kind: (id) => kindOf(server(id)),
     localRoot,
     serverRoot,
-    display: (id) => `${KIND_ICONS[kindOf(server(id).address)]} ${display(id)}`,
+    display: (id) => serverLabel(server(id)),
     fetchFor: (id) => { const ses = sessionOf(id); return (u, init) => ses.fetch(u, init); },
     baseUrl: (id) => urlOf(server(id).address),
     ensure: async (id) => { const s = server(id); if (s && s.run) await reach(s, `resolve-${id}`).finally(() => runner.release(id, `resolve-${id}`)); },
@@ -484,7 +499,7 @@ function createApp() {
         newWindow: () => newWindow(),
         newWindowOn: (id) => createWindow({ serverId: id, near: focusedWin() }),
         switchServer: (id) => { const e = focusedEntry(); if (e) moveWindow(e, id); else createWindow({ serverId: id }); },
-        manageServers: () => openManager({}),
+        manageServers: () => openManager({ fromServer: current }),
         openLink: () => {
           const e = focusedEntry();
           // The page asks for the link (a text field); without one, the clipboard's link is offered.
@@ -648,8 +663,8 @@ function createApp() {
   const listEntry = (ev) => entryOf(BrowserWindow.fromWebContents(ev.sender));
   const listWin = (ev) => BrowserWindow.fromWebContents(ev.sender);
   const describe = (s) => ({
-    id: s.id, address: s.address, display: displayAddress(s.address), kind: kindOf(s.address), label: serverLabel(s), local: isThisComputer(s.address.host),
-    run: s.run, checkout: s.checkout, localRoot: s.localRoot, effectiveLocalRoot: localRoot(s.id), serverRoot: s.serverRoot, rootFetchedAt: s.rootFetchedAt,
+    id: s.id, kind: s.kind, address: s.address, display: displayAddress(s.address, s.kind), label: serverLabel(s),
+    run: s.run, checkout: s.checkout, localRoot: s.localRoot, serverRoot: s.serverRoot, rootFetchedAt: s.rootFetchedAt,
     isDefault: servers.defaultId === s.id, windows: liveEntries().filter((e) => e.serverId === s.id).length,
   });
   function listState(ev) {
@@ -662,16 +677,21 @@ function createApp() {
       icon: icon ? pathToFileURL(icon).href : null,
       platform: process.platform,
       mode: st.mode,
-      windowServer: e ? e.serverId : null,
+      // The server of the window the list belongs to (shown in it, or Manage Servers… opened from it): "This window".
+      windowServer: e ? e.serverId : st.fromServer || null,
       connecting: !!st.connecting,
       error: st.error ? { message: st.error.message || String(st.error), command: st.error.command || null, guide: st.error.guide || null, detail: st.error.detail || null, log: !!st.error.log } : null,
       edit: st.edit || null,
       focus: st.focus || null,
       add: st.add || null,
+      guide: st.guide || null,
+      update: !!st.update,
       servers: servers.list().map(describe),
       defaultId: servers.defaultId,
       prompts: PROMPTS,
+      updatePrompt: AGENT_PROMPT,
       starts: STARTS,
+      defaultPorts: DEFAULT_PORTS,
       installAgentUrl: INSTALL_AGENT_URL,
       defaultCheckout: DEFAULT_CHECKOUT,
     };
@@ -683,12 +703,14 @@ function createApp() {
   }
   const message = (r) => ({ ok: false, field: r.field || null, message: t(r.error, r.vars) });
   ipcMain.handle('servers:state', listGuard((ev) => listState(ev)));
-  ipcMain.handle('servers:preview', listGuard((_ev, input, exceptId) => {
-    const r = servers.check(input, exceptId || null);
+  ipcMain.handle('servers:preview', listGuard((_ev, input, exceptId, kind) => {
+    const k = KINDS.includes(kind) ? kind : 'remote';
+    const r = servers.check(input, exceptId || null, k);
     if (!r.ok) return message(r);
-    return { ok: true, url: r.url, display: displayAddress(r.connection), kind: kindOf(r.connection), local: isThisComputer(r.connection.host), insecure: r.connection.protocol === 'http' && !isLoopbackHost(r.connection.host) };
+    return { ok: true, url: r.url, display: displayAddress(r.connection, k), insecure: r.connection.protocol === 'http' && !isLoopbackHost(r.connection.host) };
   }));
   const cleanInput = (o) => ({
+    ...(o && KINDS.includes(o.kind) ? { kind: o.kind } : {}),
     ...(o && o.address ? { address: o.address } : {}),
     ...(o && typeof o.run === 'boolean' ? { run: o.run } : {}),
     ...(o && 'checkout' in o ? { checkout: typeof o.checkout === 'string' && o.checkout.trim() ? o.checkout.trim() : null } : {}),
@@ -699,11 +721,14 @@ function createApp() {
     const before = server(id);
     const r = servers.update(String(id), cleanInput(patch));
     if (!r.ok) return message(r);
-    // A changed address: the server's windows show the list (their pages belong to the old address).
-    if (before && (before.address.host !== r.server.address.host || before.address.port !== r.server.address.port || before.address.protocol !== r.server.address.protocol)) {
+    // A changed address: the server's windows connect again (their pages belong to the old address).
+    // A changed kind: new windows, whose bridge tells the page the new kind.
+    const moved = before && (before.address.host !== r.server.address.host || before.address.port !== r.server.address.port || before.address.protocol !== r.server.address.protocol);
+    const kindChanged = before && before.kind !== r.server.kind;
+    if (moved || kindChanged || (before && before.run && !r.server.run)) {
       if (before.run) runner.stop(id);
       trackers.delete(id); notices.delete(id);
-      for (const e of liveEntries().filter((x) => x.serverId === id)) connect(e);
+      for (const e of liveEntries().filter((x) => x.serverId === id)) { if (kindChanged) replaceWindow(e); else connect(e); }
     }
     return { ok: true, server: describe(r.server) };
   }));
@@ -711,7 +736,7 @@ function createApp() {
     const s = server(String(id));
     if (!s) return { ok: false };
     const c = await dialog.showMessageBox(listWin(ev), {
-      type: 'warning', title: t('removeServerTitle', { address: displayAddress(s.address) }), message: t('removeServerTitle', { address: displayAddress(s.address) }),
+      type: 'warning', title: t('removeServerTitle', { address: displayAddress(s.address, s.kind) }), message: t('removeServerTitle', { address: displayAddress(s.address, s.kind) }),
       detail: t('removeServerDetail'), buttons: [t('remove'), t('cancel')], defaultId: 1, cancelId: 1, noLink: true,
     });
     if (c.response !== 0) return { ok: false, cancelled: true };
@@ -733,7 +758,7 @@ function createApp() {
     const s = server(String(id));
     if (!s) return { ok: false };
     const c = await dialog.showMessageBox(listWin(ev), {
-      type: 'warning', title: t('clearCookiesTitle', { address: displayAddress(s.address) }), message: t('clearCookiesTitle', { address: displayAddress(s.address) }),
+      type: 'warning', title: t('clearCookiesTitle', { address: displayAddress(s.address, s.kind) }), message: t('clearCookiesTitle', { address: displayAddress(s.address, s.kind) }),
       detail: t('clearCookiesDetail'), buttons: [t('clearCookies'), t('cancel')], defaultId: 1, cancelId: 1, noLink: true,
     });
     if (c.response !== 0) return { ok: false, cancelled: true };
@@ -782,20 +807,11 @@ function createApp() {
     const c = checkCheckout(abs, { exists: (f) => present.has(f) });
     return c.ok ? { ok: true } : { ok: false, missing: c.missing, message: t(`checkout_${c.missing}`, { dir: shown }), command: c.command.split(abs).join(shown) };
   }));
-  ipcMain.handle('servers:refresh-root', listGuard(async (_ev, id) => {
-    const s = server(String(id));
-    if (!s) return { ok: false, message: t('rootRefreshNoServer') };
-    try {
-      const res = await sessionOf(s.id).fetch(new URL('api/settings', urlOf(s.address)).href, { credentials: 'include', cache: 'no-store', headers: { accept: 'application/json' } });
-      if (res.status === 401 || res.status === 403) return { ok: false, message: t('rootRefreshSignIn') };
-      if (!res.ok) return { ok: false, message: t('errOther', { code: `HTTP ${res.status}` }) };
-      const body = await res.json();
-      if (typeof body.root !== 'string' || !body.root.startsWith('/')) return { ok: false, message: t('rootRefreshNoRoot') };
-      servers.update(s.id, { serverRoot: body.root, rootFetchedAt: Date.now() });
-      return { ok: true, serverRoot: body.root };
-    } catch (e) {
-      return { ok: false, message: t('errOther', { code: e.message || e }) };
-    }
+  // Change on the Server…: a window on that server opens Settings at the Root field (after signing in).
+  ipcMain.handle('servers:change-root', listGuard((_ev, id) => {
+    if (!server(String(id))) return { ok: false };
+    projects.openRootSetting(String(id));
+    return { ok: true };
   }));
   ipcMain.handle('servers:copy', listGuard((_ev, text) => { clipboard.writeText(String(text).slice(0, 10000)); return true; }));
   ipcMain.handle('servers:open-guide', listGuard((_ev, section) => { shell.openExternal(guideUrl(language(), String(section || 'this-computer'))); return true; }));
@@ -831,7 +847,7 @@ function createApp() {
     });
     if (choice.response === 1) { shell.openExternal(writeDirectLink({ ...target, rel: p.repo }, null)); return { ok: true, browser: true }; }
     if (choice.response === 0) {
-      openManager({ add: { address: { protocol: p.server.protocol, host: p.server.host.replace(/^\[(.*)\]$/, '$1'), port: Number(p.server.port) }, run: false } });
+      openManager({ add: { kind: 'remote', address: { protocol: p.server.protocol, host: p.server.host.replace(/^\[(.*)\]$/, '$1'), port: Number(p.server.port) }, run: false } });
       return { ok: false, reason: 'add-server' };
     }
     return { ok: false, reason: 'cancelled' };

@@ -1,0 +1,255 @@
+// The server list page (src/pages/servers.html), in headless Chrome with the
+// main process stubbed (window.webaitexServers records what the page asks):
+// the list first, each row's Connect and ⋯ menu, "This window", the server
+// form's kind and port, the root section, and the setup guide (× and Esc,
+// its kept tab, Update the Server from the notice). Skips without Chrome.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { STRINGS } = require('../src/shared/i18n');
+const { PROMPTS, STARTS } = require('../src/shared/prompts');
+const { AGENT_PROMPT } = require('../src/shared/compat');
+const { DEFAULT_PORTS } = require('../src/shared/connection');
+
+const PAGE = pathToFileURL(path.join(__dirname, '..', 'src', 'pages', 'servers.html')).href;
+const fixture = () => import(pathToFileURL(path.join(__dirname, '..', '..', 'test', 'fixtures', 'browser.mjs')).href);
+let CHROME = null;
+try { CHROME = require('node:child_process').execFileSync(process.execPath, ['--input-type=module', '-e', `import('${pathToFileURL(path.join(__dirname, '..', '..', 'test', 'fixtures', 'browser.mjs')).href}').then((m) => process.stdout.write(m.findChrome() || ''))`], { encoding: 'utf8' }) || null; } catch { CHROME = null; }
+const skip = CHROME ? false : 'no Chrome or Chromium on this machine (set CHROME to one)';
+
+const S = STRINGS.en;
+const server = (o) => ({
+  run: false, checkout: null, localRoot: null, serverRoot: null, rootFetchedAt: null, isDefault: false, windows: 0, ...o,
+  display: o.display, label: o.display,
+});
+const VPS = server({ id: 'v', kind: 'remote', address: { protocol: 'https', host: 'tex.example.org', port: 443 }, display: 'tex.example.org', isDefault: true, serverRoot: '/srv/papers' });
+const HERE = server({ id: 'h', kind: 'local', address: { protocol: 'http', host: '127.0.0.1', port: 9328 }, display: '127.0.0.1', run: true, checkout: '~/.local/share/webaitex' });
+
+/** The stub of the main process: state(), the calls the page made (window.__calls), previews by the kind's default port. */
+function stub(state) {
+  const full = {
+    lang: 'en', strings: S, icon: null, platform: 'darwin', mode: 'manager', windowServer: null, connecting: false, error: null,
+    edit: null, focus: null, add: null, guide: null, update: false, servers: [], defaultId: null,
+    prompts: PROMPTS, updatePrompt: AGENT_PROMPT, starts: STARTS, defaultPorts: DEFAULT_PORTS, installAgentUrl: '', defaultCheckout: '~/.local/share/webaitex',
+    ...state,
+  };
+  return `(() => {
+    const st = ${JSON.stringify(full)};
+    window.__calls = [];
+    const rec = (name) => (...a) => { window.__calls.push([name, ...a]); return Promise.resolve({ ok: true }); };
+    const def = (protocol, kind) => (kind === 'local' ? st.defaultPorts.local : st.defaultPorts[protocol]);
+    window.webaitexServers = {
+      state: () => Promise.resolve(JSON.parse(JSON.stringify(st))),
+      preview: (a, exceptId, kind) => {
+        window.__calls.push(['preview', a, exceptId, kind]);
+        if (!a.host) return Promise.resolve({ ok: false, field: 'host', message: 'Enter the address' });
+        const port = a.port === '' || a.port == null ? def(a.protocol, kind) : Number(a.port);
+        const shown = port === def(a.protocol, kind) ? a.host : a.host + ':' + port;
+        return Promise.resolve({ ok: true, url: a.protocol + '://' + a.host + ':' + port + '/', display: shown, insecure: false });
+      },
+      add: rec('add'), update: rec('update'), remove: rec('remove'), setDefault: rec('setDefault'), reorder: rec('reorder'),
+      clearCookies: rec('clearCookies'), connect: rec('connect'), cancel: rec('cancel'), changeRoot: rec('changeRoot'),
+      chooseFolder: (purpose) => { window.__calls.push(['chooseFolder', purpose]); return Promise.resolve('/Users/mei/Sync'); },
+      checkCheckout: () => Promise.resolve({ ok: true }), copy: rec('copy'), openGuide: rec('openGuide'), openLog: rec('openLog'), manage: rec('manage'),
+      onChanged: () => {}, onShow: (fn) => { window.__show = fn; }, onLanguage: () => () => {},
+    };
+  })();`;
+}
+
+let browser = null;
+test.before(async () => { if (!skip) browser = await (await fixture()).launchBrowser(CHROME); });
+test.after(async () => { if (browser) await browser.close(); });
+
+const open = async (state) => {
+  const page = await browser.newPage(PAGE, { init: stub(state) });
+  await page.waitFor('!document.getElementById("app").hidden');
+  return page;
+};
+const text = (page, sel) => page.eval(`(document.querySelector(${JSON.stringify(sel)}) || {}).textContent || null`);
+const calls = (page) => page.eval('window.__calls.filter((c) => c[0] !== "preview")');
+
+test('with no server the list comes first: an empty row, + Add Server, "No server yet?" and Set Up a Server…', { skip }, async () => {
+  const page = await open({ servers: [] });
+  try {
+    assert.equal(await text(page, '.list .empty'), S.noServers);
+    assert.equal(await page.eval('!!document.querySelector(".setup")'), false, 'not the guide');
+    assert.equal(await page.eval('document.getElementById("add-server").className'), 'primary');
+    assert.match(await page.eval('document.querySelector(".actions .small").textContent'), new RegExp(`^${S.noServerYet}`));
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('the rows: Connect and a ⋯ menu each, a click on the address edits, "This window", no selection or toolbar', { skip }, async () => {
+  const page = await open({ servers: [VPS, HERE], defaultId: 'v', windowServer: 'h', mode: 'window' });
+  try {
+    assert.equal(await page.eval('document.querySelectorAll(".list li").length'), 2);
+    assert.equal(await page.eval('!!document.querySelector(".list li.selected, .toolbar")'), false);
+    assert.equal(await page.eval('document.querySelector(".actions .small").textContent.includes(' + JSON.stringify(S.noServerYet) + ')'), false, '"No server yet?" only with an empty list');
+    assert.equal(await text(page, 'li[data-id="h"] .this-window'), S.thisWindow);
+    assert.equal(await page.eval('!!document.querySelector(\'li[data-id="v"] .this-window\')'), false);
+    // The kind's icon (🌐/🖥) follows the stored kind.
+    assert.deepEqual(await page.eval('[...document.querySelectorAll(".list li")].map((li) => li.dataset.kind)'), ['remote', 'local']);
+    // Connect acts on its row.
+    await page.click('li[data-id="h"] [data-action="connect"]');
+    assert.deepEqual((await calls(page)).at(-1), ['connect', 'h']);
+    // ⋯: Edit…, No Default (it is the default), Clear Cookies…, Remove…, acting on that row.
+    await page.click('li[data-id="v"] .more');
+    assert.deepEqual(await page.eval('[...document.querySelectorAll(\'li[data-id="v"] .pop button\')].map((b) => b.textContent)'), [S.editServer, S.noDefault, S.clearCookies, S.removeMenu]);
+    assert.equal(await page.eval('document.activeElement.textContent'), S.editServer, 'the keyboard focus in the menu');
+    await page.click('li[data-id="v"] [data-action="no-default"]');
+    assert.deepEqual((await calls(page)).at(-1), ['setDefault', null]);
+    await page.click('li[data-id="h"] .more');
+    assert.equal(await text(page, 'li[data-id="h"] [data-action="set-default"]'), S.setDefault);
+    await page.click('li[data-id="h"] [data-action="remove"]');
+    assert.deepEqual((await calls(page)).at(-1), ['remove', 'h']);
+    await page.click('li[data-id="v"] .more');
+    await page.click('li[data-id="v"] [data-action="clear-cookies"]');
+    assert.deepEqual((await calls(page)).at(-1), ['clearCookies', 'v']);
+    // Esc closes the menu, back to its button; the context-menu key (and Shift+F10) opens it.
+    await page.click('li[data-id="v"] .more');
+    await page.key('Escape', 'Escape', 27);
+    assert.equal(await page.eval('!!document.querySelector(".pop")'), false);
+    assert.equal(await page.eval('document.activeElement.classList.contains("more")'), true);
+    await page.eval('document.querySelector(\'li[data-id="h"] [data-action="connect"]\').focus()');
+    await page.key('F10', 'F10', 121, 8);
+    assert.equal(await page.eval('!!document.querySelector(\'li[data-id="h"] .pop\')'), true);
+    await page.key('Escape', 'Escape', 27);
+    // A click on the address: the form for that server.
+    await page.click('li[data-id="v"] .addr');
+    assert.equal(await page.eval('document.querySelector("h1").textContent'), S.editTitle.replace('{address}', 'tex.example.org'));
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('double-click on a row connects', { skip }, async () => {
+  const page = await open({ servers: [VPS] });
+  try {
+    await page.eval('document.querySelector(\'li[data-id="v"]\').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))');
+    assert.deepEqual((await calls(page)).at(-1), ['connect', 'v']);
+  } finally { await page.close(); }
+});
+
+test('the port field: empty for the kind\'s default, a grey placeholder that follows the protocol and the kind', { skip }, async () => {
+  const page = await open({ servers: [VPS, server({ id: 'o', kind: 'remote', address: { protocol: 'https', host: 'other.example', port: 8443 }, display: 'other.example:8443' })] });
+  try {
+    // A saved 443 is shown as an empty field with 443 in grey.
+    await page.click('li[data-id="v"] .addr');
+    assert.deepEqual(await page.eval('[document.getElementById("port").value, document.getElementById("port").placeholder]'), ['', '443']);
+    await page.waitFor('document.getElementById("url").textContent === "tex.example.org"');
+    // Switching the protocol keeps it empty; the placeholder becomes 80.
+    await page.eval('const p = document.getElementById("protocol"); p.value = "http"; p.dispatchEvent(new Event("change"))');
+    assert.deepEqual(await page.eval('[document.getElementById("port").value, document.getElementById("port").placeholder]'), ['', '80']);
+    await page.key('Escape', 'Escape', 27);
+    // A non-default port is shown as it is.
+    await page.click('li[data-id="o"] .addr');
+    assert.equal(await page.eval('document.getElementById("port").value'), '8443');
+    await page.key('Escape', 'Escape', 27);
+    // This computer: a new one has an empty field with 9328; Another server turns it into 443.
+    await page.click('#add-server');
+    await page.click('.pop [data-kind="local"]');
+    assert.deepEqual(await page.eval('[document.getElementById("port").value, document.getElementById("port").placeholder, document.getElementById("host").value]'), ['', '9328', '127.0.0.1']);
+    await page.waitFor('document.getElementById("url").textContent === "127.0.0.1"');
+    assert.equal(await page.eval('!!document.getElementById("run-section")'), true);
+    await page.click('label.kind[data-kind="remote"] input');
+    assert.equal(await page.eval('document.getElementById("port").placeholder'), '443');
+    assert.equal(await page.eval('!!document.getElementById("run-section")'), false, 'Run with the app only for This computer');
+    await page.click('label.kind[data-kind="local"] input');
+    assert.equal(await page.eval('document.getElementById("port").placeholder'), '9328');
+    assert.equal(await page.eval('document.getElementById("run").checked'), false, 'turned off by Another server, until ticked again');
+    await page.click('#run');
+    await page.click('#save');
+    await page.waitFor('window.__calls.some((c) => c[0] === "add")');
+    const add = (await calls(page)).find((c) => c[0] === 'add')[1];
+    assert.deepEqual([add.kind, add.address.port, add.run, add.localRoot], ['local', '', true, null], 'saved empty: the main process stores 9328');
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('the roots: the server root read-only with Change on the Server…; Another server\'s local root is optional, with Not set and Clear', { skip }, async () => {
+  const page = await open({ servers: [VPS, HERE] });
+  try {
+    await page.click('li[data-id="v"] .addr');
+    assert.equal(await text(page, '#server-root'), '/srv/papers');
+    assert.equal(await text(page, '#local-root'), S.rootNotSetCap);
+    assert.equal(await text(page, '#root-help'), S.rootHelpRemote);
+    assert.equal(await page.eval('!!document.getElementById("clear-local-root")'), false);
+    await page.click('#choose-local-root');
+    await page.waitFor('document.getElementById("local-root").textContent === "/Users/mei/Sync"');
+    await page.click('#clear-local-root');
+    assert.equal(await text(page, '#local-root'), S.rootNotSetCap);
+    await page.click('#change-root');
+    assert.deepEqual((await calls(page)).at(-1), ['changeRoot', 'v']);
+    await page.key('Escape', 'Escape', 27);
+    // This computer: no local root field; its server root, unread: "Read after signing in".
+    await page.click('li[data-id="h"] .addr');
+    assert.equal(await page.eval('!!document.getElementById("local-root")'), false);
+    assert.equal(await text(page, '#server-root'), S.rootUnknown);
+    assert.equal(S.rootUnknown, 'Read after signing in');
+    // Changing the kind on Edit: Another server drops Run with the app; the save sends the kind.
+    await page.click('label.kind[data-kind="remote"] input');
+    await page.click('#save');
+    await page.waitFor('window.__calls.some((c) => c[0] === "update")');
+    const [, id, patch] = (await calls(page)).find((c) => c[0] === 'update');
+    assert.deepEqual([id, patch.kind, patch.run, patch.checkout], ['h', 'remote', false, null]);
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('Set Up a Server… opens the guide; × and Esc close it back to the list; no Add Server or Back; the tab is kept', { skip }, async () => {
+  for (const servers of [[], [VPS]]) {
+    const page = await open({ servers });
+    try {
+      await page.click('#set-up');
+      assert.equal(await page.eval('document.querySelector(".setup h1").textContent'), S.setUpTitle);
+      const x = await page.eval('[document.getElementById("close-setup").title, document.getElementById("close-setup").getAttribute("aria-label")]');
+      assert.deepEqual(x, ['Close', 'Close the setup guide']);
+      assert.equal(await page.eval('[...document.querySelectorAll(".setup button")].some((b) => /Add Server|^Back$/.test(b.textContent))'), false);
+      assert.equal(await text(page, '#setup-done'), 'Once it’s installed, close the guide and add it with + Add Server.');
+      await page.click('.tabs [data-tab="vps"]');
+      assert.equal(await text(page, '#prompt'), PROMPTS.vps);
+      await page.click('#close-setup');
+      assert.equal(await page.eval('!!document.querySelector(".setup")'), false);
+      assert.equal(await page.eval('!!document.querySelector(".list")'), true);
+      // Reopened: the VPS tab again.
+      await page.click('#set-up');
+      assert.equal(await page.eval('document.querySelector(\'.tabs [data-tab="vps"]\').getAttribute("aria-selected")'), 'true');
+      await page.key('Escape', 'Escape', 27);
+      assert.equal(await page.eval('!!document.querySelector(".setup")'), false);
+      assert.deepEqual(page.errors, []);
+    } finally { await page.close(); }
+  }
+});
+
+test('opened from the version notice: Update the Server, with the update line to copy, on the tab the notice chose', { skip }, async () => {
+  const page = await open({ servers: [VPS], guide: 'vps', update: true });
+  try {
+    await page.waitFor('!!document.querySelector(".setup")');
+    assert.equal(await page.eval('document.querySelector(".setup h1").textContent'), 'Update the Server');
+    assert.equal(await text(page, '#prompt'), 'Update WebAiTeX following INSTALL_AGENT.md section 9');
+    assert.equal(await page.eval('document.querySelector(\'.tabs [data-tab="vps"]\').getAttribute("aria-selected")'), 'true');
+    await page.click('#copy-prompt');
+    assert.deepEqual((await calls(page)).at(-1), ['copy', AGENT_PROMPT]);
+    await page.click('#close-setup');
+    // Set Up a Server… afterwards: the setup guide again.
+    await page.click('#set-up');
+    assert.equal(await page.eval('document.querySelector(".setup h1").textContent'), S.setUpTitle);
+    assert.equal(await text(page, '#prompt'), PROMPTS.vps);
+  } finally { await page.close(); }
+});
+
+test('no server badge anywhere in the desktop app', () => {
+  const hits = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name === 'dist') continue;
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (p !== __filename && /\.(js|css|html|json)$/.test(e.name) && fs.readFileSync(p, 'utf8').includes('webaitex-server-badge')) hits.push(p);
+    }
+  };
+  walk(path.join(__dirname, '..'));
+  assert.deepEqual(hits, []);
+});

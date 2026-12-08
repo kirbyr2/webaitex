@@ -807,7 +807,8 @@ route('GET', '/api/fs/text', async ({ url }) => { const p = absPath(q(url, 'path
 route('POST', '/api/desktop/resolve', async ({ body }) => {
   const b = body || {};
   const str = (v) => (typeof v === 'string' ? v : null);
-  const r = resolveDesktopOpen({ native: str(b.native), rel: str(b.rel), entry: str(b.entry), isEntry: b.isEntry === true }, { root: fileBrowserRoot() });
+  // The kind of server this is for the desktop app: one folder (This computer) or two (Another server).
+  const r = resolveDesktopOpen({ native: str(b.native), rel: str(b.rel), entry: str(b.entry), isEntry: b.isEntry === true, kind: b.kind === 'remote' ? 'remote' : 'local' }, { root: fileBrowserRoot() });
   if (r.error) return { ok: false, ...r.error };
   return { ok: true, ...r };
 });
@@ -1194,6 +1195,14 @@ route('POST', '/api/paper/build', async ({ body }) => {
   p.build();
   return { status: p.status() };
 });
+// A damaged PDF (two writers at once): delete it and its SyncTeX, then build again.
+route('POST', '/api/paper/delete-pdf', async ({ body }) => {
+  const { p } = await paperOf(body);
+  for (const f of [p.pdfPath, ...['.synctex.gz', '.synctex'].map((ext) => path.join(p.outDir, p.jobname + ext))]) await fsp.rm(f, { force: true });
+  p.pending = true;
+  p.build();
+  return { status: p.status() };
+});
 route('GET', '/api/paper/pdf', async ({ url, req, res }) => {
   const { p } = await paperOf({ repo: q(url, 'repo'), root: q(url, 'root') });
   await streamFile(req, res, p.pdfPath, { contentType: 'application/pdf', download: q(url, 'download') === '1' });
@@ -1576,6 +1585,8 @@ agents.on('event', (ev) => {
   const { repo, ...rest } = ev;
   broadcastRepo(repo, { type: 'agent', event: rest });
 });
+// An agent's own TeX build holds the repository's builds until it ends.
+agents.on('agentBuild', ({ repo, id, running }) => getRepoContext(repo).agentBuild(id, running));
 agents.on('models', (caps) => broadcastAll({ type: 'models', capabilities: caps }));
 // A task the agent started by itself (a goal it continues): shown as running;
 // its change review starts now (the paper of the request that resumed it).

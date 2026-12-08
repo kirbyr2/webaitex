@@ -10,7 +10,7 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import {
   activateTab, closeTab, moveTab, updateTab, toolActionDone, getDraft, activeDraftId, noteOnDoc, errorToast, toast, sendDraft, targetAgent, openNoteAgent, validSplit, splitTab, focusSplitPane, setSplitRatio, copyText, scheduleWorkspaceSave, stepDocumentTab, openIndependentPreview,
-  savePdfMargins, tabFiles, buildPaper,
+  savePdfMargins, tabFiles, deletePaperPdf,
 } from '../actions.js';
 import { DeletedBar } from './DeletedBar.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
@@ -136,6 +136,9 @@ export function TabBar() {
 
 const EMPTY_IDS = [];
 
+/** For an agent that builds the paper itself (copied from a damaged PDF's message). */
+export const NO_BUILD_PROMPT = 'WebAiTeX builds this paper by itself after your changes. Don\'t build it yourself from now on, even if the project\'s instructions allow it.';
+
 /** pdf.js's error for a PDF that isn't there (HTTP 404): not a damaged file. */
 const missingPdf = (e) => !!(e && (e.missing || e.name === 'MissingPDFException' || e.status === 404));
 
@@ -143,9 +146,10 @@ const missingPdf = (e) => !!(e && (e.missing || e.name === 'MissingPDFException'
  * A compiled paper's PDF that PDF.js can't open (any load error but a missing
  * file): another writer may just be finishing it, so the viewer waits for the
  * next change of the file (at most a few seconds) and tries once more. If that fails too, the pane says
- * the PDF is damaged and offers Rebuild (latexmk -g; the result is published
- * again). A later load that works clears it. Only for papers: a standalone PDF
- * shows the error alone.
+ * the PDF is damaged and offers Delete PDF (the PDF and its SyncTeX go, then
+ * WebAiTeX builds again) and a prompt to copy for an agent that builds the
+ * paper itself. A later load that works clears it. Only for papers: a
+ * standalone PDF shows the error alone.
  */
 function useDamagedPdf(tab, url, status) {
   const pdfRel = status && status.pdfRel;
@@ -182,7 +186,8 @@ function useDamagedPdf(tab, url, status) {
     return (
       <div class="pdf-error pdf-damaged" role="alert" data-pdf-damaged>
         <span>{t('The PDF is damaged, maybe because two builds wrote it at the same time.')}</span>
-        <button class="btn small" disabled={status.state === 'building'} onClick={() => buildPaper(tab.root, { force: true })}>{t('Rebuild')}</button>
+        <button class="btn small" disabled={status.state === 'building'} onClick={() => deletePaperPdf(tab.root)}>{t('Delete PDF')}</button>
+        <button class="btn small" onClick={() => copyText(t(NO_BUILD_PROMPT))}>{t('Copy a prompt for the agent')}</button>
       </div>
     );
   };

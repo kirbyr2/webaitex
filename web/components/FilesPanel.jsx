@@ -15,7 +15,7 @@ import { t, fmtAgo } from '../i18n.js';
 import { isMac } from '../prefs.js';
 import { openRepo, openDirectoryWorkspace, closeRepo, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, REPO_FILES_MIME } from '../actions.js';
 import {
-  IconFolder, IconFile, IconChevronRight, IconChevronDown, IconChevronLeft, IconUpload, IconSort, IconNewFolder, IconRefresh, IconRepo, IconPdf, IconLink, IconPlus, IconCodex, IconClaude, IconTrash,
+  IconFolder, IconFile, IconChevronRight, IconChevronDown, IconChevronLeft, IconUpload, IconSort, IconNewFolder, IconRefresh, IconRepo, IconPdf, IconLink, IconPlus, IconGpt, IconClaude, IconTrash,
 } from './icons.jsx';
 import { deleteWithUndo, openTrash } from '../trash.js';
 import { agentName, hasCustomName } from '../agentnames.js';

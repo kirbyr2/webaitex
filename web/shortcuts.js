@@ -1,6 +1,8 @@
 // Tab and view switching shortcuts (Settings → Shortcuts and gestures):
 // previous / next tab in the document or draft strip, chosen by the last
 // clicked area, and Source / Preview / Split for TeX, Markdown and HTML tabs.
+// In the desktop app Ctrl+Tab and Ctrl+Shift+Tab are next and previous tab as
+// well (the Control key on macOS too); in a browser they stay the browser's.
 // Each press acts once; held-key repeats are ignored.
 import { getState } from './store.js';
 import { matchesKey, keyBinding } from './prefs.js';
@@ -10,6 +12,7 @@ import { hasReturn, swapReturn } from './returnpos.js';
 import { stepDraftTab } from './drafts.js';
 import { tabSourceFile, undoFile, redoFile } from './edithistory.js';
 import { noteKeyAction } from './desktopmenu.js';
+import { desktop } from './desktop.js';
 
 /** The strip the previous / next tab shortcuts move in: drafts while the agent panel has focus. */
 export function shortcutStrip(zone = lastZone()) {
@@ -31,9 +34,24 @@ const ACTIONS = [
   ['viewSplit', () => { const t = targetTab(); if (t) switchView(t.id, 'split'); }],
 ];
 
+/** Ctrl+Tab → 'nextTab', Ctrl+Shift+Tab → 'prevTab' in the desktop app; else null. */
+export function ctrlTabAction(e, inDesktop = !!desktop) {
+  if (!inDesktop || e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return null;
+  return e.shiftKey ? 'prevTab' : 'nextTab';
+}
+
 /** Handle a keydown (window, capture phase); returns true when it was one of these shortcuts. */
 export function tabViewShortcut(e) {
   if (e.isComposing) return false;
+  const fixed = ctrlTabAction(e);
+  for (const [id, run] of ACTIONS) {
+    if (fixed === id) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) { noteKeyAction(id); run(); }
+      return true;
+    }
+  }
   for (const [id, run] of ACTIONS) {
     if (!matchesKey(e, keyBinding(id))) continue;
     e.preventDefault();

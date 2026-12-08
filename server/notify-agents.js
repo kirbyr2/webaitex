@@ -29,7 +29,6 @@ export const REMINDER_CHOICES = [5, 10, 30, 60, 120, 300];
 /** Automatic stop after this much active time (minutes); null = unlimited. */
 export const STOP_DURATIONS = [30, 60, 120, 300, 600];
 
-const AGENT = { codex: 'Codex', claude: 'Claude Code' };
 
 export function watchAgents(agents) {
   const waits = new Map(); // `${agent}|${requestId}` -> { timer, sessionId, taskId }
@@ -270,4 +269,3 @@ export function watchAgents(agents) {
   };
 }
 
-export { AGENT as AGENT_NAMES };

@@ -11,10 +11,10 @@ const PROMPTS = {
   vps: `Install a WebAiTeX server on my server for the WebAiTeX desktop app, following ${INSTALL_AGENT_URL} (a server for the desktop app, on a VPS), including HTTPS for my domain and passkeys. When you're done, tell me the address to enter in the app and anything I have to do myself.`,
 };
 
-/** The two starting points of Add Server (the form is the same; the first is only prefilled). */
+/** Add Server's two choices: they set the server's kind (an empty port is the kind's default port). */
 const STARTS = {
-  local: { address: { protocol: 'http', host: '127.0.0.1', port: 9328 }, run: true },
-  remote: { address: { protocol: 'https', host: '', port: 443 }, run: false },
+  local: { kind: 'local', address: { protocol: 'http', host: '127.0.0.1', port: '' }, run: true },
+  remote: { kind: 'remote', address: { protocol: 'https', host: '', port: '' }, run: false },
 };
 
 module.exports = { INSTALL_AGENT_URL, PROMPTS, STARTS };

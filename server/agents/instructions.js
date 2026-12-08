@@ -3,5 +3,5 @@
 // thread's developer instructions). Each session already has a private
 // $TMPDIR (server/sandbox.js).
 
-/** WebAiTeX builds in its own directory and publishes the PDF; agents compile elsewhere. */
+/** WebAiTeX builds the paper itself; an agent's own check compiles in its temporary directory. */
 export const COMPILE_INSTRUCTION = 'WebAiTeX compiles the paper by itself after your changes; to check that it compiles, run latexmk with -outdir in your temporary directory ($TMPDIR), never in the paper\'s output directory.';

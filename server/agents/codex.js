@@ -14,6 +14,7 @@ import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { FULL_ACCESS, autoDecision, nativeValue, networkOn } from '../../shared/permission-modes.js';
 import { codexLimitError, codexReset } from './ratelimit.js';
 import { COMPILE_INSTRUCTION } from './instructions.js';
+import { isBuildCommand } from '../agentbuild.js';
 
 function cli() { return loadConfig().codexPath || 'codex'; }
 
@@ -741,6 +742,8 @@ export class CodexSession extends EventEmitter {
       case 'item/started':
       case 'item/completed': {
         const it = convertItem(p.item, m.method === 'item/completed');
+        // An agent's own TeX build: WebAiTeX's builds wait for it.
+        if (p.item && p.item.type === 'commandExecution' && (m.method === 'item/completed' || isBuildCommand(p.item.command))) this.emit('event', { type: 'build_command', id: p.item.id, running: m.method === 'item/started' });
         // The turn did work before any limit: its continuation is queued, not the message again.
         if (it && m.method === 'item/completed' && (it.kind === 'tool' || (it.kind === 'assistant' && it.text))) this.turnWork = true;
         if (p.rateLimits || p.rate_limits) this.rateSnap = p.rateLimits || p.rate_limits;

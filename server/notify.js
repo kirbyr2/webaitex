@@ -21,6 +21,7 @@ import { loadConfig, saveConfig, fileBrowserRoot } from './config.js';
 import { relativeTo } from '../shared/links.js';
 import { sendMail, SmtpError, TLS_MODES, redactSecrets } from './smtp.js';
 import { noticeTime } from '../shared/holdtime.js';
+import { modelName } from '../shared/agentnames.js';
 
 export const EVENT_TYPES = ['loginCode', 'loginLog', 'aiWaiting', 'longTask', 'usageLimit'];
 export const CHANNELS = ['telegram', 'smtp'];
@@ -274,7 +275,8 @@ function recordError(channel, message) {
   events.emit('changed', publicView());
 }
 
-const AGENT = { codex: 'Codex', claude: 'Claude Code' };
+/** The agent as the notices name it: its model's name, or the custom one (as the web app shows it). */
+export const agentNoticeName = (agent, cfg = loadConfig()) => modelName(agent, ((cfg && cfg.agentAppearance) || {})[agent]);
 
 function linkFor(type, action, extra = {}) {
   const base = notificationConfig().linkBase;
@@ -301,19 +303,19 @@ export function messageText(type, ev) {
   if (type === 'loginLog') {
     lines.push(`${ev.method} at ${new Date(ev.at).toLocaleString()}`, `Device: ${ev.device}`, `First source IP: ${ev.firstIp || 'Unavailable'}`, `Current source IP: ${ev.currentIp || 'Unavailable'}`);
   } else if (type === 'aiWaiting') {
-    lines.push(`${AGENT[ev.agent] || ev.agent} has been waiting ${ev.waitedSec} s for your ${ev.kind === 'question' ? 'answer' : 'approval'} in ${ev.repoName}.`, ev.title ? `Request: ${ev.title}` : '');
+    lines.push(`${agentNoticeName(ev.agent)} has been waiting ${ev.waitedSec} s for your ${ev.kind === 'question' ? 'answer' : 'approval'} in ${ev.repoName}.`, ev.title ? `Request: ${ev.title}` : '');
   } else if (type === 'longTask') {
     const how = ev.stopReason ? `was stopped because ${STOP_REASONS[ev.stopReason] || ev.stopReason}` : ev.outcome === 'success' ? 'finished successfully' : ev.outcome === 'interrupted' ? 'was interrupted' : 'failed';
-    lines.push(`${AGENT[ev.agent] || ev.agent} ${how} after ${fmtActive(ev.activeMin)} of work in ${ev.repoName}.`);
+    lines.push(`${agentNoticeName(ev.agent)} ${how} after ${fmtActive(ev.activeMin)} of work in ${ev.repoName}.`);
     if (ev.stopReason === 'tokens' && ev.tokenLimit) lines.push(`Token limit: ${ev.tokenLimit} (usage is reported with a delay, so the task may have used somewhat more).`);
     if (ev.stopReason === 'duration' && ev.durationLimitMin) lines.push(`Automatic stop duration: ${fmtActive(ev.durationLimitMin)} of active time.`);
     if (ev.title) lines.push(`Conversation: ${ev.title}`);
     if (ev.final) lines.push('', `Final message: ${String(ev.final).slice(0, 600)}`);
   } else if (type === 'taskRunning') {
-    lines.push(`${AGENT[ev.agent] || ev.agent} has been working for ${fmtActive(ev.activeMin)} in ${ev.repoName}.`);
+    lines.push(`${agentNoticeName(ev.agent)} has been working for ${fmtActive(ev.activeMin)} in ${ev.repoName}.`);
     if (ev.title) lines.push(`Conversation: ${ev.title}`);
   } else if (type === 'limitHit' || type === 'queueStarted' || type === 'queuePaused' || type === 'queueFinished') {
-    const who = AGENT[ev.agent] || ev.agent;
+    const who = agentNoticeName(ev.agent);
     const at = ev.until ? noticeTime(ev.until, { timeZone: ev.timeZone || undefined }) : null;
     if (type === 'limitHit') lines.push(`${who} reached its ${limitName(ev.limitType)} in ${ev.repoName}.`, at ? `The queue sends at ${at}.` : 'No reset time was reported; nothing is held.');
     else if (type === 'queueStarted') lines.push(`${who}'s usage limit has reset: the held queue in ${ev.repoName} is being sent.`);
@@ -322,7 +324,7 @@ export function messageText(type, ev) {
     if (ev.title) lines.push(`Conversation: ${ev.title}`);
     if (ev.first && type !== 'queueFinished') lines.push(`Next message: ${String(ev.first).slice(0, 200)}`);
   } else if (type === 'taskStopFailed') {
-    lines.push(`${AGENT[ev.agent] || ev.agent} in ${ev.repoName} reached ${ev.reason === 'tokens' ? 'its token limit' : 'its automatic stop duration'}, but stopping it failed: ${ev.error}`, 'It may still be running.');
+    lines.push(`${agentNoticeName(ev.agent)} in ${ev.repoName} reached ${ev.reason === 'tokens' ? 'its token limit' : 'its automatic stop duration'}, but stopping it failed: ${ev.error}`, 'It may still be running.');
     if (ev.title) lines.push(`Conversation: ${ev.title}`);
   }
   const linkType = ROUTE_OF[type] || type;

@@ -1040,6 +1040,15 @@ export async function buildPaper(root, { force = false } = {}) {
   } catch (e) { errorToast(e); }
 }
 
+/** A damaged PDF: delete it and its SyncTeX, then build again. */
+export async function deletePaperPdf(root) {
+  const s = getState();
+  try {
+    const r = await api.post('/api/paper/delete-pdf', { repo: s.repo.path, root });
+    applyPaperStatus(root, r.status);
+  } catch (e) { errorToast(e); }
+}
+
 // ---------------------------------------------------------------------------
 // Live events.
 

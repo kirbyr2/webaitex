@@ -260,43 +260,19 @@ export async function synctexReverse(pdf, synctexDir, page, x, y) {
 // ---------------------------------------------------------------------------
 // Builder.
 //
-// WebAiTeX builds each paper in its own directory, .webaitex-local/build/<key>/
-// (the key from the paper's path, as for the review's temfile), with latexmk's
-// output and aux directories both there: the build never writes into the
-// paper's output directory, so another latexmk run on the same paper (an
-// agent's, the user's) can't mix its files with WebAiTeX's. The directory is
-// kept, so builds stay incremental. After a build, the PDF and SyncTeX file are
-// published into the output directory (the one .latexmkrc names, else beside the
-// main file) by writing each under a temporary name there and renaming it over
-// the old one, so a reader never sees a half-written file from WebAiTeX. The
-// log, the dependencies (.fls, .fdb_latexmk), the .aux and the .bbl are read
-// from WebAiTeX's directory; everything the user sees uses the published files.
+// latexmk runs in the main file's folder, so the PDF and the other files go
+// where .latexmkrc says (else beside the main file). While an agent builds
+// (server/agentbuild.js), the repository's papers are held: changes are only
+// marked as pending, a running build is stopped and its result doesn't count,
+// and builds resume when the agent's command ends.
 
-/** The directory name of a paper's build (and review) files: its path, made safe. */
-export function paperKey(root) {
-  return String(root).replace(/[^A-Za-z0-9._-]+/g, '_');
-}
-
-/** WebAiTeX's build directory for a paper. */
-export function buildDir(repo, root) {
-  return path.join(repo, LOCAL_DIR, 'build', paperKey(root));
-}
-
-let publishCount = 0;
-/** Copy `from` to `to` through a temporary file in `to`'s directory and a rename. */
-async function publishFile(from, to) {
-  const dir = path.dirname(to);
-  const base = path.basename(to);
-  // Named like the output (jobname.….pdf / .synctex.gz), so watchers treat it as output.
-  const tmp = path.join(dir, base.replace(/(\.synctex\.gz|\.[^.]+)$/, `.webaitex-tmp-${process.pid}-${++publishCount}$1`));
-  await fsp.mkdir(dir, { recursive: true });
-  try {
-    await fsp.copyFile(from, tmp);
-    await fsp.rename(tmp, to);
-  } catch (e) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
-    throw e;
+/** Stop a build at once: latexmk and the engine it started (its process group). */
+function killBuild(p) {
+  if (process.platform === 'win32') {
+    try { execFile('taskkill', ['/pid', String(p.pid), '/T', '/F'], () => {}); } catch { /* gone */ }
+    return;
   }
+  try { process.kill(-p.pid, 'SIGKILL'); } catch { try { p.kill('SIGKILL'); } catch { /* gone */ } }
 }
 
 export class Paper extends EventEmitter {
@@ -308,8 +284,8 @@ export class Paper extends EventEmitter {
     this.mainAbs = repoPath(repo, root);
     this.mainDir = path.dirname(this.mainAbs);
     this.jobname = path.basename(root, path.extname(root));
-    this.outDir = this.mainDir; // where the PDF and SyncTeX are published (.latexmkrc's $out_dir, else beside the main file)
-    this.auxDir = buildDir(repo, root); // WebAiTeX's own build directory: output and aux files
+    this.outDir = this.mainDir;
+    this.auxDir = this.mainDir;
     this.state = 'idle';
     this.pending = false; // sources changed since the last build
     this.queued = false;
@@ -319,6 +295,8 @@ export class Paper extends EventEmitter {
     this.proc = null;
     this.waiters = [];
     this.buildCount = 0;
+    this.held = false; // an agent is building: WebAiTeX doesn't
+    this.rerun = false; // a build was asked for (or stopped) while held
   }
 
   key() { return this.root; }
@@ -363,44 +341,11 @@ export class Paper extends EventEmitter {
     if (!m) return;
     if (m[4] !== undefined && m[4] !== '') this.pdfMode = Number(m[4]);
     this.outDir = m[1] ? path.resolve(this.mainDir, m[1]) : this.mainDir;
+    this.auxDir = m[2] ? path.resolve(this.mainDir, m[2]) : this.outDir;
     if (m[3]) this.jobname = m[3];
   }
 
-  /** The published PDF: the one the viewer, SyncTeX, printing, review and links use. */
   get pdfPath() { return path.join(this.outDir, `${this.jobname}.pdf`); }
-  /** WebAiTeX's own PDF in its build directory. */
-  get builtPdfPath() { return path.join(this.auxDir, `${this.jobname}.pdf`); }
-
-  /**
-   * Publish the built PDF and SyncTeX file into the output directory when the
-   * built PDF is newer than the published one, or that one is missing. The
-   * SyncTeX file goes first, so a published PDF always has its own beside it.
-   */
-  async publish() {
-    let built;
-    try { built = fs.statSync(this.builtPdfPath); } catch { return false; }
-    let published = null;
-    try { published = fs.statSync(this.pdfPath); } catch { /* missing */ }
-    if (published && published.mtimeMs >= built.mtimeMs) return false;
-    for (const ext of ['.synctex.gz', '.synctex']) {
-      const from = path.join(this.auxDir, this.jobname + ext);
-      if (fs.existsSync(from)) { await publishFile(from, path.join(this.outDir, this.jobname + ext)); break; }
-    }
-    await publishFile(this.builtPdfPath, this.pdfPath);
-    return true;
-  }
-
-  /**
-   * Whether the published PDF is the one WebAiTeX's last build published (same
-   * size, not older than the built one); another writer's file is not.
-   */
-  ownsPublished() {
-    try {
-      const built = fs.statSync(this.builtPdfPath);
-      const published = fs.statSync(this.pdfPath);
-      return published.size === built.size && published.mtimeMs >= built.mtimeMs;
-    } catch { return false; }
-  }
 
   /**
    * An explicit `% !TeX program = …` on the root file selects the engine for
@@ -421,13 +366,19 @@ export class Paper extends EventEmitter {
     return engine ? [ENGINE_FLAGS[engine]] : [];
   }
 
-  /** The SyncTeX file is published beside the PDF: no -d directory. */
-  synctexDir() { return null; }
+  synctexDir() {
+    const beside = path.join(this.outDir, `${this.jobname}.synctex.gz`);
+    if (fs.existsSync(beside)) return null;
+    if (fs.existsSync(path.join(this.auxDir, `${this.jobname}.synctex.gz`))) return this.auxDir;
+    return null;
+  }
 
   synctexFile() {
-    for (const ext of ['.synctex.gz', '.synctex']) {
-      const f = path.join(this.outDir, this.jobname + ext);
-      if (fs.existsSync(f)) return f;
+    for (const d of [this.outDir, this.auxDir]) {
+      for (const ext of ['.synctex.gz', '.synctex']) {
+        const f = path.join(d, this.jobname + ext);
+        if (fs.existsSync(f)) return f;
+      }
     }
     return null;
   }
@@ -441,8 +392,6 @@ export class Paper extends EventEmitter {
 
   async init() {
     await this.queryDirs();
-    // A build that finished while nothing published it (the server stopped in between).
-    try { await this.publish(); } catch { /* the next build publishes */ }
     this.deps = new Set(await readDeps(this.mainDir, this.auxDir, this.jobname));
     this.deps.add(this.mainAbs);
     this.watchExternal();
@@ -513,12 +462,36 @@ export class Paper extends EventEmitter {
   sourceChanged(abs) {
     this.pending = true;
     this.emit('pending', { file: abs });
-    if (this.settings.autoBuild) this.scheduleBuild();
+    if (this.settings.autoBuild && !this.held) this.scheduleBuild();
     else this.emit('state');
+  }
+
+  /** An agent's build started: stop building until release(). */
+  hold() {
+    if (this.held) return;
+    this.held = true;
+    clearTimeout(this.timer);
+    if (this.state === 'building' && this.proc) {
+      this.aborted = true;
+      killBuild(this.proc);
+    }
+    this.emit('state');
+  }
+
+  /** The agent's build ended: build what is pending (latexmk skips a paper the agent just built). */
+  release() {
+    if (!this.held) return;
+    this.held = false;
+    if (this.state !== 'building' && (this.rerun || (this.pending && this.settings.autoBuild))) {
+      this.rerun = false;
+      this.scheduleBuild(100);
+    }
+    this.emit('state');
   }
 
   scheduleBuild(delay = 600) {
     clearTimeout(this.timer);
+    if (this.held) { this.rerun = true; return; }
     this.timer = setTimeout(() => this.build().catch(() => {}), delay);
   }
 
@@ -527,6 +500,7 @@ export class Paper extends EventEmitter {
       root: this.root,
       state: this.state,
       pending: this.pending,
+      held: this.held,
       pdf: fs.existsSync(this.pdfPath) ? this.pdfPath : null,
       pdfRel: fs.existsSync(this.pdfPath) ? relPath(this.repo, this.pdfPath) : null,
       version: this.pdfVersion(),
@@ -551,10 +525,18 @@ export class Paper extends EventEmitter {
   async build() {
     clearTimeout(this.timer);
     if (this.state === 'building') { this.queued = true; return this.waitForBuild(); }
+    if (this.held) {
+      // Built when the agent's build ends.
+      this.rerun = true;
+      this.emit('state');
+      return new Promise((resolve) => this.waiters.push(resolve));
+    }
     this.state = 'building';
     this.queued = false;
+    this.aborted = false;
     const startedAt = Date.now();
     const pendingAtStart = this.pending;
+    const forced = !!this.forceNext;
     this.pending = false;
     this.emit('state');
     const cfg = loadConfig();
@@ -562,28 +544,38 @@ export class Paper extends EventEmitter {
       '-interaction=nonstopmode', '-file-line-error', '-synctex=1',
       '-e', '$pdf_mode = 1 unless $pdf_mode || $postscript_mode || $dvi_mode;',
       ...this.engineArgs(),
-      // Printed before the directories below: .latexmkrc's own output directory, where the PDF is published.
       '-e', 'print STDOUT "WEBAITEX|$out_dir|$aux_dir|$jobname|$pdf_mode\\n";',
-      `-outdir=${this.auxDir}`, `-auxdir=${this.auxDir}`,
       ...(this.forceNext ? ['-g'] : []),
       path.basename(this.mainAbs),
     ];
     this.forceNext = false;
-    try { fs.mkdirSync(this.auxDir, { recursive: true }); } catch { /* latexmk makes it */ }
     let output = '';
     const code = await new Promise((resolve) => {
       let p;
       try {
-        p = spawn(cfg.latexmkPath, args, { cwd: this.mainDir, env: this.buildEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+        // Its own process group, so stopping it stops the engine too.
+        p = spawn(cfg.latexmkPath, args, { cwd: this.mainDir, env: this.buildEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
       } catch (e) { output += String(e); resolve(127); return; }
       this.proc = p;
       p.stdout.on('data', (d) => { output += d; this.emit('output', String(d)); });
       p.stderr.on('data', (d) => { output += d; this.emit('output', String(d)); });
       p.on('error', (e) => { output += `\n${e.message}\n`; resolve(127); });
       p.on('close', (c) => resolve(c));
-      setTimeout(() => { try { p.kill('SIGTERM'); } catch { /* gone */ } }, 10 * 60_000).unref();
+      setTimeout(() => { if (this.proc === p) killBuild(p); }, 10 * 60_000).unref();
     });
     this.proc = null;
+    if (this.aborted) {
+      // Stopped for an agent's build: the result doesn't count; it runs again after it.
+      this.aborted = false;
+      this.queued = false;
+      this.pending = this.pending || pendingAtStart;
+      this.forceNext = this.forceNext || forced;
+      this.state = 'idle';
+      if (this.held) this.rerun = true;
+      else this.scheduleBuild(100);
+      this.emit('state');
+      return new Promise((resolve) => this.waiters.push(resolve));
+    }
     this.applyDirs(output);
     let log = '';
     try { log = await fsp.readFile(path.join(this.auxDir, `${this.jobname}.log`), 'utf8'); } catch { /* none */ }
@@ -593,16 +585,10 @@ export class Paper extends EventEmitter {
       const tail = output.trim().split('\n').slice(-3).join(' ');
       diagnostics.unshift({ severity: 'error', file: null, line: null, message: `latexmk exited with code ${code}. ${tail}` });
     }
-    // latexmk exits 0 without rewriting the PDF when everything is up to date: then nothing is published.
-    const pdfOk = fs.existsSync(this.builtPdfPath) && fs.statSync(this.builtPdfPath).mtimeMs >= startedAt - 2000;
-    let published = false;
-    let publishError = null;
-    try { published = await this.publish(); } catch (e) {
-      publishError = e;
-      diagnostics.unshift({ severity: 'error', file: null, line: null, message: `Could not put the PDF into ${relPath(this.repo, this.outDir) || '.'}: ${e.message}` });
-    }
-    const ok = code === 0 && !publishError && fs.existsSync(this.pdfPath);
-    this.lastResult = { ok, code, startedAt, finishedAt: Date.now(), output, log, diagnostics, pdfUpdated: pdfOk, published };
+    const pdfOk = fs.existsSync(this.pdfPath) && fs.statSync(this.pdfPath).mtimeMs >= startedAt - 2000;
+    // latexmk exits 0 without rewriting the PDF when everything is up to date.
+    const ok = code === 0 && fs.existsSync(this.pdfPath);
+    this.lastResult = { ok, code, startedAt, finishedAt: Date.now(), output, log, diagnostics, pdfUpdated: pdfOk };
     if (ok) this.writeEnvRecord();
     this.buildCount += 1;
     const deps = await readDeps(this.mainDir, this.auxDir, this.jobname);
@@ -626,7 +612,7 @@ export class Paper extends EventEmitter {
     clearTimeout(this.timer);
     for (const [p] of this.externalWatches) fs.unwatchFile(p);
     this.externalWatches.clear();
-    if (this.proc) try { this.proc.kill(); } catch { /* gone */ }
+    if (this.proc) killBuild(this.proc);
   }
 }
 

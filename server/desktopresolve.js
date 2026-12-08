@@ -1,15 +1,16 @@
 // The desktop app opens a folder or a project entry of its computer
-// (File → Open Folder…, a drop, "Open in WebAiTeX", start-up arguments). It
-// always asks the same question, and the server answers it, since only the
-// server knows what it can see:
-//   1. the native path, when it exists here and lies inside the root (a
-//      server on the same computer; a Windows path is translated to its WSL
-//      path when the server runs in WSL);
-//   2. else the path relative to the desktop's local root, under the root
-//      (a server whose root is synced to that folder);
-//   3. else an error that names the folder and the root.
-// An entry is read from the server's own copy when it resolves, else from
-// the content the app sent.
+// (File → Open Repository or Folder…, a drop, "Open in WebAiTeX", start-up
+// arguments) and asks the server, which knows what it can see. The app says
+// which kind of server this is for it, and the server takes the one step that
+// fits:
+//   - This computer ('local'): the native path, when it lies inside the root
+//     (a Windows path is translated to its WSL path when the server runs in WSL);
+//   - Another server ('remote'): only an entry, by its path relative to the
+//     desktop's local root (a synced copy of the root); a folder is opened in
+//     the repository browser instead, and an entry with no local root (or
+//     outside it) can't be resolved.
+// Otherwise an error says why. An entry is read from the server's own copy
+// when it resolves, else from the content the app sent.
 import fs from 'node:fs';
 import path from 'node:path';
 import { relativeTo, parseEntry, entryTarget, normalizePosix, MAX_ENTRY_BYTES } from '../shared/links.js';
@@ -59,16 +60,25 @@ const statOf = (p, stat) => { try { return stat(p); } catch { return null; } };
  * reason, message, native, root } }.
  *   root: the server's root; entry: the entry's content as sent (or null).
  */
-export function resolveDesktopOpen({ native = null, rel = null, entry = null, isEntry = false }, { root, wsl = process.env.WSL_DISTRO_NAME || null, stat = fs.statSync, read = (p) => fs.readFileSync(p, 'utf8') }) {
+/** The messages of Another server's refusals (the desktop app shows them). */
+export const REPOSITORY_BROWSER_MESSAGE = 'Open the project in the repository browser: this server\'s projects are on the server.';
+export const NO_LOCAL_ROOT_MESSAGE = 'This link points to a folder on this computer. To open links from here, set a local root for this server in Manage Servers (a synced copy of the server\'s root).';
+
+export function resolveDesktopOpen({ native = null, rel = null, entry = null, isEntry = false, kind = 'local' }, { root, wsl = process.env.WSL_DISTRO_NAME || null, stat = fs.statSync, read = (p) => fs.readFileSync(p, 'utf8') }) {
   const inside = (p) => relativeTo(root, p) !== null;
-  const tries = [];
-  const n = serverPathOf(native, { wsl });
-  if (n) tries.push({ p: n, via: 'native' });
-  if (typeof rel === 'string' && rel && rel.length < 4096 && !rel.startsWith('/')) {
-    const r = normalizePosix(path.posix.join(root, rel));
-    if (inside(r)) tries.push({ p: r, via: 'relative' });
-  }
   const fail = (reason, message) => ({ error: { status: 404, reason, message, native, root } });
+  const tries = [];
+  if (kind === 'remote') {
+    if (!isEntry) return fail('repository-browser', REPOSITORY_BROWSER_MESSAGE);
+    if (typeof rel === 'string' && rel && rel.length < 4096 && !rel.startsWith('/')) {
+      const r = normalizePosix(path.posix.join(root, rel));
+      if (inside(r)) tries.push({ p: r, via: 'relative' });
+    }
+    if (!tries.length) return fail('no-local-root', NO_LOCAL_ROOT_MESSAGE);
+  } else {
+    const n = serverPathOf(native, { wsl });
+    if (n) tries.push({ p: n, via: 'native' });
+  }
   for (const { p, via } of tries) {
     if (!inside(p)) continue;
     if (isEntry) {
@@ -89,5 +99,6 @@ export function resolveDesktopOpen({ native = null, rel = null, entry = null, is
     const st = statOf(p, stat);
     if (st && st.isDirectory()) return { kind: 'folder', path: p, via };
   }
-  return fail('not-found', `${native || rel || 'This folder'} is not on this server: it is neither inside the server's root (${root}) nor found under it by its path relative to the local root.`);
+  if (kind === 'remote') return fail('not-found', `${rel} is not on this server under its root (${root}).`);
+  return fail('not-found', `${native || 'This folder'} is not inside this server's root (${root}).`);
 }

@@ -1,12 +1,13 @@
 // Opening and creating projects beyond the repository browser:
 //   - project entries (.webaitex files): open them (repository browser, file
 //     tree, the desktop app) and create them (Create Project Entry dialog);
-//   - the desktop app: the home screen with native folder selection instead
-//     of the repository browser, File menu actions and Open Recent, for
-//     every server;
+//   - the desktop app on a server of This computer: the home screen with
+//     native folder selection instead of the repository browser, File menu
+//     actions and Open Recent; on Another server, the repository browser;
 //   - folders and entries of the desktop app's computer: the app asks the
-//     server to resolve them (POST /api/desktop/resolve: the native path, else
-//     the path relative to the local root) and hands over the answer;
+//     server to resolve them (POST /api/desktop/resolve: the native path on
+//     This computer, an entry through the local root on Another server) and
+//     hands over the answer;
 //   - a repository outside the root: Move into the root…;
 //   - folders and entries dropped on a desktop app's window.
 // The desktop bridge is window.webaitexDesktop (electron/src/shared/preload.js).
@@ -24,8 +25,12 @@ import { IconRepo, IconFolder, IconFile, IconPlus, IconRecent, IconMore } from '
 import { agentName } from '../agentnames.js';
 
 const bridge = desktop;
-/** The desktop app: projects are chosen with the system's dialogs (the server resolves what was chosen). */
-export const nativeProjects = !!desktop;
+/**
+ * The desktop app on a server of This computer (desktop.files 'same': one
+ * folder): projects are chosen with the system's dialogs. On Another server
+ * ('server'), as in a browser, the repository browser shows the server's files.
+ */
+export const nativeProjects = !!desktop && desktop.files === 'same';
 
 export const ENTRY_EXT = '.webaitex';
 export const isEntryName = (name) => typeof name === 'string' && name.toLowerCase().endsWith(ENTRY_EXT);
@@ -358,15 +363,18 @@ export function DesktopHome() {
 // root; for an entry, the content the app read).
 
 async function openUnresolved(req) {
+  // The kind of this window's server (the app says it: same files, or the server's).
+  const remote = !!desktop && desktop.files === 'server';
   let r;
-  try { r = await api.post('/api/desktop/resolve', { native: req.native || null, rel: req.rel || null, isEntry: !!req.isEntry, entry: req.entry ?? null }); } catch (e) { errorToast(e); return; }
+  try { r = await api.post('/api/desktop/resolve', { native: req.native || null, rel: req.rel || null, isEntry: !!req.isEntry, entry: req.entry ?? null, kind: remote ? 'remote' : 'local' }); } catch (e) { errorToast(e); return; }
   if (r.ok && r.kind === 'folder') { await openLocalFolder({ path: r.path, native: req.native }); return; }
   if (r.ok) { await openTarget(r.repo, r.open || null); return; }
   showProblem({
     title: t('This folder is not on this server'),
-    body: t('The server can see neither the folder itself nor a folder at the same place under its root, relative to this computer’s root.'),
-    paths: [[t('Folder on this computer'), req.native], [t('Server root'), r.root], [t('This computer’s root'), bridge && bridge.localRoot ? (await bridge.localRoot().catch(() => ({}))).localRoot : null]],
-    actions: bridge && typeof bridge.showRootDialog === 'function' ? [{ label: t('Root…'), id: 'set-local-root', primary: true, run: () => bridge.showRootDialog() }] : [],
+    // Another server: the server's own reason (the repository browser, or no local root).
+    body: remote && r.reason !== 'not-found' ? t(r.message) : t('The server can see neither the folder itself nor a folder at the same place under its root, relative to this computer’s root.'),
+    paths: [[t('Folder on this computer'), req.native], [t('Server root'), r.root], ...(remote ? [[t('This computer’s root'), bridge && bridge.localRoot ? (await bridge.localRoot().catch(() => ({}))).localRoot : null]] : [])],
+    actions: remote && bridge && typeof bridge.showRootDialog === 'function' ? [{ label: t('Root…'), id: 'set-local-root', primary: true, run: () => bridge.showRootDialog() }] : [],
   });
 }
 
@@ -419,6 +427,10 @@ async function handleRequest(req) {
 
 async function handleMenu(m) {
   if (m.action === 'new-repo') await newRepoAt(m);
+  // Another server: File → Open Repository or Folder… shows the repository browser.
+  else if (m.action === 'browse') browseServer(getState().browserPath || null);
+  // The desktop app's Change on the Server…: Settings at the Root field.
+  else if (m.action === 'root-setting') setState({ activity: 'settings', settingsPage: 'ui', settingsAnchor: { id: 'root-setting', at: Date.now() } });
   else if (m.action === 'create-entry') {
     const s = getState();
     openEntryDialog({ repo: s.repo && !s.repo.directoryOnly ? s.repo.path : null });

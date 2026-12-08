@@ -1,43 +1,64 @@
-// The harnesses' names and emoji in the web app (web/agentnames.js): a custom
-// display name and emoji per harness, appearance only.
+// The agents' names and emoji in the web app (web/agentnames.js) and the
+// server's notices: the model's name (GPT, Claude) wherever one name shows,
+// "harness + model" in Settings → Agents, a custom display name and emoji per
+// harness, appearance only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.env.WEBAITEX_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-names-'));
 const n = await import('../web/agentnames.js');
 
 const st = (codex = {}, claude = {}) => ({ settings: { agentAppearance: { codex: { enabled: false, name: '', emoji: '', ...codex }, claude: { enabled: false, name: '', emoji: '', ...claude } } } });
 
-test('native names and icons by default', () => {
+test('without customizing: the model\'s name, GPT and Claude; the list is "harness + model"', () => {
   const s = st();
-  assert.equal(n.agentName('codex', s), 'Codex');
-  assert.equal(n.agentName('claude', s), 'Claude Code');
+  assert.equal(n.agentName('codex', s), 'GPT');
+  assert.equal(n.agentName('claude', s), 'Claude');
   assert.equal(n.agentEmoji('codex', s), null);
-  assert.equal(n.agentListLabel('codex', s), 'Codex');
-  assert.equal(n.agentName('codex', { settings: {} }), 'Codex');
+  assert.deepEqual(n.agentListParts('codex', s), { harness: 'Codex', model: 'GPT', emoji: null });
+  assert.deepEqual(n.agentListParts('claude', s), { harness: 'Claude Code', model: 'Claude', emoji: null });
+  assert.equal(n.agentName('codex', { settings: {} }), 'GPT');
+  assert.deepEqual(n.NATIVE_NAMES, { codex: 'Codex', claude: 'Claude Code' });
 });
 
-test('switched on: the name and emoji; the list shows "🐼 Codex + Qwen"; each harness its own', () => {
+test('switched on: the name and emoji are the model\'s; the harness stays; each harness its own', () => {
   const s = st({ enabled: true, name: 'Qwen', emoji: '🐼' });
   assert.equal(n.agentName('codex', s), 'Qwen');
   assert.equal(n.agentEmoji('codex', s), '🐼');
-  assert.equal(n.agentListLabel('codex', s), '🐼 Codex + Qwen');
+  assert.deepEqual(n.agentListParts('codex', s), { harness: 'Codex', model: 'Qwen', emoji: '🐼' });
   assert.equal(n.hasCustomName('codex', s), true);
-  assert.equal(n.agentName('claude', s), 'Claude Code');
-  assert.equal(n.agentListLabel('claude', s), 'Claude Code');
+  assert.equal(n.agentName('claude', s), 'Claude');
 });
 
-test('blank values fall back to the native ones; switched off, everything is native', () => {
-  assert.equal(n.agentName('claude', st({}, { enabled: true, emoji: '🐳' })), 'Claude Code');
-  assert.equal(n.agentListLabel('claude', st({}, { enabled: true, emoji: '🐳' })), '🐳 Claude Code');
+test('blank values fall back to the native model; switched off, everything is native', () => {
+  assert.equal(n.agentName('claude', st({}, { enabled: true, emoji: '🐳' })), 'Claude');
+  assert.deepEqual(n.agentListParts('claude', st({}, { enabled: true, emoji: '🐳' })), { harness: 'Claude Code', model: 'Claude', emoji: '🐳' });
   assert.equal(n.agentEmoji('claude', st({}, { enabled: true, name: 'DeepSeek' })), null);
-  assert.equal(n.agentListLabel('claude', st({}, { enabled: true, name: 'DeepSeek' })), 'Claude Code + DeepSeek');
+  assert.deepEqual(n.agentListParts('claude', st({}, { enabled: true, name: 'DeepSeek' })), { harness: 'Claude Code', model: 'DeepSeek', emoji: null });
   const off = st({ enabled: false, name: 'Qwen', emoji: '🐼' });
-  assert.equal(n.agentName('codex', off), 'Codex');
+  assert.equal(n.agentName('codex', off), 'GPT');
   assert.equal(n.agentEmoji('codex', off), null);
+});
+
+test('the server\'s notices take the name by the same rule', async () => {
+  const { messageText, agentNoticeName } = await import('../server/notify.js');
+  const { saveConfig } = await import('../server/config.js');
+  const ev = { agent: 'codex', repoName: 'paper', waitedSec: 30, kind: 'approval', activeMin: 12 };
+  assert.match(messageText('aiWaiting', ev), /^GPT has been waiting 30 s for your approval in paper\./);
+  assert.match(messageText('taskRunning', { ...ev, agent: 'claude' }), /^Claude has been working for/);
+  saveConfig({ agentAppearance: { codex: { enabled: true, name: 'Qwen', emoji: '🐼' }, claude: { enabled: true, name: '', emoji: '🐳' } } });
+  assert.equal(agentNoticeName('codex'), 'Qwen');
+  assert.equal(agentNoticeName('claude'), 'Claude', 'an emoji only: the native name');
+  assert.match(messageText('longTask', { ...ev, outcome: 'success' }), /^Qwen finished successfully after/);
+  saveConfig({ agentAppearance: { codex: { enabled: false, name: 'Qwen', emoji: '🐼' }, claude: { enabled: false, name: '', emoji: '' } } });
+  assert.equal(agentNoticeName('codex'), 'GPT');
+  // No hard-coded harness names left in the notices.
+  for (const f of ['server/notify.js', 'server/notify-agents.js']) assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), 'utf8'), /\{ codex: 'Codex', claude: 'Claude Code' \}/);
 });
 
 test('the model beside the input: the effective model, else "Follow CLI default"', () => {

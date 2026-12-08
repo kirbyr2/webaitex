@@ -7,35 +7,15 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { LOCAL_DIR, relPath } from './files.js';
 import { repoFiles } from './fileindex.js';
-import { synctexForward, paperKey } from './papers.js';
+import { synctexForward } from './papers.js';
 import { readStateFile, isObject } from './localstate.js';
 
 const MAX_FILE = 2 * 1024 * 1024;
 const OUTPUT_EXT = new Set(['.aux', '.log', '.fls', '.fdb_latexmk', '.out', '.toc', '.bbl', '.blg', '.gz', '.synctex', '.pdf', '.dvi', '.xdv', '.bcf', '.nav', '.snm', '.vrb', '.lof', '.lot', '.run', '.xml', '.png', '.jpg', '.jpeg', '.gif', '.zip', '.tar', '.eps']);
 
 export function temDir(repo, root) {
-  return path.join(repo, LOCAL_DIR, 'temfile', paperKey(root));
-}
-
-/**
- * A snapshot of the paper's PDF and SyncTeX (review baselines and results):
- * the published files when they are the ones WebAiTeX's last build published,
- * else WebAiTeX's own built copy while no build is writing it. Never another
- * writer's file, which may be half-written. Returns the copied PDF, or null.
- */
-async function snapshotPdf(p, dir, name) {
-  let pdf = null;
-  let synctex = null;
-  if (p.ownsPublished()) { pdf = p.pdfPath; synctex = p.synctexFile(); }
-  else if (p.state !== 'building' && fs.existsSync(p.builtPdfPath)) {
-    pdf = p.builtPdfPath;
-    for (const ext of ['.synctex.gz', '.synctex']) { const f = path.join(p.auxDir, p.jobname + ext); if (fs.existsSync(f)) { synctex = f; break; } }
-  }
-  if (!pdf) return null;
-  const out = path.join(dir, `${name}.pdf`);
-  await fsp.copyFile(pdf, out);
-  if (synctex) await fsp.copyFile(synctex, path.join(dir, `${name}${synctex.endsWith('.gz') ? '.synctex.gz' : '.synctex'}`));
-  return out;
+  const key = root.replace(/[^A-Za-z0-9._-]+/g, '_');
+  return path.join(repo, LOCAL_DIR, 'temfile', key);
 }
 
 function isBinary(buf) {
@@ -222,9 +202,12 @@ export class ReviewManager extends EventEmitter {
     // Baseline PDF: the PDF corresponding to the source before the round.
     try {
       fs.mkdirSync(dir, { recursive: true });
-      const version = p.pdfVersion();
-      const pdf = await snapshotPdf(p, dir, `before-${id}`);
-      if (pdf) round.before = { pdf, version };
+      const st = p.synctexFile();
+      if (fs.existsSync(p.pdfPath)) {
+        await fsp.copyFile(p.pdfPath, path.join(dir, `before-${id}.pdf`));
+        if (st) await fsp.copyFile(st, path.join(dir, `before-${id}${st.endsWith('.gz') ? '.synctex.gz' : '.synctex'}`));
+        round.before = { pdf: path.join(dir, `before-${id}.pdf`), version: p.pdfVersion() };
+      }
     } catch { /* no baseline PDF */ }
     this.pendingRound = this.pendingRound || new Map();
     this.pendingRound.set(id, round);
@@ -328,11 +311,11 @@ export class ReviewManager extends EventEmitter {
     const dir = temDir(this.repo, round.paper);
     fs.mkdirSync(dir, { recursive: true });
     const id = round.id;
-    // Called right after a successful WebAiTeX build (or with its result still fresh).
     try {
-      const version = p.pdfVersion();
-      const pdf = await snapshotPdf(p, dir, `after-${id}`);
-      round.after = pdf ? { pdf, version } : null;
+      await fsp.copyFile(p.pdfPath, path.join(dir, `after-${id}.pdf`));
+      const st = p.synctexFile();
+      if (st) await fsp.copyFile(st, path.join(dir, `after-${id}${st.endsWith('.gz') ? '.synctex.gz' : '.synctex'}`));
+      round.after = { pdf: path.join(dir, `after-${id}.pdf`), version: p.pdfVersion() };
     } catch (e) { round.after = null; }
     await this.computeGeometry(round, p);
     round.status = 'ready';

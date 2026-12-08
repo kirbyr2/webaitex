@@ -20,7 +20,7 @@ import { ShareDialog, openShareDialog } from '../components/ShareDialog.jsx';
 import { AgentPanel } from '../components/AgentPanel.jsx';
 import { SettingsPanel } from '../components/Settings.jsx';
 import { TabContent } from '../components/DocumentArea.jsx';
-import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconCodex, IconClaude, IconSettings, IconHome } from '../components/icons.jsx';
+import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconGpt, IconClaude, IconSettings, IconHome } from '../components/icons.jsx';
 import { ServerVersion } from '../components/Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
 import { AgentIcon } from '../components/AgentIcon.jsx';

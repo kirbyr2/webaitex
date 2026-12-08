@@ -64,7 +64,8 @@ test('About and the notice: one window per server; a mismatch names the server a
   assert.equal(vps.commands, installLines({ platform: 'darwin', arch: 'arm64', version: '0.2.9' }).lines.join('\n'));
   assert.ok(vps.detail.includes(vps.commands));
   assert.ok(vps.detail.includes('xattr -cr'), 'the browser-download note');
-  assert.ok(vps.detail.includes(AGENT_PROMPT));
+  assert.ok(!vps.detail.includes(AGENT_PROMPT), 'no agent line in the notice: the guide has it');
+  assert.equal(vps.guide, null, 'the app older than required: no guide button');
   assert.deepEqual(vps.actions, ['copy', 'release', 'later', 'ignore']);
   assert.deepEqual(vps.buttons, ['Copy Update Commands', 'Open Release Page', 'Later', 'Ignore This Version']);
   assert.equal(vps.defaultId, 0);
@@ -76,13 +77,30 @@ test('About and the notice: one window per server; a mismatch names the server a
   assert.ok(here.detail.includes('localhost:9328 runs with this app from ~/src/webaitex'));
   assert.ok(!here.detail.includes('xattr'), 'curl adds no quarantine: no browser note for the checkout route');
   assert.equal(here.releaseUrl, releasePage(null));
+  assert.ok(!here.detail.includes(AGENT_PROMPT));
+  // … with Update Guide…, opening the guide's This computer tab; Copy Update Commands stays first.
+  assert.deepEqual(here.actions, ['copy', 'guide', 'release', 'later', 'ignore']);
+  assert.equal(here.buttons[1], 'Update Guide…');
+  assert.equal(here.guide, 'local');
+  // Another server, the app newer than it requires: the server needs updating; Update Guide… opens the VPS tab, no commands, no way back.
+  const old = appDialog(en, { platform: 'darwin', arch: 'arm64', kind: 'remote', desktop: '0.3.1', server: '0.3.0', required: '0.3.0', address: 'tex.example.org' });
+  assert.equal(old.mismatch, true);
+  assert.ok(old.detail.includes('The server at tex.example.org needs updating'));
+  assert.deepEqual(old.actions, ['guide', 'later', 'ignore']);
+  assert.deepEqual(old.buttons, ['Update Guide…', 'Later', 'Ignore This Version']);
+  assert.deepEqual([old.guide, old.commands, old.releaseUrl], ['vps', null, null]);
+  assert.ok(!old.detail.includes(AGENT_PROMPT));
+  assert.equal(AGENT_PROMPT, 'Update WebAiTeX following INSTALL_AGENT.md section 9');
   // Windows: PowerShell.
   const win = appDialog(en, { platform: 'win32', arch: 'x64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'tex.example.org' });
   assert.equal(win.shell, 'powershell');
   assert.ok(win.detail.includes('paste them into PowerShell'));
   assert.ok(win.detail.includes('SmartScreen'));
-  // Nothing built for this computer: only the release page.
-  const arm = appDialog(en, { platform: 'linux', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'tex.example.org' });
+  // Linux on arm64 has its build now.
+  const aarch = appDialog(en, { platform: 'linux', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'tex.example.org' });
+  assert.ok(aarch.commands.includes('WebAiTeX-$v-linux-aarch64.tar.gz'));
+  // Nothing built for this computer (32-bit Linux): only the release page.
+  const arm = appDialog(en, { platform: 'linux', arch: 'ia32', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'tex.example.org' });
   assert.equal(arm.commands, null);
   assert.deepEqual(arm.actions, ['release', 'later', 'ignore']);
   assert.equal(arm.cancelId, 1);

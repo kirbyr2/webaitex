@@ -1,10 +1,15 @@
 # The desktop app, WebAiTeX, for every platform, built on GitHub-hosted
 # runners and attached to the GitHub Release of a tag v<version> whose
 # electron/package.json is that version (a release that changed electron/):
-#   WebAiTeX-<version>-mac-arm64.zip       macos-latest
-#   WebAiTeX-<version>-mac-x64.zip         macos-latest (cross-built for Intel)
-#   WebAiTeX-<version>-win-x64-setup.exe   windows-latest (NSIS installer)
-#   WebAiTeX-<version>-linux-x64.tar.gz    ubuntu-latest
+#   WebAiTeX-<version>-mac-arm64.zip          macos-latest
+#   WebAiTeX-<version>-mac-x64.zip            macos-latest (cross-built for Intel)
+#   WebAiTeX-<version>-win-x64-setup.exe      windows-latest (NSIS installer)
+#   WebAiTeX-<version>-win-arm64-setup.exe    windows-11-arm (native arm64 runner)
+#   WebAiTeX-<version>-linux-x86_64.tar.gz    ubuntu-latest
+#   WebAiTeX-<version>-linux-aarch64.tar.gz   ubuntu-24.04-arm (native arm64 runner)
+# Each row checks the architecture of what it built (lipo, file, the PE
+# machine type). The arm64 rows run on arm64 runners, so the smoke test and
+# the checks run on the architecture they check.
 # with an "Install the desktop app" section in the release notes: one block
 # per platform, the same lines as the app's Copy Update Commands (added once).
 # The names and lines come from electron/src/shared/releasefiles.js.
@@ -15,7 +20,7 @@
 #   gh workflow run desktop.yml -f tag=v<version>
 # (it builds that tag's commit and replaces the files on its release).
 #
-# Trial build: `gh workflow run desktop.yml -f ref=<branch>` builds all four
+# Trial build: `gh workflow run desktop.yml -f ref=<branch>` builds all six
 # files from that branch with the same steps and keeps them only as workflow
 # artifacts for 3 days: no release, no release notes, no tag check.
 name: Desktop app
@@ -87,7 +92,9 @@ jobs:
           - { key: mac-arm64, os: macos-latest, platform: darwin, arch: arm64 }
           - { key: mac-x64, os: macos-latest, platform: darwin, arch: x64 }
           - { key: win-x64, os: windows-latest, platform: win32, arch: x64 }
-          - { key: linux-x64, os: ubuntu-latest, platform: linux, arch: x64 }
+          - { key: win-arm64, os: windows-11-arm, platform: win32, arch: arm64 }
+          - { key: linux-x86_64, os: ubuntu-latest, platform: linux, arch: x64 }
+          - { key: linux-aarch64, os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
     defaults:
       run:
         shell: bash
@@ -118,9 +125,13 @@ jobs:
           file=$(node -p "require('./electron/src/shared/releasefiles.js').fileName(process.env.VERSION, process.env.KEY)")
           case "$PLATFORM" in
             darwin) ditto -c -k --keepParent "electron/out/WebAiTeX-darwin-$ARCH/WebAiTeX.app" "release/$file" ;;
-            linux) tar -czf "release/$file" -C electron/out WebAiTeX-linux-x64 ;;
+            linux)
+              # The top folder is named like the file (WebAiTeX-linux-x86_64 / -aarch64).
+              folder=$(node -p "require('./electron/src/shared/releasefiles.js').linuxFolder(process.env.KEY)")
+              mv "electron/out/WebAiTeX-linux-$ARCH" "electron/out/$folder"
+              tar -czf "release/$file" -C electron/out "$folder" ;;
             win32)
-              (cd electron && node scripts/installer.mjs --app out/WebAiTeX-win32-x64 --out out/installer)
+              (cd electron && node scripts/installer.mjs --arch "$ARCH" --app "out/WebAiTeX-win32-$ARCH" --out out/installer)
               cp "electron/out/installer/$file" "release/$file" ;;
           esac
           ls -l release
@@ -149,15 +160,30 @@ jobs:
               [ "$exe" = "$want" ] || { echo "$file: executable for $exe, expected $want"; exit 1; }
               echo "$file: WebAiTeX.app $got ($id, $exe), signature valid" ;;
             linux)
+              folder=$(node -p "require('./electron/src/shared/releasefiles.js').linuxFolder(process.env.KEY)")
               # The list goes to a file first: grep -q stops reading early, which fails tar under pipefail.
               tar -tzf "release/$file" > list.txt
-              grep -qx 'WebAiTeX-linux-x64/webaitex-desktop' list.txt || { echo "$file has no WebAiTeX-linux-x64/webaitex-desktop"; exit 1; }
-              grep -qx 'WebAiTeX-linux-x64/icon.png' list.txt || { echo "$file has no icon.png"; exit 1; }
-              echo "$file: $size bytes" ;;
+              grep -qx "$folder/webaitex-desktop" list.txt || { echo "$file has no $folder/webaitex-desktop"; exit 1; }
+              grep -qx "$folder/icon.png" list.txt || { echo "$file has no icon.png"; exit 1; }
+              dir=$(mktemp -d)
+              tar -xzf "release/$file" -C "$dir" "$folder/webaitex-desktop"
+              kind=$(file -b "$dir/$folder/webaitex-desktop")
+              want=$([ "$ARCH" = x64 ] && echo 'x86-64' || echo 'ARM aarch64') # file's names
+              case "$kind" in *"$want"*) ;; *) echo "$file: executable is $kind, expected $want"; exit 1 ;; esac
+              echo "$file: $size bytes, $folder/webaitex-desktop for $want" ;;
             win32)
+              # electron-builder's archive inside the installer: app-64 for x64, app-arm64 for arm64.
+              inner=$([ "$ARCH" = x64 ] && echo app-64 || echo app-arm64)
               7z l "release/$file" > list.txt || { echo "$file is not an NSIS installer"; exit 1; }
-              grep -q 'app-64' list.txt || { echo "$file holds no app-64 archive"; cat list.txt; exit 1; }
-              echo "$file: $size bytes" ;;
+              grep -q "$inner\.7z" list.txt || { echo "$file holds no $inner archive"; cat list.txt; exit 1; }
+              dir=$(mktemp -d)
+              7z x "release/$file" -o"$dir/nsis" -y > /dev/null
+              7z x "$(find "$dir/nsis" -name "$inner.7z" | head -1)" -o"$dir/app" -y > /dev/null
+              # The PE machine type of webaitex-desktop.exe: 0x8664 (x64) or 0xAA64 (arm64).
+              machine=$(node -e "const b=require('fs').readFileSync(process.argv[1]); console.log('0x' + b.readUInt16LE(b.readUInt32LE(0x3c) + 4).toString(16).toUpperCase())" "$dir/app/webaitex-desktop.exe")
+              want=$([ "$ARCH" = x64 ] && echo 0x8664 || echo 0xAA64)
+              [ "$machine" = "$want" ] || { echo "$file: webaitex-desktop.exe has machine type $machine, expected $want"; exit 1; }
+              echo "$file: $size bytes, $inner, webaitex-desktop.exe machine type $machine" ;;
           esac
 
       - uses: actions/upload-artifact@v4
@@ -183,7 +209,7 @@ jobs:
           path: release
           merge-multiple: true
 
-      - name: Check the four files
+      - name: Check the six files
         run: |
           want=$(node -e "const r=require('./electron/src/shared/releasefiles.js'); console.log(r.PLATFORMS.map((p) => r.fileName(process.env.VERSION, p.key)).sort().join('\n'))")
           got=$(ls release | sort)

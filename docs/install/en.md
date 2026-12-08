@@ -16,9 +16,13 @@ Download the app for your platform from the [latest release](https://github.com/
 | macOS, Apple Silicon | `WebAiTeX-<version>-mac-arm64.zip` |
 | macOS, Intel | `WebAiTeX-<version>-mac-x64.zip` |
 | Windows (x64) | `WebAiTeX-<version>-win-x64-setup.exe` |
-| Linux (x64) | `WebAiTeX-<version>-linux-x64.tar.gz` |
+| Windows (arm64) | `WebAiTeX-<version>-win-arm64-setup.exe` |
+| Linux (x86_64) | `WebAiTeX-<version>-linux-x86_64.tar.gz` |
+| Linux (aarch64) | `WebAiTeX-<version>-linux-aarch64.tar.gz` |
 
-**With the commands** (recommended): replace `<version>` with the release's version, such as `0.3.0`, and paste the block for your platform into a terminal (PowerShell on Windows). It downloads the app, installs it and opens it; run again later, it replaces the app and keeps your settings.
+Which one: on Windows, **Settings → System → About → System type** says *x64-based processor* or *ARM-based processor*; on Linux, `uname -m` prints `x86_64` or `aarch64`; on a Mac, **Apple menu → About This Mac** shows the chip (*Apple M…* is Apple Silicon).
+
+**With the commands** (recommended): replace `<version>` with the release's version, such as `0.3.1`, and paste the block for your platform into a terminal (PowerShell on Windows). It downloads the app, installs it and opens it; run again later, it replaces the app and keeps your settings.
 
 **macOS (Apple Silicon):**
 
@@ -50,13 +54,34 @@ Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
 Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
 ```
 
-**Linux (x64):**
+**Windows (arm64):**
+
+```powershell
+Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
+$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
+Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
+Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
+Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+```
+
+**Linux (x86_64):**
 
 ```sh
 pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
 v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
 tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-x64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x64 ~/.local/share/webaitex-desktop/app
+curl -fLO "$base/WebAiTeX-$v-linux-x86_64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x86_64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x86_64 ~/.local/share/webaitex-desktop/app
+printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
+nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
+```
+
+**Linux (aarch64):**
+
+```sh
+pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
+v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
+tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
+curl -fLO "$base/WebAiTeX-$v-linux-aarch64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-aarch64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-aarch64 ~/.local/share/webaitex-desktop/app
 printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
 nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
 ```
@@ -67,7 +92,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 - **Windows:** run the installer. It installs for you only, without administrator rights, and adds WebAiTeX to the Start menu. Windows SmartScreen warns about it once because it is not signed: choose **More info → Run anyway**.
 - **Linux:** unpack the archive into `~/.local/share/webaitex-desktop/app` and start `webaitex-desktop` there. If it stops with a message about the *SUID sandbox helper*, see [INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app) (an AppArmor profile; never use `--no-sandbox`).
 
-When the app opens for the first time, it has no servers yet and shows **Set Up a Server**. Choose where your server runs: on this computer (section 2) or on a VPS (section 3).
+When the app opens for the first time, its list of servers is empty. Choose **Set Up a Server…** under the list and pick where your server runs: on this computer (section 2) or on a VPS (section 3). Once it's installed, close the guide with × and add the server with **+ Add Server**.
 
 <a id="this-computer"></a>
 ## 2. A server on this computer

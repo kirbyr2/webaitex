@@ -1,34 +1,58 @@
 // The desktop app GitHub builds at a release (.github/workflows/desktop.yml),
-// one file per platform, attached to the GitHub Release of the tag:
-//   WebAiTeX-<v>-mac-arm64.zip       ~/Applications/WebAiTeX.app
-//   WebAiTeX-<v>-mac-x64.zip         ~/Applications/WebAiTeX.app
-//   WebAiTeX-<v>-win-x64-setup.exe   %LOCALAPPDATA%\Programs\WebAiTeX (the installer)
-//   WebAiTeX-<v>-linux-x64.tar.gz    ~/.local/share/webaitex-desktop/app, plus a .desktop launcher
-// The workflow, its release notes' Install section, the version notice's
-// update commands (compat.js) and the install guides use these names and
-// lines; electron/test/releasefiles.test.js checks that they agree.
+// one file per platform and architecture, attached to the GitHub Release of the tag:
+//   WebAiTeX-<v>-mac-arm64.zip           ~/Applications/WebAiTeX.app
+//   WebAiTeX-<v>-mac-x64.zip             ~/Applications/WebAiTeX.app
+//   WebAiTeX-<v>-win-x64-setup.exe       %LOCALAPPDATA%\Programs\WebAiTeX (the installer)
+//   WebAiTeX-<v>-win-arm64-setup.exe     %LOCALAPPDATA%\Programs\WebAiTeX
+//   WebAiTeX-<v>-linux-x86_64.tar.gz     ~/.local/share/webaitex-desktop/app, plus a .desktop launcher
+//   WebAiTeX-<v>-linux-aarch64.tar.gz    ~/.local/share/webaitex-desktop/app
+// A file's architecture is named in the platform's own words (its label:
+// uname -m's x86_64 / aarch64 on Linux, x64 / arm64 on Windows and macOS);
+// Node's arch (x64 / arm64) stays what the code, the workflow's matrix and
+// the choice of file (machineArch) use. Only fileName and linuxFolder make
+// names from a label. The workflow, its release notes' Install section, the
+// version notice's update commands (compat.js) and the install guides use
+// these names and lines; electron/test/releasefiles.test.js checks that they agree.
 'use strict';
 
 const { APP_NAME, EXECUTABLE } = require('./identity');
 
 const REPO = 'kirbyr2/webaitex';
-/** The platforms GitHub builds, in the order of the release notes. */
+const OS = { darwin: 'mac', win32: 'win', linux: 'linux' };
+/** The platforms GitHub builds, in the order of the release notes; key: <os>-<label>. */
 const PLATFORMS = [
-  { key: 'mac-arm64', platform: 'darwin', arch: 'arm64', title: 'macOS (Apple Silicon)' },
-  { key: 'mac-x64', platform: 'darwin', arch: 'x64', title: 'macOS (Intel)' },
-  { key: 'win-x64', platform: 'win32', arch: 'x64', title: 'Windows (x64)' },
-  { key: 'linux-x64', platform: 'linux', arch: 'x64', title: 'Linux (x64)' },
-];
+  { platform: 'darwin', arch: 'arm64', label: 'arm64', title: 'macOS (Apple Silicon)' },
+  { platform: 'darwin', arch: 'x64', label: 'x64', title: 'macOS (Intel)' },
+  { platform: 'win32', arch: 'x64', label: 'x64', title: 'Windows (x64)' },
+  { platform: 'win32', arch: 'arm64', label: 'arm64', title: 'Windows (arm64)' },
+  { platform: 'linux', arch: 'x64', label: 'x86_64', title: 'Linux (x86_64)' },
+  { platform: 'linux', arch: 'arm64', label: 'aarch64', title: 'Linux (aarch64)' },
+].map((p) => ({ key: `${OS[p.platform]}-${p.label}`, ...p }));
 const SUFFIX = { darwin: '.zip', win32: '-setup.exe', linux: '.tar.gz' };
 
-/** The build of this computer: one of PLATFORMS, or null (none is built for it). */
+/** The build for a platform and Node arch: one of PLATFORMS, or null (none is built for it). */
 const platformOf = ({ platform, arch }) => PLATFORMS.find((p) => p.platform === platform && p.arch === arch) || null;
-/** WebAiTeX-<version>-<key><suffix>, e.g. WebAiTeX-0.3.0-win-x64-setup.exe. */
-function fileName(version, key) {
+const byKey = (key) => {
   const p = PLATFORMS.find((x) => x.key === key);
   if (!p) throw new Error(`no build for ${key}`);
+  return p;
+};
+/** WebAiTeX-<version>-<key><suffix>, e.g. WebAiTeX-0.3.1-linux-aarch64.tar.gz. */
+function fileName(version, key) {
+  const p = byKey(key);
   return `${APP_NAME}-${version}-${p.key}${SUFFIX[p.platform]}`;
 }
+/** The top folder of a Linux tarball, named like its file: WebAiTeX-linux-x86_64 or WebAiTeX-linux-aarch64. */
+const linuxFolder = (key) => `${APP_NAME}-${byKey(key).key}`;
+
+/**
+ * The machine's architecture, for choosing the file to install: arm64 when
+ * the app runs as arm64 or as an x64 app translated on arm64 hardware
+ * (Rosetta on a Mac, emulation on Windows on Arm: Electron's
+ * app.runningUnderARM64Translation), else x64. So the next update moves an
+ * x64 app on arm64 hardware to the native build.
+ */
+const machineArch = ({ arch, translated = false }) => (arch === 'arm64' || translated ? 'arm64' : 'x64');
 const releaseBase = (version) => `https://github.com/${REPO}/releases/download/v${version}`;
 /** The GitHub Release page of a version (Open Release Page), or the latest release. */
 const releasePage = (version = null) => (version ? `https://github.com/${REPO}/releases/tag/v${version}` : `https://github.com/${REPO}/releases/latest`);
@@ -82,7 +106,7 @@ function installLines({ platform, arch, version = null, versionSet = false }) {
         linuxQuitLine(),
         `${versionSet ? '' : `v=${version}; `}base=https://github.com/${REPO}/releases/download/v$v`,
         `tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ${LINUX_DIR} ~/.local/share/applications`,
-        `curl -fLO "$base/${file}" && tar -xzf "${file}" && rm -rf ${LINUX_DIR}/app && mv ${APP_NAME}-linux-x64 ${LINUX_DIR}/app`,
+        `curl -fLO "$base/${file}" && tar -xzf "${file}" && rm -rf ${LINUX_DIR}/app && mv ${linuxFolder(p.key)} ${LINUX_DIR}/app`,
         `printf '[Desktop Entry]\\nType=Application\\nName=${APP_NAME}\\nExec=%s %%U\\nIcon=%s\\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\\nCategories=Office;\\n' ${app}/${EXECUTABLE}" ${app}/icon.png" > ${LINUX_LAUNCHER}`,
         `nohup ${app}/${EXECUTABLE}" >/dev/null 2>&1 &`,
       ],
@@ -146,6 +170,13 @@ const UNSIGNED_EN = {
   linux: null,
 };
 
+/** How to tell which file you need, in the release notes (macOS's titles say it already). */
+const WHICH_EN = {
+  darwin: null,
+  win32: 'Which one: Settings → System → About → System type ("x64-based processor" or "ARM-based processor").',
+  linux: 'Which one: `uname -m` prints `x86_64` or `aarch64`.',
+};
+
 /** The heading of the install section the workflow adds to a release's notes (once). */
 const NOTES_HEADING = '## Install the desktop app';
 
@@ -154,13 +185,15 @@ function releaseNotesSection(version) {
   const out = [NOTES_HEADING, '', `Each block quits ${APP_NAME}, installs this version and opens it again.`, ''];
   for (const p of PLATFORMS) {
     const { shell, lines } = installLines({ platform: p.platform, arch: p.arch, version });
-    out.push(`### ${p.title}`, '', `\`${fileName(version, p.key)}\`, in ${shell === 'powershell' ? 'PowerShell' : 'a terminal'}:`, '', `\`\`\`${shell === 'powershell' ? 'powershell' : 'sh'}`, ...lines, '```', '');
+    out.push(`### ${p.title}`, '');
+    if (WHICH_EN[p.platform]) out.push(WHICH_EN[p.platform], '');
+    out.push(`\`${fileName(version, p.key)}\`, in ${shell === 'powershell' ? 'PowerShell' : 'a terminal'}:`, '', `\`\`\`${shell === 'powershell' ? 'powershell' : 'sh'}`, ...lines, '```', '');
     if (UNSIGNED_EN[p.platform]) out.push(UNSIGNED_EN[p.platform], '');
   }
   return out.join('\n');
 }
 
 module.exports = {
-  REPO, PLATFORMS, platformOf, fileName, releaseBase, releasePage, installLines, runUpdateLines, unsignedNote, UNSIGNED_EN,
+  REPO, PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, installLines, runUpdateLines, unsignedNote, UNSIGNED_EN, WHICH_EN,
   macQuitLine, macXattrCommand, NOTES_HEADING, releaseNotesSection, LINUX_DIR, WIN_DIR,
 };

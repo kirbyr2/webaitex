@@ -10,6 +10,7 @@ import { loadConfig, writeJsonAtomic } from './config.js';
 import { indexChanged } from './fileindex.js';
 import { readStateFile, isObject } from './localstate.js';
 import { readWorkspace, writeWorkspace } from './draftstore.js';
+import { HOLD_LIMIT_MS } from './agentbuild.js';
 
 const SETTING_KEYS = ['autoBuild', 'reviewMode'];
 const validSettings = (v) => isObject(v) && (!('autoBuild' in v) || typeof v.autoBuild === 'boolean') && (!('reviewMode' in v) || ['direct', 'review'].includes(v.reviewMode));
@@ -22,6 +23,7 @@ export class RepoContext extends EventEmitter {
     this.repo = repo;
     this.papers = new Map();
     this.paperInits = new Map();
+    this.agentBuilds = new Map(); // an agent's running build commands → their fallback timers
     const localDir = ensureLocalDir(repo);
     this.localDir = localDir;
     this.settingsFile = path.join(localDir, 'settings.json');
@@ -120,6 +122,7 @@ export class RepoContext extends EventEmitter {
       return this.papers.get(root);
     }
     const p = new Paper(this.repo, root, this.settings);
+    if (this.agentBuilds.size) p.hold();
     this.papers.set(root, p);
     const init = p.init().catch(() => {});
     this.paperInits.set(root, init);
@@ -128,6 +131,26 @@ export class RepoContext extends EventEmitter {
     p.on('output', (chunk) => this.emit('broadcast', { type: 'build-output', root, chunk }));
     await init;
     return p;
+  }
+
+  /**
+   * An agent's build command started (`running`) or ended. While any runs,
+   * the repository's papers don't build; one whose end never arrives stops
+   * holding them after HOLD_LIMIT_MS.
+   */
+  agentBuild(id, running) {
+    if (running) {
+      if (this.agentBuilds.has(id)) return;
+      const timer = setTimeout(() => this.agentBuild(id, false), HOLD_LIMIT_MS);
+      if (timer.unref) timer.unref();
+      this.agentBuilds.set(id, timer);
+      if (this.agentBuilds.size === 1) for (const p of this.papers.values()) p.hold();
+      return;
+    }
+    if (!this.agentBuilds.has(id)) return;
+    clearTimeout(this.agentBuilds.get(id));
+    this.agentBuilds.delete(id);
+    if (!this.agentBuilds.size) for (const p of this.papers.values()) p.release();
   }
 
   updateSettings(patch) {
@@ -140,7 +163,7 @@ export class RepoContext extends EventEmitter {
     if ('autoBuild' in patch) {
       for (const p of this.papers.values()) {
         if (!next.autoBuild) clearTimeout(p.timer);
-        else if (p.pending) p.scheduleBuild(100);
+        else if (p.pending && !p.held) p.scheduleBuild(100);
       }
     }
     this.emit('broadcast', { type: 'repo-settings', repo: this.repo, settings: next });
@@ -158,6 +181,8 @@ export class RepoContext extends EventEmitter {
   dispose() {
     for (const w of (this.dirWatchers || new Map()).values()) { try { w.close(); } catch { /* closed */ } }
     this.dirWatchers = new Map();
+    for (const t of this.agentBuilds.values()) clearTimeout(t);
+    this.agentBuilds.clear();
     for (const p of this.papers.values()) p.dispose();
   }
 }

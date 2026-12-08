@@ -6,8 +6,7 @@ import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNote
 import { loadDocument, renderRegion } from './pdf/pdf.js';
 import { noteBounds } from './pdf/PdfViewer.jsx';
 import { buildSourceQuote, refreshSourceQuote } from '../shared/texquote.js';
-import { uuid } from '../shared/draftmodel.js';
-import { noteQuote } from '../shared/message.js';
+import { uuid, noteQuoteAs } from '../shared/draftmodel.js';
 import { viewerApis } from './panes.js';
 
 async function reverse(repo, root, pt) {
@@ -32,9 +31,9 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
   const id = existingId || addNote(doc, geometry);
   if (!existingId) toolActionDone(tab.id); // a temporary tool did its one action
   if (existingId) {
-    // An adjusted rectangle: an explicit screenshot choice stays; the
-    // automatic fallback checks the new region for text again.
-    updateNote(id, { ...geometry });
+    // An adjusted rectangle: the user's choice (quoteAs) stays; the old capture
+    // no longer shows the region, and is taken again when a screenshot is sent.
+    updateNote(id, { ...geometry, capture: null });
     setState({ activeNoteId: id, popupNoteId: id });
   }
   // A second resize can finish while the mapping request for the first is still running.
@@ -136,12 +135,6 @@ export async function refreshNoteSource(id) {
   } catch { /* keep the snapshot */ }
 }
 
-/** Whether a Note's selection yields text (its quotation, or a rectangle's TeX fragment). */
-export function noteHasText(n) {
-  if (!n) return false;
-  return !!noteQuote({ ...n, useScreenshot: false, autoScreenshot: false, capture: null, reply: null }).replace(/▏/g, '').trim();
-}
-
 /** Capture a Note's region and store it as an attachment original: { uuid, mime, ext } or null. */
 export async function captureNote(note) {
   const dataUrl = await screenshotNote(note);
@@ -155,22 +148,21 @@ export async function captureNote(note) {
 }
 
 /**
- * Keep a rectangle Note's capture current: when the user chose the
- * screenshot, or the region yields no text (automatic fallback), capture the
- * region again; with text the automatic fallback ends. `rect`: the geometry
- * the capture belongs to (a later adjustment wins).
+ * Keep a Note's capture current: when it sends a screenshot (chosen, or the
+ * default for a region with no text), capture the region if it has no
+ * capture yet. `rect`: the geometry the capture belongs to (a later
+ * adjustment wins).
  */
 export async function refreshCapture(id, rect) {
   const note = findNote(id);
   if (!note || note.origin === 'source') return;
-  const auto = note.kind === 'rect' && !noteHasText(note);
-  if (!note.useScreenshot && !auto) { if (note.autoScreenshot) updateNote(id, { autoScreenshot: false }); return; }
+  if (noteQuoteAs(note) !== 'screenshot' || (note.capture && note.capture.uuid)) return;
   try {
     const cap = await captureNote(note);
     const now = findNote(id);
-    if (!now || (rect && now.rect !== rect)) return;
-    updateNote(id, cap ? { capture: cap, autoScreenshot: auto } : { autoScreenshot: auto });
-  } catch { if (findNote(id)) updateNote(id, { autoScreenshot: auto }); }
+    if (!now || (rect && now.rect !== rect) || !cap) return;
+    updateNote(id, { capture: cap });
+  } catch { /* sent as text until captured */ }
 }
 
 /** Anchor a note directly to the editor buffer, including uncompiled source. */

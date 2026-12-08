@@ -6,7 +6,7 @@ import { visibleActivities, visibleAgents, activityIds } from '../../shared/acti
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath, openDirectoryWorkspace, saveSettings } from '../actions.js';
-import { IconFiles, IconSearch, IconWarning, IconCodex, IconClaude, IconGit, IconSettings, IconTerminal, IconTrash, IconRecent } from './icons.jsx';
+import { IconFiles, IconSearch, IconWarning, IconGpt, IconClaude, IconGit, IconSettings, IconTerminal, IconTrash, IconRecent } from './icons.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { RecentPanel } from '../repository-browser/RecentPanel.jsx';
 import { matchesKey, keyBinding } from '../prefs.js';

@@ -3,17 +3,23 @@
 // version in its own release (`desktopVersion` in GET /api/auth, before
 // sign-in). The installed app must be that version; nothing else is
 // compared. Each server is checked on its own, so the notice names the
-// server it is about. The fix, one paste in a terminal (PowerShell on
-// Windows) that quits the app, installs and reopens it:
-//   - a server not run with the app: install the required version for this
-//     platform (releasefiles.js);
-//   - a server run with the app: update its checkout to the latest release,
-//     read the desktop version it now requires, and install that.
+// server it is about. Only updates are asked for, never an older app:
+//   - a server run with the app: one paste in a terminal (PowerShell on
+//     Windows) updates its checkout to the latest release and installs the
+//     desktop version it then requires; Update Guide… opens the setup guide
+//     on its This computer tab;
+//   - a server not run with the app, when the app is newer than it requires:
+//     the server is the old one and needs updating, on the server: Update
+//     Guide… opens the setup guide (the VPS tab for Another server);
+//   - a server not run with the app, when the app is older: one paste
+//     installs the desktop version it requires (releasefiles.js).
 // Nothing here runs an update.
 'use strict';
 
 const { installLines, runUpdateLines, releasePage, unsignedNote } = require('./releasefiles');
+const { compareVersions } = require('./versions');
 
+/** The line to copy for an agent in the setup guide opened as Update the Server. */
 const AGENT_PROMPT = 'Update WebAiTeX following INSTALL_AGENT.md section 9';
 
 /** The one comparison: the installed desktop version is the server's required one. */
@@ -45,21 +51,33 @@ function aboutLines(t, s) {
 /**
  * The one window of About and the version notice for one server (t: the
  * shell's translate): the app's name, the versions, then either the
- * description with OK, or the update for this computer with Copy Update
- * Commands, Open Release Page, Later and Ignore This Version.
+ * description with OK, or what to update (see above) with its buttons.
  *   state: { desktop, server, required, status, address } (versions.js, plus the server's shown address)
  *   run, checkout: the server is run with the app, from that checkout
- * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch, shell, releaseUrl }
- * where actions[i] names what buttons[i] does: ok | copy | release | later | ignore.
+ *   kind: the server's ('local': This computer, 'remote': Another server)
+ * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch, shell, releaseUrl, guide }
+ * where actions[i] names what buttons[i] does: ok | copy | guide | release | later | ignore, and
+ * guide is the setup guide's tab Update Guide… opens ('local' or 'vps'), or null.
  */
-function appDialog(t, { platform, arch = null, run = false, checkout = null, appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null }) {
+function appDialog(t, { platform, arch = null, run = false, checkout = null, kind = 'remote', appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null }) {
   const lines = aboutLines(t, { desktop, server, status, address });
   const known = status === 'known';
   const mismatch = known && !matches({ desktop, required });
   if (known) lines.push(t('compatRequired', { version: required || '—' }), mismatch ? t('compatMismatch', { desktop, server, required: required || '—', address }) : t('compatMatch'));
   if (!mismatch) {
     const tail = t('aboutDetail', { version: desktop }).split('\n').slice(1);
-    return { title: t('about', { app: appName }), message: appName, detail: [...lines, '', ...tail].join('\n'), buttons: [t('ok')], actions: ['ok'], defaultId: 0, cancelId: 0, commands: null, mismatch: false };
+    return { title: t('about', { app: appName }), message: appName, detail: [...lines, '', ...tail].join('\n'), buttons: [t('ok')], actions: ['ok'], defaultId: 0, cancelId: 0, commands: null, mismatch: false, guide: null };
+  }
+  const tab = kind === 'local' ? 'local' : 'vps';
+  // The app is newer than the server requires: the server is the old one (never go back to an older app).
+  const serverOld = !run && !!required && compareVersions(desktop, required) === 1;
+  if (serverOld) {
+    const detail = [...lines, '', t('compatServerOld', { address })].join('\n');
+    const actions = ['guide', 'later', 'ignore'];
+    return {
+      title: t('compatMismatchTitle'), message: appName, detail, buttons: [t('updateGuide'), t('later'), t('ignoreVersion')], actions,
+      defaultId: 0, cancelId: actions.indexOf('later'), commands: null, mismatch: true, shell: null, releaseUrl: null, guide: tab,
+    };
   }
   const steps = updateSteps({ platform, arch, run, checkout, server, required });
   const commands = steps.lines ? steps.lines.join('\n') : null;
@@ -70,14 +88,12 @@ function appDialog(t, { platform, arch = null, run = false, checkout = null, app
     run ? t('compatRunUpdate', { address, checkout: checkout || '~/.local/share/webaitex' }) : t('compatDownload', { required, address }),
     ...(commands ? [t(steps.shell === 'powershell' ? 'compatOnePastePowerShell' : 'compatOnePaste'), commands] : [t('compatNoBuild')]),
     ...(commands && !run && note ? [t(note.key, note.vars)] : []),
-    '',
-    t('compatAgent', { prompt: AGENT_PROMPT }),
   ].join('\n');
-  const buttons = [...(commands ? [t('copyUpdateCommands')] : []), t('openReleasePage'), t('later'), t('ignoreVersion')];
-  const actions = [...(commands ? ['copy'] : []), 'release', 'later', 'ignore'];
+  const buttons = [...(commands ? [t('copyUpdateCommands')] : []), ...(run ? [t('updateGuide')] : []), t('openReleasePage'), t('later'), t('ignoreVersion')];
+  const actions = [...(commands ? ['copy'] : []), ...(run ? ['guide'] : []), 'release', 'later', 'ignore'];
   return {
     title: t('compatMismatchTitle'), message: appName, detail, buttons, actions,
-    defaultId: 0, cancelId: actions.indexOf('later'), commands, mismatch: true, shell: steps.shell, releaseUrl: steps.releaseUrl,
+    defaultId: 0, cancelId: actions.indexOf('later'), commands, mismatch: true, shell: steps.shell, releaseUrl: steps.releaseUrl, guide: run ? 'local' : null,
   };
 }
 

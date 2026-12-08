@@ -16,9 +16,13 @@ WebAiTeX 由两部分组成：你下载的**桌面应用**，以及完成实际�
 | macOS，Apple Silicon | `WebAiTeX-<version>-mac-arm64.zip` |
 | macOS，Intel | `WebAiTeX-<version>-mac-x64.zip` |
 | Windows（x64） | `WebAiTeX-<version>-win-x64-setup.exe` |
-| Linux（x64） | `WebAiTeX-<version>-linux-x64.tar.gz` |
+| Windows（arm64） | `WebAiTeX-<version>-win-arm64-setup.exe` |
+| Linux（x86_64） | `WebAiTeX-<version>-linux-x86_64.tar.gz` |
+| Linux（aarch64） | `WebAiTeX-<version>-linux-aarch64.tar.gz` |
 
-**用命令安装**（推荐）：把 `<version>` 换成发布的版本号，例如 `0.3.0`，然后把对应平台的代码块粘贴到终端（Windows 上为 PowerShell）。它会下载、安装并打开应用；以后再次运行时，会替换应用并保留你的设置。
+选哪一个：Windows 上看 **设置 → 系统 → 系统信息 → 系统类型**，显示“基于 x64 的处理器”或“基于 ARM 的处理器”；Linux 上运行 `uname -m`，输出 `x86_64` 或 `aarch64`；Mac 上看 **Apple 菜单 → 关于本机** 中的芯片（Apple M… 即 Apple Silicon）。
+
+**用命令安装**（推荐）：把 `<version>` 换成发布的版本号，例如 `0.3.1`，然后把对应平台的代码块粘贴到终端（Windows 上为 PowerShell）。它会下载、安装并打开应用；以后再次运行时，会替换应用并保留你的设置。
 
 **macOS（Apple Silicon）:**
 
@@ -50,13 +54,34 @@ Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
 Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
 ```
 
-**Linux（x64）:**
+**Windows（arm64）:**
+
+```powershell
+Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
+$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
+Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
+Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
+Start-Process "$env:LOCALAPPDATA\Programs\WebAiTeX\webaitex-desktop.exe"
+```
+
+**Linux（x86_64）:**
 
 ```sh
 pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
 v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
 tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-x64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x64 ~/.local/share/webaitex-desktop/app
+curl -fLO "$base/WebAiTeX-$v-linux-x86_64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x86_64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x86_64 ~/.local/share/webaitex-desktop/app
+printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
+nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
+```
+
+**Linux（aarch64）:**
+
+```sh
+pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
+v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
+tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
+curl -fLO "$base/WebAiTeX-$v-linux-aarch64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-aarch64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-aarch64 ~/.local/share/webaitex-desktop/app
 printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
 nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
 ```
@@ -67,7 +92,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 - **Windows：**运行安装程序。它只为你本人安装，不需要管理员权限，并把 WebAiTeX 加入“开始”菜单。由于没有签名，Windows SmartScreen 会警告一次：选择 **更多信息 → 仍要运行**。
 - **Linux：**把压缩包解压到 `~/.local/share/webaitex-desktop/app`，然后启动其中的 `webaitex-desktop`。如果它因 *SUID sandbox helper* 相关的消息而停止，请参阅 [INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app)（一个 AppArmor 配置；切勿使用 `--no-sandbox`）。
 
-应用第一次打开时还没有服务器，会显示 **设置服务器**。选择服务器运行的位置：本机（第 2 节）或 VPS（第 3 节）。
+应用第一次打开时，服务器列表是空的。选择列表下方的 **设置服务器…**，再选择服务器运行的位置：本机（第 2 节）或 VPS（第 3 节）。安装好之后，用 × 关闭向导，再用 **+ 添加服务器** 添加它。
 
 <a id="this-computer"></a>
 ## 2. 本机上的服务器

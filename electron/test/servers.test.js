@@ -8,8 +8,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  createServerList, displayAddress, serverLabel, kindOf, isThisComputer, partitionOf, originOf, effectiveLocalRoot, THIS_COMPUTER, DEFAULT_CHECKOUT,
+  createServerList, displayAddress, serverLabel, kindOf, partitionOf, originOf, linkRoot, DEFAULT_CHECKOUT,
 } = require('../src/shared/servers');
+const { DEFAULT_PORTS, normalizeConnection } = require('../src/shared/connection');
 const { PROMPTS, STARTS, INSTALL_AGENT_URL } = require('../src/shared/prompts');
 const { shortcutPath, shortcutPlan, ensureShortcut } = require('../src/shared/winshortcut');
 const { desktopConfigDir } = require('../src/shared/paths');
@@ -28,60 +29,85 @@ test('the app: one name, one bundle ID (the Windows AUMID too), one config direc
   assert.equal(desktopConfigDir({}, 'darwin'), path.join(os.homedir(), '.config', 'webaitex-desktop'));
 });
 
-test('addresses as the app shows them: a kind icon, no protocol, no default port', () => {
+test('addresses as the app shows them: a kind icon (from the kind, not the address), no protocol, no default port of the kind', () => {
   assert.equal(displayAddress({ protocol: 'https', host: 'tex.example.org', port: 443 }), 'tex.example.org');
-  assert.equal(displayAddress({ protocol: 'http', host: '127.0.0.1', port: 9328 }), '127.0.0.1:9328');
+  assert.equal(displayAddress({ protocol: 'https', host: 'tex.example.org', port: 8443 }, 'remote'), 'tex.example.org:8443');
+  assert.equal(displayAddress({ protocol: 'http', host: '127.0.0.1', port: 9328 }, 'local'), '127.0.0.1', 'This computer: 9328 is the default');
+  assert.equal(displayAddress({ protocol: 'http', host: '127.0.0.1', port: 9328 }, 'remote'), '127.0.0.1:9328');
   assert.equal(displayAddress({ protocol: 'http', host: '::1', port: 80 }), '[::1]');
-  assert.equal(serverLabel({ address: { protocol: 'http', host: 'localhost', port: 9328 } }), '🖥 localhost:9328');
-  assert.equal(serverLabel({ address: { protocol: 'https', host: 'tex.example.org', port: 8443 } }), '🌐 tex.example.org:8443');
-  for (const h of ['localhost', '127.0.0.1', '::1', '[::1]', 'LOCALHOST']) assert.ok(isThisComputer(h), h);
-  for (const h of ['192.168.1.5', 'mac.local', 'tex.example.org', '127.0.0.2']) assert.ok(!isThisComputer(h), h);
-  assert.equal(kindOf(THIS_COMPUTER), 'local');
+  assert.equal(serverLabel({ kind: 'local', address: { protocol: 'http', host: 'localhost', port: 9328 } }), '🖥 localhost');
+  assert.equal(serverLabel({ kind: 'remote', address: { protocol: 'http', host: '127.0.0.1', port: 9328 } }), '🌐 127.0.0.1:9328', 'a tunnel to a VPS is 127.0.0.1 too');
+  assert.equal(serverLabel({ kind: 'remote', address: { protocol: 'https', host: 'tex.example.org', port: 8443 } }), '🌐 tex.example.org:8443');
+  assert.equal(kindOf({ kind: 'local' }), 'local');
+  assert.equal(kindOf({ kind: 'remote', address: { host: '127.0.0.1' } }), 'remote');
   assert.equal(partitionOf('abcd'), 'persist:server-abcd');
   assert.equal(originOf({ protocol: 'https', host: 'tex.example.org', port: 443 }), 'https://tex.example.org');
   assert.equal(DEFAULT_CHECKOUT, '~/.local/share/webaitex');
+  // The default ports, written once.
+  assert.deepEqual(DEFAULT_PORTS, { http: 80, https: 443, local: 9328 });
+  assert.equal(normalizeConnection({ protocol: 'https', host: 'a.example', port: '' }).connection.port, 443);
+  assert.equal(normalizeConnection({ protocol: 'http', host: 'a.example', port: '' }).connection.port, 80);
+  assert.equal(normalizeConnection({ protocol: 'http', host: '127.0.0.1', port: '' }, 'local').connection.port, 9328);
 });
 
-test('the list: the first server becomes the default, duplicates are refused, records follow the id', () => {
+test('the list: the kind is stored; the first server becomes the default, duplicates are refused, records follow the id', () => {
   const file = tmpFile();
   let changes = 0;
   let n = 0;
   const list = createServerList(file, { onChange: () => { changes += 1; }, newId: () => `id-${++n}` });
   assert.deepEqual(list.list(), []);
   assert.equal(list.defaultId, null);
-  const a = list.add({ address: { protocol: 'http', host: '127.0.0.1', port: 9328 }, run: true, checkout: '~/w' });
+  assert.equal(list.add({ address: { protocol: 'https', host: 'x.example', port: '' } }).error, 'serverKindMissing', 'the kind is chosen when adding');
+  // This computer, port left empty: 9328 is stored.
+  const a = list.add({ kind: 'local', address: { protocol: 'http', host: '127.0.0.1', port: '' }, run: true, checkout: '~/w', localRoot: '/x' });
   assert.ok(a.ok);
+  assert.deepEqual([a.server.kind, a.server.address.port, a.server.run, a.server.localRoot], ['local', 9328, true, null], 'This computer has no local root');
   assert.equal(list.defaultId, 'id-1');
-  const b = list.add({ address: { protocol: 'https', host: 'tex.example.org', port: 443 }, run: true, checkout: '/x' });
-  assert.deepEqual([b.server.run, b.server.checkout], [false, null], 'Run with the app only for this computer');
+  // Another server at 127.0.0.1 (an SSH tunnel): no Run with the app, whatever the address.
+  const b = list.add({ kind: 'remote', address: { protocol: 'http', host: '127.0.0.1', port: 8080 }, run: true, checkout: '/x' });
+  assert.deepEqual([b.server.kind, b.server.run, b.server.checkout], ['remote', false, null], 'Run with the app only for This computer');
   assert.equal(list.defaultId, 'id-1', 'still the first');
-  // The same host and port again (any case): refused, naming it.
-  const dup = list.add({ address: { protocol: 'https', host: 'TEX.example.org', port: 443 } });
+  // Empty ports are stored as the default: 443 for https, 80 for http; and are duplicates of the typed default.
+  const c = list.add({ kind: 'remote', address: { protocol: 'https', host: 'tex.example.org', port: '' } });
+  assert.equal(c.server.address.port, 443);
+  const d = list.add({ kind: 'remote', address: { protocol: 'http', host: 'plain.example.org', port: '' } });
+  assert.equal(d.server.address.port, 80);
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(raw.servers.map((s) => [s.kind, s.address.port]), [['local', 9328], ['remote', 8080], ['remote', 443], ['remote', 80]]);
+  // The same host and port again (any case, empty port or typed): refused, naming it.
+  const dup = list.add({ kind: 'remote', address: { protocol: 'https', host: 'TEX.example.org', port: 443 } });
   assert.deepEqual([dup.ok, dup.field, dup.error, dup.vars], [false, 'host', 'serverDuplicate', { address: 'TEX.example.org' }]);
-  assert.equal(list.add({ address: { protocol: 'http', host: '', port: 1 } }).ok, false);
+  assert.equal(list.add({ kind: 'remote', address: { protocol: 'https', host: 'tex.example.org', port: '' } }).error, 'serverDuplicate');
+  assert.equal(list.add({ kind: 'remote', address: { protocol: 'http', host: '', port: 1 } }).ok, false);
+  list.remove('id-4');
   // Editing the address keeps the server's records.
-  list.update('id-2', { localRoot: '/Users/mei/Sync', ignoredRequired: '0.2.9' });
-  const moved = list.update('id-2', { address: { protocol: 'https', host: 'tex2.example.org', port: 443 } });
-  assert.deepEqual([moved.server.id, moved.server.localRoot, moved.server.ignoredRequired], ['id-2', '/Users/mei/Sync', '0.2.9']);
-  assert.equal(list.update('id-2', { address: { protocol: 'http', host: 'localhost', port: 9328 } }).ok, true, 'localhost ≠ 127.0.0.1 as saved addresses');
-  assert.equal(list.update('id-2', { address: { protocol: 'http', host: '127.0.0.1', port: 9328 } }).error, 'serverDuplicate');
-  assert.equal(list.byAddress({ host: 'LOCALHOST', port: 9328 }).id, 'id-2');
+  list.update('id-3', { localRoot: '/Users/mei/Sync', ignoredRequired: '0.2.9' });
+  const moved = list.update('id-3', { address: { protocol: 'https', host: 'tex2.example.org', port: '' } });
+  assert.deepEqual([moved.server.id, moved.server.localRoot, moved.server.ignoredRequired, moved.server.address.port], ['id-3', '/Users/mei/Sync', '0.2.9', 443]);
+  // Edit changes the kind: Another server turns off Run with the app; This computer drops the local root.
+  const toRemote = list.update('id-1', { kind: 'remote' });
+  assert.deepEqual([toRemote.server.kind, toRemote.server.run, toRemote.server.checkout], ['remote', false, null]);
+  list.update('id-1', { localRoot: '/Users/mei/Here' });
+  const toLocal = list.update('id-1', { kind: 'local', run: true });
+  assert.deepEqual([toLocal.server.kind, toLocal.server.run, toLocal.server.localRoot], ['local', true, null]);
+  assert.equal(list.update('id-3', { address: { protocol: 'http', host: '127.0.0.1', port: 9328 } }).error, 'serverDuplicate');
+  assert.equal(list.byAddress({ host: '127.0.0.1', port: 9328 }).id, 'id-1');
   // Reorder, default, remove.
-  list.reorder(['id-2', 'nope']);
-  assert.deepEqual(list.list().map((s) => s.id), ['id-2', 'id-1']);
-  list.setDefault('id-2');
+  list.reorder(['id-3', 'nope']);
+  assert.deepEqual(list.list().map((s) => s.id), ['id-3', 'id-1', 'id-2']);
+  list.setDefault('id-3');
   assert.equal(list.setDefault('nope').ok, false);
-  list.remove('id-2');
+  list.remove('id-3');
   assert.equal(list.defaultId, null, 'removing the default leaves none');
   list.setDefault(null);
   assert.ok(changes >= 8);
   // Saved and read back; private to the user.
   const again = createServerList(file);
-  assert.deepEqual(again.list().map((s) => s.id), ['id-1']);
-  assert.equal(again.get('id-1').checkout, '~/w');
+  assert.deepEqual(again.list().map((s) => s.id), ['id-1', 'id-2']);
+  assert.equal(again.get('id-1').kind, 'local');
   if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  // A damaged file: an empty list, not a crash; bad entries are dropped.
-  fs.writeFileSync(file, '{"servers":[{"id":"x"},{"id":"good-1","address":{"protocol":"https","host":"a.example","port":443}}],"defaultId":"x"}');
+  // A damaged file: an empty list, not a crash; bad entries (no kind among them) are dropped.
+  fs.writeFileSync(file, '{"servers":[{"id":"x"},{"id":"nokind","address":{"protocol":"https","host":"b.example","port":443}},{"id":"good-1","kind":"remote","address":{"protocol":"https","host":"a.example","port":443}}],"defaultId":"x"}');
   const read = createServerList(file);
   assert.deepEqual([read.list().map((s) => s.id), read.defaultId], [['good-1'], null]);
   fs.writeFileSync(file, 'nope');
@@ -89,21 +115,22 @@ test('the list: the first server becomes the default, duplicates are refused, re
   fs.rmSync(path.dirname(file), { recursive: true, force: true });
 });
 
-test('the local root: the server\'s own setting, else the server root when that folder is here', () => {
-  const exists = (p) => p === '/home/mei/papers';
-  assert.equal(effectiveLocalRoot({ localRoot: '/Sync', serverRoot: '/home/mei/papers' }, { exists, platform: 'linux' }), '/Sync');
-  assert.equal(effectiveLocalRoot({ localRoot: null, serverRoot: '/home/mei/papers' }, { exists, platform: 'darwin' }), '/home/mei/papers');
-  assert.equal(effectiveLocalRoot({ localRoot: null, serverRoot: '/srv/papers' }, { exists, platform: 'linux' }), null);
-  assert.equal(effectiveLocalRoot({ localRoot: null, serverRoot: '/home/mei/papers' }, { exists: () => true, platform: 'win32' }), null, 'a WSL path is not a Windows folder');
-  assert.equal(effectiveLocalRoot(null), null);
+test('the folder here for links: This computer\'s server root; Another server\'s local root, with no default', () => {
+  assert.equal(linkRoot({ kind: 'local', localRoot: null, serverRoot: '/home/mei/papers' }, { platform: 'darwin' }), '/home/mei/papers');
+  assert.equal(linkRoot({ kind: 'local', serverRoot: '/mnt/d/Papers' }, { platform: 'win32' }), 'D:\\Papers', 'a server in WSL: its /mnt/<drive> root');
+  assert.equal(linkRoot({ kind: 'local', serverRoot: '/home/mei/papers' }, { platform: 'win32' }), null);
+  assert.equal(linkRoot({ kind: 'remote', localRoot: '/Sync', serverRoot: '/home/mei/papers' }, { platform: 'linux' }), '/Sync');
+  assert.equal(linkRoot({ kind: 'remote', localRoot: null, serverRoot: '/home/mei/papers' }, { platform: 'linux' }), null, 'no default, even when that folder exists here');
+  assert.equal(linkRoot(null), null);
 });
 
 test('Set Up a Server: the prompts name INSTALL_AGENT.md\'s case; the guides quote them word for word', () => {
   for (const k of ['local', 'vps']) assert.ok(PROMPTS[k].includes(INSTALL_AGENT_URL), k);
   assert.match(PROMPTS.local, /a server for the desktop app, on this computer/);
   assert.match(PROMPTS.vps, /a server for the desktop app, on a VPS/);
-  assert.deepEqual(STARTS.local, { address: { protocol: 'http', host: '127.0.0.1', port: 9328 }, run: true });
-  assert.deepEqual(STARTS.remote.address, { protocol: 'https', host: '', port: 443 });
+  // Add Server's two choices set the kind; the port is left empty (the kind's default).
+  assert.deepEqual(STARTS.local, { kind: 'local', address: { protocol: 'http', host: '127.0.0.1', port: '' }, run: true });
+  assert.deepEqual(STARTS.remote, { kind: 'remote', address: { protocol: 'https', host: '', port: '' }, run: false });
   const agent = fs.readFileSync(path.join(__dirname, '..', '..', 'INSTALL_AGENT.md'), 'utf8');
   assert.match(agent, /a server for the desktop app/i);
   for (const lang of ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de']) {

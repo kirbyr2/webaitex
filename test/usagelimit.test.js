@@ -81,7 +81,7 @@ test('Usage limit is a notification event, Telegram on by default; every notice 
   assert.equal(EVENT_DEFAULTS.usageLimit.telegram, true);
   const ev = { agent: 'claude', repoName: 'paper', title: 'Fix the proof', until: Date.now() + 3 * 3600_000 + 20 * 60_000 + 1000, timeZone: 'UTC', first: 'Please continue', limitType: 'five_hour', repo: '/x/paper', sessionId: 's1' };
   const hit = messageText('limitHit', ev);
-  assert.match(hit, /Claude Code reached its 5-hour limit in paper\./);
+  assert.match(hit, /Claude reached its 5-hour limit in paper\./, 'the model\'s name (as the web app shows it)');
   assert.match(hit, /The queue sends at .+ \(in 3 h 2\d min\)\./);
   assert.match(hit, /Conversation: Fix the proof/);
   assert.match(hit, /Next message: Please continue/);

@@ -17,6 +17,7 @@ import { restoreNoteSelection, locateNote, screenshotNote } from '../notes.js';
 import { openReplyAnnotation } from '../replynotes.jsx';
 import { IconClose, IconEdit } from './icons.jsx';
 import { noteQuote } from '../../shared/message.js';
+import { noteQuoteAs } from '../../shared/draftmodel.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
 
@@ -38,7 +39,7 @@ function markSourceQuotes(root, notes) {
     const bq = quotes[i];
     if (!bq) break;
     k = i + 1;
-    if (!n.texSource || n.kind === 'point') continue;
+    if (noteQuoteAs(n) !== 'code') continue;
     bq.className = 'source-q';
     bq.style.setProperty('--note-color', noteColor(n.num));
     bq.textContent = q;
@@ -83,6 +84,9 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
   const [collapsedIds, setCollapsed] = useState({});
   const [handle, setHandle] = useState(false);
   const inputRef = useRef();
+  const composing = useRef(false);
+  // The phone layout: a phone keyboard has no Tab, so a space typed into the empty input accepts the suggestion.
+  const phone = useStore((s) => !!s.mobile);
   const hintRef = useRef();
   const hintId = useRef(`input-hint-${Math.random().toString(36).slice(2)}`).current;
   useSelectionExit();
@@ -118,6 +122,9 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
     const h = showHint && hintRef.current ? hintRef.current.offsetHeight : 0;
     el.style.minHeight = h ? `${h}px` : '';
   });
+
+  /** Phone layout: a single space typed into the empty input, outside a composition, while a suggestion shows. */
+  const spaceAccepts = (el, inserted) => phone && !big && !!(suggestion && suggestion.inline) && !composing.current && inserted && !(text || '').length && el && (el.value === '' || el.value === ' ');
 
   const onLocate = (note, opts) => (note.reply ? openReplyAnnotation(note) : locateNote(note, opts));
 
@@ -181,8 +188,8 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
           {suggestion && suggestion.inline && !big && (
             <div class="suggestion">
               <span class="suggestion-text" aria-hidden="true">{suggestion.inline}</span>
-              <button type="button" class="suggestion-key" tabIndex={-1} aria-label={t('Accept the suggestion')} title={t('Press Tab or click to accept')}
-                onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); suggestion.accept(); }}>{t('Tab')}</button>
+              <button type="button" class="suggestion-key" tabIndex={-1} aria-label={t('Accept the suggestion')} title={phone ? t('Type a space or tap to accept') : t('Press Tab or click to accept')}
+                onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); suggestion.accept(); }}>{phone ? t('Space') : t('Tab')}</button>
             </div>
           )}
           {showHint && (
@@ -196,11 +203,24 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
             class={`general-input${showHint ? ' with-hint' : ''}`}
             aria-describedby={showHint ? hintId : undefined}
             placeholder={suggestion && suggestion.inline ? '' : showHint ? '' : placeholder}
-            aria-label={suggestion && suggestion.inline ? t('Message {a}. Suggested: {s}. Press Tab to accept.', { a: AGENT_NAMES[agent], s: suggestion.inline }) : t('Message {a}', { a: AGENT_NAMES[agent] || agent })}
+            aria-label={suggestion && suggestion.inline ? t(phone ? 'Message {a}. Suggested: {s}. Type a space to accept.' : 'Message {a}. Suggested: {s}. Press Tab to accept.', { a: AGENT_NAMES[agent], s: suggestion.inline }) : t('Message {a}', { a: AGENT_NAMES[agent] || agent })}
             value={text}
             rows={big ? 6 : 3}
             readOnly={selecting}
-            onInput={(e) => setPromptText(e.currentTarget.value)}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
+            // Phone keyboards often send keydown with key "Unidentified": the space is recognized from the input itself.
+            onBeforeInput={(e) => {
+              if (e.isComposing || !spaceAccepts(e.currentTarget, e.inputType === 'insertText' && e.data === ' ') || e.currentTarget.value !== '') return;
+              e.preventDefault();
+              suggestion.accept();
+            }}
+            onInput={(e) => {
+              const el = e.currentTarget;
+              // Where beforeinput couldn't be cancelled: "" became " ".
+              if (!e.isComposing && el.value === ' ' && spaceAccepts(el, true)) { el.value = ''; suggestion.accept(); return; }
+              setPromptText(el.value);
+            }}
             onKeyDown={(e) => {
               const plain = !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing;
               if (e.key === 'Tab' && plain && suggestion && suggestion.inline) { e.preventDefault(); suggestion.accept(); return; }

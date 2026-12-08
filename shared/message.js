@@ -19,7 +19,7 @@
 // that unit owns every image sent, so no image reference is generated;
 // otherwise each unit references its images to show which are its own.
 
-import { noteUsesCapture } from './draftmodel.js';
+import { noteUsesCapture, noteQuoteAs } from './draftmodel.js';
 import { sentText, sentLines } from './texquote.js';
 
 export const EN_DASH = '–';
@@ -39,12 +39,18 @@ export function formatLocation(note) {
   return `${pdf}#page=${note.page || 1}`;
 }
 
-/** The quotation of a Note (without the `> ` prefix); empty when its capture replaces it. */
+/**
+ * The quotation of a Note (without the `> ` prefix); empty when its capture
+ * replaces it. A Note on a PDF sends what noteQuoteAs gives: Code, the TeX
+ * source between the handles; PDF, the text as typeset (also while a chosen
+ * screenshot is still being captured).
+ */
 export function noteQuote(note) {
   if (noteUsesCapture(note)) return '';
   if (note.reply) return note.reply.quote || note.quote || '';
-  // A text or rectangle Note on a compiled paper: its TeX source, between the handles.
-  if (note.texSource && note.kind !== 'point') return sentText(note);
+  const as = noteQuoteAs(note);
+  if (as === 'code') return sentText(note);
+  if (as) return note.quote || '';
   if (note.kind === 'rect') {
     const fragment = note.texFragment && note.texFragment.trim();
     const meaningful = fragment && fragment.replace(/\\(?:begin|end)\{[^}]+\}|\\[[\]()]|[\s${}]/g, '');

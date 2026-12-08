@@ -78,7 +78,7 @@ class AgentService extends EventEmitter {
   /** Register a live session object (new conversations get a temporary key until their id is known). */
   adopt(agent, repo, session) {
     const id = session.sessionId;
-    const entry = { session, repo, agent, task: null, lastActive: Date.now(), tempKey: id ? null : `new-${crypto.randomBytes(4).toString('hex')}` };
+    const entry = { session, repo, agent, task: null, builds: new Set(), lastActive: Date.now(), tempKey: id ? null : `new-${crypto.randomBytes(4).toString('hex')}` };
     const k = id ? this.key(agent, id) : entry.tempKey;
     this.sessions.set(k, entry);
     session.on('event', (ev) => {
@@ -89,6 +89,18 @@ class AgentService extends EventEmitter {
         entry.tempKey = null;
       }
       if (ev.type === 'goal') entry.goal = ev.goal;
+      // An agent's build command (server/agentbuild.js): it ends with its result or with the turn.
+      if (ev.type === 'build_command') {
+        const key = `${agent}:${ev.id}`;
+        if (ev.running) entry.builds.add(key);
+        else if (!entry.builds.delete(key)) return;
+        this.emit('agentBuild', { repo, id: key, running: ev.running });
+        return;
+      }
+      if (ev.type === 'turn_completed') {
+        for (const key of entry.builds) this.emit('agentBuild', { repo, id: key, running: false });
+        entry.builds.clear();
+      }
       // A turn the agent started by itself (a goal it continues) without a
       // task of WebAiTeX's: it is a task of its own, from now until it stops.
       if (ev.type === 'turn_started' && ev.auto && !entry.task) {

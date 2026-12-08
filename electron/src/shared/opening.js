@@ -49,21 +49,23 @@ function pathsFromArgv(argv, { isPackaged, cwd, platform = process.platform }) {
 }
 
 // ---------------------------------------------------------------------------
-// The request: the same for every server, which resolves it.
+// The request: the server resolves it, taking the step that fits its kind.
 
 /**
  * What the app sends a server for a folder or entry of this computer:
- * { native, rel, isEntry, entry }. rel: the path relative to the server's
- * local root when it lies inside it ('.' for the root itself), else null;
- * entry: the entry's content (read here; null for a folder or when unreadable).
+ * { native, rel, isEntry, entry, kind }. kind: the server's ('local': the
+ * native path is used; 'remote': only an entry, through the local root);
+ * rel: for Another server, the path relative to its local root when it lies
+ * inside it ('.' for the root itself), else null; entry: the entry's content
+ * (read here; null for a folder or when unreadable).
  */
-function openRequest({ native, isEntry = false, entryText = null, localRoot = null, platform = process.platform }) {
+function openRequest({ native, isEntry = false, entryText = null, kind = 'local', localRoot = null, platform = process.platform }) {
   const P = pathFor(platform);
   let rel = null;
-  if (localRoot && within(localRoot, native, platform)) {
+  if (kind === 'remote' && localRoot && within(localRoot, native, platform)) {
     rel = P.relative(P.resolve(localRoot), P.resolve(native)).split(P.sep).filter(Boolean).join('/') || '.';
   }
-  return { native, rel, isEntry: !!isEntry, entry: isEntry && typeof entryText === 'string' && entryText.length <= MAX_ENTRY_BYTES ? entryText : null };
+  return { native, rel, isEntry: !!isEntry, entry: isEntry && typeof entryText === 'string' && entryText.length <= MAX_ENTRY_BYTES ? entryText : null, kind: kind === 'remote' ? 'remote' : 'local' };
 }
 
 /**

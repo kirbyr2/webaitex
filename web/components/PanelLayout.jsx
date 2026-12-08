@@ -3,11 +3,11 @@ import { useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { saveSettings } from '../actions.js';
 import { activityIds, visibleActivities } from '../../shared/activity.js';
-import { IconFiles, IconSearch, IconWarning, IconCodex, IconClaude, IconGit, IconTerminal } from './icons.jsx';
+import { IconFiles, IconSearch, IconWarning, IconGpt, IconClaude, IconGit, IconTerminal } from './icons.jsx';
 import { agentName } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 
-const icons = { files: IconFiles, search: IconSearch, diagnostics: IconWarning, codex: IconCodex, claude: IconClaude, terminal: IconTerminal, git: IconGit };
+const icons = { files: IconFiles, search: IconSearch, diagnostics: IconWarning, codex: IconGpt, claude: IconClaude, terminal: IconTerminal, git: IconGit };
 const MIME = 'application/x-webaitex-activity';
 
 export function activityLabel(id) {

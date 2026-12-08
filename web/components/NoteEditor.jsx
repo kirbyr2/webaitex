@@ -8,8 +8,8 @@ import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
 import { useStore, setState, getState } from '../store.js';
 import { updateNote, deleteNote, errorToast, findNote, attachmentUrl, addImages, droppedImages, unreadableImageToast, sendButtonState, sendChat, CONV_KEY, activeDraftId, isDraftEmpty, draftHasImageIn, draftMessagePreview, askSideQuestion } from '../actions.js';
-import { noteUsesCapture } from '../../shared/draftmodel.js';
-import { captureNote, noteHasText, refreshNoteSource } from '../notes.js';
+import { noteUsesCapture, noteQuoteChoices, noteQuoteAs } from '../../shared/draftmodel.js';
+import { captureNote, refreshNoteSource } from '../notes.js';
 import { SourceQuote } from './SourceQuote.jsx';
 import { sentText, sentLines, sentRange, rangeAdjusted } from '../../shared/texquote.js';
 import { visibleAgents } from '../../shared/activity.js';
@@ -17,7 +17,7 @@ import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { api } from '../api.js';
 import { wordAtOffset } from '../../shared/texlocate.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
-import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconSend } from './icons.jsx';
+import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconSend, IconFile } from './icons.jsx';
 import { InlineSourceEditor } from './InlineSourceEditor.jsx';
 import { openLightbox } from './Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
@@ -120,7 +120,7 @@ async function syncTexHint(note, fraction) {
 
 /** Header location: Line 81 / Lines 81–83 for code Notes, Page 4 for PDF Notes. */
 export function noteLocation(note) {
-  if (note.reply) return note.reply.agent === 'claude' ? t('Claude Code reply') : t('Codex reply');
+  if (note.reply) return t('{a} reply', { a: AGENT_NAMES[note.reply.agent] });
   if (note.texSource && note.kind !== 'point') {
     // A PDF Note quoting the source: the lines of the part that is sent.
     const l = sentLines(note);
@@ -195,7 +195,7 @@ export function noteSendControls(s) {
 const openEditors = new Map();
 
 /** A Note is empty when it has no comment and no image (the automatic quotation does not count). */
-export const noteIsEmpty = (n) => !!n && !(n.comment || '').trim() && !(n.images || []).length && !(n.useScreenshot && n.capture);
+export const noteIsEmpty = (n) => !!n && !(n.comment || '').trim() && !(n.images || []).length && !(n.quoteAs === 'screenshot' && noteUsesCapture(n));
 
 export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, collapsed, onToggle, screenshotFn, sending, gapBefore = false }) {
   const focusNoteId = useStore((s) => s.focusNoteId);
@@ -232,7 +232,13 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   const rootRef = useRef();
   const quoteRef = useRef();
   const [wordFocus, setWordFocus] = useState(null); // offset of the quotation word that holds the tab stop
-  const sourceQuote = !!note.texSource && note.kind !== 'point' && !noteUsesCapture(note);
+  // What the Note sends (Code / PDF / Screenshot); the source quotation with its handles only for Code.
+  const choices = noteQuoteChoices(note);
+  const quoteAs = noteQuoteAs(note);
+  const sourceQuote = quoteAs === 'code';
+  // While a handle is pressed the header doesn't change: ⟲ Reset shows (or not) as at the press.
+  const [pressedReset, setPressedReset] = useState(null); // null: not pressed; else whether Reset showed
+  const showReset = sourceQuote && (pressedReset != null ? pressedReset : rangeAdjusted(note));
   const firstWordOffset = sourceQuote ? (() => {
     const [a, b] = sentRange(note);
     const m = /[\p{L}\p{N}]/u.exec(note.texSource.text.slice(a, b));
@@ -304,27 +310,36 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   const remove = () => { deleteNote(note.id); onDelete?.(); };
 
   const owner = () => ({ noteId: note.id });
-  const hasText = noteHasText(note);
   const usingCapture = noteUsesCapture(note);
 
-  // "Use screenshot" / "Use text": the capture replaces the quotation in the
-  // message. Without extractable text the capture stays and "Use text" is off.
-  const toggleScreenshot = async (e) => {
+  // Code / PDF / Screenshot: the user's choice is kept (quoteAs); a screenshot is captured when first chosen.
+  const choose = async (as, e) => {
     e.stopPropagation();
-    if (usingCapture) { if (hasText) updateNote(note.id, { useScreenshot: false, autoScreenshot: false }); return; }
-    if (note.capture && note.capture.uuid) { updateNote(note.id, { useScreenshot: true }); return; }
-    try {
-      const cap = await captureNote(note);
-      if (!cap) throw new Error(t('Open the PDF to capture the selected area'));
-      updateNote(note.id, { useScreenshot: true, capture: cap });
-    } catch (err) { errorToast(err); }
+    // Stored even when it is the current default: a choice made during the lookup is kept when the source arrives.
+    if (!choices || !choices[as] || as === note.quoteAs) return;
+    if (as === 'screenshot' && !(note.capture && note.capture.uuid)) {
+      try {
+        const cap = await captureNote(note);
+        if (!cap) throw new Error(t('Open the PDF to capture the selected area'));
+        updateNote(note.id, { quoteAs: as, capture: cap });
+      } catch (err) { errorToast(err); }
+      return;
+    }
+    updateNote(note.id, { quoteAs: as });
   };
+  const choiceTitle = (as) => {
+    if (as === 'code') return choices.code ? t('Send the TeX source of the selection') : note.mapping ? t('Looking up the TeX source…') : (note.sourceError || t('The TeX source of the selection was not found.'));
+    if (as === 'pdf') return choices.pdf ? t('Send the text as it appears in the PDF') : t('No extractable text in the selection');
+    return t('Send a screenshot of the selection');
+  };
+  const CHOICES = [['code', t('Code'), IconCode], ['pdf', t('PDF'), IconFile], ['screenshot', t('Screenshot'), IconCamera]];
 
   /** A right-click on the quotation opens "Edit code here" at that word (reusing an open editor). */
   const onQuoteEdit = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    editQuoteAt(quoteRef.current && !usingCapture ? clickOffset(e, quoteRef.current) : null);
+    // Code and Notes with no choice: at the word; PDF and Screenshot: at the Note's first source line.
+    editQuoteAt(quoteRef.current && (!choices || sourceQuote) ? clickOffset(e, quoteRef.current) : null);
   };
   // Hovering a quotation word: after a short rest a tooltip names both ways to
   // open its source; while the pointer is on the word the sync shortcut does
@@ -332,7 +347,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   // never moves focus, the caret or the selection.
   const hideTip = () => { clearTimeout(tipTimer.current); hoverRef.current = null; setQuoteTip(null); };
   const onQuoteMove = (e) => {
-    if (!note.source || usingCapture) return;
+    if (!note.source || usingCapture || (choices && !sourceQuote)) return;
     const w = e.target.closest && e.target.closest('.quote-word');
     if (!w) { if (hoverRef.current) hideTip(); return; }
     if (hoverRef.current && hoverRef.current.el === w) return;
@@ -355,7 +370,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     window.addEventListener('keydown', onKey, true);
     return () => { window.removeEventListener('keydown', onKey, true); clearTimeout(tipTimer.current); };
   }, [note.source && note.source.file, usingCapture, note.quote]);
-  useEffect(() => { if (!note.source || usingCapture) hideTip(); }, [!!note.source, usingCapture]);
+  useEffect(() => { if (!note.source || usingCapture || (choices && !sourceQuote)) hideTip(); }, [!!note.source, usingCapture, quoteAs]);
   /** The configured shortcut (⌘⌃J / Ctrl+Alt+J) on a focused quotation word acts like right-clicking it. */
   const onQuoteKey = (e) => {
     const w = e.target.closest && e.target.closest('.quote-word');
@@ -446,18 +461,23 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
         <span class="note-num" role="button" tabIndex={0} title={t('Show in the document ({k}-click to select several)', { k: isMac ? '⌘' : 'Ctrl' })} style={{ background: color }} onClick={(e) => { e.stopPropagation(); onLocate(note, {}); }}>{note.num}</span>
         <span class="note-head-loc" role="button" tabIndex={0} title={t('Show in the document')} onClick={(e) => { e.stopPropagation(); onLocate(note, {}); }}>• {noteLocation(note)}</span>
         <span class="spacer" />
-        {note.origin !== 'source' && !note.reply && note.pdfUrl && (usingCapture
-          ? <span class="tip-wrap" data-tip={hasText ? undefined : t('No extractable text in the current selection')}>
-              <button class="btn ghost small use-text" disabled={!hasText} aria-disabled={!hasText} title={hasText ? t('Use the quoted text') : undefined} onClick={toggleScreenshot}><IconCamera size={15} /> {t('Use text')}</button>
-            </span>
-          : <button class="btn ghost small use-screenshot" title={t('Use screenshot')} onClick={toggleScreenshot}><IconCamera size={15} /> {t('Use screenshot')}</button>)}
-        {sourceQuote && rangeAdjusted(note) && <button class="btn ghost small reset-range" title={t('Send the whole quotation again')} onClick={(e) => { e.stopPropagation(); updateNote(note.id, { texRange: null }); }}>⟲ {t('Reset')}</button>}
+        {choices && (
+          <span class="quote-as" role="radiogroup" aria-label={t('What this Note sends')}>
+            {CHOICES.filter(([as]) => as in choices).map(([as, label, Icon]) => (
+              <button key={as} type="button" role="radio" class={`quote-as-${as}`} data-quote-as={as} aria-checked={String(quoteAs === as)}
+                disabled={!choices[as]} title={choiceTitle(as)} aria-label={mobile ? `${label}: ${choiceTitle(as)}` : undefined} onClick={(e) => choose(as, e)}>
+                {mobile ? <Icon size={15} /> : label}
+              </button>
+            ))}
+          </span>
+        )}
+        {showReset && <button class="btn ghost small reset-range" title={t('Send the whole quotation again')} onClick={(e) => { e.stopPropagation(); updateNote(note.id, { texRange: null }); }}>⟲ {t('Reset')}</button>}
         {mode === 'popup' && <button class="dot-btn yellow" title={t('Hide (Esc)')} aria-label={t('Hide this Note')} onClick={(e) => { e.stopPropagation(); hidePopup(); }}><IconMinus size={13} /></button>}
         {mode === 'card' && onToggle && <button class="dot-btn plain" title={t('Collapse')} aria-label={t('Collapse this Note')} onClick={(e) => { e.stopPropagation(); onToggle(true); }}><IconChevronDown size={14} /></button>}
         <button class="dot-btn red" title={t('Delete note')} aria-label={t('Delete note')} onClick={async (e) => { e.stopPropagation(); if (await confirmDeleteElements([note.id])) onDelete?.(); }}><IconClose size={13} /></button>
       </div>
       {sourceQuote
-        ? <SourceQuote note={note} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip}
+        ? <SourceQuote note={note} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip} onPress={(on) => setPressedReset(on ? rangeAdjusted(note) : null)}
             words={(text, base) => <QuoteWords text={text} base={base} active={wordFocus != null ? wordFocus : firstWordOffset} onFocusWord={setWordFocus} />}
             boxProps={{ onContextMenu: onQuoteEdit, onKeyDown: onQuoteKey, onPointerMove: onQuoteMove, onPointerLeave: hideTip }} />
         : <div class="note-quote" ref={quoteRef} data-source={note.source ? 'yes' : 'no'} onContextMenu={onQuoteEdit} onKeyDown={onQuoteKey} onPointerMove={onQuoteMove} onPointerLeave={hideTip}>{quoteView()}</div>}

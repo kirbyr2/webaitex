@@ -751,16 +751,30 @@ code, pre { font-family: var(--mono); }
 .note-quote.source-quote { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; max-height: calc(6 * 1.5em + 16px); position: relative; cursor: text; }
 .source-quote .quote-part.excluded { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent); }
 .source-quote .quote-part.context { opacity: 0.55; }
-.source-quote .quote-edge { display: inline-block; width: 0; height: 1.3em; vertical-align: -0.25em; border-left: 1px dashed var(--muted); margin: 0 1px; }
-.source-quote .quote-handle { position: relative; display: inline-block; width: 2px; height: 1.35em; vertical-align: -0.3em; margin: 0 2px; background: var(--accent); border-radius: 1px; cursor: ew-resize; touch-action: none; outline: none; }
-.source-quote .quote-handle::before { content: ""; position: absolute; left: -11px; right: -11px; top: -8px; bottom: -8px; }
+.source-quote-slot { position: relative; flex: none; }
+.source-quote .quote-rows.cut.before::after, .source-quote .quote-rows.cut.after::before { content: "…"; color: var(--muted); }
+/* Pressed: a layer over the Note (placed by SourceQuote.jsx), opaque. */
+.note-quote.source-quote.pressed { background: linear-gradient(var(--c-note-quote-bg), var(--c-note-quote-bg)), var(--bg); box-shadow: var(--shadow); }
+/* The marks take no width: drawn over the text, they never re-wrap it. */
+.source-quote .quote-edge { position: relative; display: inline; }
+.source-quote .quote-edge::after { content: ""; position: absolute; left: 0; top: -0.05em; height: 1.3em; border-left: 1px dashed var(--muted); pointer-events: none; }
+.source-quote .quote-handle { position: relative; display: inline; cursor: ew-resize; touch-action: none; outline: none; }
+.source-quote .quote-handle .bar { position: absolute; left: -1px; top: -0.1em; width: 2px; height: 1.35em; background: var(--accent); border-radius: 1px; pointer-events: none; }
+.source-quote .quote-handle::before { content: ""; position: absolute; left: -11px; width: 22px; top: -8px; height: calc(1.35em + 16px); }
 .source-quote .quote-handle .knob { position: absolute; left: 50%; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: var(--accent); pointer-events: none; }
 .source-quote .quote-handle.start .knob { top: -6px; }
 .source-quote .quote-handle.end .knob { bottom: -6px; }
-.source-quote .quote-handle:focus-visible, .source-quote .quote-handle.pressed { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
-@media (pointer: coarse) { .source-quote .quote-handle::before { left: -21px; right: -21px; top: -14px; bottom: -14px; } }
+.source-quote .quote-handle:focus-visible .bar, .source-quote .quote-handle.pressed .bar { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+@media (pointer: coarse) { .source-quote .quote-handle::before { left: -21px; width: 42px; top: -14px; height: calc(1.35em + 28px); } }
 .note-summary.source { font-family: var(--mono); font-size: 12px; }
 .note-head .reset-range { white-space: nowrap; }
+/* A Note's Code / PDF / Screenshot: a small segmented control in its header. */
+.quote-as { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: var(--bg); flex: none; }
+.quote-as button { border: 0; background: transparent; padding: 2px 8px; font-size: 12px; line-height: 1.5; cursor: pointer; border-right: 1px solid var(--border); color: inherit; display: inline-flex; align-items: center; }
+.quote-as button:last-child { border-right: 0; }
+.quote-as button[aria-checked="true"] { background: var(--accent-fill); color: var(--c-button-on-text); }
+.quote-as button:disabled { opacity: .45; cursor: not-allowed; }
+.quote-as button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .note-shot { max-width: 100%; display: block; border-radius: 4px; }
 .note-warn { font-size: 12px; color: var(--c-status-pill-conflict-text); background: var(--c-note-warn-bg); border-radius: 6px; padding: 5px 8px; }
 .note-input { width: 100%; resize: none; border: 1.5px solid var(--c-note-input-line); border-radius: 8px; padding: 8px 10px; min-height: 38px; outline: none; font-size: 15px; line-height: 1.35; }
@@ -1770,7 +1784,6 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .rewind-banner .banner-x:hover { background: var(--bg-soft); color: var(--text); }
 .suggestion-key { border: 1px solid var(--border-strong); border-radius: 4px; background: var(--bg); color: var(--muted); font-size: 11px; padding: 0 5px; margin-left: 6px; cursor: pointer; pointer-events: auto; }
 .tip-wrap { display: inline-flex; }
-.use-text[disabled] { opacity: .45; cursor: not-allowed; }
 
 /* User messages: Markdown, images, actions on hover at the lower right. */
 .msg.user { position: relative; padding-bottom: 28px; }
@@ -2323,9 +2336,12 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 
 /* A server update noticed by an open page (UpdateBar). */
 .update-bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2000; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); border: 1px solid var(--border); font-size: 13px; }
-/* A compiled paper's PDF that PDF.js couldn't open twice: the message and Rebuild. */
-.pdf-error.pdf-damaged { display: flex; align-items: center; gap: 10px; max-width: calc(100% - 40px); }
+/* A compiled paper's PDF that PDF.js couldn't open twice: the message, Delete PDF and the prompt to copy. */
+.pdf-error.pdf-damaged { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; max-width: calc(100% - 40px); }
 /* A harness's custom emoji in place of its icon. */
 .agent-emoji { display: inline-flex; align-items: center; justify-content: center; flex: none; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.agent-emoji::before { content: attr(data-agent-emoji); }
+.agent-entry .agent-parts { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.agent-entry .agent-parts .plus { color: var(--muted); font-weight: 400; }
 .agent-appearance-fields { display: grid; gap: 2px; margin: 6px 0 4px; }
 .agent-appearance-fields .agent-emoji-input { width: 5em; font-size: 18px; text-align: center; }

@@ -34,19 +34,22 @@ test('command-line arguments: folders and entries, without switches or the app d
   assert.deepEqual(pathsFromArgv(['/opt/w/webaitex-desktop', '--copy-webaitex-link', '/home/mei/a.tex'], { isPackaged: true, cwd: '/', platform: 'linux' }), []);
 });
 
-test('what the app sends a server: the native path, the path relative to its local root, an entry\'s content', () => {
+test('what the app sends a server: its kind, the native path, (Another server) the path relative to its local root, an entry\'s content', () => {
   const mac = '/Users/mei/Papers';
   const win = 'D:\\Papers';
-  assert.deepEqual(openRequest({ native: '/Users/mei/Papers/Math/Algebra', localRoot: mac, platform: 'darwin' }),
-    { native: '/Users/mei/Papers/Math/Algebra', rel: 'Math/Algebra', isEntry: false, entry: null });
-  assert.deepEqual(openRequest({ native: 'D:\\Papers\\Math\\Algebra\\Algebra.webaitex', isEntry: true, entryText: '', localRoot: win, platform: 'win32' }),
-    { native: 'D:\\Papers\\Math\\Algebra\\Algebra.webaitex', rel: 'Math/Algebra/Algebra.webaitex', isEntry: true, entry: '' });
+  assert.deepEqual(openRequest({ native: '/Users/mei/Papers/Math/Algebra', kind: 'remote', localRoot: mac, platform: 'darwin' }),
+    { native: '/Users/mei/Papers/Math/Algebra', rel: 'Math/Algebra', isEntry: false, entry: null, kind: 'remote' });
+  // This computer: the native path only.
+  assert.deepEqual(openRequest({ native: '/Users/mei/Papers/Math/Algebra', kind: 'local', localRoot: mac, platform: 'darwin' }),
+    { native: '/Users/mei/Papers/Math/Algebra', rel: null, isEntry: false, entry: null, kind: 'local' });
+  assert.deepEqual(openRequest({ native: 'D:\\Papers\\Math\\Algebra\\Algebra.webaitex', isEntry: true, entryText: '', kind: 'remote', localRoot: win, platform: 'win32' }),
+    { native: 'D:\\Papers\\Math\\Algebra\\Algebra.webaitex', rel: 'Math/Algebra/Algebra.webaitex', isEntry: true, entry: '', kind: 'remote' });
   // The root itself, Windows's case-insensitive paths, spaces.
-  assert.equal(openRequest({ native: '/Users/mei/Papers', localRoot: mac, platform: 'darwin' }).rel, '.');
-  assert.equal(openRequest({ native: 'd:\\papers\\My Notes\\Topology', localRoot: win, platform: 'win32' }).rel, 'My Notes/Topology');
-  // Outside the local root, or none: only the native path (the server may still see it).
-  assert.equal(openRequest({ native: '/Users/mei/PapersOld/A', localRoot: mac, platform: 'darwin' }).rel, null);
-  assert.equal(openRequest({ native: '/Users/mei/Papers/A', localRoot: null, platform: 'darwin' }).rel, null);
+  assert.equal(openRequest({ native: '/Users/mei/Papers', kind: 'remote', localRoot: mac, platform: 'darwin' }).rel, '.');
+  assert.equal(openRequest({ native: 'd:\\papers\\My Notes\\Topology', kind: 'remote', localRoot: win, platform: 'win32' }).rel, 'My Notes/Topology');
+  // Outside the local root, or none: only the native path (the server explains).
+  assert.equal(openRequest({ native: '/Users/mei/PapersOld/A', kind: 'remote', localRoot: mac, platform: 'darwin' }).rel, null);
+  assert.equal(openRequest({ native: '/Users/mei/Papers/A', kind: 'remote', localRoot: null, platform: 'darwin' }).rel, null);
   // An entry too large to send: the server reads its own copy or says so.
   assert.equal(openRequest({ native: '/a/x.webaitex', isEntry: true, entryText: 'x'.repeat(70000), platform: 'linux' }).entry, null);
   assert.ok(within('C:\\', 'C:\\x', 'win32'));

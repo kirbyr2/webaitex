@@ -6,7 +6,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSourceQuote, moveHandle, quoteUnits, protectedSpans, safeRange, sentText, sentLines, rangeAdjusted, refreshSourceQuote } from '../shared/texquote.js';
-import { noteQuote, formatLocation, buildMessage } from '../shared/message.js';
+import { noteQuote, formatLocation, buildMessage, noteImages } from '../shared/message.js';
+import { noteQuoteChoices, noteQuoteAs, noteUsesCapture } from '../shared/draftmodel.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import { textInBoxes } from '../web/pdf/recttext.js';
 
 const FILE = [
@@ -22,7 +25,7 @@ const FILE = [
   'Line ten.', //                             10
 ];
 const quoted = (q) => q.texSource.text.slice(q.texSource.qs, q.texSource.qe);
-const note = (q, extra = {}) => ({ kind: 'text', page: 1, quote: 'pdf text', source: { file: 'main.tex', startLine: q.startLine, endLine: q.endLine }, texSource: q.texSource, texRange: null, ...extra });
+const note = (q, extra = {}) => ({ kind: 'text', page: 1, doc: 'paper:main.tex', pdfUrl: '/api/paper/pdf?root=main.tex', pdfPath: 'main.pdf', quote: 'pdf text', source: { file: 'main.tex', startLine: q.startLine, endLine: q.endLine }, texSource: q.texSource, texRange: null, ...extra });
 
 test('a text Note quotes the source from its first to its last word, across hyphenation, with no command or math cut', () => {
   const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 5, quote: 'the confor-\nmal maps of [1] and the equation x2 + y' });
@@ -99,12 +102,91 @@ test('noteQuote sends the source for text and rectangle Notes, only the range wh
   assert.equal(sentText(narrow), 'maps of \\cite{Ahl66}');
 });
 
-test('without source a Note quotes the PDF text; Use screenshot still replaces the quotation', () => {
+test('without source a Note quotes the PDF text', () => {
   assert.equal(noteQuote({ kind: 'text', quote: 'plain pdf text', source: null }), 'plain pdf text');
   assert.equal(noteQuote({ kind: 'rect', quote: 'box text', texFragment: '' }), 'box text');
-  const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 3, quote: 'conformal' });
-  const shot = note(q, { kind: 'rect', useScreenshot: true, capture: { uuid: 'u', mime: 'image/png' } });
+});
+
+const CAP = { uuid: 'u', mime: 'image/png', name: 'page-1-selection.png' };
+test('Code, PDF, Screenshot: which are offered and enabled, and the default for each combination of source, text and capture', () => {
+  const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 5, quote: 'study the confor- mal maps of [1] and the equation x2 + y which' });
+  // A compiled paper: Code once the source is found.
+  assert.deepEqual(noteQuoteChoices(note(q)), { code: true, pdf: true, screenshot: true });
+  assert.equal(noteQuoteAs(note(q)), 'code');
+  // While the lookup runs (or when it fails): Code disabled, PDF the default.
+  const looking = note(q, { texSource: null, source: null, mapping: true });
+  assert.deepEqual(noteQuoteChoices(looking), { code: false, pdf: true, screenshot: true });
+  assert.equal(noteQuoteAs(looking), 'pdf');
+  assert.equal(noteQuoteAs({ ...looking, mapping: false, sourceError: 'no SyncTeX match' }), 'pdf');
+  // A rectangle with no text: Screenshot by default, PDF disabled.
+  const empty = note(q, { kind: 'rect', quote: '', texSource: null, source: null });
+  assert.deepEqual(noteQuoteChoices(empty), { code: false, pdf: false, screenshot: true });
+  assert.equal(noteQuoteAs(empty), 'screenshot');
+  assert.equal(noteUsesCapture(empty), false, 'no capture yet');
+  assert.equal(noteUsesCapture({ ...empty, capture: CAP }), true);
+  // … even when SyncTeX named a nearby line (Code stays available).
+  const nearby = note(q, { kind: 'rect', quote: '' });
+  assert.deepEqual([noteQuoteChoices(nearby).code, noteQuoteAs(nearby)], [true, 'screenshot']);
+  // A standalone PDF (or DjVu): no Code.
+  const standalone = { kind: 'text', page: 2, doc: 'pdf:paper.pdf', pdfUrl: '/x.pdf', pdfPath: 'paper.pdf', quote: 'some words' };
+  assert.deepEqual(noteQuoteChoices(standalone), { pdf: true, screenshot: true });
+  assert.equal(noteQuoteAs(standalone), 'pdf');
+  assert.equal(noteQuoteAs({ ...standalone, kind: 'rect', quote: ' ' }), 'screenshot');
+  // No choice: points, Notes made in the source editor, agent-reply quotes, Markdown previews.
+  for (const n of [note(q, { kind: 'point' }), { kind: 'text', origin: 'source', quote: 'x', source: { file: 'a.tex', startLine: 1 } }, { kind: 'text', quote: 'x', reply: { quote: 'x' }, pdfUrl: '/x' }, { kind: 'rect', doc: 'md:README.md', quote: 'x', texFragment: '' }]) {
+    assert.equal(noteQuoteChoices(n), null);
+    assert.equal(noteQuoteAs(n), null);
+  }
+});
+
+test('a kept choice wins while it is available and falls back to the default while not', () => {
+  const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 5, quote: 'study the confor- mal maps of [1] and the equation x2 + y which' });
+  // PDF chosen during the lookup stays PDF when the source arrives.
+  assert.equal(noteQuoteAs(note(q, { quoteAs: 'pdf' })), 'pdf');
+  assert.equal(noteQuoteAs(note(q, { quoteAs: 'screenshot', capture: CAP })), 'screenshot');
+  // A resized rectangle with no text left: PDF chosen, the default used, the choice kept.
+  const resized = note(q, { kind: 'rect', quote: '', texSource: null, source: null, quoteAs: 'pdf' });
+  assert.equal(noteQuoteAs(resized), 'screenshot');
+  assert.equal(noteQuoteAs({ ...resized, quote: 'words again' }), 'pdf');
+  // Code chosen, then the source is gone: the PDF text.
+  assert.equal(noteQuoteAs(note(q, { quoteAs: 'code', texSource: null })), 'pdf');
+});
+
+test('what noteQuote and the location line give for Code, PDF and Screenshot', () => {
+  const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 5, quote: 'study the confor- mal maps of [1] and the equation x2 + y which' });
+  const pdfText = 'study the conformal maps of [1] and the equation x2 + y which';
+  const code = note(q, { quote: pdfText });
+  assert.equal(noteQuote(code), 'study the conformal\nmaps of \\cite{Ahl66} and the\nequation $x^2+y$ which');
+  assert.equal(formatLocation(code), 'main.tex:3–5');
+  // PDF: the text as typeset, with the location line Code would have.
+  const pdf = { ...code, quoteAs: 'pdf' };
+  assert.equal(noteQuote(pdf), pdfText);
+  assert.equal(formatLocation(pdf), 'main.tex:3–5');
+  assert.equal(buildMessage({ notes: [pdf] }).text, `main.tex:3–5\n> ${pdfText}`);
+  // PDF with no source known: the page of the PDF.
+  const nosrc = { ...pdf, texSource: null, source: null };
+  assert.equal(formatLocation(nosrc), 'main.pdf#page=1');
+  assert.equal(noteQuote(nosrc), pdfText);
+  // Screenshot: the capture instead of a quotation.
+  const shot = { ...code, quoteAs: 'screenshot', capture: CAP };
   assert.equal(noteQuote(shot), '');
+  assert.deepEqual(noteImages(shot).map((i) => i.id), ['u']);
+  assert.deepEqual(buildMessage({ notes: [shot] }).images.map((i) => i.id), ['u']);
+  // Screenshot chosen but not captured yet: the PDF text meanwhile; Code keeps no capture.
+  assert.equal(noteQuote({ ...code, quoteAs: 'screenshot' }), pdfText);
+  assert.deepEqual(noteImages({ ...code, capture: CAP }), []);
+});
+
+test('no useScreenshot or autoScreenshot left in web/ or shared/', () => {
+  const hits = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); } else if (/\.(js|jsx|mjs)$/.test(e.name) && /useScreenshot|autoScreenshot/.test(fs.readFileSync(p, 'utf8'))) hits.push(p);
+    }
+  };
+  for (const d of ['web', 'shared']) walk(path.join(import.meta.dirname, '..', d));
+  assert.deepEqual(hits, []);
 });
 
 test('saving in Edit code here refreshes the snapshot over the same lines and resets the range', () => {

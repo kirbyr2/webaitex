@@ -960,7 +960,7 @@ test('the Note\'s Send says Queue like the panel while a reply runs, and its mes
   await page.eval(`document.querySelector('.note-card.popup textarea').focus()`);
   await page.type('Queued from a Note.');
   // Claude's button (the full one, or the small one when Codex leads): Queue, as its panel says.
-  await page.waitFor(`(() => { const b = document.querySelector('.note-card.popup .note-send [data-agent=claude]'); return b && b.dataset.sendState === 'queue' && (b.classList.contains('send-icon') ? /^Queue for Claude Code/.test(b.title) && b.classList.contains('queues') : /^Queue/.test(b.textContent)); })()`);
+  await page.waitFor(`(() => { const b = document.querySelector('.note-card.popup .note-send [data-agent=claude]'); return b && b.dataset.sendState === 'queue' && (b.classList.contains('send-icon') ? /^Queue for Claude$/.test(b.title) && b.classList.contains('queues') : /^Queue/.test(b.textContent)); })()`);
   await page.click('.note-card.popup .note-send [data-agent=claude]');
   // It lands in the queue (shown in the panel), and the panel says Queue too.
   if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
@@ -1285,7 +1285,7 @@ test('BTW in a Note: left of Queue while Claude replies; it asks with the Note\'
   assert.deepEqual(page.errors, []);
 });
 
-test('BTW in a screenshot Note (a PDF box switched to Use screenshot): disabled, "Text only"', { skip }, async () => {
+test('BTW in a screenshot Note (a PDF box switched to Screenshot): disabled, "Text only"', { skip }, async () => {
   const pdf = await openPdf('book.pdf');
   await openClaude(pdf);
   fs.writeFileSync(scripts, JSON.stringify([{ pause: 14000, blocks: [{ type: 'text', text: 'Working slowly.' }] }]));
@@ -1300,7 +1300,7 @@ test('BTW in a screenshot Note (a PDF box switched to Use screenshot): disabled,
   await pdf.eval(`document.querySelector('.note-card.popup textarea').focus()`);
   await pdf.type('About this box?');
   await pdf.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && !b.disabled; })()`, 8000);
-  await pdf.click('.note-card.popup .use-screenshot');
+  await pdf.click('.note-card.popup [data-quote-as=screenshot]');
   await pdf.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && b.disabled && b.closest('.tip-wrap').dataset.tip === 'Text only'; })()`, 8000);
   await pdf.click('[data-pdf-toolbar] [data-tool=normal]');
   await idle(pdf);
@@ -1425,6 +1425,15 @@ async function openNotePaper(tool = 'text') {
 }
 /** Select "from … to" in the line holding `word` with the text tool. */
 async function textNote(page, word, from, to) {
+  // The text layer lines up with the page (after a resize it is laid out again): the word's start hits its span.
+  await page.waitFor(`(() => {
+    const s = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].find((x) => x.textContent.includes(${q(word)}));
+    if (!s || !s.firstChild) return false;
+    const t = s.firstChild.nodeValue; const a = t.indexOf(${q(from)}); if (a < 0) return false;
+    const r = document.createRange(); r.setStart(s.firstChild, a); r.setEnd(s.firstChild, a + 1);
+    const b = r.getBoundingClientRect(); const el = document.elementFromPoint(b.left + 1, (b.top + b.bottom) / 2);
+    return !!el && (el === s || s.contains(el));
+  })()`, 15000);
   const r = await wordsRect(page, word, from, to);
   const y = (r.top + r.bottom) / 2;
   await page.drag(r.left + 1, y, r.right - 1, y);
@@ -1604,7 +1613,7 @@ test('the empty conversation shows its settings in the input\'s placeholder, not
   if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
   await page.click('.agent-panel[data-agent=claude] [aria-label="Start a new conversation"]');
   const hint = await page.waitFor(`(() => { const h = document.querySelector('.agent-panel[data-agent=claude] [data-input-hint]'); return h && !h.classList.contains('hidden') && h.textContent; })()`);
-  assert.match(hint, /Message Claude Code…/);
+  assert.match(hint, /Message Claude…/);
   assert.match(hint, /Web tools: (on|off)/);
   assert.match(hint, /These settings apply to this conversation only\./);
   assert.ok(!/This conversation.s settings/.test(hint));
@@ -1783,7 +1792,8 @@ test('language per device: Settings → Language changes the sign-in page, a sha
 });
 
 // ---------------------------------------------------------------------------
-// update13 Part 4: a PDF that PDF.js can't open says so and offers Rebuild.
+// update13 Part 4, update15 §1: a PDF that PDF.js can't open says so and offers
+// Delete PDF and a prompt to copy for the agent.
 
 const DAMAGED_PAPER = '\\documentclass{article}\\begin{document}Damaged paper test, page one.\\end{document}\n';
 async function buildDamagedPaper() {
@@ -1803,12 +1813,12 @@ async function buildDamagedPaper() {
 }
 const GARBAGE = '%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >>\nendobj\n%% cut off by a second writer';
 
-test('a damaged compiled PDF: the message with Rebuild after one retry; Rebuild brings back a PDF that opens; briefly damaged opens without it', { skip: skip || (!LATEXMK && 'latexmk is not installed') }, async () => {
+test('a damaged compiled PDF: after one retry the message with Delete PDF and Copy a prompt for the agent; Delete PDF deletes it and builds, and the PDF opens; briefly damaged opens without it', { skip: skip || (!LATEXMK && 'latexmk is not installed') }, async () => {
   const st = await buildDamagedPaper();
   const pdf = path.join(repo, 'dmg', 'main.pdf');
   assert.equal(st.pdfRel, 'dmg/main.pdf');
-  assert.ok(fs.existsSync(path.join(repo, '.webaitex-local', 'build', 'dmg_main.tex', 'main.log')), 'the build ran in WebAiTeX\'s directory');
-  assert.ok(!fs.existsSync(path.join(repo, 'dmg', 'main.log')));
+  assert.ok(fs.existsSync(path.join(repo, 'dmg', 'main.log')), 'built beside the main file');
+  assert.ok(!fs.existsSync(path.join(repo, '.webaitex-local', 'build')));
   const good = fs.readFileSync(pdf);
   // Damaged and left so: a retry, then the message.
   fs.writeFileSync(pdf, GARBAGE);
@@ -1816,8 +1826,16 @@ test('a damaged compiled PDF: the message with Rebuild after one retry; Rebuild 
   await page.waitFor('!!document.querySelector("[data-pdf-damaged]")', 20000);
   const msg = await page.eval(`document.querySelector('[data-pdf-damaged]').textContent`);
   assert.match(msg, /The PDF is damaged, maybe because two builds wrote it at the same time\./);
-  // Rebuild: a full build, published again; the PDF opens and the message goes.
-  await page.eval(`[...document.querySelectorAll('[data-pdf-damaged] button')].find((b) => b.textContent === 'Rebuild').click()`);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('[data-pdf-damaged] button')].map((b) => b.textContent)`), ['Delete PDF', 'Copy a prompt for the agent']);
+  // The prompt for the agent.
+  await page.eval(`(() => { window.__copied = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.__copied.push(t); } } }); })()`);
+  await page.eval(`[...document.querySelectorAll('[data-pdf-damaged] button')].find((b) => b.textContent === 'Copy a prompt for the agent').click()`);
+  await page.waitFor('window.__copied.length === 1');
+  assert.equal(await page.eval('window.__copied[0]'), "WebAiTeX builds this paper by itself after your changes. Don't build it yourself from now on, even if the project's instructions allow it.");
+  // Delete PDF: the PDF and its SyncTeX go, a build follows; the PDF opens and the message goes.
+  const deleted = new Promise((resolve) => { const w = fs.watch(path.join(repo, 'dmg'), () => { if (!fs.existsSync(pdf)) { w.close(); resolve(true); } }); });
+  await page.eval(`[...document.querySelectorAll('[data-pdf-damaged] button')].find((b) => b.textContent === 'Delete PDF').click()`);
+  assert.equal(await deleted, true, 'the damaged PDF was deleted');
   await page.waitFor('!document.querySelector("[data-pdf-damaged]") && document.querySelectorAll(".pdf-page canvas, .pdf-page .textLayer span").length > 0', 60000);
   assert.ok(fs.readFileSync(pdf, 'latin1').trimEnd().endsWith('%%EOF'));
   await page.close();
@@ -1833,7 +1851,7 @@ test('a damaged compiled PDF: the message with Rebuild after one retry; Rebuild 
   assert.deepEqual(page2.errors, []);
 });
 
-test('a damaged standalone PDF shows the error only, with no Rebuild', { skip }, async () => {
+test('a damaged standalone PDF shows the error only, with no Delete PDF', { skip }, async () => {
   fs.writeFileSync(path.join(repo, 'broken.pdf'), GARBAGE);
   const page = await newPage(`${workbench()}&file=broken.pdf`);
   await page.waitFor('!!document.querySelector(".pdf-error")', 20000);
@@ -1928,18 +1946,62 @@ test('Settings → Codex → Defaults → Model: one click opens a visible menu 
 });
 
 // update14: a custom display name and emoji per harness (appearance only).
-test('Customize third-party model name and emoji: the list shows "🐳 Claude Code + DeepSeek", the sidebar the emoji, the panel the name; off restores the native look and keeps the values', { skip }, async () => {
+/** A Settings → Agents row, in order: its icons ('harness' | 'model:svg' | 'model:🐳') and texts; its status. */
+const agentRow = (page, a) => page.eval(`(() => {
+  const row = document.querySelector('.settings-cat.agent-entry[data-agent=${a}]'); const label = row.querySelector('[data-agent-label]');
+  const parts = [...label.children].map((e) => e.dataset.icon === 'harness' ? 'harness:' + e.innerHTML.length : e.dataset.icon === 'model' ? (e.dataset.agentEmoji ? 'model:' + e.dataset.agentEmoji : 'model:' + e.innerHTML.length) : e.textContent);
+  return { parts, text: label.textContent, status: row.querySelector('.status-pill').textContent };
+})()`);
+/** Open Settings → Agents (the list). */
+async function openAgentList(page) {
+  for (let i = 0; i < 4; i++) { if (!(await page.eval(`(() => { const b = document.querySelector('.settings-back'); if (b) b.click(); return !!b; })()`))) break; await new Promise((r) => setTimeout(r, 100)); }
+  await page.eval(`(() => { if (!document.querySelector('.settings-cat[data-page="agents"]')) document.querySelector('button.act.settings').click(); })()`);
+  await page.waitFor(`!!document.querySelector('.settings-cat[data-page="agents"]')`);
+  await page.eval(`document.querySelector('.settings-cat[data-page="agents"]').click()`);
+  await page.waitFor('!!document.querySelector(".settings-cat.agent-entry[data-agent=claude] .status-pill")');
+  await page.waitFor(`![...document.querySelectorAll('.agent-entry .status-pill')].some((p) => p.textContent === '…')`, 30000);
+}
+
+test('Settings → Agents shows "harness + model" with an icon each; everywhere else the model\'s name; Customize: the list, the sidebar, the panel; off restores the native look and keeps the values', { skip }, async () => {
   const setAppearance = (v) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ agentAppearance: v }) });
   try {
+    await setAppearance({ codex: { enabled: false, name: '', emoji: '' }, claude: { enabled: false, name: '', emoji: '' } });
     const page = await openPage([]);
-    // Settings may already be open (the workspace remembers the panel): open it, then go to its first page.
-    for (let i = 0; i < 4; i++) { if (!(await page.eval(`(() => { const b = document.querySelector('.settings-back'); if (b) b.click(); return !!b; })()`))) break; await new Promise((r) => setTimeout(r, 100)); }
-    await page.eval(`(() => { if (!document.querySelector('.settings-cat[data-page="agents"]')) document.querySelector('button.act.settings').click(); })()`);
-    await page.waitFor(`!!document.querySelector('.settings-cat[data-page="agents"]')`);
-    await page.eval(`document.querySelector('.settings-cat[data-page="agents"]').click()`);
-    await page.waitFor('!!document.querySelector(".settings-cat.agent-entry[data-agent=claude]")');
+    await openAgentList(page);
+    // Without customizing: (Codex) Codex + (OpenAI) GPT, (Claude Code) Claude Code + (Claude) Claude; the two icons differ.
+    const codex = await agentRow(page, 'codex');
+    const claude = await agentRow(page, 'claude');
+    assert.deepEqual([codex.parts[1], codex.parts[2], codex.parts[4]], ['Codex', '+', 'GPT']);
+    assert.deepEqual([claude.parts[1], claude.parts[2], claude.parts[4]], ['Claude Code', '+', 'Claude']);
+    for (const r of [codex, claude]) {
+      assert.match(r.parts[0], /^harness:/);
+      assert.match(r.parts[3], /^model:\d+$/);
+      assert.notEqual(r.parts[0].slice(8), r.parts[3].slice(6), 'the harness and model icons differ');
+      assert.match(r.status, /^(Signed in|Not signed in)$/);
+    }
+    // The sidebar, the panel title and input: the model's name.
+    assert.equal(await page.eval(`document.querySelector('[data-activity=codex]').title`), 'GPT');
+    assert.equal(await page.eval(`document.querySelector('[data-activity=claude]').title`), 'Claude');
+    // Customized: Qwen and 🐼 for Codex: the native harness icon, "Codex", "+", the 🐼 icon, "Qwen"; no emoji in the text.
+    assert.ok((await setAppearance({ codex: { enabled: true, name: 'Qwen', emoji: '🐼' } })).ok);
+    await page.waitFor(`(document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-part=model]') || {}).textContent === 'Qwen'`);
+    let r = await agentRow(page, 'codex');
+    assert.deepEqual([r.parts[0], ...r.parts.slice(1)], [codex.parts[0], 'Codex', '+', 'model:🐼', 'Qwen']);
+    assert.doesNotMatch(r.text, /🐼/);
+    assert.match(r.status, /^(Signed in|Not signed in)$/);
+    // A name only: the native model icon and "Qwen"; an emoji only: the 🐼 icon and "GPT".
+    await setAppearance({ codex: { enabled: true, name: 'Qwen', emoji: '' } });
+    await page.waitFor(`!document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-agent-emoji]')`);
+    r = await agentRow(page, 'codex');
+    assert.deepEqual(r.parts.slice(3), [codex.parts[3], 'Qwen']);
+    await setAppearance({ codex: { enabled: true, name: '', emoji: '🐼' } });
+    await page.waitFor(`(document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-part=model]') || {}).textContent === 'GPT'`);
+    r = await agentRow(page, 'codex');
+    assert.deepEqual(r.parts.slice(3), ['model:🐼', 'GPT']);
+    await setAppearance({ codex: { enabled: false } });
+
+    // Claude, through the form: DeepSeek and 🐳.
     await page.click('.settings-cat.agent-entry[data-agent=claude]');
-    // Between Sign-in and Defaults; off by default.
     await page.waitFor('!!document.querySelector("#agent-appearance input[type=checkbox]") && !!document.querySelector("#sign-in")', 30000);
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('.settings-panel section[id]')].map((s) => s.id).filter((id) => ['sign-in', 'agent-appearance', 'agent-defaults'].includes(id))`), ['sign-in', 'agent-appearance', 'agent-defaults']);
     assert.equal(await page.eval(`document.querySelector('#agent-appearance input[type=checkbox]').checked`), false);
@@ -1959,22 +2021,462 @@ test('Customize third-party model name and emoji: the list shows "🐳 Claude Co
     await type('[data-setting=agent-emoji]', '🐳');
     // The list.
     await page.click('.settings-back');
-    await page.waitFor(`(document.querySelector('.settings-cat.agent-entry[data-agent=claude] [data-agent-label]') || {}).textContent === '🐳 Claude Code + DeepSeek'`);
-    assert.equal(await page.eval(`document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-agent-label]').textContent`), 'Codex');
+    await page.waitFor(`(document.querySelector('.settings-cat.agent-entry[data-agent=claude] [data-part=model]') || {}).textContent === 'DeepSeek'`);
+    assert.deepEqual((await agentRow(page, 'claude')).parts.slice(1), ['Claude Code', '+', 'model:🐳', 'DeepSeek']);
+    assert.deepEqual((await agentRow(page, 'codex')).parts.slice(1), ['Codex', '+', codex.parts[3], 'GPT']);
     // The sidebar: the emoji, and the name in its tooltip.
-    assert.equal(await page.eval(`document.querySelector('[data-activity=claude] [data-agent-emoji]').textContent`), '🐳');
+    assert.equal(await page.eval(`document.querySelector('[data-activity=claude] [data-agent-emoji]').dataset.agentEmoji`), '🐳');
     assert.equal(await page.eval(`document.querySelector('[data-activity=claude]').title`), 'DeepSeek');
     assert.equal(await page.eval(`!!document.querySelector('[data-activity=codex] [data-agent-emoji]')`), false);
     // The panel: the name in the input; the model field shows the model, not the name.
     await page.click('[data-activity=claude]');
     await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] textarea, .agent-panel[data-agent=claude] [contenteditable]')].some((e) => /Message DeepSeek/.test(e.getAttribute('aria-label') || ''))`);
     assert.doesNotMatch(await page.eval(`(document.querySelector('.agent-panel[data-agent=claude] .model-btn') || {}).textContent || ''`), /DeepSeek/);
+    // The phone: the drawer's tabs and the top bar's agent button.
+    const phone = await newPage(workbench(), { phone: true });
+    await phone.waitFor('!!document.querySelector("[data-action=open-agent]")');
+    const top = await phone.eval(`[...document.querySelectorAll('[data-action=open-agent]')].map((b) => b.title)`);
+    assert.ok(top.every((x) => ['DeepSeek', 'GPT'].includes(x)), top.join());
+    await phone.click('[data-action=open-agent]');
+    await phone.waitFor('!!document.querySelector("[data-pane=claude]")');
+    assert.deepEqual(await phone.eval(`['codex', 'claude'].map((a) => (document.querySelector('[data-pane=' + a + ']') || {}).textContent || null)`), ['GPT', 'DeepSeek']);
+    await phone.close();
+    opened.splice(opened.indexOf(phone), 1);
     // Off: native everywhere, the values kept.
     assert.ok((await setAppearance({ claude: { enabled: false } })).ok);
-    await page.waitFor(`!document.querySelector('[data-activity=claude] [data-agent-emoji]') && document.querySelector('[data-activity=claude]').title === 'Claude Code'`);
+    await page.mouseTo(700, 600); // a hovered icon's title is in its tooltip
+    await page.waitFor(`!document.querySelector('[data-activity=claude] [data-agent-emoji]') && document.querySelector('[data-activity=claude]').title === 'Claude'`);
     assert.deepEqual(await saved(), { enabled: false, name: 'DeepSeek', emoji: '🐳' });
     assert.deepEqual(page.errors, []);
   } finally {
-    await setAppearance({ claude: { enabled: false, name: '', emoji: '' } });
+    await setAppearance({ codex: { enabled: false, name: '', emoji: '' }, claude: { enabled: false, name: '', emoji: '' } });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// update15 §2: in the phone layout, a space typed into the empty input accepts
+// the suggested next message; the desktop layout is unchanged. The suggestion
+// is stubbed through the workspace (as if saved after a reply).
+
+const SUGGESTED = 'Check the proof of Lemma 2 again';
+const SUGGEST_TA = '.agent-panel[data-agent=claude] textarea.general-input';
+// The conversation the Claude panel shows: new, or one an earlier test left open.
+let shownClaudeKeys = ['claude:new'];
+async function suggestionPage({ phone, suggest = true }) {
+  const at = Date.now();
+  const stub = suggest ? Object.fromEntries([...shownClaudeKeys, 'codex:new'].map((k) => [k, { text: SUGGESTED, handled: false, at }])) : {};
+  const r = await fetch(`${base}/api/repo/workspace/patch`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, patch: { suggestions: stub, draftStore: null, activity: 'claude' } }) });
+  assert.ok(r.ok);
+  const page = await newPage(workbench(), phone ? { phone: true } : undefined);
+  if (phone) {
+    await page.waitFor('!!document.querySelector("[data-action=open-agent]")');
+    await page.click('[data-action=open-agent]');
+    if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-pane=claude]');
+  } else {
+    await page.waitFor('!!document.querySelector("[data-activity=claude]")');
+    if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  }
+  await page.waitFor(`!!document.querySelector(${q(SUGGEST_TA)})`);
+  const shown = await page.eval(`(() => { const id = document.querySelector('.agent-panel[data-agent=claude]').dataset.sessionId; return 'claude:' + (id || 'new'); })()`);
+  if (suggest && !shownClaudeKeys.includes(shown)) {
+    // Stub the suggestion for that conversation too, and open the page again.
+    shownClaudeKeys = [...shownClaudeKeys, shown];
+    await closeSuggestionPage(page);
+    return suggestionPage({ phone, suggest });
+  }
+  if (suggest) await page.waitFor('!!document.querySelector(".agent-panel[data-agent=claude] .suggestion-key")');
+  await page.eval(`document.querySelector(${q(SUGGEST_TA)}).focus()`);
+  return page;
+}
+const taValue = (page) => page.eval(`document.querySelector(${q(SUGGEST_TA)}).value`);
+const suggestionShown = (page) => page.eval('!!document.querySelector(".agent-panel[data-agent=claude] .suggestion-key")');
+async function closeSuggestionPage(page) {
+  await page.close();
+  opened.splice(opened.indexOf(page), 1);
+  await new Promise((r) => setTimeout(r, 600));
+}
+
+test('phone layout: a space in the empty input accepts the suggestion, with no space; the hint says Space', { skip }, async () => {
+  const page = await suggestionPage({ phone: true });
+  assert.equal(await page.eval('window.innerWidth <= 760'), true);
+  assert.equal(await page.eval('document.querySelector(".agent-panel[data-agent=claude] .suggestion-key").textContent'), 'Space');
+  assert.equal(await page.eval('document.querySelector(".agent-panel[data-agent=claude] .suggestion-key").title'), 'Type a space or tap to accept');
+  assert.equal(await page.eval(`document.querySelector(${q(SUGGEST_TA)}).getAttribute('aria-label')`), `Message Claude. Suggested: ${SUGGESTED}. Type a space to accept.`);
+  await page.type(' ');
+  await page.waitFor(`document.querySelector(${q(SUGGEST_TA)}).value === ${q(SUGGESTED)}`);
+  assert.equal(await taValue(page), SUGGESTED);
+  assert.deepEqual(await page.eval(`(() => { const el = document.querySelector(${q(SUGGEST_TA)}); return [el.selectionStart, el.selectionEnd]; })()`), [SUGGESTED.length, SUGGESTED.length]);
+  assert.deepEqual(page.errors, []);
+});
+
+test('phone layout: a space while composing does not accept', { skip }, async () => {
+  const page = await suggestionPage({ phone: true });
+  await page.eval(`document.querySelector(${q(SUGGEST_TA)}).dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))`);
+  await page.type(' ');
+  await page.eval(`document.querySelector(${q(SUGGEST_TA)}).dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: ' ' }))`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await taValue(page), ' ');
+  assert.deepEqual(page.errors, []);
+});
+
+test('phone layout: a space after text, or with no suggestion, is just a space', { skip }, async () => {
+  let page = await suggestionPage({ phone: true });
+  await page.type('a');
+  await page.type(' ');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await taValue(page), 'a ');
+  await closeSuggestionPage(page);
+  page = await suggestionPage({ phone: true, suggest: false });
+  assert.equal(await suggestionShown(page), false);
+  await page.type(' ');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await taValue(page), ' ');
+  assert.deepEqual(page.errors, []);
+});
+
+test('desktop layout: a space dismisses the suggestion and stays; Tab still accepts', { skip }, async () => {
+  let page = await suggestionPage({ phone: false });
+  assert.equal(await page.eval('window.innerWidth > 760'), true);
+  assert.equal(await page.eval('document.querySelector(".agent-panel[data-agent=claude] .suggestion-key").textContent'), 'Tab');
+  await page.type(' ');
+  await page.waitFor(`!document.querySelector(".agent-panel[data-agent=claude] .suggestion-key")`);
+  assert.equal(await taValue(page), ' ');
+  await closeSuggestionPage(page);
+  page = await suggestionPage({ phone: false });
+  await page.key('Tab', 'Tab', 9);
+  await page.waitFor(`document.querySelector(${q(SUGGEST_TA)}).value === ${q(SUGGESTED)}`);
+  assert.deepEqual(page.errors, []);
+});
+
+// ---------------------------------------------------------------------------
+// One folder or two (§3): the desktop bridge says whether the app and the
+// server share the files (This computer) or not (Another server).
+
+const bridgeWithFiles = (files) => `(() => {
+  const stub = function () { return stub; };
+  const base = { files: ${JSON.stringify(files)}, projectsReady: () => {}, setRecent: () => {}, onMenu: () => () => {}, onOpenRequest: () => () => {}, run: async () => null, localRoot: async () => ({ localRoot: null }) };
+  window.webaitexDesktop = new Proxy(base, { get: (o, k) => (k in o ? o[k] : typeof k === 'string' && k !== 'then' && k !== 'toJSON' ? stub : undefined) });
+})();`;
+
+test('the home screen follows the bridge: same files show the native home, the server\'s files show the repository browser', { skip }, async () => {
+  for (const [files, native] of [['same', true], ['server', false]]) {
+    const page = await newPage(`${base}/`, { init: bridgeWithFiles(files) });
+    await page.waitFor('!!document.querySelector(".home-browser")');
+    await new Promise((r) => setTimeout(r, 300));
+    const seen = await page.eval('[...document.querySelectorAll(".home-browser")].map((e) => e.className).join("|")');
+    assert.equal(await page.eval('!!document.querySelector("[data-desktop-home]")'), native, `${files}: ${seen}`);
+    assert.equal(await page.eval('!!document.querySelector(".home-browser:not(.desktop-home)")'), !native, files);
+    assert.deepEqual(page.errors, [], files);
+    await page.close();
+    opened.splice(opened.indexOf(page), 1);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A Note's three choices (§7): Code, PDF, Screenshot.
+
+const CITE_PAPER = String.raw`\documentclass{article}
+\begin{document}
+Results of \cite{ahl} show the bound holds everywhere in the disc.
+
+Another paragraph follows here with ordinary words.
+\begin{thebibliography}{9}
+\bibitem{ahl} L. Ahlfors, Conformal invariants.
+\end{thebibliography}
+\end{document}
+`;
+/**
+ * The cite paper in PDF view with the text tool; the source lookup (POST
+ * /api/paper/reverse) waits while hold() is on, or fails with fail().
+ */
+async function openCitePaper() {
+  await buildPaper('citepaper/paper.tex', CITE_PAPER);
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const lookup = { held: false, failing: false, waiters: [] };
+  lookup.hold = () => { lookup.held = true; };
+  lookup.release = () => { lookup.held = false; for (const w of lookup.waiters.splice(0)) w(); };
+  const intercept = async (url, method) => {
+    if (!url.includes('/api/paper/reverse') || method !== 'POST') return null;
+    if (lookup.failing) return { status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ found: false, reason: 'no SyncTeX match' }) };
+    if (lookup.held) await new Promise((r) => lookup.waiters.push(r));
+    return null;
+  };
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('citepaper/paper.tex')}`, { intercept });
+  await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Results'))`, 20000);
+  await pdfToolbar(page);
+  return { page, lookup };
+}
+const quoteAsState = (page) => page.eval(`(() => {
+  const g = document.querySelector('.note-popup .quote-as'); if (!g) return null;
+  const o = {}; for (const b of g.querySelectorAll('[role=radio]')) o[b.dataset.quoteAs] = { on: b.getAttribute('aria-checked') === 'true', disabled: b.disabled, title: b.title };
+  return o; })()`);
+/** Select "from … to" (by default "Results … show") with the text tool. */
+async function citeNote(page, word = 'Results', from = 'Results', to = 'show') {
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+  const r = await wordsRect(page, word, from, to);
+  const y = (r.top + r.bottom) / 2;
+  await page.drag(r.left + 1, y, r.right - 1, y);
+  await page.waitFor(`!!document.querySelector('.note-popup .quote-as')`, 15000);
+}
+/** The saved Note that satisfies pred, once the workspace is saved. */
+async function savedNote(pred, ms = 8000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const n = (await savedNotes()).find(pred);
+    if (n) return n;
+    if (Date.now() > end) assert.fail('the Note was not saved');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+const popupText = (page) => page.eval(`(document.querySelector('.note-popup .note-quote, .note-popup .source-quote') || {}).textContent || null`);
+
+test('Code, PDF, Screenshot on a paper: PDF during the lookup, Code once the source is found; what each sends; a kept PDF; a failed lookup; a box with no text', { skip: paperSkip }, async () => {
+  const { page, lookup } = await openCitePaper();
+  // During the lookup: PDF, Code disabled with "Looking up the TeX source…".
+  lookup.hold();
+  await citeNote(page);
+  let st = await quoteAsState(page);
+  assert.deepEqual([st.pdf.on, st.code.on, st.code.disabled, st.code.title, st.screenshot.disabled], [true, false, true, 'Looking up the TeX source…', false]);
+  assert.match(await popupText(page), /^“Results of \[1\] show”$/);
+  assert.equal(await page.eval(`!!document.querySelector('.note-popup .quote-handle, .note-popup .reset-range')`), false, 'no handles or Reset for PDF');
+  // Found: Code is chosen by itself and the source shows, with its handles.
+  lookup.release();
+  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
+  assert.equal(await popupQuote(page), 'Results of \\cite{ahl} show');
+  assert.ok(await page.eval(`!!document.querySelector('.note-popup .quote-handle.start')`));
+  // Code sends \cite{…}; PDF sends [1] with file:lines; Screenshot the image.
+  let prev = await sendPreviewText(page);
+  assert.deepEqual(prev.source.map((x) => x.text), ['Results of \\cite{ahl} show']);
+  assert.match(prev.text, /citepaper\/paper\.tex:3/);
+  await page.click('.note-popup [data-quote-as=pdf]');
+  assert.match(await popupText(page), /^“Results of \[1\] show”$/);
+  prev = await sendPreviewText(page);
+  assert.deepEqual(prev.source, [], 'no source block');
+  assert.match(prev.text, /citepaper\/paper\.tex:3/);
+  assert.match(prev.text, /Results of \[1\] show/);
+  await page.click('.note-popup [data-quote-as=screenshot]');
+  await page.waitFor(`!!document.querySelector('.note-popup img.note-shot')`, 10000);
+  const saved = await savedNote((n) => n.quoteAs === 'screenshot' && n.capture && n.capture.uuid);
+  assert.equal(saved.quote, 'Results of [1] show');
+  prev = await sendPreviewText(page);
+  assert.doesNotMatch(prev.text, /Results of/);
+  await page.key('Escape', 'Escape', 27);
+
+  // PDF chosen before the lookup ends stays on PDF.
+  lookup.hold();
+  await citeNote(page, 'bound', 'bound', 'everywhere');
+  await page.click('.note-popup [data-quote-as=pdf]');
+  lookup.release();
+  await page.waitFor(`!(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).disabled`, 15000);
+  await new Promise((r) => setTimeout(r, 400));
+  st = await quoteAsState(page);
+  assert.deepEqual([st.pdf.on, st.code.on, st.code.disabled], [true, false, false]);
+  await page.key('Escape', 'Escape', 27);
+
+  // A failed lookup: stays on PDF, Code disabled with the reason.
+  lookup.failing = true;
+  await citeNote(page, 'Another', 'Another', 'follows');
+  await page.waitFor(`/no SyncTeX match/.test((document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).title || '')`, 15000);
+  st = await quoteAsState(page);
+  assert.deepEqual([st.pdf.on, st.code.disabled], [true, true]);
+  await page.key('Escape', 'Escape', 27);
+  lookup.failing = false;
+
+  // A rectangle with no text: Screenshot, PDF disabled.
+  await scrollToPage(page, 1, 0.6);
+  await page.click('[data-pdf-toolbar] [data-tool=rect]');
+  const pr = await pageRect(page, 1);
+  await page.drag(pr.left + pr.width * 0.4, pr.top + pr.height * 0.72, pr.left + pr.width * 0.6, pr.top + pr.height * 0.8);
+  await page.waitFor(`!!document.querySelector('.note-popup .quote-as')`, 15000);
+  st = await quoteAsState(page);
+  assert.deepEqual([st.screenshot.on, st.pdf.disabled, st.pdf.title], [true, true, 'No extractable text in the selection']);
+  assert.equal(await page.eval(`!!document.querySelector('.note-popup .quote-handle, .note-popup .reset-range')`), false, 'no handles for Screenshot');
+  await page.waitFor(`!!document.querySelector('.note-popup img.note-shot')`, 10000);
+  const box = await savedNote((n) => n.kind === 'rect' && n.capture && n.capture.uuid);
+  assert.equal(box.quoteAs, undefined, 'the default is not stored');
+  await page.key('Escape', 'Escape', 27);
+  await page.click('[data-pdf-toolbar] [data-tool=normal]');
+  assert.deepEqual(page.errors, []);
+});
+
+test('Code, PDF, Screenshot on a standalone PDF: no Code; PDF by default, then Screenshot', { skip }, async () => {
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const pdf = await openPdf('book.pdf');
+  await scrollToPage(pdf, 2, 0);
+  const line = await spanRect(pdf, '/^\\w+ \\w+ \\w+ \\w+ \\w+/', 2);
+  await pdfToolbar(pdf);
+  await pdf.click('[data-pdf-toolbar] [data-tool=text]');
+  await pdf.drag(line.left + 1, (line.top + line.bottom) / 2, line.left + 80, (line.top + line.bottom) / 2);
+  await pdf.waitFor(`!!document.querySelector('.note-popup .quote-as')`);
+  const st = await quoteAsState(pdf);
+  assert.deepEqual(Object.keys(st), ['pdf', 'screenshot']);
+  assert.equal(st.pdf.on, true);
+  assert.equal(st.pdf.title, 'Send the text as it appears in the PDF');
+  assert.equal(st.screenshot.title, 'Send a screenshot of the selection');
+  await pdf.click('.note-popup [data-quote-as=screenshot]');
+  await pdf.waitFor(`!!document.querySelector('.note-popup img.note-shot')`, 10000);
+  await pdf.click('.note-popup [data-quote-as=pdf]');
+  await pdf.waitFor(`!document.querySelector('.note-popup img.note-shot')`);
+  await pdf.click('[data-pdf-toolbar] [data-tool=normal]');
+  assert.deepEqual(pdf.errors, []);
+});
+
+// ---------------------------------------------------------------------------
+// Pressing a handle (§8): nothing already on screen moves.
+
+/** Positions in the Note around the quotation box: handles, sent words (by text), header buttons, the comment field. */
+const quoteSnap = (page, card) => page.eval(`(() => {
+  const box = document.querySelector(${q(`${card} .source-quote`)}); const note = box.closest('.note-card');
+  const at = (e) => { const b = e.getBoundingClientRect(); return [b.left, b.top]; };
+  const words = {}; for (const w of box.querySelectorAll('.quote-rows.mid .quote-word')) words[w.textContent] = at(w);
+  return { handles: [...box.querySelectorAll('.quote-handle')].map(at), words, head: [...note.querySelectorAll('.note-head button')].map(at), input: at(note.querySelector('.note-input')) };
+})()`);
+function samePlaces(a, b, what, { handles = true } = {}) {
+  const close = (p, r) => Math.abs(p[0] - r[0]) <= 0.5 && Math.abs(p[1] - r[1]) <= 0.5;
+  assert.equal(a.handles.length, b.handles.length, `${what}: handles`);
+  if (handles) a.handles.forEach((p, i) => assert.ok(close(p, b.handles[i]), `${what}: handle ${i} ${p} → ${b.handles[i]}`));
+  for (const [w, p] of Object.entries(a.words)) if (b.words[w]) assert.ok(close(p, b.words[w]), `${what}: "${w}" ${p} → ${b.words[w]}`);
+  a.head.forEach((p, i) => assert.ok(close(p, b.head[i]), `${what}: header button ${i}`));
+  assert.ok(close(a.input, b.input), `${what}: the comment field`);
+}
+/** While pressed: the context rows show above and below, the first line's start on its own row ending in "…". */
+const pressedRows = (page, card) => page.eval(`(() => {
+  const box = document.querySelector(${q(`${card} .source-quote`)}); if (!box.classList.contains('pressed')) return null;
+  const before = box.querySelector('.quote-rows.before'); const mid = box.querySelector('.quote-rows.mid'); const after = box.querySelector('.quote-rows.after');
+  const lb = box.getBoundingClientRect(); const vis = (e) => { const r = e.getBoundingClientRect(); return r.bottom > lb.top + 1 && r.top < lb.bottom - 1; };
+  return { before: before && before.textContent, cut: !!before && before.classList.contains('cut') && getComputedStyle(before, '::after').content, beforeVisible: !!before && vis(before), afterVisible: !!after && vis(after), separate: !!before && before.getBoundingClientRect().bottom <= mid.getBoundingClientRect().top + 0.5, layerTop: lb.top };
+})()`);
+
+async function pressChecks(page, card) {
+  const s0 = await quoteSnap(page, card);
+  assert.deepEqual(Object.keys(s0.words), ['echo', 'foxtrot', 'golf', 'hotel', 'india']);
+  // Pointer down, no move.
+  const h = await page.eval(`(() => { const r = document.querySelector(${q(`${card} .quote-handle.start`)}).getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2 }; })()`);
+  await page.mouseDown(h.x, h.y);
+  await page.waitFor(`!!document.querySelector(${q(`${card} .source-quote.pressed`)})`);
+  const rows = await pressedRows(page, card);
+  assert.ok(rows.before.endsWith('Alpha bravo charlie delta '), rows.before);
+  assert.equal(rows.cut, '"…"');
+  assert.ok(rows.separate && rows.beforeVisible && rows.afterVisible, JSON.stringify(rows));
+  samePlaces(s0, await quoteSnap(page, card), 'pressed');
+  // Drag the start handle three words to the left, into the context: what was on screen stays.
+  const bravo = await page.eval(`(() => { const box = document.querySelector(${q(`${card} .source-quote .quote-rows.before`)}); const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) { const i = n.nodeValue.indexOf('bravo'); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); return { x: b.left + 1, y: b.top + b.height / 2 }; } } return null; })()`);
+  await page.mouseMove(h.x - 3, h.y);
+  await page.mouseMove(bravo.x, bravo.y);
+  await page.waitFor(`/bravo/.test([...document.querySelectorAll(${q(`${card} .source-quote .quote-part.sent`)})].map((e) => e.textContent).join(''))`);
+  samePlaces(s0, await quoteSnap(page, card), 'dragged', { handles: false });
+  assert.ok(Math.abs((await quoteSnap(page, card)).handles[1][1] - s0.handles[1][1]) <= 0.5, 'the other handle stays');
+  // Back where it started, released: every position as before.
+  await page.mouseMove(h.x, h.y);
+  await page.mouseUp(h.x, h.y);
+  await page.waitFor(`!document.querySelector(${q(`${card} .source-quote.pressed`)})`);
+  await page.waitFor(`!document.querySelector(${q(`${card} .reset-range`)})`);
+  samePlaces(s0, await quoteSnap(page, card), 'released');
+  // Tab onto the handle: the same.
+  await page.eval(`document.querySelector(${q(`${card} .quote-handle.start`)}).focus()`);
+  await page.waitFor(`!!document.querySelector(${q(`${card} .source-quote.pressed`)})`);
+  assert.ok((await pressedRows(page, card)).beforeVisible);
+  samePlaces(s0, await quoteSnap(page, card), 'focused');
+  await page.eval('document.activeElement.blur()');
+  await page.waitFor(`!document.querySelector(${q(`${card} .source-quote.pressed`)})`);
+  samePlaces(s0, await quoteSnap(page, card), 'blurred');
+}
+
+test('pressing a handle moves nothing on screen: in a popup, in a card, near the top of the window, and with Tab', { skip: paperSkip }, async () => {
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  await resetMargins('notepaper/paper.pdf'); // an earlier test's drag may have moved an edge by hand, hiding the first line
+  const page = await openNotePaper('text');
+  await scrollToPage(page, 1, 0); // the first line well inside the view, whatever an earlier test left
+  await textNote(page, 'echo', 'echo', 'india');
+  assert.equal(await popupQuote(page), 'echo foxtrot golf hotel india');
+  await pressChecks(page, '.note-popup');
+  // The popup at the top of the window: the layer is clamped to the visible area; the quotation still doesn't move.
+  await page.eval(`(() => { const sc = document.querySelector('.pdf-scroll'); const p = document.querySelector('.note-popup'); sc.scrollTop += p.getBoundingClientRect().top - sc.getBoundingClientRect().top - 2; })()`);
+  await new Promise((r) => setTimeout(r, 300));
+  const s0 = await quoteSnap(page, '.note-popup');
+  const h = await page.eval(`(() => { const r = document.querySelector('.note-popup .quote-handle.end').getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2 }; })()`);
+  await page.mouseDown(h.x, h.y);
+  await page.waitFor(`!!document.querySelector('.note-popup .source-quote.pressed')`);
+  const rows = await pressedRows(page, '.note-popup');
+  const top = await page.eval(`Math.max(0, document.querySelector('.pdf-scroll').getBoundingClientRect().top)`);
+  assert.ok(rows.layerTop >= top - 0.5, `clamped: ${rows.layerTop} ≥ ${top}`);
+  samePlaces(s0, await quoteSnap(page, '.note-popup'), 'clamped');
+  await page.mouseUp(h.x, h.y);
+  await page.waitFor(`!document.querySelector('.note-popup .source-quote.pressed')`);
+  samePlaces(s0, await quoteSnap(page, '.note-popup'), 'clamped, released');
+  await page.key('Escape', 'Escape', 27);
+  // In the panel's card.
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  const card = '.agent-panel .note-card.card';
+  await page.waitFor(`!!document.querySelector(${q(card)})`);
+  if (await page.eval(`document.querySelector(${q(card)}).classList.contains('collapsed')`)) await page.click(card);
+  await page.waitFor(`!!document.querySelector(${q(`${card} .source-quote`)})`);
+  await pressChecks(page, card);
+  await page.click('[data-pdf-toolbar] [data-tool=normal]');
+  assert.deepEqual(page.errors, []);
+});
+
+// ---------------------------------------------------------------------------
+// Ctrl+Tab (§10): next / previous tab in the desktop app; nothing in a browser.
+
+test('Ctrl+Tab and Ctrl+Shift+Tab: in the desktop app the prompt tabs from the prompt box, else the document tabs; in a browser nothing', { skip }, async () => {
+  fs.writeFileSync(path.join(repo, 'tab-one.md'), '# One\n');
+  fs.writeFileSync(path.join(repo, 'tab-two.md'), '# Two\n');
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const TAB = ['Tab', 'Tab', 9];
+  const selectedDraft = (page) => page.eval(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos || null`);
+  for (const inDesktop of [true, false]) {
+    const page = await openPage(['tab-one.md', 'tab-two.md'], inDesktop ? { init: bridgeWithFiles('same') } : undefined);
+    assert.match(await activeTitle(page), /tab-two\.md/);
+    // The document tabs (focus in the document area): the next one in the strip (wrapping; an earlier
+    // test may have left other tabs open), and back.
+    const docTabs = `[...document.querySelectorAll('[role=tab][data-tab-id]')]`;
+    const selectedDoc = () => page.eval(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true')`);
+    const n = await page.eval(`${docTabs}.length`);
+    const i0 = await selectedDoc();
+    await page.click('[role=tab][data-tab-id][aria-selected=true]');
+    await page.key(...TAB, 2);
+    if (inDesktop) await page.waitFor(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true') === ${(i0 + 1) % n}`);
+    else { await new Promise((r) => setTimeout(r, 300)); assert.match(await activeTitle(page), /tab-two\.md/, 'a browser: nothing'); }
+    await page.key(...TAB, 2 | 8);
+    if (inDesktop) await page.waitFor(`/tab-two\\.md/.test((document.querySelector('[role=tab][data-tab-id][aria-selected=true]') || {}).textContent || '')`);
+    await page.key(...TAB, 2 | 8);
+    if (inDesktop) await page.waitFor(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true') === ${(i0 + n - 1) % n}`);
+    await page.key(...TAB, 2);
+    if (inDesktop) await page.waitFor(`/tab-two\\.md/.test((document.querySelector('[role=tab][data-tab-id][aria-selected=true]') || {}).textContent || '')`);
+    assert.equal(await selectedDoc(), i0);
+    // The prompt tabs, with focus in the prompt box: two drafts.
+    if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+    await page.waitFor('!!document.querySelector(".draft-plus")');
+    if ((await page.eval('document.querySelectorAll(".draft-tab[role=tab]").length')) < 2) {
+      // A blank draft is only added next to one with something in it.
+      await page.click('.agent-panel[data-agent=claude] textarea');
+      await page.type('first draft');
+      await new Promise((r) => setTimeout(r, 600));
+      await page.eval(`document.querySelector('.draft-plus').click()`);
+      // An empty draft goes when left: this one gets text too.
+      await page.waitFor('document.querySelectorAll(".draft-tab[role=tab]").length >= 2');
+      await page.click('.agent-panel[data-agent=claude] textarea');
+      await page.type('second draft');
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    await page.waitFor('document.querySelectorAll(".draft-tab[role=tab]").length >= 2');
+    await page.click('.agent-panel[data-agent=claude] textarea');
+    const d0 = await selectedDraft(page);
+    const docBefore = await activeTitle(page);
+    await page.key(...TAB, 2);
+    if (inDesktop) {
+      await page.waitFor(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos !== ${q(d0)}`);
+      assert.equal(await activeTitle(page), docBefore, 'the document tabs stay');
+      await page.key(...TAB, 2 | 8);
+      await page.waitFor(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos === ${q(d0)}`);
+    } else {
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(await selectedDraft(page), d0, 'a browser: nothing');
+    }
+    assert.deepEqual(page.errors, []);
+    await page.close();
+    opened.splice(opened.indexOf(page), 1);
   }
 });
