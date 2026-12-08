@@ -1,8 +1,8 @@
 {
   "name": "webaitex-desktop",
   "productName": "WebAiTeX",
-  "version": "0.2.17",
-  "description": "Optional desktop editions of WebAiTeX: Local (runs the local server while open) and Remote (a client for an existing server).",
+  "version": "0.3.0",
+  "description": "The WebAiTeX desktop app: windows on saved WebAiTeX servers, and a server on this computer run with the app.",
   "license": "MIT",
   "author": "kirbyr2",
   "private": true,
@@ -12,14 +12,14 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "start:local": "electron . --edition=local",
-    "start:remote": "electron . --edition=remote",
-    "package:local": "node scripts/package.mjs --edition local",
-    "package:remote": "node scripts/package.mjs --edition remote",
+    "start": "electron .",
+    "package": "node scripts/package.mjs",
+    "installer": "node scripts/installer.mjs",
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
-    "electron": "45.5.0"
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
   }
 }

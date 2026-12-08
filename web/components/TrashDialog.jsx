@@ -10,12 +10,12 @@ import { t } from '../i18n.js';
 import { confirmDialog, errorToast } from '../actions.js';
 import { listTrash, restoreTrashItems, purgeTrash, emptyTrash } from '../trash.js';
 import { fmtSize, fmtTime } from '../repository-browser/core.js';
+import { AGENT_NAMES } from '../agentnames.js';
 
 const DAY = 24 * 3600 * 1000;
 const KEEP_DAYS = 30;
 /** Whole days before cleanup removes an item (at least 0). */
 export const daysLeft = (deletedAt, now = Date.now()) => Math.max(0, Math.ceil((deletedAt + KEEP_DAYS * DAY - now) / DAY));
-const AGENT_NAMES = { claude: 'Claude', codex: 'Codex' };
 
 export function TrashDialog() {
   const d = useStore((s) => s.trashDialog);

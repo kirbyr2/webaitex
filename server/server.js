@@ -13,6 +13,7 @@ import { WebSocketServer } from 'ws';
 import * as auth from './auth.js';
 import * as passkeys from './passkeys.js';
 import * as handoff from './handoff.js';
+import { resolveDesktopOpen } from './desktopresolve.js';
 import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
 import { compareHost } from '../shared/hostcheck.js';
 import { relativeTo, completeRepo } from '../shared/links.js';
@@ -228,7 +229,7 @@ const repoOf = (v) => assertRepo(v);
 // apps), and the Host header as received, so that the sign-in screen can warn
 // when a reverse proxy drops the port before any sign-in is attempted.
 route('GET', '/api/auth', async ({ session, req }) => {
-  const common = { version: VERSION, desktopVersion: DESKTOP_VERSION, host: req.headers.host || '', language: loadConfig().language, passkeyHandoff: true };
+  const common = { version: VERSION, desktopVersion: DESKTOP_VERSION, host: req.headers.host || '', passkeyHandoff: true };
   if (LOCAL()) return { mode: 'local', authenticated: true, verify: false, sessionId: session.id, ...common };
   const stale = !session && auth.lookupAny(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
   return { mode: 'auth', authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, ...common };
@@ -251,10 +252,10 @@ function setSessionCookie(req, res, token, s, extra = []) {
 // whose last visit is at most 30 days old restores access and renews the
 // session and the cookie together; an older one must verify first.
 route('POST', '/api/session/visit', async ({ req, res, body, session }) => {
-  if (LOCAL()) return { mode: 'local', version: VERSION, language: loadConfig().language, authenticated: true, sessionId: session.id };
+  if (LOCAL()) return { mode: 'local', version: VERSION, authenticated: true, sessionId: session.id };
   const token = auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME];
   const s = auth.lookupAny(token);
-  const base = { mode: 'auth', version: VERSION, language: loadConfig().language };
+  const base = { mode: 'auth', version: VERSION };
   if (!s) return { ...base, authenticated: false };
   if (auth.needsVerification(s)) return { ...base, authenticated: false, verify: { channels: notify.codeChannels(), lastVisit: auth.lastVisitOf(s) } };
   const r = auth.restoreVisit(s, clientIp(req), reportedIp(body));
@@ -368,7 +369,7 @@ route('POST', '/api/passkey/login', async ({ req, res, body }) => {
 }, { public: true });
 
 // ---------------------------------------------------------------------------
-// Electron Remote: passkey sign-in through the system browser (handoff.js).
+// The desktop app: passkey sign-in through the system browser (handoff.js).
 // The app starts and polls a transaction; the browser page (/?passkey-handoff=<id>)
 // approves it with a fresh passkey without touching the browser's own session.
 
@@ -551,7 +552,7 @@ route('PUT', '/api/settings', async ({ body }) => {
  * the file-browser root, notification channels, recent repositories, and all
  * data (repositories, documents, conversations, drafts, shares).
  */
-const PREFERENCE_KEYS = ['theme', 'language', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'agentDefaults', 'predictNext',
+const PREFERENCE_KEYS = ['theme', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'agentDefaults', 'predictNext',
   'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings', 'reverseTrackpadTabs', 'reverseWheelTabs', 'userEmoji'];
 route('POST', '/api/settings/restore-defaults', async () => {
   const patch = {};
@@ -656,17 +657,12 @@ route('POST', '/api/fs/root-check', async ({ body }) => {
   return { root: fileBrowserRoot(), results: Object.fromEntries(list.map((p) => [p, rootRelation(p)])) };
 });
 /**
- * A directory chosen on this computer (Electron Local): whether it exists, is
- * accessible and is (or is inside) a Git repository. `distro`: the WSL
- * distribution the path belongs to (Windows), which must be this server's.
+ * A directory of this server (one the desktop app resolved, a folder chosen in
+ * a dialog): whether it exists, is accessible and is (or is inside) a Git
+ * repository.
  */
 route('GET', '/api/fs/dir-info', async ({ url }) => {
   const p = absPath(q(url, 'path'));
-  const distro = q(url, 'distro');
-  const own = process.env.WSL_DISTRO_NAME || null;
-  if (distro && (!own || own.toLowerCase() !== distro.toLowerCase())) {
-    throw new HttpError(400, own ? `This folder is in the WSL distribution ${distro}, but the WebAiTeX server runs in ${own}.` : `This folder is in the WSL distribution ${distro}, which the WebAiTeX server cannot reach.`, { reason: 'wsl-distro', path: p });
-  }
   let st = null;
   try { st = await fsp.stat(p); } catch { /* missing */ }
   if (!st) throw new HttpError(404, `Folder not found: ${p}`, { reason: 'missing', path: p });
@@ -678,7 +674,7 @@ route('GET', '/api/fs/dir-info', async ({ url }) => {
   for (let d = p; ; d = path.dirname(d)) { if (files.isGitRepo(d)) { repoRoot = d; break; } if (d === path.dirname(d)) break; }
   return { path: p, isRepo: repoRoot === p, repoRoot, writable };
 });
-// Recent repositories (the repository browser's Recent panel and Electron Local's Open Recent).
+// Recent repositories (the repository browser's Recent panel and the desktop app's Open Recent).
 route('GET', '/api/fs/recent', async () => ({ recent: loadConfig().recentRepositories.filter((r) => files.isGitRepo(r)) }));
 route('POST', '/api/fs/recent/clear', async () => { saveConfig({ recentRepositories: [] }); return { recent: [] }; });
 route('POST', '/api/fs/recent/remove', async ({ body }) => {
@@ -805,9 +801,19 @@ route('POST', '/api/fs/extract', async ({ body }) => fsops.extract(absPath(body.
 }));
 route('GET', '/api/fs/text', async ({ url }) => { const p = absPath(q(url, 'path')); return files.readText(p, { repo: path.dirname(p) }); });
 
+// The desktop app opens a folder or entry of its computer: the server
+// resolves it (server/desktopresolve.js). The app asks each candidate
+// server in turn, so a miss is an answer, not an error.
+route('POST', '/api/desktop/resolve', async ({ body }) => {
+  const b = body || {};
+  const str = (v) => (typeof v === 'string' ? v : null);
+  const r = resolveDesktopOpen({ native: str(b.native), rel: str(b.rel), entry: str(b.entry), isEntry: b.isEntry === true }, { root: fileBrowserRoot() });
+  if (r.error) return { ok: false, ...r.error };
+  return { ok: true, ...r };
+});
 /**
  * Direct links: ?repo= relative (to the file browser starting directory, or
- * to ?base=, an absolute directory such as Electron Remote's paired server
+ * to ?base=, an absolute directory such as a paired server
  * root, which the result may not leave) or absolute (leading /), and an
  * optional repository-relative ?file=.
  */

@@ -3,7 +3,7 @@ import { getState } from './store.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { toast, errorToast } from './actions.js';
-import { desktop, desktopEdition } from './desktop.js';
+import { desktop } from './desktop.js';
 import { targetTab } from './shortcuts.js';
 import { printability, lastBuiltOnly, pdfTarget, markdownPrintDocument } from './printdoc.js';
 import { renderMarkdownDocument, resolveRelative } from './mdrender.js';
@@ -46,8 +46,8 @@ async function printPdf(tab, status, repo) {
   const url = api.url(target.endpoint, target.params);
   if (tab.type === 'paper' && lastBuiltOnly(status)) toast(t('A build is running: the last built PDF is opened.'));
   if (desktop) {
-    const abs = desktopEdition === 'local' && !tab.source ? `${repo.replace(/\/+$/, '')}/${target.rel}` : null;
-    const r = await desktop.openPdf({ url: new URL(url, location.href).href, path: abs, name: target.name });
+    // The app downloads the file through this window's session and opens the copy.
+    const r = await desktop.openPdf({ url: new URL(url, location.href).href, name: target.name });
     if (r && r.ok === false) throw new Error(r.error || t('The PDF could not be opened.'));
     return;
   }

@@ -3,6 +3,7 @@
 // BTW is offered; and what the usage-limit hold line says.
 import { t } from './i18n.js';
 import { holdWaiting, holdClock } from './holdui.js';
+import { agentName } from './agentnames.js';
 
 /** Whether a Send to this conversation queues: sendDraft's own condition (a reply running, a queue, a usage-limit hold). */
 export const sendQueues = (chat) => !!(chat && (chat.running || (chat.queue || []).length || holdWaiting(chat.hold)));
@@ -22,7 +23,7 @@ export const btwAvailable = (chat, { agent, sessionId, draftEmpty }) => agent ==
  * empty queue: Send at {time} (the message waits for the reset).
  */
 export function sendButtonState(chat, { count = 0, agent = null, sessionId = null, draftEmpty = true } = {}) {
-  const name = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : '';
+  const name = agent ? agentName(agent) : '';
   const btw = btwAvailable(chat, { agent, sessionId, draftEmpty });
   const hold = chat && chat.hold;
   const held = holdWaiting(hold);

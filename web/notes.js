@@ -5,7 +5,7 @@ import { t } from './i18n.js';
 import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNoteAgent, openPath, toolActionDone } from './actions.js';
 import { loadDocument, renderRegion } from './pdf/pdf.js';
 import { noteBounds } from './pdf/PdfViewer.jsx';
-import { expandDisplayMath } from '../shared/texmath.js';
+import { buildSourceQuote, refreshSourceQuote } from '../shared/texquote.js';
 import { uuid } from '../shared/draftmodel.js';
 import { noteQuote } from '../shared/message.js';
 import { viewerApis } from './panes.js';
@@ -27,7 +27,7 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
   const geometry = {
     kind: info.kind, page: info.page, rects: info.rects, point: info.point, rect: info.rect, quote: info.quote || '',
     pdfVersion: version, pdfUrl, pdfPath, tabId: tab.id, selection: info.selection,
-    source: null, sourceError: null, sourceWritable: false, texFragment: '', mapping: tab.type === 'paper',
+    source: null, sourceError: null, sourceWritable: false, texFragment: '', texSource: null, texRange: null, mapping: tab.type === 'paper',
   };
   const id = existingId || addNote(doc, geometry);
   if (!existingId) toolActionDone(tab.id); // a temporary tool did its one action
@@ -100,20 +100,40 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
     file = o.file; startLine = o.line; endLine = o.line; writable = o.writable;
   }
   if (endLine - startLine > 60) endLine = startLine;
-  const patch = { mapping: false, source: { file, startLine, endLine }, sourceWritable: writable };
-  if (info.kind === 'rect') {
-    // SyncTeX maps a displayed formula to its closing delimiter; quote the whole display.
+  const patch = { mapping: false, source: { file, startLine, endLine }, sourceWritable: writable, texSource: null, texRange: null };
+  if (info.kind === 'rect' || info.kind === 'text') {
+    // The quotation is the TeX source of the selected words (shared/texquote.js);
+    // a rectangle also completes a displayed formula it touches.
     try {
-      // From the top of the file, so that $$ … $$ pairs are counted correctly.
-      const sn = await api.post('/api/paper/snippet', { repo, file, from: startLine, to: endLine, context: startLine });
-      const r = expandDisplayMath(sn.lines, startLine, endLine, { base: sn.from });
-      patch.source = { file, startLine: r.from, endLine: r.to };
-      patch.texFragment = sn.lines.slice(r.from - sn.from, r.to - sn.from + 1).join('\n');
-    } catch { /* keep extracted text */ }
+      const sn = await api.post('/api/paper/snippet', { repo, file, from: startLine, to: endLine, context: 1e7 });
+      const q = buildSourceQuote({ file, lines: sn.lines, base: sn.from, from: startLine, to: endLine, quote: info.quote || '', rect: info.kind === 'rect' });
+      if (q) {
+        patch.texSource = q.texSource;
+        patch.source = { file, startLine: q.startLine, endLine: q.endLine };
+      }
+    } catch { /* keep the PDF text */ }
   }
   saveMapping(patch);
   await refreshCapture(id, info.rect);
   return id;
+}
+
+/**
+ * After "Edit code here" saved: the source quotation and its context again
+ * from the saved file over the same lines, and the range reset.
+ */
+export async function refreshNoteSource(id) {
+  const note = findNote(id);
+  const r = getState().repo;
+  if (!note || !note.texSource || !r) return;
+  try {
+    const sn = await api.post('/api/paper/snippet', { repo: r.path, file: note.texSource.file, from: 1, to: 1, context: 1e7 });
+    const lines = sn.from === 1 ? sn.lines : null;
+    if (!lines) return;
+    const texSource = refreshSourceQuote(note.texSource, lines);
+    const lineAt = (off) => texSource.line + (texSource.text.slice(0, off).match(/\n/g) || []).length;
+    updateNote(id, { texSource, texRange: null, source: { ...note.source, startLine: lineAt(texSource.qs), endLine: lineAt(Math.max(texSource.qs, texSource.qe - 1)) } });
+  } catch { /* keep the snapshot */ }
 }
 
 /** Whether a Note's selection yields text (its quotation, or a rectangle's TeX fragment). */

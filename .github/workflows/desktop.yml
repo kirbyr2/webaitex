@@ -1,20 +1,24 @@
-# Electron Remote for Apple Silicon Macs: built for a release tag v<version>
-# whose electron/package.json is that version (a release that changed
-# electron/), and attached to its GitHub Release as
-#   WebAiTeX-Remote-<version>-mac-arm64.zip  (WebAiTeX Remote.app)
-# with an "Install on an Apple Silicon Mac" section in the release notes (the
-# same commands as the app's Copy Update Commands; added once).
-# Electron Local is not built here: it runs the server of a checkout on the
-# Mac, which must be updated anyway, so it is built from that checkout.
+# The desktop app, WebAiTeX, for every platform, built on GitHub-hosted
+# runners and attached to the GitHub Release of a tag v<version> whose
+# electron/package.json is that version (a release that changed electron/):
+#   WebAiTeX-<version>-mac-arm64.zip       macos-latest
+#   WebAiTeX-<version>-mac-x64.zip         macos-latest (cross-built for Intel)
+#   WebAiTeX-<version>-win-x64-setup.exe   windows-latest (NSIS installer)
+#   WebAiTeX-<version>-linux-x64.tar.gz    ubuntu-latest
+# with an "Install the desktop app" section in the release notes: one block
+# per platform, the same lines as the app's Copy Update Commands (added once).
+# The names and lines come from electron/src/shared/releasefiles.js.
 # It only builds: the test suite runs before the release, not here (only the
-# desktop app's smoke test, that its main process loads). Remote contains no
-# web app, so nothing is built at the repository root. The name comes from
-# electron/src/shared/releasefiles.js. Other platforms and Intel Macs build
-# from source.
-# A failed run is repeated for the same tag from the Actions tab (Run
-# workflow, or `gh workflow run desktop.yml -f tag=v<version>`): it builds
-# that tag's commit and replaces the zips on its release.
-name: Desktop apps
+# desktop app's smoke test, that its main process loads).
+#
+# Run it again for a tag from the Actions tab or with
+#   gh workflow run desktop.yml -f tag=v<version>
+# (it builds that tag's commit and replaces the files on its release).
+#
+# Trial build: `gh workflow run desktop.yml -f ref=<branch>` builds all four
+# files from that branch with the same steps and keeps them only as workflow
+# artifacts for 3 days: no release, no release notes, no tag check.
+name: Desktop app
 
 on:
   push:
@@ -23,87 +27,175 @@ on:
     inputs:
       tag:
         description: 'Release tag to build again (v<version>)'
-        required: true
+        required: false
+        type: string
+      ref:
+        description: 'Trial build: a branch to build without releasing'
+        required: false
         type: string
 
 permissions:
   contents: write
 
 jobs:
-  mac-arm64:
-    runs-on: macos-15
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+      ref: ${{ steps.ref.outputs.ref }}
+      version: ${{ steps.mode.outputs.version }}
     steps:
-      - name: Tag
-        id: tag
+      - name: Tag or branch
+        id: ref
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ inputs.tag || (github.event_name == 'push' && github.ref_name) || '' }}
+          BRANCH: ${{ inputs.ref || '' }}
         run: |
-          case "$TAG" in v[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [ -n "$TAG" ] && [ -n "$BRANCH" ]; then echo "Give a tag or a branch, not both"; exit 1; fi
+          if [ -n "$BRANCH" ]; then
+            echo "ref=refs/heads/$BRANCH" >> "$GITHUB_OUTPUT"; echo "kind=trial" >> "$GITHUB_OUTPUT"
+          else
+            case "$TAG" in v[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
+            echo "ref=refs/tags/$TAG" >> "$GITHUB_OUTPUT"; echo "kind=release" >> "$GITHUB_OUTPUT"; echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/checkout@v5
         with:
-          ref: refs/tags/${{ steps.tag.outputs.tag }}
-          fetch-depth: 0 # the whole repository: package.mjs reads ../branding and ../LICENSE
+          ref: ${{ steps.ref.outputs.ref }}
 
       - name: Desktop release?
-        id: release
+        id: mode
         env:
-          TAG: ${{ steps.tag.outputs.tag }}
+          KIND: ${{ steps.ref.outputs.kind }}
+          TAG: ${{ steps.ref.outputs.tag }}
         run: |
-          v="${TAG#v}"
           d=$(node -p "require('./electron/package.json').version")
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-          if [ "$d" = "$v" ]; then echo "build=true" >> "$GITHUB_OUTPUT"
-          else echo "Desktop app $d, tag $v: no desktop release"; echo "build=false" >> "$GITHUB_OUTPUT"; fi
+          echo "version=$d" >> "$GITHUB_OUTPUT"
+          if [ "$KIND" = trial ]; then echo "mode=trial" >> "$GITHUB_OUTPUT"; echo "Trial build of desktop app $d"; exit 0; fi
+          if [ "$d" = "${TAG#v}" ]; then echo "mode=release" >> "$GITHUB_OUTPUT"
+          else echo "Desktop app $d, tag $TAG: no desktop release"; echo "mode=skip" >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.mode != 'skip'
+    name: ${{ matrix.key }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { key: mac-arm64, os: macos-latest, platform: darwin, arch: arm64 }
+          - { key: mac-x64, os: macos-latest, platform: darwin, arch: x64 }
+          - { key: win-x64, os: windows-latest, platform: win32, arch: x64 }
+          - { key: linux-x64, os: ubuntu-latest, platform: linux, arch: x64 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      KEY: ${{ matrix.key }}
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
 
       - uses: actions/setup-node@v5
-        if: steps.release.outputs.build == 'true'
         with:
           node-version: '22' # ≥ 22.12 (electron/package.json engines)
 
-      - name: Build Electron Remote
-        if: steps.release.outputs.build == 'true'
+      - name: Build the app
         working-directory: electron
         run: |
           npm ci
           node --test test/smoke.test.js # the main process loads (no test suite runs here)
-          npm run package:remote
+          node scripts/package.mjs --platform "$PLATFORM" --arch "$ARCH"
 
-      - name: Zip
-        if: steps.release.outputs.build == 'true'
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
+      - name: Make the file
         run: |
           mkdir -p release
-          app=$(node -p "require('./electron/src/shared/releasefiles.js').REMOTE_APP")
-          zip=$(node -p "require('./electron/src/shared/releasefiles.js').macZipName(process.env.VERSION)")
-          ditto -c -k --keepParent "electron/out/$app-darwin-arm64/$app.app" "release/$zip"
+          file=$(node -p "require('./electron/src/shared/releasefiles.js').fileName(process.env.VERSION, process.env.KEY)")
+          case "$PLATFORM" in
+            darwin) ditto -c -k --keepParent "electron/out/WebAiTeX-darwin-$ARCH/WebAiTeX.app" "release/$file" ;;
+            linux) tar -czf "release/$file" -C electron/out WebAiTeX-linux-x64 ;;
+            win32)
+              (cd electron && node scripts/installer.mjs --app out/WebAiTeX-win32-x64 --out out/installer)
+              cp "electron/out/installer/$file" "release/$file" ;;
+          esac
           ls -l release
 
-      - name: Check the zip
-        if: steps.release.outputs.build == 'true'
-        env:
-          VERSION: ${{ steps.release.outputs.version }}
+      - name: Check the file
         run: |
-          app=$(node -p "require('./electron/src/shared/releasefiles.js').REMOTE_APP")
-          zip=$(node -p "require('./electron/src/shared/releasefiles.js').macZipName(process.env.VERSION)")
-          dir=$(mktemp -d)
-          ditto -x -k "release/$zip" "$dir"
-          codesign --verify --deep --strict "$dir/$app.app"
-          got=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$dir/$app.app/Contents/Info.plist")
-          [ "$got" = "$VERSION" ] || { echo "$zip: version $got, expected $VERSION"; exit 1; }
-          echo "$zip: $app.app $got, signature valid"
-          [ "$(ls release)" = "$zip" ] || { echo "release/ must hold only $zip"; ls release; exit 1; }
+          file=$(node -p "require('./electron/src/shared/releasefiles.js').fileName(process.env.VERSION, process.env.KEY)")
+          [ "$(ls release)" = "$file" ] || { echo "release/ must hold only $file"; ls release; exit 1; }
+          size=$(wc -c < "release/$file" | tr -d ' ')
+          [ "$size" -gt 40000000 ] || { echo "$file is only $size bytes"; exit 1; }
+          case "$PLATFORM" in
+            darwin)
+              dir=$(mktemp -d)
+              ditto -x -k "release/$file" "$dir"
+              [ "$(ls "$dir")" = "WebAiTeX.app" ] || { echo "$file must contain only WebAiTeX.app"; ls "$dir"; exit 1; }
+              codesign --verify --deep --strict "$dir/WebAiTeX.app"
+              plist="$dir/WebAiTeX.app/Contents/Info.plist"
+              got=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+              id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")
+              [ "$got" = "$VERSION" ] || { echo "$file: version $got, expected $VERSION"; exit 1; }
+              [ "$id" = "io.github.kirbyr2.webaitex" ] || { echo "$file: bundle ID $id"; exit 1; }
+              bin=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+              [ "$bin" = "webaitex-desktop" ] || { echo "$file: executable $bin, expected webaitex-desktop"; exit 1; }
+              exe=$(lipo -archs "$dir/WebAiTeX.app/Contents/MacOS/$bin")
+              want=$([ "$ARCH" = x64 ] && echo x86_64 || echo "$ARCH") # lipo's name for x64
+              [ "$exe" = "$want" ] || { echo "$file: executable for $exe, expected $want"; exit 1; }
+              echo "$file: WebAiTeX.app $got ($id, $exe), signature valid" ;;
+            linux)
+              # The list goes to a file first: grep -q stops reading early, which fails tar under pipefail.
+              tar -tzf "release/$file" > list.txt
+              grep -qx 'WebAiTeX-linux-x64/webaitex-desktop' list.txt || { echo "$file has no WebAiTeX-linux-x64/webaitex-desktop"; exit 1; }
+              grep -qx 'WebAiTeX-linux-x64/icon.png' list.txt || { echo "$file has no icon.png"; exit 1; }
+              echo "$file: $size bytes" ;;
+            win32)
+              7z l "release/$file" > list.txt || { echo "$file is not an NSIS installer"; exit 1; }
+              grep -q 'app-64' list.txt || { echo "$file holds no app-64 archive"; cat list.txt; exit 1; }
+              echo "$file: $size bytes" ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.key }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [plan, build]
+    if: needs.plan.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Check the four files
+        run: |
+          want=$(node -e "const r=require('./electron/src/shared/releasefiles.js'); console.log(r.PLATFORMS.map((p) => r.fileName(process.env.VERSION, p.key)).sort().join('\n'))")
+          got=$(ls release | sort)
+          [ "$got" = "$want" ] || { echo "expected:"; echo "$want"; echo "got:"; echo "$got"; exit 1; }
+          ls -l release
 
       - name: Attach to the GitHub Release
-        if: steps.release.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.release.outputs.version }}
         run: |
           tag="v$VERSION"
-          # The install section (releasefiles.js: the same commands as Copy Update Commands).
+          # The install section (releasefiles.js: the same lines as Copy Update Commands).
           node -e "process.stdout.write(require('./electron/src/shared/releasefiles.js').releaseNotesSection(process.env.VERSION))" > section.md
           heading=$(node -p "require('./electron/src/shared/releasefiles.js').NOTES_HEADING")
           if ! gh release view "$tag" >/dev/null 2>&1; then
@@ -117,4 +209,4 @@ jobs:
               gh release edit "$tag" --notes-file notes.md
             fi
           fi
-          gh release upload "$tag" release/*.zip --clobber
+          gh release upload "$tag" release/* --clobber

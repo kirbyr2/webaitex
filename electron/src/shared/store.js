@@ -1,5 +1,6 @@
-// A small JSON file of desktop-shell state (language, window bounds, the
-// Remote edition's server address), written atomically.
+// A small JSON file of desktop-shell state (state.json: the language,
+// appearance and the switches), written atomically. The saved servers are
+// servers.json (servers.js).
 'use strict';
 
 const fs = require('node:fs');

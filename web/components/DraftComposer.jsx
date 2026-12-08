@@ -2,7 +2,7 @@
 // in order), its standalone images and its general Prompt input. The lower-
 // left pane and the "Draft editor" tab of Preview & edit message render this
 // same component for the same draft, so edits in either show in both.
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useStore, getState, setState } from '../store.js';
 import { t } from '../i18n.js';
 import { isMac } from '../prefs.js';
@@ -16,8 +16,35 @@ import { FileRefMarkdown } from './ChatMessages.jsx';
 import { restoreNoteSelection, locateNote, screenshotNote } from '../notes.js';
 import { openReplyAnnotation } from '../replynotes.jsx';
 import { IconClose, IconEdit } from './icons.jsx';
+import { noteQuote } from '../../shared/message.js';
+import { noteColor } from '../pdf/PdfViewer.jsx';
+import { AGENT_NAMES } from '../agentnames.js';
 
-const AGENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
+const letters = (x) => String(x || '').replace(/[^\p{L}\p{N}]/gu, '');
+/**
+ * Send preview: a Note's TeX source quotation shows as it is sent, in a
+ * monospace font on the Note's tint with its own line breaks (Markdown would
+ * fold its lines and render its math).
+ */
+function markSourceQuotes(root, notes) {
+  if (!root) return;
+  const quotes = [...root.querySelectorAll(':scope > .md > blockquote')];
+  let k = 0;
+  for (const n of notes) {
+    const q = noteQuote(n);
+    if (!q) continue;
+    let i = k;
+    while (i < quotes.length && !letters(quotes[i].textContent).length && letters(q).length) i += 1;
+    const bq = quotes[i];
+    if (!bq) break;
+    k = i + 1;
+    if (!n.texSource || n.kind === 'point') continue;
+    bq.className = 'source-q';
+    bq.style.setProperty('--note-color', noteColor(n.num));
+    bq.textContent = q;
+  }
+}
+
 
 /** Esc, Cancel selection and clicks on blank space leave selection mode. */
 function useSelectionExit() {
@@ -45,7 +72,7 @@ function useSelectionExit() {
  *   suggestion: { inline, strip, accept(), dismiss() } or null
  *   onUpArrow(): ↑ in the empty input (recall the last prompt)
  */
-export function DraftComposer({ agent, big = false, onSend, sending = false, suggestion = null, onUpArrow = null }) {
+export function DraftComposer({ agent, big = false, onSend, sending = false, suggestion = null, onUpArrow = null, hint = null }) {
   const draft = useStore((s) => getDraft(s));
   const draftId = useStore((s) => activeDraftId(s));
   const activeNoteId = useStore((s) => s.activeNoteId);
@@ -56,6 +83,8 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
   const [collapsedIds, setCollapsed] = useState({});
   const [handle, setHandle] = useState(false);
   const inputRef = useRef();
+  const hintRef = useRef();
+  const hintId = useRef(`input-hint-${Math.random().toString(36).slice(2)}`).current;
   useSelectionExit();
   const notes = draft.notes;
   const promptId = draft.prompt ? draft.prompt.id : null;
@@ -78,6 +107,17 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
   const promptSelected = !!(sel && promptId && sel.ids.includes(promptId));
   const text = draft.text;
   const owner = () => ({ draftId: activeDraftId() });
+
+  // The empty conversation's settings in the placeholder: the input keeps the
+  // height that fits them until the first message, so typing does not move it.
+  const placeholder = notes.length ? t('General comment (optional)') : t('Message {a}…', { a: AGENT_NAMES[agent] || agent });
+  const showHint = !!hint && !big;
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const h = showHint && hintRef.current ? hintRef.current.offsetHeight : 0;
+    el.style.minHeight = h ? `${h}px` : '';
+  });
 
   const onLocate = (note, opts) => (note.reply ? openReplyAnnotation(note) : locateNote(note, opts));
 
@@ -145,10 +185,17 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
                 onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); suggestion.accept(); }}>{t('Tab')}</button>
             </div>
           )}
+          {showHint && (
+            <div ref={hintRef} id={hintId} class={`input-hint${(text || '').length || (suggestion && suggestion.inline) ? ' hidden' : ''}`} data-input-hint aria-hidden="true">
+              <span class="input-hint-first">{placeholder}</span>
+              {hint}
+            </div>
+          )}
           <textarea
             ref={inputRef}
-            class="general-input"
-            placeholder={suggestion && suggestion.inline ? '' : (notes.length ? t('General comment (optional)') : t('Message {a}…', { a: AGENT_NAMES[agent] || agent }))}
+            class={`general-input${showHint ? ' with-hint' : ''}`}
+            aria-describedby={showHint ? hintId : undefined}
+            placeholder={suggestion && suggestion.inline ? '' : showHint ? '' : placeholder}
             aria-label={suggestion && suggestion.inline ? t('Message {a}. Suggested: {s}. Press Tab to accept.', { a: AGENT_NAMES[agent], s: suggestion.inline }) : t('Message {a}', { a: AGENT_NAMES[agent] || agent })}
             value={text}
             rows={big ? 6 : 3}
@@ -183,6 +230,9 @@ export function PreviewDialog({ agent, title = null, cwd = null, onClose, onSend
   const draftId = useStore((s) => activeDraftId(s));
   useStore((s) => getDraft(s)); // re-render with the draft
   const msg = view === 'preview' ? draftMessagePreview(draftId) : null;
+  const previewRef = useRef();
+  const notesNow = useStore((s) => getDraft(s)).notes;
+  useLayoutEffect(() => { if (view === 'preview') markSourceQuotes(previewRef.current, notesNow); });
   const gallery = msg ? msg.images.map((x) => ({ src: x.url, name: x.name })) : [];
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -194,7 +244,7 @@ export function PreviewDialog({ agent, title = null, cwd = null, onClose, onSend
         </div>
         {view === 'editor' && <div class="preview-editor"><DraftComposer agent={agent} big onSend={null} /></div>}
         {view === 'preview' && (
-          <div class="preview-parts send-preview" tabIndex={0}>
+          <div class="preview-parts send-preview" tabIndex={0} ref={previewRef}>
             {/* File links work as in the sent message; opening one in the foreground closes the preview. */}
             {msg.text != null && <FileRefMarkdown text={msg.text} cwd={cwd} onOpen={onClose} />}
             {msg.images.length > 0 && (

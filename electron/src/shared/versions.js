@@ -1,5 +1,5 @@
-// The desktop app's version and the connected server's: shown in About with
-// whether they match (compat.js: the desktop must be exactly the server's
+// The desktop app's version and a server's (one tracker per saved server):
+// shown in About with whether they match (compat.js: the desktop must be exactly the server's
 // `desktopVersion` from GET /api/auth). Every check that gets the server's
 // version reports it (onChecked); notice.js decides when the notice shows.
 'use strict';
@@ -23,17 +23,8 @@ function compareVersions(a, b) {
   return x.pre < y.pre ? -1 : 1;
 }
 
-/** The two labeled lines of About: the desktop app and the connected server. */
-function aboutLines(t, s) {
-  const server = s.status === 'known' ? t('aboutServer', { version: s.server })
-    : s.status === 'checking' ? t('aboutServerChecking')
-      : s.status === 'unavailable' ? t('aboutServerUnavailable')
-        : t('aboutServerNone');
-  return [t('aboutDesktop', { version: s.desktop }), server];
-}
-
 /**
- * Follows the version of the server the windows show.
+ * Follows the version of one server (its windows' pages).
  *   fetchImpl(url, init)  Electron's net.fetch (system proxy, normal TLS validation)
  *   onChange()            the state changed (rebuild the About panel)
  *   onChecked(state)      each check that got the server's version (snapshot())
@@ -114,4 +105,4 @@ function createVersionTracker({ appVersion, fetchImpl, onChange = () => {}, onCh
   return { setOrigin, refresh, unavailable, settled, snapshot };
 }
 
-module.exports = { compareVersions, aboutLines, createVersionTracker };
+module.exports = { compareVersions, createVersionTracker };

@@ -1,4 +1,5 @@
-// Electron Remote: passkey sign-in through the system browser (the server
+// Passkey sign-in through the system browser, for a server that offers the
+// hand-off over HTTPS (the server
 // side is server/handoff.js). The main process starts a transaction with the
 // S256 challenge of a random verifier that never leaves this process, shows
 // the matching code in the window, opens the default browser at the server's
@@ -16,9 +17,9 @@ const POLL_MS = 2000;
  * deps:
  *   fetchFor(win)       a fetch that uses the window's session (its cookies)
  *   openExternal(url)   the default browser
- *   origin()            the server's origin
+ *   origin(win)         the window's server's origin
  *   emit(win, event)    to the page: { state: 'waiting', code } | { state: 'signed-in' } | { state: 'cancelled' } | { state: 'error', reason }
- *   signedIn(win)       the app's session is set: restore the windows
+ *   signedIn(win)       the window's session is set: reload the windows on that server
  *   setCookie(win, origin, header)  fallback when the fetch does not store the poll's Set-Cookie itself
  *   timers              { setTimeout, clearTimeout } (tests)
  */
@@ -39,7 +40,7 @@ function createBrowserPasskey({ fetchFor, openExternal, origin, emit, signedIn, 
   }
 
   async function start(win) {
-    const o = origin();
+    const o = origin(win);
     if (!o || !o.startsWith('https://')) throw new Error('Passkey sign-in through the browser needs an HTTPS server.');
     abandon();
     const verifier = crypto.randomBytes(32).toString('base64url');
@@ -93,7 +94,7 @@ function createBrowserPasskey({ fetchFor, openExternal, origin, emit, signedIn, 
     emit(win, { state: 'cancelled' });
   }
 
-  /** Another server, the window closed, or quitting: the transaction is dropped (and cancelled at the server, best effort). */
+  /** The window closed, or quitting: the transaction is dropped (and cancelled at the server, best effort). */
   function abandon() {
     if (!tx) return;
     const { id, verifier, origin: o, win } = tx;

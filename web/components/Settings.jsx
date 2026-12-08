@@ -6,7 +6,8 @@ import { api } from '../api.js';
 import { clearDirectoryCache } from '../repository-browser/core.js';
 import { useStore, setState, getState } from '../store.js';
 import { allAgentsOrdered } from '../../shared/activity.js';
-import { t, LANGUAGES } from '../i18n.js';
+import { t } from '../i18n.js';
+import { LanguageSelect } from './Chrome.jsx';
 import { shareUrl } from './ShareDialog.jsx';
 import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode } from '../actions.js';
 import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaude, IconTerminal, IconCopy } from './icons.jsx';
@@ -18,8 +19,9 @@ import {
 import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
 import { confirmRisky, cliText, cliValue } from './risky.jsx';
-import { desktop, desktopEdition, desktopVersion } from '../desktop.js';
+import { desktop, desktopVersion } from '../desktop.js';
 import { isSingleEmoji, DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
+import { NATIVE_NAMES, agentEmoji, agentListLabel } from '../agentnames.js';
 
 const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
 const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
@@ -73,14 +75,14 @@ function TextSetting({ k, label, help, placeholder, type = 'text', settings, min
 
 /**
  * The server root (web Settings → Root): where links and entries are relative
- * to, and where the repository browser starts. In Electron Remote, the
- * computer's own root (the local root) is shown beside it, read-only.
+ * to, and where the repository browser starts. In the desktop app, the
+ * computer's own root for this server (the local root) is shown beside it,
+ * read-only.
  */
 function RootSetting({ settings, info }) {
   const [local, setLocal] = useState(null);
-  const remote = desktopEdition === 'remote';
   useEffect(() => {
-    if (!remote) return undefined;
+    if (!desktop) return undefined;
     let live = true;
     const load = () => desktop.localRoot().then((r) => { if (live) setLocal(r || {}); }).catch(() => {});
     load();
@@ -98,14 +100,14 @@ function RootSetting({ settings, info }) {
     <TextSetting k="fileBrowserRoot" settings={settings} label={t('Root')} placeholder={info.home} confirm={confirm}
       help={t('The root of your WebAiTeX tree on the server. Links and entries store paths relative to it, and the repository browser starts here. Empty = home directory of the service user.')}>
       <span class="help root-scope">{t('The root is not a security boundary: AI agents can read anything the WebAiTeX user can, and the Terminal is an unrestricted shell. Files outside the root open normally; only their link, share and entry items are disabled.')}</span>
-      {remote ? (
+      {desktop ? (
         <span class="root-other" data-local-root>
           <span class="muted small">{t('This computer’s root (the desktop app’s local root)')}</span>
           {local && local.localRoot ? <code>{local.localRoot}</code> : <span class="muted small">{t('not set')}</span>}
-          <span class="muted small">{t('The folder on this computer that holds the same tree. It is set in the desktop app’s menu bar (Root…), for this server only.')}</span>
+          <span class="muted small">{t('The folder on this computer that holds the same tree. It defaults to the server root when that folder exists on this computer; otherwise set it in the desktop app (File → Root…), for this server only.')}</span>
           <button type="button" class="btn small" data-action="set-local-root" onClick={() => desktop.showRootDialog()}>{t('Set this computer’s root…')}</button>
         </span>
-      ) : !desktopEdition && <span class="help">{t('Electron Remote keeps its own local root for the same tree, the folder on that computer that holds it; it is set in the desktop app’s menu bar (Root…).')}</span>}
+      ) : <span class="help">{t('The desktop app keeps a local root for this server: the folder on its computer that holds the same tree. It defaults to the server root when that folder exists there, and is set in the app (File → Root…).')}</span>}
     </TextSetting>
   );
 }
@@ -325,7 +327,7 @@ function ShortcutRow({ action }) {
       </button>
       <button class="btn small" data-action="key-none" disabled={cur === null && !pending} title={t('No keyboard shortcut for this action')} onClick={() => { setPending(null); save(''); }}>{t('None')}</button>
       <button class="btn small" disabled={cur === action.def && !pending} onClick={() => { setPending(null); save(null); }}>{t('Restore default')}</button>
-      {action.browserMayTake && !desktop && <div class="muted small" data-note="browser-may-take">{t('May be taken by the browser: Chrome and Safari use this key for their own settings. It always works in the desktop apps.')}</div>}
+      {action.browserMayTake && !desktop && <div class="muted small" data-note="browser-may-take">{t('May be taken by the browser: Chrome and Safari use this key for their own settings. It always works in the desktop app.')}</div>}
       {conflict && <div class="warn-text small" role="alert">{t('{k} is already used for {a}. Choose another combination.', { k: keyLabel(pending), a: conflict })}</div>}
     </div>
   );
@@ -418,10 +420,9 @@ function UiPage() {
       <section>
         <h4>{t('General')}</h4>
         <label class="field"><span>{t('Language')}</span>
-          <select value={settings.language || 'en'} onChange={(e) => saveSettings({ language: e.currentTarget.value })}>
-            {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-          </select>
+          <LanguageSelect label={false} />
         </label>
+        <div class="muted small" data-note="language-device">{t('Saved on this device (this browser, or this desktop app), not on the server.')}</div>
         <div id="root-setting"><RootSetting settings={settings} info={info} /></div>
         <EmojiSetting settings={settings} />
       </section>
@@ -453,6 +454,7 @@ function UiPage() {
 
 function AgentList() {
   const agentAuth = useStore((s) => s.agentAuth);
+  const settings = useStore((s) => s.settings || {});
   const info = useStore((s) => s.serverInfo || {});
   useEffect(() => { loadCapabilities(); }, []); // sign-in state only; the model list is not refreshed here
   return (
@@ -463,8 +465,9 @@ function AgentList() {
         const Icon = a === 'codex' ? IconCodex : IconClaude;
         return (
           <button key={a} class={`settings-cat agent-entry ${a}`} data-agent={a} onClick={() => go(`agent:${a}`)} title={t('Open {x} settings', { x: AGENT_NAME[a] })}>
-            <Icon size={18} />
-            <span class="settings-cat-text"><b>{AGENT_NAME[a]}</b>
+            {/* With a custom emoji, the label starts with it ("🐼 Codex + Qwen") in place of the icon. */}
+            {!agentEmoji(a, { settings }) && <Icon size={18} />}
+            <span class="settings-cat-text"><b data-agent-label>{agentListLabel(a, { settings })}</b>
               <span class={`status-pill ${st && st.signedIn ? 'accepted' : 'rejected'}`}>{st ? (st.signedIn ? t('Signed in') : t('Not signed in')) : '…'}</span>
             </span>
             <IconChevronRight size={14} />
@@ -503,12 +506,65 @@ function SignIn({ agent }) {
   );
 }
 
-/** The model picker shows the saved choice; opening it asks the CLI for its current models. */
+/**
+ * Customize third-party model name and emoji: appearance only, per harness.
+ * Off by default; on, a display name and an emoji (typed or pasted). Blank
+ * values fall back to the native ones; switching off keeps the values.
+ */
+function AppearanceSetting({ agent, settings }) {
+  const a = { enabled: false, name: '', emoji: '', ...(((settings.agentAppearance || {})[agent]) || {}) };
+  const [name, setName] = useState(a.name);
+  const [emoji, setEmoji] = useState(a.emoji);
+  const [err, setErr] = useState(null);
+  useEffect(() => setName(a.name), [a.name]);
+  useEffect(() => setEmoji(a.emoji), [a.emoji]);
+  const save = (patch) => saveSettings({ agentAppearance: { [agent]: patch } });
+  const commitName = (raw) => { const v = raw.trim(); if (v !== a.name) save({ name: v }); };
+  const commitEmoji = (raw) => {
+    const v = raw.trim();
+    if (v === a.emoji) { setErr(null); return; }
+    if (v && !isSingleEmoji(v)) { setErr(t('Enter one emoji.')); return; }
+    setErr(null);
+    save({ emoji: v });
+  };
+  const native = NATIVE_NAMES[agent];
+  return (
+    <section id="agent-appearance" data-agent={agent}>
+      <h4>{t('Customize third-party model name and emoji')}</h4>
+      <Check checked={a.enabled} onChange={(v) => save({ enabled: v })}>{t('Customize third-party model name and emoji')}</Check>
+      <p class="muted small">{t('For a compatible model configured in the {a} CLI on this server. Only how the panel looks changes: sign-in, models and conversations stay {a}’s.', { a: native })}</p>
+      {a.enabled && (
+        <div class="agent-appearance-fields">
+          <label class="field"><span>{t('Display name')}</span>
+            <input type="text" value={name} maxLength={40} placeholder={native} data-setting="agent-name"
+              onInput={(e) => setName(e.currentTarget.value)} onBlur={(e) => commitName(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitName(e.currentTarget.value); } }} />
+          </label>
+          <label class="field"><span>{t('Emoji')}</span>
+            <input type="text" class="agent-emoji-input" value={emoji} placeholder="🐼" spellcheck={false} data-setting="agent-emoji"
+              onInput={(e) => { const v = e.currentTarget.value; setEmoji(v); if (!v.trim() || isSingleEmoji(v.trim())) commitEmoji(v); }}
+              onBlur={(e) => commitEmoji(e.currentTarget.value)} />
+          </label>
+          {err && <div class="error small" role="alert">{err}</div>}
+          <span class="help">{t('Blank: the native name and icon.')}</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The model picker shows the saved choice; opening it asks the CLI for its
+ * current models. The list is placed against the picker itself (not the
+ * sidebar, which clips it), opens upward when there is more room above, and
+ * is scrolled into view; it stays usable while the models load.
+ */
 function ModelPicker({ agent, value, nd, onPick }) {
   const caps = useStore((s) => (s.caps || {})[agent]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [up, setUp] = useState(false);
   const ref = useRef();
+  const listRef = useRef();
   const models = (caps && caps.models) || [];
   const cur = models.find((m) => m.id === value);
   const label = value ? (cur ? cur.displayName : value) : `${t('Use CLI default')}${nd.modelName || nd.model ? ` (${nd.modelName || nd.model})` : ''}`;
@@ -520,8 +576,27 @@ function ModelPicker({ agent, value, nd, onPick }) {
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key); };
   }, [open]);
+  // Room below in the scrolling settings page (or the window), else above.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!open || !list || !ref.current) return;
+    const btn = ref.current.querySelector('.model-picker-btn').getBoundingClientRect();
+    const scroller = ref.current.closest('.panel-body') || document.documentElement;
+    const box = scroller === document.documentElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
+    const need = Math.min(list.scrollHeight, 300) + 8;
+    const below = box.bottom - btn.bottom;
+    const above = btn.top - box.top;
+    const nextUp = below < need && above > below;
+    if (nextUp !== up) { setUp(nextUp); return; }
+    // Scroll only the settings page (never the sidebar around it) to show the whole list.
+    if (scroller === document.documentElement) return;
+    const r = list.getBoundingClientRect();
+    if (r.bottom > box.bottom) scroller.scrollTop += Math.min(r.bottom - box.bottom + 6, r.top - box.top);
+    else if (r.top < box.top) scroller.scrollTop -= box.top - r.top + 6;
+  }, [open, up, loading, models.length]);
   const toggle = async () => {
     if (open) { setOpen(false); return; }
+    setUp(false);
     setOpen(true);
     setLoading(true);
     await refreshModels(agent);
@@ -534,7 +609,7 @@ function ModelPicker({ agent, value, nd, onPick }) {
         <span class="ellipsis">{label}</span><span class="caret">▾</span>
       </button>
       {open && (
-        <div class="menu model-picker-list" role="listbox">
+        <div class={`menu model-picker-list${up ? ' up' : ''}`} role="listbox" ref={listRef}>
           {loading && <div class="menu-label">{t('Loading models…')}</div>}
           <button role="option" aria-selected={!value} class={`menu-item ${!value ? 'checked' : ''}`} onClick={() => { setOpen(false); onPick(null, null); }}>{t('Use CLI default')}{nd.modelName || nd.model ? ` (${nd.modelName || nd.model})` : ''}</button>
           {models.map((m) => (
@@ -566,6 +641,7 @@ function AgentPage({ agent }) {
   return (
     <>
       <SignIn agent={agent} />
+      <AppearanceSetting agent={agent} settings={settings} />
       <section id="agent-defaults" data-agent={agent}>
         <h4>{t('Defaults for new conversations')}</h4>
         {!(st && st.signedIn) ? <p class="muted small">{t('Sign in to choose a default model, effort and speed.')}</p> : (
@@ -882,7 +958,7 @@ function AboutPage() {
     <section class="about-page" data-about>
       <h4>WebAiTeX</h4>
       <div class="problem-path"><span class="muted small">{t('Server')}</span><code data-about-server>{info.version || '—'}</code></div>
-      {desktop && <div class="problem-path"><span class="muted small">{desktopEdition === 'remote' ? t('Desktop app (Electron Remote)') : t('Desktop app (Electron Local)')}</span><code data-about-desktop>{desktopVersion}</code></div>}
+      {desktop && <div class="problem-path"><span class="muted small">{t('Desktop app')}</span><code data-about-desktop>{desktopVersion}</code></div>}
       <p class="muted small">{t('Each server release requires exactly one desktop app version, the one included in that release. The desktop app checks it when it connects; its About shows the result.')}</p>
       <div class="muted small">{t('Configuration')}: <code>{info.configDir}</code></div>
     </section>

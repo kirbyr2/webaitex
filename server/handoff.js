@@ -1,4 +1,4 @@
-// Passkey sign-in for Electron Remote through the system browser.
+// Passkey sign-in for the desktop app through the system browser.
 //
 // The app (its main process) starts a short-lived transaction with the S256
 // challenge of a random verifier that never leaves the app's memory. The

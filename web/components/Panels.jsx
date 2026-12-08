@@ -19,7 +19,7 @@ function diagnosticMenu(e, d, root) {
   const agents = visibleAgents(s.settings?.activityIcons);
   const tab = (s.tabs || []).find((x) => x.type === 'paper' && x.root === root) || activeTab();
   const text = `${t('Fix this LaTeX build problem:')}\n\n\`\`\`\n${diagnosticText(d)}\n\`\`\``;
-  const name = { codex: 'Codex', claude: 'Claude Code' };
+  const name = AGENT_NAMES;
   const add = (a) => { appendToDraft(a, tab, text); toast(t('Added to the {a} draft', { a: name[a] })); };
   openContextMenu(e, [
     { label: t('Copy error'), onClick: () => copyText(diagnosticText(d)) },
@@ -29,6 +29,7 @@ function diagnosticMenu(e, d, root) {
   ], { label: t('Diagnostic') });
 }
 import { IconRefresh, IconPlus, IconMinus, IconChevronRight, IconChevronDown } from './icons.jsx';
+import { AGENT_NAMES } from '../agentnames.js';
 
 // ---------------------------------------------------------------------------
 

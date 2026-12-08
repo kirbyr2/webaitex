@@ -1,6 +1,6 @@
 import { activityIds } from '../shared/activity.js';
 import { DEFAULT_THEME, themeName } from '../shared/themes.js';
-// Global application configuration (recent repositories, language, server
+// Global application configuration (recent repositories, server
 // options and other global preferences). Workspace layout is stored per
 // repository in .webaitex-local/workspace.json instead.
 import fs from 'node:fs';
@@ -50,7 +50,6 @@ export const DEFAULTS = {
   tlsCert: '',
   tlsKey: '',
   sessionDays: 180,
-  language: 'en',
   fileBrowserRoot: '', // empty = service user's home directory
   recentRepositories: [],
   autoBuild: true,
@@ -72,6 +71,8 @@ export const DEFAULTS = {
   agentDefaults: { codex: { model: null, effort: null, speed: null }, claude: { model: null, effort: null, speed: null } },
   // Next-message suggestions after each assistant turn, per agent.
   predictNext: { codex: true, claude: true },
+  // Per harness: a display name and emoji for a third-party model behind it (appearance only; off by default, values kept when off).
+  agentAppearance: { codex: { enabled: false, name: '', emoji: '' }, claude: { enabled: false, name: '', emoji: '' } },
   // Defaults for newly opened views (each view's … menu can override them).
   readerDefaults: { ...READER_DEFAULTS },
   // Source editors (TeX and Markdown).
@@ -111,6 +112,7 @@ export function loadConfig() {
   cache.readerDefaults = { ...READER_DEFAULTS, ...(data.readerDefaults || {}) };
   cache.editorDefaults = { ...EDITOR_DEFAULTS, ...(data.editorDefaults || {}) };
   cache.predictNext = { ...DEFAULTS.predictNext, ...(data.predictNext || {}) };
+  cache.agentAppearance = { codex: { ...DEFAULTS.agentAppearance.codex, ...((data.agentAppearance || {}).codex || {}) }, claude: { ...DEFAULTS.agentAppearance.claude, ...((data.agentAppearance || {}).claude || {}) } };
   cache.newTexDefaults = { ...DEFAULTS.newTexDefaults, ...(data.newTexDefaults || {}) };
   cache.gestures = { enabled: true, bindings: {}, ...(data.gestures || {}) };
   return cache;

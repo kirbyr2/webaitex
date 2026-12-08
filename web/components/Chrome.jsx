@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
 import { holdToast } from '../actions.js';
-import { t, LANGUAGES, saveLanguage } from '../i18n.js';
+import { t, LANGUAGES, chooseLanguage } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
 import { PasskeyChoice } from './Passkeys.jsx';
 import { compareHost } from '../../shared/hostcheck.js';
@@ -153,20 +153,26 @@ function CodeVerification({ channels, onDone, blocked = false }) {
   );
 }
 
-/** The interface language for this browser (upper-right of the welcome and share pages). */
-export function LanguageSwitcher({ onChange = null }) {
-  const lang = useStore((s) => (s.settings && s.settings.language) || 'en');
+/**
+ * This device's language: System default first, then each language in its own
+ * language. Shared by web Settings, the sign-in page and share pages.
+ */
+export function LanguageSelect({ id, label = true }) {
+  const choice = useStore((s) => s.languageChoice || '');
+  return (
+    <select id={id} data-language-select value={choice} aria-label={label ? t('Language') : undefined} onChange={(e) => chooseLanguage(e.currentTarget.value || null)}>
+      <option value="">{t('System default')}</option>
+      {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+    </select>
+  );
+}
+
+/** The interface language for this device (upper-right of the welcome and share pages). */
+export function LanguageSwitcher() {
   return (
     <label class="lang-switch" title={t('Language')}>
       <span class="sr-only">{t('Language')}</span>
-      <select value={lang} aria-label={t('Language')} onChange={(e) => {
-        const id = e.currentTarget.value;
-        if (onChange) onChange(id);
-        else saveLanguage(id);
-        setState((s) => ({ settings: { ...(s.settings || {}), language: id } }));
-      }}>
-        {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-      </select>
+      <LanguageSelect />
     </label>
   );
 }

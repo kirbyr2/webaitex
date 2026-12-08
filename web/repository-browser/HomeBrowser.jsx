@@ -24,6 +24,8 @@ import {
   IconFolder, IconFile, IconRepo, IconLink, IconNewFolder, IconPlus, IconUpload, IconDownload, IconMove, IconArchive, IconTrash, IconRefresh, IconPdf, IconChevronLeft, IconCodex, IconClaude,
   IconCopy, IconUndo, IconSearch, IconReveal, IconSort,
 } from '../components/icons.jsx';
+import { agentName } from '../agentnames.js';
+import { AgentIcon } from '../components/AgentIcon.jsx';
 
 const editableTarget = (el) => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .cm-editor'));
 
@@ -308,7 +310,7 @@ export function HomeBrowser({ workspace = null }) {
               <div class="browser-actions">
                 <button class="btn small" onClick={() => setUploading(true)}><IconUpload size={15} /> {t('Upload')}</button>
                 {visibleAgents(getState().settings?.activityIcons).map((a) => (
-                  <button key={a} class="btn small" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {a === 'codex' ? 'Codex' : 'Claude Code'}</button>
+                  <button key={a} class="btn small" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}><AgentIcon agent={a} size={15} /> {agentName(a)}</button>
                 ))}
               </div>
             </div>

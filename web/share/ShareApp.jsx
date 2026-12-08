@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
-import { t, detectLanguage } from '../i18n.js';
+import { t, watchLanguage } from '../i18n.js';
 import { LanguageSwitcher } from '../components/Chrome.jsx';
 import { ReadOnlyDoc, zoomStep } from '../repository-browser/preview.jsx';
 import { PdfNavigation } from '../components/PdfNavigation.jsx';
@@ -35,8 +35,8 @@ function downloadsFor(info) {
 const viewable = (kind) => kind !== 'other';
 
 export function ShareApp({ id }) {
-  // This visit's language: the device preferences, not a saved choice.
-  useEffect(() => { setState((s) => ({ settings: { ...(s.settings || {}), language: detectLanguage() } })); }, []);
+  // The guest's language: the one chosen on this device, else the system's.
+  useEffect(() => { watchLanguage(); }, []);
   const lang = useStore((s) => (s.settings && s.settings.language) || 'en');
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   const [info, setInfo] = useState(null);
@@ -62,7 +62,7 @@ export function ShareApp({ id }) {
   if (status) {
     return (
       <div class="share-page share-status">
-        <LanguageSwitcher onChange={() => {}} />
+        <LanguageSwitcher />
         <div class="share-card" role="alert">
           <img src="/logo.svg" alt="WebAiTeX" width="180" height="44" />
           <h1 data-share-status={status}>{t(STATUS_TEXT[status] || STATUS_TEXT.invalid)}</h1>
@@ -74,7 +74,7 @@ export function ShareApp({ id }) {
   if (reading) return <GuestReader id={id} info={info} onBack={() => setReading(false)} onDownload={download} onStatus={check} />;
   return (
     <div class="share-page share-welcome">
-      <LanguageSwitcher onChange={() => {}} />
+      <LanguageSwitcher />
       <div class="share-card">
         <img src="/logo.svg" alt="WebAiTeX" width="180" height="44" />
         <div class="share-file"><IconFile size={22} /> <h1 class="share-name">{info.name}</h1></div>
@@ -204,7 +204,7 @@ function GuestReader({ id, info, onBack, onDownload, onStatus }) {
         <span class="small muted zoom-label">{typeof zoom === 'number' ? `${Math.round(zoom * 100)}%` : t('Fit width')}</span>
         <button class="btn icon" aria-label={t('Zoom in')} title={t('Zoom in')} onClick={() => setZoom(zoomStep(numZoom, 1))}><IconPlus size={15} /></button>
         {downloadsFor(info).map(([part, label]) => <button key={part} class="btn small" data-download={part} disabled={part === 'pdf' && !info.pdf} onClick={() => onDownload(part)}><IconDownload size={14} /> {label}</button>)}
-        <LanguageSwitcher onChange={() => {}} />
+        <LanguageSwitcher />
       </div>
       {find && (
         <div class="guest-find find-bar" role="search">

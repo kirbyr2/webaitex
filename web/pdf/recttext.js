@@ -1,10 +1,13 @@
-// The rectangle rule shared by standalone PDFs and DjVu: only the characters
-// whose centres lie inside the box, in reading order. A text item (a pdf.js
-// run or a DjVu word zone) is divided evenly among its characters.
+// The rectangle rule shared by PDFs and DjVu: only the characters whose
+// centres lie inside the box, in reading order. When an item carries the
+// measured boxes of its characters (`chars`, from the rendered text layer)
+// those are used; otherwise the item (a pdf.js run or a DjVu word zone) is
+// divided evenly among its characters, an estimate.
 
 /**
- * items: [{ str, x, y, w, h, base? }] with a top-left origin, in the same
- * units as rect. Returns the text with lines joined by "\n".
+ * items: [{ str, x, y, w, h, base?, chars? }] with a top-left origin, in the
+ * same units as rect; chars: [{ x, w }] per character of str (measured).
+ * Returns the text with lines joined by "\n".
  */
 export function textInBoxes(items, rect) {
   const x1 = rect.x + rect.w;
@@ -15,14 +18,17 @@ export function textInBoxes(items, rect) {
     const cy = it.y + it.h / 2;
     if (cy < rect.y || cy > y1 || it.x > x1 || it.x + it.w < rect.x) return;
     const chars = Array.from(it.str);
+    const measured = Array.isArray(it.chars) && it.chars.length === chars.length ? it.chars : null;
     const cw = it.w / chars.length;
+    const box = (i) => (measured ? measured[i] : { x: it.x + cw * i, w: cw });
     let run = null;
     chars.forEach((ch, i) => {
-      const cx = it.x + cw * (i + 0.5);
+      const b = box(i);
+      const cx = b.x + b.w / 2;
       if (cx < rect.x || cx > x1) { run = null; return; }
-      if (!run) { run = { text: '', x: it.x + cw * i, end: 0, base: it.base ?? it.y + it.h, h: it.h, order }; picked.push(run); }
+      if (!run) { run = { text: '', x: b.x, end: 0, base: it.base ?? it.y + it.h, h: it.h, order }; picked.push(run); }
       run.text += ch;
-      run.end = it.x + cw * (i + 1);
+      run.end = b.x + b.w;
     });
   });
   if (!picked.length) return '';

@@ -1,6 +1,6 @@
 // "Open in WebAiTeX" and "Copy WebAiTeX Link" in the system file manager,
 // and the webaitex:// link handler, installed and removed on request (File
-// menu) for the packaged app of this edition. Nothing here changes how
+// menu) for the packaged app. Nothing here changes how
 // folders open by default, and the link handler never replaces another
 // program that is already the default for webaitex:// (the same rule as for
 // .webaitex files):
@@ -17,10 +17,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const EDITIONS = {
-  local: { id: 'webaitex-desktop', key: 'WebAiTeX', progId: 'WebAiTeX.Entry', app: 'WebAiTeX' },
-  remote: { id: 'webaitex-remote', key: 'WebAiTeXRemote', progId: 'WebAiTeXRemote.Entry', app: 'WebAiTeX Remote' },
-};
+const { APP_NAME, EXECUTABLE, WIN_KEY, WIN_PROGID } = require('./identity');
+
+/** The app's names in the integration: file names, registry keys, the ProgID. */
+const IDS = { id: EXECUTABLE, key: WIN_KEY, progId: WIN_PROGID, app: APP_NAME };
 const MIME = 'application/x-webaitex-entry';
 const SCHEME_MIME = 'x-scheme-handler/webaitex';
 
@@ -33,8 +33,8 @@ const shWord = (s) => `"${String(s).replace(/(["`$\\])/g, '\\$1')}"`;
 // ---------------------------------------------------------------------------
 // Windows
 
-function windowsPlan({ edition, exe, label, copyLabel = 'Copy WebAiTeX Link', entryLabel }) {
-  const e = EDITIONS[edition];
+function windowsPlan({ exe, label, copyLabel = 'Copy WebAiTeX Link', entryLabel }) {
+  const e = IDS;
   const C = 'HKCU\\Software\\Classes';
   const add = (key, value, data, type = 'REG_SZ') => ['add', key, ...(value === null ? ['/ve'] : ['/v', value]), '/t', type, '/d', data, '/f'];
   const keys = [`${C}\\Directory\\shell\\${e.key}`, `${C}\\Directory\\Background\\shell\\${e.key}`, `${C}\\${e.progId}`,
@@ -53,12 +53,12 @@ function windowsPlan({ edition, exe, label, copyLabel = 'Copy WebAiTeX Link', en
     ...keys.map((k) => ['delete', k, '/f']),
     ['delete', `${C}\\.webaitex\\OpenWithProgids`, '/v', e.progId, '/f'],
   ];
-  // webaitex:// — written only when no program has it yet; removed only when it is this edition's.
+  // webaitex:// — written only when no program has it yet; removed only when it is this app's.
   const P = `${C}\\webaitex`;
   const protocol = {
     query: ['query', `${P}\\shell\\open\\command`, '/ve'],
-    owner: ['query', P, '/v', 'WebAiTeXEdition'],
-    install: [add(P, null, 'URL:WebAiTeX Link'), add(P, 'URL Protocol', ''), add(P, 'WebAiTeXEdition', e.key), add(`${P}\\DefaultIcon`, null, `"${exe}",0`), add(`${P}\\shell\\open\\command`, null, `"${exe}" "%1"`)],
+    owner: ['query', P, '/v', 'WebAiTeXApp'],
+    install: [add(P, null, 'URL:WebAiTeX Link'), add(P, 'URL Protocol', ''), add(P, 'WebAiTeXApp', e.key), add(`${P}\\DefaultIcon`, null, `"${exe}",0`), add(`${P}\\shell\\open\\command`, null, `"${exe}" "%1"`)],
     remove: ['delete', P, '/f'],
     key: e.key,
   };
@@ -259,8 +259,8 @@ ${(fileTypes || ['public.folder', uti]).map((x) => `				<string>${xml(x)}</strin
 // Linux
 
 /** Files to write, relative to the home directory: [{ file, text, mode }]. */
-function linuxFiles({ edition, exe, icon, label, copyLabel = 'Copy WebAiTeX Link', entryLabel }) {
-  const e = EDITIONS[edition];
+function linuxFiles({ exe, icon, label, copyLabel = 'Copy WebAiTeX Link', entryLabel }) {
+  const e = IDS;
   const exec = `${execWord(exe)} %F`;
   const copyExec = `${execWord(exe)} --copy-webaitex-link %F`;
   const iconLine = icon ? `Icon=${icon}\n` : '';
@@ -272,7 +272,7 @@ function linuxFiles({ edition, exe, icon, label, copyLabel = 'Copy WebAiTeX Link
       text: `[Desktop Entry]\nType=Application\nName=${e.app}\nComment=${entryLabel}\nExec=${execWord(exe)} %U\n${iconLine}Terminal=false\nNoDisplay=true\nMimeType=${MIME};${SCHEME_MIME};\nStartupWMClass=${e.app}\n`,
     },
     {
-      file: `.local/share/nautilus/scripts/${copyLabel}${edition === 'remote' ? ' (Remote)' : ''}`, mode: 0o755,
+      file: `.local/share/nautilus/scripts/${copyLabel}`, mode: 0o755,
       text: `#!/bin/sh\n# Installed by ${e.app} (remove it from the app's File menu).\n[ $# -eq 0 ] && set -- "$PWD"\nexec ${shWord(exe)} --copy-webaitex-link "$@"\n`,
     },
     {
@@ -305,11 +305,11 @@ function linuxFiles({ edition, exe, icon, label, copyLabel = 'Copy WebAiTeX Link
 
 /**
  * The integration of this platform: { supported, installed(), install(), remove() }.
- * o: { platform, edition, exe (the packaged executable), appBundle (macOS),
+ * o: { platform, exe (the packaged executable), appBundle (macOS),
  *      icon, home, label ('Open in WebAiTeX'), entryLabel, run(cmd, args) -> Promise<{ code, stdout }> }
  */
 function integration(o) {
-  const { platform, edition, home, run } = o;
+  const { platform, home, run } = o;
   if (platform === 'win32') {
     const plan = windowsPlan(o);
     return {
@@ -333,7 +333,7 @@ function integration(o) {
   }
   if (platform === 'darwin') {
     const dir = path.join(home, 'Library', 'Services', `${o.label}.workflow`);
-    const copyName = `${o.copyLabel || 'Copy WebAiTeX Link'}${edition === 'remote' ? ' (Remote)' : ''}`;
+    const copyName = o.copyLabel || 'Copy WebAiTeX Link';
     const copyDir = path.join(home, 'Library', 'Services', `${copyName}.workflow`);
     const write = (d, files) => {
       for (const [rel, text] of Object.entries(files)) {
@@ -387,4 +387,4 @@ function integration(o) {
   };
 }
 
-module.exports = { EDITIONS, MIME, SCHEME_MIME, windowsPlan, macWorkflow, linuxFiles, integration, execWord };
+module.exports = { IDS, MIME, SCHEME_MIME, windowsPlan, macWorkflow, linuxFiles, integration, execWord };

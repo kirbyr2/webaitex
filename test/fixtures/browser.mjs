@@ -57,10 +57,14 @@ export async function launchBrowser(exe = findChrome()) {
    * the desktop app's bridge). intercept(url, method): answers the page's
    * requests itself, { status, headers, body } (a string or Buffer), or null to
    * let one through; with it, a page can be served from any origin, https too.
+   * context: a browser context from newContext() (its own storage, like
+   * another browser profile); languages: the browser's preferred languages
+   * (navigator.languages and Accept-Language), e.g. ['de-DE', 'de']; height:
+   * the desktop window's height (900).
    */
   let current = null; // the session of the page in front
-  async function newPage(url, { platform = null, phone = false, init = null, intercept = null } = {}) {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  async function newPage(url, { platform = null, phone = false, init = null, intercept = null, context = null, languages = null, height = 900 } = {}) {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', ...(context ? { browserContextId: context } : {}) });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
     // Input goes to the front page: a background page gets it only at its (throttled) next frame.
@@ -86,9 +90,10 @@ export async function launchBrowser(exe = findChrome()) {
       await call('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
     }
     // phone: a 390 × 844 touch screen (the phone layout).
-    await call('Emulation.setDeviceMetricsOverride', phone ? { width: 390, height: 844, deviceScaleFactor: 2, mobile: true } : { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+    await call('Emulation.setDeviceMetricsOverride', phone ? { width: 390, height: 844, deviceScaleFactor: 2, mobile: true } : { width: 1400, height, deviceScaleFactor: 1, mobile: false });
     if (phone) await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    if (platform === 'mac') await call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', platform: 'MacIntel' });
+    if (platform === 'mac') await call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', platform: 'MacIntel', ...(languages ? { acceptLanguage: languages.join(',') } : {}) });
+    else if (languages) await call('Emulation.setUserAgentOverride', { userAgent: (await send('Browser.getVersion')).userAgent, acceptLanguage: languages.join(',') });
     const page = {
       errors,
       async close() { await send('Target.closeTarget', { targetId }).catch(() => {}); },
@@ -164,6 +169,16 @@ export async function launchBrowser(exe = findChrome()) {
         await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x - 1, y: c.y - 1 });
         await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x, y: c.y });
       },
+      /** Mouse: press, move (with the left button held) and release, step by step. */
+      async mouseDown(x, y, { button = 'left' } = {}) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons: { left: 1, right: 2, middle: 4 }[button], clickCount: 1 }); },
+      async mouseMove(x, y, { buttons = 1 } = {}) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: buttons ? 'left' : 'none', buttons }); },
+      async mouseUp(x, y, { button = 'left' } = {}) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, buttons: 0, clickCount: 1 }); },
+      /** A key held down (text: what it types; repeat: an auto-repeat) and its release. */
+      async keyDown(key, code = key, keyCode = 0, { text = undefined, repeat = false, modifiers = 0 } = {}) {
+        await toFront();
+        await call('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, text, unmodifiedText: text, autoRepeat: repeat, modifiers });
+      },
+      async keyUp(key, code = key, keyCode = 0, { modifiers = 0 } = {}) { await toFront(); await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers }); },
       /** Type text into the focused element. */
       async type(text) { await toFront(); await call('Input.insertText', { text }); },
       /** A key press; modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift. */
@@ -186,5 +201,11 @@ export async function launchBrowser(exe = findChrome()) {
       try { fs.rmSync(profile, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
   }
-  return { newPage, close };
+  /** A new browser context: separate cookies and storage. */
+  async function newContext() {
+    const { browserContextId } = await send('Target.createBrowserContext', { disposeOnDetach: true });
+    return browserContextId;
+  }
+
+  return { newPage, newContext, close };
 }

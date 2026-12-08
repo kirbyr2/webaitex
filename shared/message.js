@@ -20,6 +20,7 @@
 // otherwise each unit references its images to show which are its own.
 
 import { noteUsesCapture } from './draftmodel.js';
+import { sentText, sentLines } from './texquote.js';
 
 export const EN_DASH = '–';
 export const SECTION_BREAK = '\n\n---\n\n';
@@ -27,7 +28,9 @@ export const SECTION_BREAK = '\n\n---\n\n';
 /** The location line of a Note: file:line(s), a PDF page, or its agent reply. */
 export function formatLocation(note) {
   if (note.reply && note.reply.ref) return note.reply.ref;
-  const s = note.source;
+  // A PDF Note quoting the TeX source: the lines of the part that is sent.
+  const sent = note.texSource && note.source && note.source.file ? sentLines(note) : null;
+  const s = sent ? { file: note.source.file, ...sent } : note.source;
   if (s && s.file && s.startLine) {
     const end = s.endLine && s.endLine !== s.startLine ? `${EN_DASH}${s.endLine}` : '';
     return `${s.file}:${s.startLine}${end}`;
@@ -40,6 +43,8 @@ export function formatLocation(note) {
 export function noteQuote(note) {
   if (noteUsesCapture(note)) return '';
   if (note.reply) return note.reply.quote || note.quote || '';
+  // A text or rectangle Note on a compiled paper: its TeX source, between the handles.
+  if (note.texSource && note.kind !== 'point') return sentText(note);
   if (note.kind === 'rect') {
     const fragment = note.texFragment && note.texFragment.trim();
     const meaningful = fragment && fragment.replace(/\\(?:begin|end)\{[^}]+\}|\\[[\]()]|[\s${}]/g, '');

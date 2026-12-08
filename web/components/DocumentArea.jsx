@@ -10,7 +10,7 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import {
   activateTab, closeTab, moveTab, updateTab, toolActionDone, getDraft, activeDraftId, noteOnDoc, errorToast, toast, sendDraft, targetAgent, openNoteAgent, validSplit, splitTab, focusSplitPane, setSplitRatio, copyText, scheduleWorkspaceSave, stepDocumentTab, openIndependentPreview,
-  savePdfMargins, tabFiles,
+  savePdfMargins, tabFiles, buildPaper,
 } from '../actions.js';
 import { DeletedBar } from './DeletedBar.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
@@ -136,6 +136,59 @@ export function TabBar() {
 
 const EMPTY_IDS = [];
 
+/** pdf.js's error for a PDF that isn't there (HTTP 404): not a damaged file. */
+const missingPdf = (e) => !!(e && (e.missing || e.name === 'MissingPDFException' || e.status === 404));
+
+/**
+ * A compiled paper's PDF that PDF.js can't open (any load error but a missing
+ * file): another writer may just be finishing it, so the viewer waits for the
+ * next change of the file (at most a few seconds) and tries once more. If that fails too, the pane says
+ * the PDF is damaged and offers Rebuild (latexmk -g; the result is published
+ * again). A later load that works clears it. Only for papers: a standalone PDF
+ * shows the error alone.
+ */
+function useDamagedPdf(tab, url, status) {
+  const pdfRel = status && status.pdfRel;
+  const [stage, setStage] = useState(null); // null | 'waiting' | 'damaged'
+  const [retry, setRetry] = useState(0);
+  const failedUrl = useRef(null);
+  const stageRef = useRef(null);
+  const fsChange = useStore((s) => (pdfRel ? s.fsChange : null));
+  const viewUrl = url && retry ? `${url}&retry=${retry}` : url;
+  useEffect(() => {
+    if (stage !== 'waiting' || !fsChange || !pdfRel) return;
+    if ((fsChange.paths || []).includes(pdfRel)) setRetry((n) => n + 1);
+  }, [fsChange]);
+  // No change at all (the file was left damaged): try again anyway after a while.
+  useEffect(() => {
+    if (stage !== 'waiting') return undefined;
+    const h = setTimeout(() => setRetry((n) => n + 1), 3000);
+    return () => clearTimeout(h);
+  }, [stage, retry]);
+  if (!status) return { viewUrl: url, onLoadResult: null, renderError: null };
+  // Load results arrive after renders: the stage is read from a ref, not a closure.
+  stageRef.current = stage;
+  const onLoadResult = (loaded, err) => {
+    const now = stageRef.current;
+    const set = (v) => { stageRef.current = v; setStage(v); };
+    if (!err) { failedUrl.current = null; if (now) set(null); return; }
+    if (missingPdf(err)) return;
+    if (now === null) { failedUrl.current = loaded; set('waiting'); return; }
+    if (now === 'waiting' && loaded !== failedUrl.current) set('damaged');
+  };
+  const renderError = (message) => {
+    if (stage === 'waiting') return <span hidden data-pdf-waiting />; // the last PDF that opened stays shown meanwhile
+    if (stage !== 'damaged') return <div class="pdf-error">{message}</div>;
+    return (
+      <div class="pdf-error pdf-damaged" role="alert" data-pdf-damaged>
+        <span>{t('The PDF is damaged, maybe because two builds wrote it at the same time.')}</span>
+        <button class="btn small" disabled={status.state === 'building'} onClick={() => buildPaper(tab.root, { force: true })}>{t('Rebuild')}</button>
+      </div>
+    );
+  };
+  return { viewUrl, onLoadResult, renderError };
+}
+
 function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, status, emptyMessage, findHighlights, onUserScroll }) {
   const draft = useStore((s) => getDraft(s));
   const activeNoteId = useStore((s) => s.activeNoteId);
@@ -144,6 +197,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
   const picked = useStore((s) => (s.elementSelection && s.elementSelection.draftId === activeDraftId(s) ? s.elementSelection.ids : EMPTY_IDS));
   const notes = useMemo(() => ((draft && draft.notes) || []).map((n, i) => ({ ...n, num: i + 1 })), [draft && draft.notes]);
   const apiRef = useRef(null);
+  const damaged = useDamagedPdf(tab, url, tab.type === 'paper' ? status : null);
   const [pageInfo, setPageInfo] = useState({ page: tab.page || 1, num: 0 });
   useEffect(() => { viewerApis.set(tab.id, apiRef); return () => { if (viewerApis.get(tab.id) === apiRef) viewerApis.delete(tab.id); }; }, [tab.id]);
 
@@ -210,7 +264,9 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
       {topAt && !(saved && btnAt) && <div class="pdf-corner pdf-corner-bottom"><ReturnControl key={topAt} kind="top" onReturn={toTop} onExpire={() => setTopAt(null)} /></div>}
       {saved && btnAt && <div class="pdf-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}
       <PdfViewer
-        url={url}
+        url={damaged.viewUrl}
+        onLoadResult={damaged.onLoadResult}
+        renderError={damaged.renderError}
         version={version}
         zoom={tab.zoom || 'fit-width'}
         onZoom={(z) => updateTab(tab.id, { zoom: z })}

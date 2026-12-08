@@ -1,10 +1,12 @@
 // Opening and creating projects beyond the repository browser:
 //   - project entries (.webaitex files): open them (repository browser, file
-//     tree, desktop apps) and create them (Create Project Entry dialog);
-//   - Electron Local: the home screen with native folder selection instead
-//     of the repository browser, File menu actions and Open Recent;
-//   - Electron Remote: folders and entries on this computer, translated with
-//     the local root (the folder that holds the same tree as the server root);
+//     tree, the desktop app) and create them (Create Project Entry dialog);
+//   - the desktop app: the home screen with native folder selection instead
+//     of the repository browser, File menu actions and Open Recent, for
+//     every server;
+//   - folders and entries of the desktop app's computer: the app asks the
+//     server to resolve them (POST /api/desktop/resolve: the native path, else
+//     the path relative to the local root) and hands over the answer;
 //   - a repository outside the root: Move into the root…;
 //   - folders and entries dropped on a desktop app's window.
 // The desktop bridge is window.webaitexDesktop (electron/src/shared/preload.js).
@@ -16,14 +18,14 @@ import { openRepo, openResolved, openTarget, openDirectoryWorkspace, closeRepo, 
 import { MoveDialog } from '../repository-browser/transfer.jsx';
 import { NewRepoScreen } from '../repository-browser/NewRepo.jsx';
 import { refreshBrowser } from '../repository-browser/core.js';
-import { desktop, desktopEdition } from '../desktop.js';
+import { desktop } from '../desktop.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { IconRepo, IconFolder, IconFile, IconPlus, IconRecent, IconMore } from './icons.jsx';
+import { agentName } from '../agentnames.js';
 
 const bridge = desktop;
-export { desktopEdition };
-/** Electron Local: projects are chosen with the system's dialogs (the server's files are this computer's). */
-export const nativeProjects = desktopEdition === 'local';
+/** The desktop app: projects are chosen with the system's dialogs (the server resolves what was chosen). */
+export const nativeProjects = !!desktop;
 
 export const ENTRY_EXT = '.webaitex';
 export const isEntryName = (name) => typeof name === 'string' && name.toLowerCase().endsWith(ENTRY_EXT);
@@ -147,7 +149,7 @@ function EntryForm({ d }) {
     if (!r) return;
     if (r.error) { showProblem({ title: t('This folder cannot be used'), body: t('The WebAiTeX server cannot reach this folder.'), paths: [[t('Folder'), r.native]] }); return; }
     try {
-      const info = await api.get('/api/fs/dir-info', { path: r.path, ...(r.distro ? { distro: r.distro } : {}) });
+      const info = await api.get('/api/fs/dir-info', { path: r.path });
       if (purpose === 'repo') {
         if (!info.repoRoot) { setError(t('{p} is not in a Git repository.', { p: r.path })); return; }
         set(info.repoRoot);
@@ -216,12 +218,12 @@ function EntryForm({ d }) {
 }
 
 // ---------------------------------------------------------------------------
-// Electron Local: folders chosen on this computer.
+// The desktop app: folders chosen on its computer, as the server resolved them.
 
-/** A folder from the system (Local): check it with the server, then open it. */
-async function openLocalFolder({ path, distro, native }) {
+/** A folder from the system: check it with the server, then open it. */
+async function openLocalFolder({ path, native }) {
   let info;
-  try { info = await api.get('/api/fs/dir-info', { path, ...(distro ? { distro } : {}) }); } catch (e) {
+  try { info = await api.get('/api/fs/dir-info', { path }); } catch (e) {
     showProblem({ title: t('This folder cannot be opened'), body: e.message, paths: [[t('Folder'), native || path]] });
     return;
   }
@@ -243,25 +245,17 @@ async function openLocalFolder({ path, distro, native }) {
     body: t('Initialize it as a Git repository, or let Codex or Claude Code work in this folder.'),
     paths: [[t('Folder'), info.path]],
     actions: [
-      { label: 'Codex', id: 'codex', run: () => openDirectoryWorkspace(info.path, 'codex') },
-      { label: 'Claude Code', id: 'claude', run: () => openDirectoryWorkspace(info.path, 'claude') },
+      { label: agentName('codex'), id: 'codex', run: () => openDirectoryWorkspace(info.path, 'codex') },
+      { label: agentName('claude'), id: 'claude', run: () => openDirectoryWorkspace(info.path, 'claude') },
       ...(info.writable ? [{ label: t('Initialize as Git repository…'), id: 'init', primary: true, run: () => setState({ newRepoDialog: { path: info.path } }) }] : []),
     ],
   });
 }
 
-async function openLocalEntry({ path, distro, native }) {
-  try { await api.get('/api/fs/dir-info', { path: parentOf(path), ...(distro ? { distro } : {}) }); } catch (e) {
-    showProblem({ title: t('This project entry cannot be opened'), body: e.message, paths: [[t('Project entry'), native || path]] });
-    return;
-  }
-  await openEntryFile(path);
-}
-
-async function newRepoAt({ path, distro, native, error }) {
-  if (error) { showProblem({ title: t('This folder cannot be used'), body: t('The WebAiTeX server cannot reach this folder.'), paths: [[t('Folder'), native]] }); return; }
+async function newRepoAt({ path, native, error }) {
+  if (error) { showProblem({ title: t('This folder cannot be used'), body: error, paths: [[t('Folder'), native]] }); return; }
   let info;
-  try { info = await api.get('/api/fs/dir-info', { path, ...(distro ? { distro } : {}) }); } catch (e) {
+  try { info = await api.get('/api/fs/dir-info', { path }); } catch (e) {
     showProblem({ title: t('This folder cannot be used'), body: e.message, paths: [[t('Folder'), native || path]] });
     return;
   }
@@ -314,7 +308,7 @@ async function openRecent(p) {
   await openRepo(p);
 }
 
-/** Electron Local's home screen: the system's folder dialogs instead of the repository browser. */
+/** The desktop app's home screen: the system's folder dialogs instead of the repository browser. */
 export function DesktopHome() {
   const recent = useStore((s) => s.desktopRecent || null);
   const linkError = useStore((s) => s.deepLinkError || null);
@@ -359,41 +353,21 @@ export function DesktopHome() {
 }
 
 // ---------------------------------------------------------------------------
-// Electron Remote: folders and entries on this computer, through the local
-// root (the folder on this computer that holds the same tree as the server
-// root). The app sends the path relative to the local root; the server
-// resolves it against its current root, so moving the tree on the server
-// only needs a new server root.
+// A folder or entry the app could not resolve before signing in: this page
+// asks its server now (the native path, else the path relative to the local
+// root; for an entry, the content the app read).
 
-const rootAction = () => (bridge && typeof bridge.showRootDialog === 'function' ? [{ label: t('Root…'), id: 'set-local-root', primary: true, run: () => bridge.showRootDialog() }] : []);
-
-/** A folder or entry on this computer, relative to the local root (Remote). */
-async function openRelative(req) {
+async function openUnresolved(req) {
   let r;
-  try { r = await api.get('/api/fs/resolve', { repo: req.rel, ...(req.open ? { file: req.open } : {}) }); } catch (e) {
-    const d = e.data || {};
-    showProblem({
-      title: d.reason === 'not-repo' ? t('This folder on the server is not a Git repository') : t('This project was not found on the server'),
-      body: d.reason === 'not-repo' ? null : t('It may not have synced yet, or it may have moved. Check that the local root holds the same tree as the server root.'),
-      paths: [[t('Folder on this computer'), req.localRepo || req.native], [t('Folder on the server'), d.path || req.rel]],
-      actions: [{ label: t('Browse the server'), id: 'browse-server', run: () => browseServer(d.path ? parentOf(d.path) : null) }, ...rootAction().map((a) => ({ ...a, primary: false }))],
-    });
-    return;
-  }
-  await openResolved(r);
-}
-
-function relativeProblem(req) {
-  if (req.reason === 'no-root' || req.reason === 'outside-root') {
-    showProblem({
-      title: req.reason === 'no-root' ? t('Set this computer’s root first') : t('This folder is outside this computer’s root'),
-      body: t('Electron Remote finds a local folder on the server through the local root: the folder on this computer that holds the same tree as the server root. Only folders and entries inside it can be opened.'),
-      paths: [[t('Target'), req.localRepo || req.native], [t('This computer’s root'), req.localRoot]],
-      actions: rootAction(),
-    });
-    return;
-  }
-  showProblem({ title: t('This project entry cannot be opened'), body: entryReasons()[req.reason] || req.reason, paths: [[t('Project entry'), req.native]] });
+  try { r = await api.post('/api/desktop/resolve', { native: req.native || null, rel: req.rel || null, isEntry: !!req.isEntry, entry: req.entry ?? null }); } catch (e) { errorToast(e); return; }
+  if (r.ok && r.kind === 'folder') { await openLocalFolder({ path: r.path, native: req.native }); return; }
+  if (r.ok) { await openTarget(r.repo, r.open || null); return; }
+  showProblem({
+    title: t('This folder is not on this server'),
+    body: t('The server can see neither the folder itself nor a folder at the same place under its root, relative to this computer’s root.'),
+    paths: [[t('Folder on this computer'), req.native], [t('Server root'), r.root], [t('This computer’s root'), bridge && bridge.localRoot ? (await bridge.localRoot().catch(() => ({}))).localRoot : null]],
+    actions: bridge && typeof bridge.showRootDialog === 'function' ? [{ label: t('Root…'), id: 'set-local-root', primary: true, run: () => bridge.showRootDialog() }] : [],
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -431,7 +405,6 @@ function systemProblem(req) {
   const body = {
     missing: t('It no longer exists.'),
     unsupported: t('Open a folder or a .webaitex project entry.'),
-    unreachable: t('The WebAiTeX server cannot reach this location. On Windows, choose a folder on a drive or inside the WSL distribution that runs WebAiTeX.'),
   }[req.reason] || req.reason;
   showProblem({ title: t('This item cannot be opened'), body, paths: [[t('Path'), req.native]] });
 }
@@ -440,9 +413,7 @@ async function handleRequest(req) {
   if (!req) return;
   if (req.kind === 'error') systemProblem(req);
   else if (req.kind === 'folder') await openLocalFolder(req);
-  else if (req.kind === 'entry') await openLocalEntry(req);
-  else if (req.kind === 'relative') await openRelative(req);
-  else if (req.kind === 'relative-error') relativeProblem(req);
+  else if (req.kind === 'resolve') await openUnresolved(req);
   else if (req.kind === 'target') await openTarget(req.repo, req.file || null);
 }
 

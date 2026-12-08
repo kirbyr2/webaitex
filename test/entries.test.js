@@ -172,8 +172,17 @@ test('folder checks and the recent list', async () => {
   r = await get('/api/fs/dir-info', { path: path.join(papers, 'plain') });
   assert.equal(r.data.repoRoot, null);
   assert.equal((await get('/api/fs/dir-info', { path: path.join(papers, 'nope') })).data.reason, 'missing');
-  r = await get('/api/fs/dir-info', { path: algebra, distro: 'Ubuntu' });
-  assert.deepEqual([r.status, r.data.reason], [400, 'wsl-distro'], 'a WSL path of a distribution the server is not in');
+  // The desktop app's open: a native path inside the root, else the path relative to the local root, else an error.
+  const inRoot = path.join(tmp, 'elsewhere', 'Thesis');
+  git(inRoot);
+  r = await post('/api/desktop/resolve', { native: inRoot });
+  assert.deepEqual([r.data.ok, r.data.kind, r.data.path, r.data.via], [true, 'folder', inRoot, 'native']);
+  r = await post('/api/desktop/resolve', { native: '/Users/mei/Sync/Thesis', rel: 'Thesis' });
+  assert.deepEqual([r.data.ok, r.data.path, r.data.via], [true, inRoot, 'relative'], 'a synced root: the relative path');
+  r = await post('/api/desktop/resolve', { native: algebra });
+  assert.deepEqual([r.data.ok, r.data.reason, r.data.root], [false, 'not-found', path.join(tmp, 'elsewhere')], 'outside the root');
+  r = await post('/api/desktop/resolve', { native: '/Users/mei/Sync/Thesis/x.webaitex', rel: 'Thesis/x.webaitex', isEntry: true, entry: '{"repository":".","open":"main.tex"}' });
+  assert.deepEqual([r.data.ok, r.data.kind, r.data.repo, r.data.open], [true, 'entry', inRoot, 'main.tex'], 'an entry not on the server: the sent content');
 
   await post('/api/repo/open', { repo: algebra });
   await post('/api/repo/open', { repo: path.join(papers, 'Math') });

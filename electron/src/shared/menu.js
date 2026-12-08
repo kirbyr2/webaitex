@@ -1,4 +1,4 @@
-// The native application menu, per platform and edition (pure: returns an
+// The native application menu, per platform (pure: returns an
 // Electron menu template, so it can be tested without Electron).
 //
 // WebAiTeX's configurable actions (Settings → Keyboard shortcuts) appear in
@@ -24,6 +24,8 @@ const PAGE_ACTIONS = {
 const FIXED_KEYS = { save: 'Mod+S', find: 'Mod+F', print: 'Mod+P' };
 /** View → Appearance: Electron's nativeTheme.themeSource values, like Chrome's Mode. */
 const APPEARANCES = ['system', 'light', 'dark'];
+/** View → Language: System default, then each language in its own name (web/i18n.js has the same list). */
+const LANGUAGE_NAMES = { en: 'English', zh: '简体中文', 'zh-Hant': '繁體中文', ja: '日本語', fr: 'Français', de: 'Deutsch' };
 
 /**
  * A WebAiTeX key string ('Mod+Ctrl+J'; Mod = Command on macOS, Ctrl elsewhere;
@@ -63,7 +65,6 @@ function nativeShortcuts({ platform, t }) {
 /**
  * @param {object} o
  * @param {string} o.platform  process.platform
- * @param {'local'|'remote'} o.edition
  * @param {string} o.appName
  * @param {(key: string, vars?: object) => string} o.t
  * @param {object} [o.page]  the focused window's report: { enabled: { id: bool }, bindings: { id: keys | null } }
@@ -72,11 +73,16 @@ function nativeShortcuts({ platform, t }) {
  * @param {boolean} [o.openInNewWindow]  Open projects in a new window
  * @param {'system'|'light'|'dark'} [o.appearance]  View → Appearance (this computer's choice)
  * @param {object} [o.projects]  { recent: [{ label, path }], integration: { available, installed } }
- * @param {object} o.actions  click handlers: about, page(id), newWindow, openLink, changeServer, root, closeWindow,
- *   toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground, setSystemNotifications, setAppearance(value),
- *   and for projects openFolder, openEntry, newRepo, createEntry (Local), openRecent(path), clearRecent (Local), setIntegration(on)
+ * @param {object[]} [o.servers]  the saved servers: [{ id, label }] (label: kind icon and address)
+ * @param {string|null} [o.currentServer]  the focused window's server (File → Servers' check mark)
+ * @param {string|null} [o.language]  View → Language: the choice (null: System default)
+ * @param {boolean} [o.serverLog]  the focused window's server was started by the app (Show Server Log)
+ * @param {object} o.actions  click handlers: about, page(id), newWindow, newWindowOn(id), switchServer(id), manageServers,
+ *   openLink, root, closeWindow, toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground,
+ *   setSystemNotifications, setAppearance(value), setLanguage(code | null),
+ *   and for projects openFolder, openEntry, newRepo, createEntry, openRecent(path), clearRecent, setIntegration(on)
  */
-function buildMenuTemplate({ platform, edition, appName, t, actions, page = null, keepInBackground = false, systemNotifications = true, openInNewWindow = false, projects = null, appearance = 'system' }) {
+function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInBackground = false, systemNotifications = true, openInNewWindow = false, projects = null, appearance = 'system', servers = [], currentServer = null, language = null, serverLog = false }) {
   const mac = platform === 'darwin';
   const sep = { type: 'separator' };
   const app = { app: appName };
@@ -104,29 +110,33 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, page = null
   if (actions.setSystemNotifications) settingsItems.push({ id: 'system-notifications', type: 'checkbox', label: t('showSystemNotifications'), checked: !!systemNotifications, click: (item) => actions.setSystemNotifications(item.checked) });
 
   const fileItems = [];
-  if (actions.newWindow) fileItems.push({ id: 'new-window', label: t('newWindow'), accelerator: mac ? 'Command+N' : 'Ctrl+Shift+N', click: actions.newWindow }, sep);
+  const serverItems = (prefix, click, checked) => (servers.length
+    ? servers.map((sv) => ({ id: `${prefix}-${sv.id}`, label: plain(sv.label), ...(checked ? { type: 'checkbox', checked: sv.id === currentServer } : {}), click: () => click(sv.id) }))
+    : [{ id: `${prefix}-none`, label: t('noServers'), enabled: false }]);
+  if (actions.newWindow) {
+    fileItems.push({ id: 'new-window', label: t('newWindow'), accelerator: mac ? 'Command+N' : 'Ctrl+Shift+N', click: actions.newWindow });
+    if (actions.newWindowOn) fileItems.push({ id: 'new-window-on', label: t('newWindowOnServer'), submenu: serverItems('new-window-on', actions.newWindowOn, false) });
+    fileItems.push(sep);
+  }
   const p = projects || {};
-  const local = edition === 'local';
   if (actions.openFolder) {
-    fileItems.push({ id: 'open-folder', label: t(local ? 'openFolder' : 'openSyncedFolder'), click: actions.openFolder });
-    fileItems.push({ id: 'open-entry', label: t(local ? 'openEntry' : 'openSyncedEntry'), click: actions.openEntry });
-    if (local) {
-      const recent = (p.recent || []).slice(0, 10);
-      fileItems.push({
-        id: 'open-recent',
-        label: t('openRecent'),
-        submenu: [
-          ...(recent.length
-            ? recent.map((r, i) => ({ id: `recent-${i}`, label: plain(r.label), toolTip: r.path, click: () => actions.openRecent(r.path) }))
-            : [{ id: 'recent-none', label: t('noRecent'), enabled: false }]),
-          sep,
-          { id: 'clear-recent', label: t('clearRecent'), enabled: recent.length > 0, click: actions.clearRecent },
-        ],
-      });
-    }
+    fileItems.push({ id: 'open-folder', label: t('openFolder'), click: actions.openFolder });
+    fileItems.push({ id: 'open-entry', label: t('openEntry'), click: actions.openEntry });
+    const recent = (p.recent || []).slice(0, 10);
+    fileItems.push({
+      id: 'open-recent',
+      label: t('openRecent'),
+      submenu: [
+        ...(recent.length
+          ? recent.map((r, i) => ({ id: `recent-${i}`, label: plain(r.label), toolTip: r.path, click: () => actions.openRecent(r.path) }))
+          : [{ id: 'recent-none', label: t('noRecent'), enabled: false }]),
+        sep,
+        { id: 'clear-recent', label: t('clearRecent'), enabled: recent.length > 0, click: actions.clearRecent },
+      ],
+    });
   }
   if (actions.openLink) fileItems.push({ id: 'open-link', label: t('openLink'), click: actions.openLink });
-  if (actions.openFolder && local) {
+  if (actions.openFolder) {
     fileItems.push(sep);
     fileItems.push({ id: 'new-repo', label: t('newRepo'), click: actions.newRepo });
     fileItems.push({ id: 'create-entry', label: t('createEntry'), click: actions.createEntry });
@@ -137,8 +147,13 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, page = null
   // This computer's settings (the menu bar is their only place).
   fileItems.push(sep);
   if (!mac) fileItems.push(pageItem('openSettings'));
-  if (edition === 'remote' && actions.root) fileItems.push({ id: 'root', label: t('root'), click: actions.root });
-  if (edition === 'remote') fileItems.push({ id: 'change-server', label: t('changeServer'), click: actions.changeServer });
+  if (actions.switchServer) {
+    fileItems.push({
+      id: 'servers', label: t('servers'),
+      submenu: [...serverItems('server', actions.switchServer, true), sep, { id: 'manage-servers', label: t('manageServers'), click: actions.manageServers }],
+    });
+  }
+  if (actions.root) fileItems.push({ id: 'root', label: t('root'), enabled: !!currentServer, click: actions.root });
   if (actions.openFolder && actions.setIntegration) {
     const ig = p.integration || {};
     fileItems.push({
@@ -191,7 +206,17 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, page = null
     ...(actions.setAppearance ? [{
       id: 'appearance', label: t('appearance'),
       submenu: APPEARANCES.map((v) => ({ id: `appearance-${v}`, type: 'radio', label: t(`appearance_${v}`), checked: (APPEARANCES.includes(appearance) ? appearance : 'system') === v, click: () => actions.setAppearance(v) })),
-    }, sep] : []),
+    }] : []),
+    // This device's language, for every server and window (no server keeps it).
+    ...(actions.setLanguage ? [{
+      id: 'language', label: t('language'),
+      submenu: [
+        { id: 'language-system', type: 'radio', label: t('languageSystem'), checked: !language, click: () => actions.setLanguage(null) },
+        sep,
+        ...Object.entries(LANGUAGE_NAMES).map(([code, name]) => ({ id: `language-${code}`, type: 'radio', label: name, checked: language === code, click: () => actions.setLanguage(code) })),
+      ],
+    }] : []),
+    sep,
     { id: 'devtools', label: t('toggleDevTools'), click: actions.toggleDevTools },
   ];
 
@@ -205,7 +230,7 @@ function buildMenuTemplate({ platform, edition, appName, t, actions, page = null
     { id: 'report-issue', label: t('reportIssue'), click: actions.reportIssue },
     { id: 'github', label: t('github'), click: actions.github },
   ];
-  if (edition === 'local') helpItems.push(sep, { id: 'server-log', label: t('showServerLog'), click: actions.showServerLog });
+  if (actions.showServerLog) helpItems.push(sep, { id: 'server-log', label: t('showServerLog'), enabled: !!serverLog, click: actions.showServerLog });
   if (!mac) helpItems.push(sep, { id: 'about', label: t('about', app), click: actions.about });
 
   const template = [];
@@ -266,4 +291,4 @@ function dockMenuTemplate({ t, windows = [], actions }) {
   ];
 }
 
-module.exports = { APPEARANCES, buildMenuTemplate, dockMenuTemplate, toAccelerator, nativeShortcuts, cleanReport, PAGE_ACTIONS, FIXED_KEYS };
+module.exports = { APPEARANCES, LANGUAGE_NAMES, buildMenuTemplate, dockMenuTemplate, toAccelerator, nativeShortcuts, cleanReport, PAGE_ACTIONS, FIXED_KEYS };

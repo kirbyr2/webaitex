@@ -14,11 +14,11 @@ const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
  * An app: a server per origin ({ version, desktopVersion }, changeable), a
  * window that is visible or not, and the windows the notice opened.
  */
-function harness({ desktop = '0.3.0', servers = { 'https://a.example': { version: '0.3.1', desktopVersion: '0.3.1' } }, edition = 'remote' } = {}) {
+function harness({ desktop = '0.3.0', servers = { 'https://a.example': { version: '0.3.1', desktopVersion: '0.3.1' } } } = {}) {
   const shown = []; // { kind, state, answer(action) }
   let fronts = 0;
   let visible = true;
-  const ignored = {}; // origin (Remote) or 'local' -> required version
+  const ignored = {}; // origin -> required version (each saved server keeps its own)
   const versions = createVersionTracker({
     appVersion: desktop,
     fetchImpl: async (url) => {
@@ -28,7 +28,7 @@ function harness({ desktop = '0.3.0', servers = { 'https://a.example': { version
     },
     onChecked: (state) => notice.checked(state),
   });
-  const key = (state) => (edition === 'remote' ? state.origin : 'local');
+  const key = (state) => state.origin;
   const notice = createNotice({
     present: (state, kind) => new Promise((resolve) => shown.push({ kind, state, answer: resolve })),
     front: () => { fronts += 1; },
@@ -108,7 +108,7 @@ test('a server version change while the app runs shows it again (and a newly mis
   assert.equal(h.shown.length, 2, 'still mismatching, another version');
 });
 
-test('Ignore This Version stops it until the required version changes; per server for Remote', async () => {
+test('Ignore This Version stops it until the required version changes; per server', async () => {
   const h = harness({ servers: { 'https://a.example': { version: '0.3.1', desktopVersion: '0.3.1' }, 'https://b.example': { version: '0.3.1', desktopVersion: '0.3.1' } } });
   await h.launch();
   await h.answer('ignore');
@@ -131,16 +131,6 @@ test('Ignore This Version stops it until the required version changes; per serve
   await settle();
   assert.equal(h.shown.length, 3);
   assert.equal(h.shown[2].state.required, '0.3.2');
-});
-
-test('Ignore for Electron Local: one setting for the app', async () => {
-  const h = harness({ edition: 'local' });
-  await h.launch();
-  await h.answer('ignore');
-  assert.deepEqual(h.ignored, { local: '0.3.1' });
-  await h.hide();
-  await h.returnFromBackground();
-  assert.equal(h.shown.length, 1);
 });
 
 test('two windows: one notice; another event while it is open brings it to the front', async () => {

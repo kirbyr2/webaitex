@@ -8,6 +8,8 @@ import { useStore, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { openDirectoryWorkspace, repoCreationPrompt, errorToast, toast } from '../actions.js';
 import { IconCodex, IconClaude } from '../components/icons.jsx';
+import { agentName } from '../agentnames.js';
+import { AgentIcon } from '../components/AgentIcon.jsx';
 
 /**
  * The New Git Repository screen: initialize the shown directory, or start a
@@ -73,7 +75,7 @@ export function NewRepoScreen({ listing, onBack, onDone }) {
             const prompt = repoCreationPrompt({ folder: listing.path, name, gitignore: giValue, latexmkrc: withRc ? rcValue : null });
             onDone(null);
             openDirectoryWorkspace(listing.path, a, { prompt });
-          }}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {a === 'codex' ? 'Codex' : 'Claude Code'}</button>
+          }}><AgentIcon agent={a} size={15} /> {agentName(a)}</button>
         ))}
       </div>
       <button class="btn ghost small" onClick={onBack}>{t('Cancel')}</button>

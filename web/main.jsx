@@ -7,7 +7,7 @@ import './styles.css';
 import './tooltip.js';
 import { api, live, setUnauthorizedHandler } from './api.js';
 import { initState, useStore, setState, getState } from './store.js';
-import { browserLanguage } from './i18n.js';
+import { deviceLanguage, watchLanguage } from './i18n.js';
 import { loadSettings, loadCapabilities, openFromUrl, handleLive, scheduleWorkspaceSave } from './actions.js';
 import { Workbench } from './components/Workbench.jsx';
 import { Login, Dialog, Toasts, Lightbox, pageOutboundIp } from './components/Chrome.jsx';
@@ -44,7 +44,7 @@ async function boot() {
   setState({ authInfo: mode });
   const a = mode.mode === 'local' ? mode : await api.post('/api/session/visit', { browserIp: await pageOutboundIp() });
   // The server's version, shown before sign-in too (kept when a later 401 replaces auth).
-  setState({ auth: a, serverVersion: mode.version || a.version || getState().serverVersion || null, settings: { ...getState().settings, language: browserLanguage() } });
+  setState({ auth: a, serverVersion: mode.version || a.version || getState().serverVersion || null, settings: { ...getState().settings, language: deviceLanguage() } });
   rememberLoadedVersion(mode.version || a.version);
   if (!a.authenticated) return;
   await loadSettings();
@@ -126,14 +126,15 @@ function App() {
 // A share link (/s/<uuid>) opens the guest reader: no workbench, no sign-in.
 watchMobile();
 const shareMatch = /^\/s\/([0-9a-fA-F-]{36})\/?$/.exec(location.pathname);
-// The browser page of Electron Remote's passkey sign-in (no workbench, no sign-in of its own).
+// The browser page of the desktop app's passkey sign-in (no workbench, no sign-in of its own).
 const handoffId = new URLSearchParams(location.search).get('passkey-handoff');
 if (shareMatch) {
   render(<><ShareApp id={shareMatch[1].toLowerCase()} /><Toasts /></>, document.getElementById('app'));
 } else if (handoffId && /^[A-Za-z0-9_-]{10,64}$/.test(handoffId)) {
-  setState({ settings: { ...getState().settings, language: browserLanguage() } });
+  watchLanguage();
   render(<><PasskeyHandoffPage id={handoffId} /><Toasts /></>, document.getElementById('app'));
 } else {
+  watchLanguage();
   render(<App />, document.getElementById('app'));
   boot().catch((e) => { console.error(e); setState({ auth: { authenticated: false } }); });
 }

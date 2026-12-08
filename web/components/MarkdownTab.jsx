@@ -30,6 +30,7 @@ import { toggleElementSelection } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 import { isMac, keyLabel, keyBinding } from '../prefs.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
+import { agentName } from '../agentnames.js';
 
 const BASE_FONT = 15;
 
@@ -722,7 +723,7 @@ function MarkdownChanges({ tab }) {
   const head = (
     <div class="dock-head">
       <span class="dock-title">{t('Changes in the latest round')}</span>
-      {data && data.round && <span class="muted small">{(data.round.agent === 'claude' ? 'Claude Code' : 'Codex')} · {new Date(data.round.endedAt).toLocaleString()}</span>}
+      {data && data.round && <span class="muted small">{agentName(data.round.agent)} · {new Date(data.round.endedAt).toLocaleString()}</span>}
       <span class="spacer" />
       {data && data.change && <button class={`btn small ${showSource ? 'on' : ''}`} onClick={() => setShowSource(!showSource)}>{showSource ? t('Rendered first') : t('Source first')}</button>}
       <button class="btn icon tiny" title={t('Close')} aria-label={t('Close the comparison')} onClick={close}>×</button>

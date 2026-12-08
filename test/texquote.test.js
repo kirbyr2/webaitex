@@ -1,0 +1,127 @@
+// PDF Notes quote the TeX source (shared/texquote.js): the first and last
+// words located in the SyncTeX lines, edges that never cut a command or a
+// math span, a rectangle completing a display, the handles' movement, what
+// noteQuote sends and its location line; and the text inside a rectangle
+// from measured character boxes (web/pdf/recttext.js). Run with `npm test`.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildSourceQuote, moveHandle, quoteUnits, protectedSpans, safeRange, sentText, sentLines, rangeAdjusted, refreshSourceQuote } from '../shared/texquote.js';
+import { noteQuote, formatLocation, buildMessage } from '../shared/message.js';
+import { textInBoxes } from '../web/pdf/recttext.js';
+
+const FILE = [
+  '\\section{Intro}', //                       1
+  'Some words before the passage.', //         2
+  'We study the conformal', //                 3
+  'maps of \\cite{Ahl66} and the', //          4
+  'equation $x^2+y$ which is nice.', //        5
+  '\\begin{equation}', //                      6
+  '  a = b + c', //                            7
+  '\\end{equation}', //                        8
+  'After the display we conclude.', //         9
+  'Line ten.', //                             10
+];
+const quoted = (q) => q.texSource.text.slice(q.texSource.qs, q.texSource.qe);
+const note = (q, extra = {}) => ({ kind: 'text', page: 1, quote: 'pdf text', source: { file: 'main.tex', startLine: q.startLine, endLine: q.endLine }, texSource: q.texSource, texRange: null, ...extra });
+
+test('a text Note quotes the source from its first to its last word, across hyphenation, with no command or math cut', () => {
+  const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 5, quote: 'the confor-\nmal maps of [1] and the equation x2 + y' });
+  assert.equal(quoted(q), 'the conformal\nmaps of \\cite{Ahl66} and the\nequation $x^2+y$');
+  assert.deepEqual([q.startLine, q.endLine], [3, 5]);
+  // A selection starting inside the citation takes the whole command.
+  const c = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 4, to: 4, quote: 'Ahl66] and' });
+  assert.equal(quoted(c), '\\cite{Ahl66} and');
+  // The snapshot holds five lines each way.
+  assert.equal(q.texSource.line, 1);
+  assert.equal(q.texSource.text.split('\n').length, 10);
+});
+
+test('when the words cannot be found the quotation is the whole lines; a rectangle completes a display formula', () => {
+  const none = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 4, quote: '∑ ∫' });
+  assert.equal(quoted(none), 'We study the conformal\nmaps of \\cite{Ahl66} and the');
+  const rect = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 7, to: 8, quote: 'a = b + c', rect: true });
+  assert.equal(quoted(rect), '\\begin{equation}\n  a = b + c\n\\end{equation}');
+  const across = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 5, to: 8, quote: 'which is nice. a = b + c', rect: true });
+  assert.equal(quoted(across), 'which is nice.\n\\begin{equation}\n  a = b + c\n\\end{equation}');
+});
+
+test('protected spans and safe edges', () => {
+  const t = 'a $x+\\alpha$ and \\emph{some $y$ words} end \\[ z \\] %$ comment\nnext';
+  const spans = protectedSpans(t);
+  const has = (s) => spans.some((p) => t.slice(p.start, p.end) === s);
+  assert.ok(has('$x+\\alpha$') && has('\\emph{some $y$ words}') && has('\\[ z \\]'));
+  assert.ok(!spans.some((p) => t.slice(p.start, p.end).includes('comment')), 'a comment opens no math');
+  const i = t.indexOf('+');
+  assert.equal(t.slice(...safeRange(t, i, i + 1)), '$x+\\alpha$');
+  const j = t.indexOf('some');
+  assert.equal(t.slice(...safeRange(t, j, j + 4)), '\\emph{some $y$ words}');
+});
+
+test('handles snap to words and tokens, never cross, never leave the stored context; the keyboard moves by one word', () => {
+  const text = 'one two \\cite{x} three $a+b$ four';
+  const units = quoteUnits(text).map((u) => text.slice(u.start, u.end));
+  assert.deepEqual(units, ['one', 'two', '\\cite{x}', 'three', '$a+b$', 'four']);
+  const at = (w) => text.indexOf(w);
+  let r = [at('two'), at('four') + 4];
+  r = moveHandle(text, r, 'start', at('cite') + 2); // inside the command: snaps to a stop
+  assert.ok([at('\\cite'), at('three')].includes(r[0]));
+  r = moveHandle(text, r, 'start', text.length); // past the end handle: stops before it
+  assert.equal(r[0], at('four'));
+  assert.equal(text.slice(...r), 'four');
+  r = moveHandle(text, r, 'end', 0); // the end handle cannot pass the start
+  assert.equal(text.slice(...r), 'four');
+  r = moveHandle(text, r, 'start', { step: -1 });
+  assert.equal(text.slice(...r), '$a+b$ four');
+  r = moveHandle(text, r, 'end', { step: 1 }); // nothing beyond the stored text
+  assert.equal(r[1], text.length);
+  r = moveHandle(text, [at('two'), at('two') + 3], 'start', -50);
+  assert.equal(r[0], 0, 'outward to the start of the stored context');
+});
+
+test('noteQuote sends the source for text and rectangle Notes, only the range when there is one; the location line follows', () => {
+  const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 5, quote: 'study the confor- mal maps of [1] and the equation x2 + y which' });
+  const n = note(q);
+  assert.equal(noteQuote(n), 'study the conformal\nmaps of \\cite{Ahl66} and the\nequation $x^2+y$ which');
+  assert.equal(formatLocation(n), 'main.tex:3–5');
+  assert.equal(noteQuote({ ...n, kind: 'rect' }), noteQuote(n));
+  // Narrower: only "maps of \cite{Ahl66}".
+  const text = q.texSource.text;
+  const narrow = { ...n, texRange: [text.indexOf('maps'), text.indexOf('} and') + 1] };
+  assert.equal(noteQuote(narrow), 'maps of \\cite{Ahl66}');
+  assert.equal(formatLocation(narrow), 'main.tex:4');
+  assert.deepEqual(sentLines(narrow), { startLine: 4, endLine: 4 });
+  assert.ok(rangeAdjusted(narrow) && !rangeAdjusted(n));
+  // Wider than the initial quotation: into the context.
+  const wide = { ...n, texRange: [text.indexOf('Some'), q.texSource.qe] };
+  assert.ok(noteQuote(wide).startsWith('Some words before the passage.\nWe study'));
+  assert.equal(formatLocation(wide), 'main.tex:2–5');
+  assert.match(buildMessage({ notes: [narrow] }).text, /^main\.tex:4\n> maps of \\cite\{Ahl66\}$/);
+  assert.equal(sentText(narrow), 'maps of \\cite{Ahl66}');
+});
+
+test('without source a Note quotes the PDF text; Use screenshot still replaces the quotation', () => {
+  assert.equal(noteQuote({ kind: 'text', quote: 'plain pdf text', source: null }), 'plain pdf text');
+  assert.equal(noteQuote({ kind: 'rect', quote: 'box text', texFragment: '' }), 'box text');
+  const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 3, quote: 'conformal' });
+  const shot = note(q, { kind: 'rect', useScreenshot: true, capture: { uuid: 'u', mime: 'image/png' } });
+  assert.equal(noteQuote(shot), '');
+});
+
+test('saving in Edit code here refreshes the snapshot over the same lines and resets the range', () => {
+  const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 3, quote: 'study the conformal' });
+  const saved = FILE.slice();
+  saved[2] = 'We carefully study the conformal';
+  const r = refreshSourceQuote(q.texSource, saved);
+  assert.equal(r.text.slice(r.qs, r.qe), 'study the conformal', 'the same words, found again');
+  assert.match(r.text, /We carefully study the conformal/);
+  assert.equal(r.line, q.texSource.line);
+});
+
+test('textInBoxes: measured character boxes keep exactly the characters whose centres are inside; the estimate without them', () => {
+  // "iiiiWWWW": narrow i's, wide W's. The estimate spreads the width evenly.
+  const chars = [...'iiii'].map((_, k) => ({ x: k * 2, w: 2 })).concat([...'WWWW'].map((_, k) => ({ x: 8 + k * 10, w: 10 })));
+  const item = { str: 'iiiiWWWW', x: 0, y: 0, w: 48, h: 10, base: 10 };
+  const rect = { x: 0, y: -1, w: 14, h: 12 };
+  assert.equal(textInBoxes([{ ...item, chars }], rect), 'iiiiW');
+  assert.equal(textInBoxes([item], rect), 'ii', 'the estimate (6 px per character) differs');
+});

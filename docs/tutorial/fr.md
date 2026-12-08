@@ -10,7 +10,7 @@ Ce guide décrit les **valeurs par défaut de l’installation**. Pour voir ou m
 | --- | --- | --- |
 | PDF ou aperçu Markdown en mode **Pointeur** | Lire, suivre les liens, sélectionner du texte | Écrire une Note aussitôt : dans un texte sélectionné, elle cite la sélection ; ailleurs, elle insère une Note à cet endroit (le clic du milieu fait de même) |
 | Source TeX ou Markdown en **Édition normale** | Placer le curseur, sélectionner du texte | Le menu du navigateur. Les Notes du source utilisent le bouton du milieu et **Maj** (voir plus bas) |
-| Citation bleue d’une Note dépliée | Sélectionner et copier | **Modifier le code ici** au mot sous le pointeur (laissez le pointeur un instant sur un mot pour le voir) |
+| Citation bleue d’une Note dépliée | Sélectionner et copier. Sur un PDF compilé, la citation est le source TeX, réduit à la sélection : faites glisser vers l’intérieur les poignées à ses extrémités pour envoyer moins, ou appuyez sur l’une pour voir le texte autour et faites-la glisser vers l’extérieur pour envoyer plus ; **⟲ Réinitialiser** la rétablit. | **Modifier le code ici** au mot sous le pointeur (laissez le pointeur un instant sur un mot pour le voir) |
 | Ailleurs dans une Note dépliée | Chaque partie garde son action ; la partie vide de l’en-tête replie la carte ou masque la fenêtre | Rien de particulier : un clic droit ne replie jamais une Note |
 | Bouton **Envoyer** du chat | Envoyer le brouillon (chevron : options d’envoi) | Ouvrir les options d’envoi |
 | Sélecteur de modèle du chat | Modèle, effort et vitesse | Liste complète des modèles |
@@ -55,7 +55,7 @@ Survolez un bouton un instant : son info-bulle indique l’action du clic gauche
 Restez en mode **Pointeur**.
 
 1. **Citer une phrase :** glissez dessus avec le bouton du milieu, ou maintenez **Maj** et glissez avec le bouton gauche. Le texte se surligne au fur et à mesure ; relâchez pour ouvrir sa Note. Pour citer un texte déjà sélectionné, faites un clic droit, un clic du milieu ou **Maj + clic gauche** dedans ; hors sélection, le même clic insère une Note à cet endroit.
-2. **Encadrer une équation :** tracez un cadre avec le bouton droit, ou maintenez **Espace** et glissez avec le bouton gauche. Le rectangle suit le pointeur ; relâchez pour ouvrir sa Note. Maintenir Espace ne fait pas défiler la page.
+2. **Encadrer une équation :** tracez un cadre avec le bouton droit, ou maintenez **Espace** et glissez avec le bouton gauche. Le rectangle suit le pointeur ; relâchez pour ouvrir sa Note. Maintenir Espace ne fait pas défiler la page. Sur un PDF compilé, sa citation est le source TeX des mots dans le rectangle, réduit de la même façon que celle d’une Note de texte.
 3. **La touche peut venir après.** Commencez un glissement gauche ordinaire de A à B, puis appuyez sur **Maj** : le texte de A à B se surligne aussitôt, même si le pointeur ne bouge plus. Avec **Espace**, c’est le rectangle A–B qui apparaît. Une fois le geste lancé, relâcher la touche en avance ne l’annule pas.
 4. **Annulez** avec **Échap** avant de relâcher le bouton. Rien n’est créé.
 

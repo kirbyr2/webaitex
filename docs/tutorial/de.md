@@ -10,7 +10,7 @@ Diese Anleitung beschreibt die **Standards der Installation**. Um die aktiven Be
 | --- | --- | --- |
 | PDF- oder Markdown-Vorschau im Modus **Zeiger** | Lesen, Links folgen, Text auswählen | Sofort eine Notiz schreiben: in markiertem Text zitiert sie die Auswahl, anderswo fügt sie an dieser Stelle eine Notiz ein (ein Mittelklick ebenso) |
 | TeX- oder Markdown-Quelltext in **Normales Bearbeiten** | Cursor setzen, Text auswählen | Das eigene Menü des Browsers. Quelltext-Notizen nutzen die mittlere Taste und **Umschalt** (siehe unten) |
-| Blaues Zitat einer ausgeklappten Notiz | Text auswählen und kopieren | **Code hier bearbeiten** beim Wort unter dem Zeiger (Zeiger kurz auf einem Wort ruhen lassen, um das zu sehen) |
+| Blaues Zitat einer ausgeklappten Notiz | Text auswählen und kopieren. Bei einem kompilierten PDF ist das Zitat der TeX-Quelltext, auf die Auswahl gekürzt: Ziehen Sie die Griffe an seinen Enden nach innen, um weniger zu senden, oder drücken Sie einen, um den Text darum zu sehen, und ziehen Sie nach außen, um mehr zu senden; **⟲ Zurücksetzen** stellt es wieder her. | **Code hier bearbeiten** beim Wort unter dem Zeiger (Zeiger kurz auf einem Wort ruhen lassen, um das zu sehen) |
 | Rest einer ausgeklappten Notiz | Jeder Teil behält seine Aktion; der leere Teil der Kopfzeile klappt die Karte ein bzw. blendet das Popup aus | Nichts Besonderes: Ein Rechtsklick klappt eine Notiz nie ein |
 | Schaltfläche **Senden** im Chat | Entwurf senden (Pfeil: Sendeoptionen) | Sendeoptionen öffnen |
 | Modellauswahl im Chat | Modell, Aufwand und Geschwindigkeit | Vollständige Modellliste |
@@ -55,7 +55,7 @@ Halten Sie den Zeiger kurz über eine Schaltfläche: Der Tooltip nennt die Aktio
 Bleiben Sie im Modus **Zeiger**.
 
 1. **Einen Satz zitieren:** Ziehen Sie mit der mittleren Taste darüber oder halten Sie **Umschalt** und ziehen mit der linken Taste. Der Text wird beim Ziehen hervorgehoben; beim Loslassen öffnet sich seine Notiz. Um bereits markierten Text zu zitieren, klicken Sie rechts, mit der Mitte oder mit **Umschalt + Linksklick** hinein; außerhalb der Auswahl fügt derselbe Klick an dieser Stelle eine Notiz ein.
-2. **Formel einrahmen:** mit der rechten Taste einen Rahmen ziehen, oder die **Leertaste** halten und mit links ziehen. Das Rechteck folgt dem Zeiger; beim Loslassen öffnet sich seine Notiz. Das Halten der Leertaste scrollt die Seite nicht.
+2. **Formel einrahmen:** mit der rechten Taste einen Rahmen ziehen, oder die **Leertaste** halten und mit links ziehen. Das Rechteck folgt dem Zeiger; beim Loslassen öffnet sich seine Notiz. Das Halten der Leertaste scrollt die Seite nicht. Bei einem kompilierten PDF ist ihr Zitat der TeX-Quelltext der Wörter im Rechteck, genauso gekürzt wie bei einer Text-Notiz.
 3. **Die Taste darf später kommen.** Ziehen Sie normal mit links von A nach B und drücken Sie dann **Umschalt**: Der Text von A bis B wird sofort hervorgehoben, auch wenn der Zeiger stillsteht. Mit der **Leertaste** erscheint stattdessen das Rechteck A–B. Ist die Geste gestartet, bricht ein frühes Loslassen der Taste sie nicht ab.
 4. **Abbrechen** mit **Esc**, bevor Sie die Maustaste loslassen. Es wird nichts erstellt.
 

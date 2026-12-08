@@ -1,103 +1,95 @@
-// Whether this desktop app matches the connected server, and how to fix it
-// (pure). Each server requires exactly one desktop version: electron/
-// package.json's version in its own release (`desktopVersion` in GET
-// /api/auth, before sign-in). The installed app must be that version; nothing
-// else is compared. The one fix, whichever side is newer, is to install the
-// required version. Electron Remote on an Apple Silicon Mac: downloaded from
-// the GitHub Release GitHub built (releasefiles.js); elsewhere built from the
-// server's release. Electron Local, everywhere: built from the checkout that
-// runs its server, after updating it. Nothing here runs an update.
+// Whether this desktop app matches a server, and how to fix it (pure). Each
+// server requires exactly one desktop version: electron/package.json's
+// version in its own release (`desktopVersion` in GET /api/auth, before
+// sign-in). The installed app must be that version; nothing else is
+// compared. Each server is checked on its own, so the notice names the
+// server it is about. The fix, one paste in a terminal (PowerShell on
+// Windows) that quits the app, installs and reopens it:
+//   - a server not run with the app: install the required version for this
+//     platform (releasefiles.js);
+//   - a server run with the app: update its checkout to the latest release,
+//     read the desktop version it now requires, and install that.
+// Nothing here runs an update.
 'use strict';
 
-const { downloadsApp, macInstallLines, localBuildLines, releasePage, macXattrCommand } = require('./releasefiles');
+const { installLines, runUpdateLines, releasePage, unsignedNote } = require('./releasefiles');
 
-const GUIDE_URL = 'https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md#9-update';
 const AGENT_PROMPT = 'Update WebAiTeX following INSTALL_AGENT.md section 9';
 
 /** The one comparison: the installed desktop version is the server's required one. */
 const matches = ({ desktop, required }) => !!required && desktop === required;
 
 /**
- * Install the required desktop app: { commands: [..], note: key | null, download }.
- *   edition: 'local' | 'remote'; platform, arch: process.platform and process.arch
- *   server, required: the server's version and the desktop version it requires
- *   checkout: Local: the checkout in desktop.json (the server's own checkout)
- * Electron Local, on every platform: update the checkout that runs its server,
- * build the app from it and install it. Electron Remote: an Apple Silicon Mac
- * downloads the required version; elsewhere it checks out the server's tag
- * v<server> in its source clone and builds.
+ * The update commands for a server: { shell, lines, releaseUrl } (lines null
+ * when nothing is built for this platform: only the release page helps).
  */
-function updateSteps({ edition, platform, arch = null, server, required = null, checkout = null }) {
-  const win = platform === 'win32';
-  if (edition === 'local') return { commands: localBuildLines({ checkout, platform }), note: win ? 'compatLocalWindows' : null, download: false };
-  if (downloadsApp({ platform, arch })) return { commands: macInstallLines(required || server), note: null, download: true };
-  const src = win ? '%LOCALAPPDATA%\\WebAiTeX\\src' : '~/.local/share/webaitex-remote/src';
-  return { commands: [`cd ${src} && git fetch --tags && git checkout --detach v${server} && cd electron && npm ci && npm run package:remote`], note: null };
+function updateSteps({ platform, arch, run = false, checkout = null, server, required = null }) {
+  if (run) {
+    const r = runUpdateLines({ platform, arch, checkout });
+    return { shell: r ? r.shell : null, lines: r ? r.lines : null, releaseUrl: releasePage(null) };
+  }
+  const r = installLines({ platform, arch, version: required || server });
+  return { shell: r ? r.shell : null, lines: r ? r.lines : null, releaseUrl: releasePage(required || server) };
 }
 
-/** The mismatch sentence. */
-const mismatchText = (t, { desktop, server, required }) => t('compatMismatch', { desktop, server, required });
+/** The two labeled lines of About: the desktop app and the window's server. */
+function aboutLines(t, s) {
+  const address = s.address || '—';
+  const server = s.status === 'known' ? t('aboutServer', { address, version: s.server })
+    : s.status === 'checking' ? t('aboutServerChecking', { address })
+      : s.status === 'unavailable' ? t('aboutServerUnavailable', { address })
+        : t('aboutServerNone');
+  return [t('aboutDesktop', { version: s.desktop }), server];
+}
 
 /**
- * The one window of About and the version notice (t: the shell's translate):
- * the app's name, the versions (desktop app, connected server, required
- * desktop app, and whether they match), then either the description and
- * copyright with OK, or the update steps for this computer with Copy
- * Commands, Open Update Guide, Later and Ignore This Version.
- *   state: { desktop, server, required, status } (versions.js; status 'known' when the server answered)
- * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch, onePaste, releaseUrl }
- * where actions[i] names what buttons[i] does: ok | copy | guide | release | later | ignore.
- * On macOS, when the commands install the app (Remote's download, Local's
- * build), they quit and reopen it themselves (onePaste): the text says one
- * paste does it all. The download also gets Open Release Page (releaseUrl)
- * in place of Open Update Guide, and the line for a browser download.
+ * The one window of About and the version notice for one server (t: the
+ * shell's translate): the app's name, the versions, then either the
+ * description with OK, or the update for this computer with Copy Update
+ * Commands, Open Release Page, Later and Ignore This Version.
+ *   state: { desktop, server, required, status, address } (versions.js, plus the server's shown address)
+ *   run, checkout: the server is run with the app, from that checkout
+ * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch, shell, releaseUrl }
+ * where actions[i] names what buttons[i] does: ok | copy | release | later | ignore.
  */
-function appDialog(t, { edition, platform, arch = null, checkout = null, appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known' }) {
-  const { aboutLines } = require('./versions');
-  const lines = aboutLines(t, { desktop, server, status });
+function appDialog(t, { platform, arch = null, run = false, checkout = null, appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null }) {
+  const lines = aboutLines(t, { desktop, server, status, address });
   const known = status === 'known';
   const mismatch = known && !matches({ desktop, required });
-  if (known) lines.push(t('compatRequired', { version: required || '—' }), mismatch ? mismatchText(t, { desktop, server, required: required || '—' }) : t('compatMatch'));
+  if (known) lines.push(t('compatRequired', { version: required || '—' }), mismatch ? t('compatMismatch', { desktop, server, required: required || '—', address }) : t('compatMatch'));
   if (!mismatch) {
     const tail = t('aboutDetail', { version: desktop }).split('\n').slice(1);
     return { title: t('about', { app: appName }), message: appName, detail: [...lines, '', ...tail].join('\n'), buttons: [t('ok')], actions: ['ok'], defaultId: 0, cancelId: 0, commands: null, mismatch: false };
   }
-  const steps = updateSteps({ edition, platform, arch, server, required, checkout });
-  const commands = steps.commands.join('\n');
-  const lead = steps.download ? 'compatDownload' : (edition === 'local' ? 'compatBuildLocal' : 'compatBuild');
-  const onePaste = platform === 'darwin' && (steps.download || edition === 'local');
-  // Local's commands install the app too (not on Windows, which builds from its own clone).
-  const after = steps.download || (edition === 'local' && platform !== 'win32') ? 'compatReopen' : 'compatInstall6D';
+  const steps = updateSteps({ platform, arch, run, checkout, server, required });
+  const commands = steps.lines ? steps.lines.join('\n') : null;
+  const note = unsignedNote(platform);
   const detail = [
     ...lines,
     '',
-    t(lead, { server, required }),
-    ...(onePaste ? [t('compatOnePaste')] : [t('compatQuitFirst')]),
-    ...(steps.note ? [t(steps.note)] : []),
-    commands,
-    ...(onePaste ? [] : [t(after)]),
-    ...(steps.download ? [t('compatBrowserDownload', { command: macXattrCommand() })] : []),
+    run ? t('compatRunUpdate', { address, checkout: checkout || '~/.local/share/webaitex' }) : t('compatDownload', { required, address }),
+    ...(commands ? [t(steps.shell === 'powershell' ? 'compatOnePastePowerShell' : 'compatOnePaste'), commands] : [t('compatNoBuild')]),
+    ...(commands && !run && note ? [t(note.key, note.vars)] : []),
     '',
     t('compatAgent', { prompt: AGENT_PROMPT }),
   ].join('\n');
-  const releaseUrl = steps.download ? releasePage(required || server) : null;
+  const buttons = [...(commands ? [t('copyUpdateCommands')] : []), t('openReleasePage'), t('later'), t('ignoreVersion')];
+  const actions = [...(commands ? ['copy'] : []), 'release', 'later', 'ignore'];
   return {
-    title: t('compatMismatchTitle'), message: appName, detail,
-    buttons: [t('copyUpdateCommands'), releaseUrl ? t('openReleasePage') : t('openGuide'), t('later'), t('ignoreVersion')],
-    actions: ['copy', releaseUrl ? 'release' : 'guide', 'later', 'ignore'],
-    defaultId: 0, cancelId: 2, commands, mismatch: true, onePaste, releaseUrl,
+    title: t('compatMismatchTitle'), message: appName, detail, buttons, actions,
+    defaultId: 0, cancelId: actions.indexOf('later'), commands, mismatch: true, shell: steps.shell, releaseUrl: steps.releaseUrl,
   };
 }
 
 /**
  * The confirmation after Copy Update Commands: { message, buttons, actions,
- * defaultId, cancelId }; Open Terminal (the default) only when the commands
- * are the one-paste macOS ones.
+ * defaultId, cancelId }; Open Terminal (the default) on macOS.
  */
-function copiedDialog(t, { onePaste }) {
-  return onePaste
-    ? { message: t('updateCopied'), buttons: [t('openTerminal'), t('ok')], actions: ['terminal', 'ok'], defaultId: 0, cancelId: 1 }
-    : { message: t('updateCopied'), buttons: [t('ok')], actions: ['ok'], defaultId: 0, cancelId: 0 };
+function copiedDialog(t, { platform }) {
+  const message = t(platform === 'win32' ? 'updateCopiedPowerShell' : 'updateCopied');
+  return platform === 'darwin'
+    ? { message, buttons: [t('openTerminal'), t('ok')], actions: ['terminal', 'ok'], defaultId: 0, cancelId: 1 }
+    : { message, buttons: [t('ok')], actions: ['ok'], defaultId: 0, cancelId: 0 };
 }
 
-module.exports = { matches, updateSteps, appDialog, copiedDialog, GUIDE_URL, AGENT_PROMPT };
+module.exports = { matches, updateSteps, aboutLines, appDialog, copiedDialog, AGENT_PROMPT };

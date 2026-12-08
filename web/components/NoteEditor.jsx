@@ -9,7 +9,9 @@ import { t } from '../i18n.js';
 import { useStore, setState, getState } from '../store.js';
 import { updateNote, deleteNote, errorToast, findNote, attachmentUrl, addImages, droppedImages, unreadableImageToast, sendButtonState, sendChat, CONV_KEY, activeDraftId, isDraftEmpty, draftHasImageIn, draftMessagePreview, askSideQuestion } from '../actions.js';
 import { noteUsesCapture } from '../../shared/draftmodel.js';
-import { captureNote, noteHasText } from '../notes.js';
+import { captureNote, noteHasText, refreshNoteSource } from '../notes.js';
+import { SourceQuote } from './SourceQuote.jsx';
+import { sentText, sentLines, sentRange, rangeAdjusted } from '../../shared/texquote.js';
 import { visibleAgents } from '../../shared/activity.js';
 import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { api } from '../api.js';
@@ -18,6 +20,7 @@ import { noteColor } from '../pdf/PdfViewer.jsx';
 import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconSend } from './icons.jsx';
 import { InlineSourceEditor } from './InlineSourceEditor.jsx';
 import { openLightbox } from './Chrome.jsx';
+import { AGENT_NAMES } from '../agentnames.js';
 
 /** Images pasted into an input (clipboard files). */
 export const pastedImages = (e) => [...(e.clipboardData?.files || [])].filter((f) => (f.type || '').startsWith('image/'));
@@ -114,11 +117,15 @@ async function syncTexHint(note, fraction) {
   } catch { return null; }
 }
 
-const AGENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
 
 /** Header location: Line 81 / Lines 81–83 for code Notes, Page 4 for PDF Notes. */
 export function noteLocation(note) {
   if (note.reply) return note.reply.agent === 'claude' ? t('Claude Code reply') : t('Codex reply');
+  if (note.texSource && note.kind !== 'point') {
+    // A PDF Note quoting the source: the lines of the part that is sent.
+    const l = sentLines(note);
+    return l.endLine > l.startLine ? t('Lines {a}–{b}', { a: l.startLine, b: l.endLine }) : t('Line {n}', { n: l.startLine });
+  }
   if (note.origin !== 'source' || !note.source) return t('Page {n}', { n: note.page });
   const a = note.source.startLine;
   const b = note.source.endLine || a;
@@ -225,7 +232,12 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   const rootRef = useRef();
   const quoteRef = useRef();
   const [wordFocus, setWordFocus] = useState(null); // offset of the quotation word that holds the tab stop
-  const firstWordOffset = (() => {
+  const sourceQuote = !!note.texSource && note.kind !== 'point' && !noteUsesCapture(note);
+  const firstWordOffset = sourceQuote ? (() => {
+    const [a, b] = sentRange(note);
+    const m = /[\p{L}\p{N}]/u.exec(note.texSource.text.slice(a, b));
+    return m ? a - Math.min(a, note.texSource.qs) + m.index : null;
+  })() : (() => {
     const q = noteUsesCapture(note) ? '' : note.quote || '';
     const m = /[\p{L}\p{N}]/u.exec(q.replace('▏', ' '));
     return m ? 1 + m.index : null;
@@ -243,6 +255,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   // The quotation word under the pointer ({ off, el }) and its tooltip ({ rect }).
   const hoverRef = useRef(null);
   const [quoteTip, setQuoteTip] = useState(null);
+  const [handleTip, setHandleTip] = useState(null);
   const tipTimer = useRef(0);
 
   useEffect(() => {
@@ -382,6 +395,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     // Saving the source answers a Note with no comment and no image: remove it like ×.
     const latest = findNote(note.id);
     if (noteIsEmpty(latest)) remove();
+    else if (latest && latest.texSource) refreshNoteSource(note.id);
   };
 
   const quoteView = () => {
@@ -403,7 +417,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
         onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) return; onToggle && onToggle(false); onLocate(note, {}); }}>
         <span class="note-num" style={{ background: color }}>{note.num}</span>
         <span class="note-loc-chip">{noteLocation(note)}</span>
-        <span class="note-summary">{usingCapture ? t('Screenshot') : (note.kind === 'rect' && !note.quote ? t('Selected region') : `“${(note.quote || '').slice(0, 80)}”`)}</span>
+        <span class={`note-summary${sourceQuote ? ' source' : ''}`}>{usingCapture ? t('Screenshot') : sourceQuote ? sentText(note).replace(/\s+/g, ' ').slice(0, 80) : (note.kind === 'rect' && !note.quote ? t('Selected region') : `“${(note.quote || '').slice(0, 80)}”`)}</span>
         {note.comment && <span class="note-q-hint">— {note.comment.slice(0, 40)}</span>}
         {(note.images || []).length > 0 && <span class="note-img-count muted small">· {t('{n} image(s)', { n: note.images.length })}</span>}
         <IconChevronRight size={16} class="chev" />
@@ -437,12 +451,18 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
               <button class="btn ghost small use-text" disabled={!hasText} aria-disabled={!hasText} title={hasText ? t('Use the quoted text') : undefined} onClick={toggleScreenshot}><IconCamera size={15} /> {t('Use text')}</button>
             </span>
           : <button class="btn ghost small use-screenshot" title={t('Use screenshot')} onClick={toggleScreenshot}><IconCamera size={15} /> {t('Use screenshot')}</button>)}
+        {sourceQuote && rangeAdjusted(note) && <button class="btn ghost small reset-range" title={t('Send the whole quotation again')} onClick={(e) => { e.stopPropagation(); updateNote(note.id, { texRange: null }); }}>⟲ {t('Reset')}</button>}
         {mode === 'popup' && <button class="dot-btn yellow" title={t('Hide (Esc)')} aria-label={t('Hide this Note')} onClick={(e) => { e.stopPropagation(); hidePopup(); }}><IconMinus size={13} /></button>}
         {mode === 'card' && onToggle && <button class="dot-btn plain" title={t('Collapse')} aria-label={t('Collapse this Note')} onClick={(e) => { e.stopPropagation(); onToggle(true); }}><IconChevronDown size={14} /></button>}
         <button class="dot-btn red" title={t('Delete note')} aria-label={t('Delete note')} onClick={async (e) => { e.stopPropagation(); if (await confirmDeleteElements([note.id])) onDelete?.(); }}><IconClose size={13} /></button>
       </div>
-      <div class="note-quote" ref={quoteRef} data-source={note.source ? 'yes' : 'no'} onContextMenu={onQuoteEdit} onKeyDown={onQuoteKey} onPointerMove={onQuoteMove} onPointerLeave={hideTip}>{quoteView()}</div>
-      {quoteTip && <QuoteTip rect={quoteTip.rect} text={t('Right-click or press {k} to open the source at this word.', { k: keyLabel(keyBinding('sync')) })} />}
+      {sourceQuote
+        ? <SourceQuote note={note} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip}
+            words={(text, base) => <QuoteWords text={text} base={base} active={wordFocus != null ? wordFocus : firstWordOffset} onFocusWord={setWordFocus} />}
+            boxProps={{ onContextMenu: onQuoteEdit, onKeyDown: onQuoteKey, onPointerMove: onQuoteMove, onPointerLeave: hideTip }} />
+        : <div class="note-quote" ref={quoteRef} data-source={note.source ? 'yes' : 'no'} onContextMenu={onQuoteEdit} onKeyDown={onQuoteKey} onPointerMove={onQuoteMove} onPointerLeave={hideTip}>{quoteView()}</div>}
+      {quoteTip && !handleTip && <QuoteTip rect={quoteTip.rect} text={t('Right-click or press {k} to open the source at this word.', { k: keyLabel(keyBinding('sync')) })} />}
+      {handleTip && <QuoteTip rect={handleTip.rect} text={handleTip.text} />}
       {quoteMsg && <div class="note-warn">{quoteMsg}</div>}
       {note.sourceError && !quoteMsg && <div class="note-warn">{note.sourceError}</div>}
       <textarea

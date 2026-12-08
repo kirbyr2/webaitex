@@ -1,13 +1,12 @@
-// When the version notice opens by itself (pure; app.js wires it). While the
-// desktop app is not the version the connected server requires, the notice
-// shows once per event:
+// When the version notice opens by itself (pure; app.js wires one per saved
+// server). While the desktop app is not the version a server requires, its
+// notice shows once per event:
 //   - at launch,
 //   - when the app comes back from the background and a window opens (the
 //     Dock or tray icon, opening a project),
-//   - when the connected server's version or requirement changes (another
-//     server too: Remote's Change Server Address),
-// until Ignore This Version is chosen for that required version (per server
-// for Remote; reminders resume when the requirement changes). Later only
+//   - when the server's version or requirement changes,
+// until Ignore This Version is chosen for that required version (per server;
+// reminders resume when the requirement changes). Later only
 // closes it: the next event shows it again. Focus, reloads and reconnects are
 // no events. The notice is the About window (compat.js appDialog): one at a
 // time for all windows; About while it is open brings it to the front, and

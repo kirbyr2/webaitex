@@ -1,24 +1,30 @@
 // Opening projects from the desktop: native folder and file dialogs, the
 // File menu's project actions, folders and project entries (.webaitex) that
 // the operating system hands to the app (command line, a second launch,
-// macOS open-file, drops on a window), links (their targets), Open Recent
-// (Local), the Remote edition's local root, Copy WebAiTeX Link from the file
-// manager, and the file-manager integration.
+// macOS open-file, drops on a window), links (their targets), Open Recent,
+// Copy WebAiTeX Link from the file manager, and the file-manager integration.
+//
+// The same for every server: the app sends the server one request (the
+// native path, the path relative to the server's local root, an entry's
+// content) and the server resolves it (POST /api/desktop/resolve). Which
+// window gets it: the focused window, if its server resolves the path; else
+// the most recently used window whose server does; else a new window on the
+// default server, if it resolves it there; else an error naming the folder
+// and the roots.
 //
 // Each window has its own queue: an open is delivered to that window's page
 // once it is ready (loaded, signed in), so an open that launches the app or
-// arrives during sign-in waits for it. Which window: the one that already
-// shows the repository, else the last used one (or a new one with "Open
-// projects in a new window"); see windows.js.
+// arrives during sign-in waits for it.
 'use strict';
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { isEntryName, parseEntry, toBackendPath, pathsFromArgv, localTarget, linkTargetFor, recentLabels, MAX_ENTRY_BYTES } = require('./opening');
+const { isEntryName, pathsFromArgv, openRequest, linkTargetFor, recentLabels, MAX_ENTRY_BYTES } = require('./opening');
 const { completeRepo, writeWebaitexLink, writeDirectLink } = require('./links');
 const { chooseWindow } = require('./windows');
+const { resolveOrder } = require('./linkroute');
 const { integration } = require('./integration');
 
 const MAX_QUEUE = 20;
@@ -31,65 +37,48 @@ function run(cmd, args) {
 }
 
 /**
- * electron: the Electron module; shell: the app shell's view for projects
- * (store, t, edition, entries(), entryOf(win), lastEntry(), showEntry(e),
- * newWindow(opts), origin, serverRoot(), localRoot(), isAppUrl, rebuildMenu,
- * showRootDialog(win), ownServer()).
+ * Ask a server to resolve a request: { ok: true, kind, path | repo+open } or
+ * { ok: false, reason, message, root } (reason 'sign-in' when the session has
+ * no sign-in, 'unreachable' when the server didn't answer).
+ */
+async function resolveWith(fetchImpl, base, req) {
+  const body = JSON.stringify({ native: req.native || null, rel: req.rel || null, isEntry: !!req.isEntry, entry: req.entry == null ? null : req.entry });
+  let res;
+  try {
+    res = await fetchImpl(new URL('api/desktop/resolve', base).href, { method: 'POST', credentials: 'include', cache: 'no-store', headers: { 'content-type': 'application/json', accept: 'application/json' }, body });
+  } catch (e) {
+    return { ok: false, reason: 'unreachable', message: String((e && e.message) || e) };
+  }
+  if (res.status === 401 || res.status === 403) return { ok: false, reason: 'sign-in' };
+  let answer = null;
+  try { answer = await res.json(); } catch { answer = null; }
+  if (!res.ok || !answer) return { ok: false, reason: 'unreachable', message: `HTTP ${res.status}` };
+  return answer;
+}
+
+/**
+ * electron: the Electron module; shell: the app's view for projects:
+ *   store, t, entries(), entryOf(win), lastEntry(), showEntry(e), newWindow({ serverId, near }),
+ *   fromApp(ev), isServerUrl(entry, url), server(id), defaultId(), localRoot(id), serverRoot(id),
+ *   fetchFor(id) (a fetch in that server's session), baseUrl(id), ensure(id) → Promise (a server run
+ *   with the app is started), display(id), rebuildMenu, showRoot(id)
  */
 function setupProjects(electron, shell) {
   const { app, ipcMain, dialog, clipboard, Notification, BrowserWindow } = electron;
-  const { store, t, edition } = shell;
+  const { store, t } = shell;
   const platform = process.platform;
-  const local = edition === 'local';
   const queues = new Map(); // window id -> { ready: webContents | null, pending: [] }
+  const recentByServer = new Map(); // server id -> the page's recent repositories
   let integrationState = { available: false, installed: false };
 
-  const fromApp = (ev) => !!(ev.senderFrame && ev.senderFrame === ev.sender.mainFrame && shell.isAppUrl(ev.senderFrame.url));
+  const fromApp = (ev) => shell.fromApp(ev);
   const guard = (fn) => (ev, ...args) => { if (!fromApp(ev)) throw new Error('not allowed'); return fn(ev, ...args); };
   const parent = () => { const e = shell.lastEntry(); return e && !e.win.isDestroyed() ? e.win : undefined; };
   const queueOf = (id) => { if (!queues.has(id)) queues.set(id, { ready: null, pending: [] }); return queues.get(id); };
-
-  /** What the page should do for a local folder or entry (computed when delivered: Remote needs the server's origin). */
-  function describe(native) {
-    let st = null;
-    try { st = fs.statSync(native); } catch { /* missing */ }
-    if (!st) return { kind: 'error', reason: 'missing', native };
-    const isEntry = st.isFile() && isEntryName(path.basename(native));
-    if (!st.isDirectory() && !isEntry) return { kind: 'error', reason: 'unsupported', native };
-    if (local) {
-      const b = toBackendPath(native, platform);
-      if (!b) return { kind: 'error', reason: 'unreachable', native };
-      return { kind: isEntry ? 'entry' : 'folder', path: b.path, distro: b.distro, native };
-    }
-    let entry = null;
-    if (isEntry) {
-      if (st.size > MAX_ENTRY_BYTES) entry = { ok: false, reason: 'too-large' };
-      else {
-        try { entry = parseEntry(fs.readFileSync(native, 'utf8')); } catch { entry = { ok: false, reason: 'unreadable' }; }
-      }
-    }
-    const localRoot = shell.localRoot();
-    const r = localTarget({ target: native, entry, localRoot, platform });
-    const base = { native, isEntry, localRoot };
-    return r.ok ? { kind: 'relative', ...base, rel: r.rel, open: r.open, localRepo: r.localRepo } : { kind: 'relative-error', ...base, reason: r.reason, localRepo: r.localRepo || null };
-  }
-
-  /** The repository on the server an open names, when the app can tell (to find the window showing it). */
-  function repoOf(item) {
-    if (item.target) {
-      if (item.target.repo.startsWith('/')) return completeRepo(item.target.repo, '/');
-      return shell.serverRoot() ? completeRepo(item.target.repo, shell.serverRoot()) : null;
-    }
-    if (item.native) {
-      if (local) { const b = toBackendPath(item.native, platform); return b ? b.path : null; }
-      const d = describe(item.native);
-      return d.kind === 'relative' && shell.serverRoot() ? completeRepo(d.rel, shell.serverRoot()) : null;
-    }
-    return null;
-  }
+  const serverWindows = (serverId) => shell.entries().filter((e) => e.serverId === serverId);
 
   function deliver(q, item) {
-    if (item.native) q.ready.send('desktop:projects', { type: 'open', request: describe(item.native) });
+    if (item.request) q.ready.send('desktop:projects', { type: 'open', request: item.request });
     else if (item.target) q.ready.send('desktop:projects', { type: 'open', request: { kind: 'target', repo: item.target.repo, file: item.target.file || null } });
     else q.ready.send('desktop:projects', { type: 'menu', ...item.menu });
   }
@@ -97,16 +86,12 @@ function setupProjects(electron, shell) {
     const q = queues.get(id);
     if (!q) return;
     if (!q.ready || q.ready.isDestroyed()) { q.ready = null; return; }
-    if (!shell.isAppUrl(q.ready.getURL())) return; // a page of another server (it is being replaced)
+    const e = shell.entries().find((x) => x.id === id);
+    if (!e || !shell.isServerUrl(e, q.ready.getURL())) return; // the server list, or a page being replaced
     while (q.pending.length) deliver(q, q.pending.shift());
   }
-  /** Queue an open for a window (by default the one the routing rule picks). */
-  function enqueue(item, { entry = null } = {}) {
-    let e = entry;
-    if (!e) {
-      const c = chooseWindow({ windows: shell.entries().map((x) => ({ id: x.id, repo: x.repo, lastUsed: x.lastUsed })), repo: item.menu ? null : repoOf(item), newWindow: !item.menu && !!store.get('openInNewWindow') });
-      e = c.kind === 'new' ? shell.newWindow({ near: parent() }) : shell.entries().find((x) => x.id === c.id);
-    }
+  /** Queue an item for a window and show it. */
+  function enqueueIn(e, item) {
     if (!e) return;
     const q = queueOf(e.id);
     q.pending.push(item);
@@ -114,20 +99,93 @@ function setupProjects(electron, shell) {
     shell.showEntry(e);
     flush(e.id);
   }
-
-  /** Folders or entries from the system (only the first one opens: one window shows one project). Returns whether one was queued. */
-  function openNative(paths) {
-    const list = (paths || []).filter((p) => typeof p === 'string' && p && path.isAbsolute(p));
-    if (list.length) enqueue({ native: list[0] });
-    return list.length > 0;
+  /** A window on a server for an item: the one showing the repository, else the routing rule (a new one when none is open). */
+  function windowOn(serverId, repo, { preferId = null } = {}) {
+    const list = serverWindows(serverId).map((x) => ({ id: x.id, repo: x.repo, lastUsed: x.lastUsed }));
+    const c = chooseWindow({ windows: list, repo, newWindow: !!store.get('openInNewWindow') });
+    if (c.kind === 'existing') return shell.entries().find((x) => x.id === c.id);
+    if (c.kind === 'new') return shell.newWindow({ serverId, near: parent() });
+    const pick = preferId && list.some((w) => w.id === preferId) ? preferId : c.id;
+    return shell.entries().find((x) => x.id === pick);
   }
+
+  // ---- a folder or entry of this computer
+
+  /** Read what the app sends for a path: { request } or { error }. */
+  function readNative(native) {
+    let st = null;
+    try { st = fs.statSync(native); } catch { /* missing */ }
+    if (!st) return { error: 'missing' };
+    const isEntry = st.isFile() && isEntryName(path.basename(native));
+    if (!st.isDirectory() && !isEntry) return { error: 'unsupported' };
+    let entryText = null;
+    if (isEntry && st.size <= MAX_ENTRY_BYTES) { try { entryText = fs.readFileSync(native, 'utf8'); } catch { entryText = null; } }
+    return { isEntry, entryText };
+  }
+
+  /** Resolve a path with one server: the server's answer (see resolveWith). */
+  async function resolveOn(serverId, native, info) {
+    const req = openRequest({ native, isEntry: info.isEntry, entryText: info.entryText, localRoot: shell.localRoot(serverId), platform });
+    try { await shell.ensure(serverId); } catch (e) { return { ok: false, reason: 'unreachable', message: String((e && e.message) || e), req }; }
+    const r = await resolveWith(shell.fetchFor(serverId), shell.baseUrl(serverId), req);
+    return { ...r, req };
+  }
+
+  /** The page's request for a resolved answer. */
+  const requestOf = (r) => (r.kind === 'folder' ? { kind: 'folder', path: r.path } : { kind: 'target', repo: r.repo, file: r.open || null });
+
+  /** Open a folder or entry from the system (only the first path: one window shows one project). */
+  async function openNative(paths, { preferWindow = null } = {}) {
+    const list = (paths || []).filter((p) => typeof p === 'string' && p && path.isAbsolute(p));
+    if (!list.length) return false;
+    const native = list[0];
+    const info = readNative(native);
+    if (info.error) { problem(native, t(info.error === 'missing' ? 'openMissing' : 'openUnsupported'), []); return true; }
+    const focused = preferWindow || shell.lastEntry();
+    const order = resolveOrder({
+      windows: shell.entries().filter((e) => e.serverId).map((e) => ({ id: e.id, serverId: e.serverId, lastUsed: e.lastUsed })),
+      focusedId: focused ? focused.id : null,
+      defaultId: shell.defaultId(),
+    });
+    const misses = [];
+    for (const { windowId, serverId } of order) {
+      const r = await resolveOn(serverId, native, info);
+      if (r.ok) {
+        const repo = r.kind === 'folder' ? null : r.repo;
+        enqueueIn(windowOn(serverId, repo, { preferId: windowId }), { request: requestOf(r) });
+        return true;
+      }
+      if (r.reason === 'sign-in' && !windowId) {
+        // The default server without a window and without a sign-in: its new window resolves it after signing in.
+        enqueueIn(shell.newWindow({ serverId, near: parent() }), { request: { kind: 'resolve', ...r.req } });
+        return true;
+      }
+      misses.push({ serverId, root: r.root || null, reason: r.reason, message: r.message || null });
+    }
+    problem(native, order.length ? t('openNowhere') : t('openNoServer'), misses);
+    return true;
+  }
+
+  /** The error: the folder, and each server asked with its root and this computer's root for it. */
+  function problem(native, message, misses) {
+    const lines = [t('openFolderLine', { path: native })];
+    for (const m of misses) {
+      lines.push('', shell.display(m.serverId));
+      lines.push(t('openServerRoot', { path: m.root || shell.serverRoot(m.serverId) || t('rootUnknown') }));
+      lines.push(t('openLocalRoot', { path: shell.localRoot(m.serverId) || t('rootNotSet') }));
+      if (m.reason === 'sign-in') lines.push(t('openSignIn'));
+      else if (m.reason === 'unreachable') lines.push(t('openUnreachable', { message: m.message || '' }));
+    }
+    dialog.showMessageBox(parent(), { type: 'warning', title: t('openFailedTitle'), message: t('openFailedTitle'), detail: `${message}\n\n${lines.join('\n')}`, buttons: [t('ok')], noLink: true }).catch(() => {});
+  }
+
   /** Menu actions go to the focused window. */
-  const menu = (action, extra = {}) => enqueue({ menu: { action, ...extra } }, { entry: shell.lastEntry() });
+  const menu = (action, extra = {}) => { const e = shell.lastEntry(); if (e && e.serverId) enqueueIn(e, { menu: { action, ...extra } }); };
 
   // ---- native dialogs
   const filters = () => [{ name: t('entryFilter'), extensions: ['webaitex'] }, { name: t('allFiles'), extensions: ['*'] }];
-  async function pick({ title, files = false, defaultPath }) {
-    const r = await dialog.showOpenDialog(parent(), {
+  async function pick({ title, files = false, defaultPath, win = parent() }) {
+    const r = await dialog.showOpenDialog(win, {
       title, buttonLabel: files ? t('open') : t('choose'),
       ...(defaultPath && typeof defaultPath === 'string' && path.isAbsolute(defaultPath) ? { defaultPath } : {}),
       properties: files ? ['openFile', 'showHiddenFiles'] : ['openDirectory', 'createDirectory'],
@@ -135,37 +193,44 @@ function setupProjects(electron, shell) {
     });
     return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
   }
-  /** A chosen folder for the page: Local adds the server's path for it. */
-  function forPage(native) {
+  /** A folder chosen for the page, as its server sees it: { native, path } or { native, error }. */
+  async function forPage(serverId, native) {
     if (!native) return null;
-    if (!local) return { native };
-    const b = toBackendPath(native, platform);
-    return b ? { native, path: b.path, distro: b.distro } : { native, error: 'unreachable' };
+    const r = await resolveOn(serverId, native, { isEntry: false, entryText: null });
+    return r.ok && r.kind === 'folder' ? { native, path: r.path } : { native, error: r.message || t('openNowhere') };
   }
+  const focusedServer = () => { const e = shell.lastEntry(); return e && e.serverId ? e.serverId : null; };
 
   const titles = { open: 'pickFolder', 'new-repo': 'pickNewRepo', save: 'pickSave', repo: 'pickFolder' };
   ipcMain.handle('desktop:projects-ready', guard((ev) => {
     const e = shell.entryOf(BrowserWindow.fromWebContents(ev.sender));
     if (e) { queueOf(e.id).ready = ev.sender; setImmediate(() => flush(e.id)); }
-    return { edition, platform, packaged: app.isPackaged };
+    return { platform, packaged: app.isPackaged };
   }));
-  ipcMain.handle('desktop:pick-directory', guard(async (_ev, o) => {
+  ipcMain.handle('desktop:pick-directory', guard(async (ev, o) => {
+    const e = shell.entryOf(BrowserWindow.fromWebContents(ev.sender));
+    if (!e || !e.serverId) return null;
     const purpose = o && titles[o.purpose] ? o.purpose : 'open';
     const root = o && typeof o.root === 'string' ? o.root.slice(0, 500) : '';
-    return forPage(await pick({ title: t(titles[purpose], { root }), defaultPath: o && o.defaultPath }));
+    const native = await pick({ title: t(titles[purpose], { root }), defaultPath: (o && o.defaultPath) || shell.localRoot(e.serverId), win: e.win });
+    return forPage(e.serverId, native);
   }));
-  ipcMain.handle('desktop:open-native', guard((_ev, paths) => { openNative(Array.isArray(paths) ? paths.slice(0, 1).map(String) : []); return true; }));
-
+  ipcMain.handle('desktop:open-native', guard((ev, paths) => {
+    const e = shell.entryOf(BrowserWindow.fromWebContents(ev.sender));
+    openNative(Array.isArray(paths) ? paths.slice(0, 1).map(String) : [], { preferWindow: e });
+    return true;
+  }));
   ipcMain.handle('desktop:run', guard((_ev, action) => {
-    const allowed = local ? ['openFolder', 'openEntry', 'newRepo'] : ['openFolder', 'openEntry'];
-    if (!allowed.includes(action)) throw new Error('not allowed');
+    if (!['openFolder', 'openEntry', 'newRepo'].includes(action)) throw new Error('not allowed');
     return menuActions[action]();
   }));
 
-  // ---- recent repositories (Local): the page reports the server's list
-  ipcMain.handle('desktop:set-recent', guard((_ev, list) => {
+  // ---- recent repositories: each window's page reports its server's list
+  ipcMain.handle('desktop:set-recent', guard((ev, list) => {
+    const e = shell.entryOf(BrowserWindow.fromWebContents(ev.sender));
+    if (!e || !e.serverId) return false;
     const clean = (Array.isArray(list) ? list : []).filter((p) => typeof p === 'string' && p.startsWith('/') && p.length < 4096).slice(0, MAX_RECENT);
-    store.set('recent', clean);
+    recentByServer.set(e.serverId, clean);
     shell.rebuildMenu();
     return true;
   }));
@@ -175,7 +240,7 @@ function setupProjects(electron, shell) {
     const exe = process.env.APPIMAGE || process.execPath;
     const sideIcon = path.join(path.dirname(process.execPath), 'icon.png');
     return integration({
-      platform, edition, exe, run, home: os.homedir(),
+      platform, exe, run, home: os.homedir(),
       appBundle: path.resolve(process.execPath, '..', '..', '..'),
       icon: fs.existsSync(sideIcon) ? sideIcon : null,
       label: t('openIn', { app: app.getName() }),
@@ -211,34 +276,28 @@ function setupProjects(electron, shell) {
   ipcMain.handle('desktop:set-integration', guard((_ev, on) => setIntegration(on === true)));
 
   // ---- Copy WebAiTeX Link (the file manager starts the app with --copy-webaitex-link <paths>)
-  /** The root on this computer that links are relative to: Remote the local root, Local the server root (a path here). */
-  function linkRoot() {
-    if (!local) return shell.localRoot();
-    const r = shell.serverRoot();
-    if (!r) return null;
-    if (platform !== 'win32') return r;
-    return null; // a server root inside WSL: links are copied from the web file tree instead
-  }
+  /** The server for a link: the focused (or last used) window's, else the default. */
   function copyLink(native) {
-    const server = shell.ownServer();
+    const serverId = focusedServer() || shell.defaultId();
+    const server = serverId ? shell.server(serverId) : null;
     let st = null;
     try { st = fs.statSync(native); } catch { /* missing */ }
-    const root = linkRoot();
+    const root = serverId ? shell.localRoot(serverId) : null;
     const tg = st && server && root ? linkTargetFor({ native, isDir: st.isDirectory(), root, isRepo: (d) => fs.existsSync(path.join(d, '.git')), platform }) : null;
     if (!tg) {
-      const buttons = local ? [t('ok')] : [t('root'), t('ok')];
+      const buttons = server ? [t('root'), t('ok')] : [t('ok')];
       dialog.showMessageBox(parent(), {
         type: 'info', title: t('copyLinkOutsideTitle'), message: t('copyLinkOutsideTitle'),
-        detail: !server ? t('copyLinkNoServer') : !root ? t(local ? 'copyLinkNoServerRoot' : 'copyLinkNoRoot') : t('copyLinkOutside', { root }),
+        detail: !server ? t('copyLinkNoServer') : !root ? t('copyLinkNoRoot') : t('copyLinkOutside', { root }),
         buttons, defaultId: 0, noLink: true,
-      }).then((r) => { if (!local && r.response === 0) shell.showRootDialog(parent()); }).catch(() => {});
+      }).then((r) => { if (server && r.response === 0) shell.showRoot(serverId); }).catch(() => {});
       return;
     }
-    const target = { server, repo: tg.repo, file: tg.file, rel: tg.repo };
+    const target = { server: { protocol: server.address.protocol, host: server.address.host, port: Number(server.address.port) }, repo: tg.repo, file: tg.file, rel: tg.repo };
     clipboard.writeText(writeWebaitexLink(target, null));
     if (Notification.isSupported()) new Notification({ title: t('copyLinkCopied'), body: writeDirectLink(target, null), silent: true }).show();
   }
-  /** argv of a second launch with --copy-webaitex-link: copy the first path's link; true when handled. */
+  /** argv of a launch with --copy-webaitex-link: copy the first path's link; true when handled. */
   function copyLinkFromArgv(argv, cwd) {
     const i = (argv || []).indexOf('--copy-webaitex-link');
     if (i < 0) return false;
@@ -249,7 +308,9 @@ function setupProjects(electron, shell) {
 
   // ---- the system hands over folders and entries
   // macOS: Finder, the Dock icon, `open -a`; registered before the app is ready.
-  app.on('open-file', (e, p) => { e.preventDefault(); openNative([p]); });
+  const earlyFiles = [];
+  let ready = false;
+  app.on('open-file', (e, p) => { e.preventDefault(); if (ready) openNative([p]); else earlyFiles.push(p); });
   let startupPaths = [];
   app.whenReady().then(() => {
     if (!copyLinkFromArgv(process.argv, process.cwd())) startupPaths = pathsFromArgv(process.argv, { isPackaged: app.isPackaged, cwd: process.cwd(), platform });
@@ -257,43 +318,51 @@ function setupProjects(electron, shell) {
   });
 
   const menuActions = {
-    openFolder: async () => openNative([await pick({ title: t(local ? 'pickFolder' : 'pickSyncedFolder'), defaultPath: !local && shell.localRoot() })]),
-    openEntry: async () => openNative([await pick({ title: t(local ? 'pickEntry' : 'pickSyncedEntry'), files: true, defaultPath: !local && shell.localRoot() })]),
-    ...(local ? {
-      newRepo: async () => { const r = forPage(await pick({ title: t('pickNewRepo') })); if (r) menu('new-repo', r); },
-      createEntry: () => menu('create-entry'),
-      openRecent: (p) => enqueue({ menu: { action: 'open-recent', path: p } }, { entry: pickFor(p) }),
-      clearRecent: () => { store.set('recent', []); shell.rebuildMenu(); menu('clear-recent'); },
-    } : {}),
+    openFolder: async () => openNative([await pick({ title: t('pickFolder'), defaultPath: focusedServer() && shell.localRoot(focusedServer()) })]),
+    openEntry: async () => openNative([await pick({ title: t('pickEntry'), files: true, defaultPath: focusedServer() && shell.localRoot(focusedServer()) })]),
+    newRepo: async () => {
+      const serverId = focusedServer();
+      if (!serverId) return;
+      const r = await forPage(serverId, await pick({ title: t('pickNewRepo'), defaultPath: shell.localRoot(serverId) }));
+      if (r) menu('new-repo', r);
+    },
+    createEntry: () => menu('create-entry'),
+    openRecent: (p) => { const s = focusedServer(); if (s) enqueueIn(windowOn(s, p, { preferId: shell.lastEntry().id }), { menu: { action: 'open-recent', path: p } }); },
+    clearRecent: () => { const s = focusedServer(); if (s) recentByServer.set(s, []); shell.rebuildMenu(); menu('clear-recent'); },
     setIntegration,
   };
-  /** Open Recent: the window showing that repository, else the routing rule. */
-  function pickFor(repo) {
-    const c = chooseWindow({ windows: shell.entries().map((x) => ({ id: x.id, repo: x.repo, lastUsed: x.lastUsed })), repo, newWindow: !!store.get('openInNewWindow') });
-    return c.kind === 'new' ? shell.newWindow({ near: parent() }) : shell.entries().find((x) => x.id === c.id);
-  }
 
   return {
     menuActions,
     openNative,
     copyLinkFromArgv,
-    /** A link's target ({ repo relative to the server root or absolute, file }). */
-    openTarget(target) { enqueue({ target }); },
-    /** Restore a window's repository at start (absolute on the server). */
-    openRepoIn(entry, repo) { enqueue({ target: { repo, file: null } }, { entry }); },
-    /** The folders or entries this launch was started with (after the first window exists). */
-    openStartupPaths() { const p = startupPaths; startupPaths = []; return openNative(p); },
+    /** A link's target ({ repo relative to the server root or absolute, file }) in a window of its server. */
+    openTarget(serverId, target, { entry = null } = {}) {
+      const root = shell.serverRoot(serverId);
+      const repo = target.repo.startsWith('/') ? completeRepo(target.repo, '/') : root ? completeRepo(target.repo, root) : null;
+      enqueueIn(entry || windowOn(serverId, repo), { target });
+    },
+    /** The folders or entries this launch was started with, and those macOS handed over before (after the first window exists). */
+    openStartupPaths() {
+      ready = true;
+      const p = [...startupPaths, ...earlyFiles.splice(0)];
+      startupPaths = [];
+      return openNative(p);
+    },
     /** A second launch (the system or a file manager started the app again); true when it named a project. */
     secondInstance(argv, cwd) { return openNative(pathsFromArgv(argv, { isPackaged: app.isPackaged, cwd, platform })); },
     /** A window's page navigated away: its opens wait until it is ready again. */
     pageReset(id) { const q = queues.get(id); if (q) q.ready = null; },
     windowClosed(id) { queues.delete(id); },
+    /** A removed server: forget its recent list. */
+    serverRemoved(serverId) { recentByServer.delete(serverId); },
     menuProjects() {
-      const recent = (store.get('recent') || []).slice(0, MAX_RECENT);
+      const s = focusedServer();
+      const recent = ((s && recentByServer.get(s)) || []).slice(0, MAX_RECENT);
       const labels = recentLabels(recent);
       return { recent: recent.map((p, i) => ({ path: p, label: labels[i] })), integration: integrationState };
     },
   };
 }
 
-module.exports = { setupProjects };
+module.exports = { setupProjects, resolveWith };

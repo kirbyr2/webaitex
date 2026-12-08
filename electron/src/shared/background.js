@@ -22,7 +22,7 @@ const defaultKeepInBackground = (platform) => platform === 'darwin' || platform 
 
 /**
  * What closing the main window does: 'hide' (keep running in the background)
- * or 'close' (close it; the edition decides whether the app quits).
+ * or 'close' (close it; on macOS the app keeps running, elsewhere the last one quits it).
  */
 function closeAction({ quitting, keepInBackground }) {
   return !quitting && keepInBackground ? 'hide' : 'close';
@@ -78,7 +78,7 @@ function trayMenuTemplate({ t, appName, keepInBackground, actions }) {
 
 /**
  * Wire notifications, the tray icon and close-to-background into a shell.
- * electron: the Electron module; shell: { store, t, icon, entries(), lastEntry(), showEntry(e), entryOf(win), isAppUrl, appName, reopen }.
+ * electron: the Electron module; shell: { store, t, icon, entries(), lastEntry(), showEntry(e), entryOf(win), fromApp(ev), appName, reopen }.
  */
 function setupBackground(electron, shell) {
   const { app, ipcMain, Notification, Tray, Menu, nativeImage } = electron;
@@ -159,11 +159,11 @@ function setupBackground(electron, shell) {
     return true;
   }
 
-  // Only WebAiTeX's own pages (the server origin) may use the bridge.
-  const fromApp = (ev) => !!(ev.senderFrame && ev.senderFrame === ev.sender.mainFrame && shell.isAppUrl(ev.senderFrame.url));
+  // Only WebAiTeX's own pages (the window's server, main frame) may use the bridge.
+  const fromApp = (ev) => shell.fromApp(ev);
   ipcMain.handle('desktop:state', (ev) => {
     if (!fromApp(ev)) throw new Error('not allowed');
-    return { notifications: Notification.isSupported(), systemNotifications: systemNotifications(), keepInBackground: keep(), platform: process.platform, edition: shell.edition };
+    return { notifications: Notification.isSupported(), systemNotifications: systemNotifications(), keepInBackground: keep(), platform: process.platform };
   });
   ipcMain.handle('desktop:notify', (ev, payload) => {
     if (!fromApp(ev)) throw new Error('not allowed');

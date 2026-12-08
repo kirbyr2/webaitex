@@ -13,6 +13,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { loadConfig } from '../config.js';
 import { wrapForRepo, bwrapAvailable, CLAUDE_STATE_DIRS, sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
+import { COMPILE_INSTRUCTION } from './instructions.js';
 import { FULL_ACCESS, autoDecision, modeKind, networkOn } from '../../shared/permission-modes.js';
 import { claudeLimit, claudeResultLimit } from './ratelimit.js';
 
@@ -329,6 +330,8 @@ export class ClaudeSession extends EventEmitter {
     else if (this.forkFrom) a.push('--resume', this.forkFrom.sessionId, '--fork-session', '--resume-session-at', this.forkFrom.at);
     if (this.settings.model) a.push('--model', this.settings.model);
     if (this.settings.effort) a.push('--effort', this.settings.effort);
+    // WebAiTeX builds the paper itself: compile checks go to the session's $TMPDIR.
+    a.push('--append-system-prompt', COMPILE_INSTRUCTION);
     if (launch.permissionMode) a.push('--permission-mode', launch.permissionMode);
     // Web tools off: the model does not get WebFetch and WebSearch, in every mode.
     if (!networkOn(this.settings, 'claude')) a.push('--disallowedTools', 'WebFetch', 'WebSearch');

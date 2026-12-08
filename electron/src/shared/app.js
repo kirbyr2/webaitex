@@ -1,43 +1,66 @@
-// What both desktop editions share: the app's settings folder, its windows
-// and their security policy, the native menu and its language, links,
-// compatibility with the server, and running in the background.
+// The desktop app: one app, WebAiTeX, with a list of saved servers
+// (servers.js). Each window has its own server, fixed when it opens, and each
+// saved server its own session partition (persist:server-<id>), so sign-in,
+// cookies and storage stay apart, even for two servers on 127.0.0.1. A window
+// without a server shows the server list (pages/servers.html). Switching a
+// window to another server replaces it with a window on that server, in the
+// same place.
 //
-// One app, several windows: a registry (windows.js) knows each window's
-// repository and which one was used last. Menu actions, About and dialogs go
-// to the focused window; a window's own errors and navigation stay with it;
-// a notification's click goes to the window that shows its repository, else
-// to the window that showed it. All windows share one browser session, so
-// one server and one sign-in.
+// The only thing the app treats differently is Run this server with the app
+// (an address on this computer): the app starts that server when a window
+// needs it and stops it 30 s after its last window (runner.js). Everything
+// else is one behaviour for every server: opening folders (the server
+// resolves them, projects.js), links, printing, the File menu, sign-in.
+//
+// Menu actions, About and dialogs go to the focused window and its server; a
+// window's own errors and navigation stay with it; a notification's click
+// goes to the window that shows its repository, else to the window that
+// showed it. Windows are not restored from the last session: opening the app
+// and New Window both open one window on the default server, or the server
+// list without a default.
 'use strict';
 
 const electron = require('electron');
-const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell, clipboard } = electron;
+const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell, clipboard, net } = electron;
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile, spawn } = require('node:child_process');
+const { execFile } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+const { APP_NAME, AUMID } = require('./identity');
 const { buildMenuTemplate, dockMenuTemplate, nativeShortcuts, cleanReport, PAGE_ACTIONS, APPEARANCES } = require('./menu');
-const { normalizeLanguage, pickLanguage, translate } = require('./i18n');
+const { STRINGS, LANGUAGES, normalizeLanguage, pickLanguage, translate } = require('./i18n');
 const { createStore } = require('./store');
 const { desktopConfigDir } = require('./paths');
 const { setupBackground } = require('./background');
 const { setupProjects } = require('./projects');
 const { createVersionTracker } = require('./versions');
-const { appDialog, copiedDialog, GUIDE_URL } = require('./compat');
+const { appDialog, copiedDialog } = require('./compat');
 const { createNotice } = require('./notice');
-const { createRegistry, chooseForActivate, offsetFrom, restorePlan } = require('./windows');
-const { parseLink, serverOrigin, writeDirectLink, writeWebaitexLink } = require('./links');
+const { createRegistry, chooseForActivate, offsetFrom } = require('./windows');
+const { parseLink, writeDirectLink } = require('./links');
 const { routeLink } = require('./linkroute');
 const { openPdf } = require('./printpdf');
-const { otherEdition: peerEdition } = require('./peer');
+const { createServerList, displayAddress, originOf, urlOf, partitionOf, kindOf, isThisComputer, effectiveLocalRoot, serverLabel, KIND_ICONS, DEFAULT_CHECKOUT } = require('./servers');
+const { normalizeConnection, isLoopbackHost } = require('./connection');
+const { checkServer } = require('./check');
+const { createRunner, RunError } = require('./runner');
+const { prepareServer, hostFor } = require('./localserver');
+const { startBackend, probe } = require('./backend');
+const { checkCheckout, guideUrl } = require('./checkout');
+const { PROMPTS, STARTS, INSTALL_AGENT_URL } = require('./prompts');
+const { createBrowserPasskey, cookieDetails } = require('./browserpasskey');
+const { ensureShortcut } = require('./winshortcut');
 
 /** Window backgrounds before the page paints: the default theme's --bg in each scheme (web/styles.css). */
 const WINDOW_BG = { light: '#ffffff', dark: '#1d1f24' };
 
 const REPO_URL = 'https://github.com/kirbyr2/webaitex';
-const CONNECT_PAGE = path.join(__dirname, '..', 'pages', 'connect.html');
+const SERVERS_PAGE = path.join(__dirname, '..', 'pages', 'servers.html');
 // Browser features WebAiTeX uses; every other permission request is refused.
 const PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write', 'notifications', 'fullscreen']);
 const PAGE_ACTION_IDS = new Set(Object.keys(PAGE_ACTIONS));
+/** The session of windows without a server (the server list). */
+const LIST_PARTITION = 'persist:servers';
 
 function appIcon() {
   const candidates = [
@@ -47,16 +70,12 @@ function appIcon() {
   return candidates.find((f) => fs.existsSync(f));
 }
 
-/**
- * Set up the app; returns the shell, or null when another instance of this
- * edition is running (it gets this launch's arguments). Call before app is ready.
- */
-function createShell({ edition }) {
-  const configDir = desktopConfigDir(edition);
-  app.setName(edition === 'remote' ? 'WebAiTeX Remote' : 'WebAiTeX');
-  // Windows attributes notifications to this ID (the Start menu shortcut should carry the same one).
-  const aumid = edition === 'remote' ? 'io.github.kirbyr2.webaitex.remote' : 'io.github.kirbyr2.webaitex';
-  if (process.platform === 'win32') app.setAppUserModelId(aumid);
+/** Start the app (call before it is ready); null when another instance runs (it gets this launch's arguments). */
+function createApp() {
+  const configDir = desktopConfigDir();
+  app.setName(APP_NAME);
+  // Windows attributes notifications to this ID; the Start menu shortcut carries the same one.
+  if (process.platform === 'win32') app.setAppUserModelId(AUMID);
   app.setPath('userData', path.join(configDir, 'electron'));
   if (!app.requestSingleInstanceLock()) {
     app.exit(0);
@@ -64,108 +83,138 @@ function createShell({ edition }) {
   }
   const store = createStore(path.join(configDir, 'state.json'));
   const icon = appIcon();
-  let language = normalizeLanguage(store.get('language'));
-  let appOrigin = null; // the WebAiTeX server's origin
-  let homeUrl = null; // what a new window loads (the server's start page), set by the edition
-  let checkout = null; // Local: the checkout in desktop.json
   const registry = createRegistry();
   const reports = new Map(); // window id -> the page's last report
-  const editionHooks = {};
-  const t = (key, vars) => translate(language || 'en', key, vars);
+  const popupOwner = new Map(); // webContents id of a pop-up -> its window's id
 
-  // View → Appearance (this computer's choice, like Chrome's Mode): System,
-  // Light or Dark for every window; pages follow it through prefers-color-scheme.
-  const appearance = () => (APPEARANCES.includes(store.get('appearance')) ? store.get('appearance') : 'system');
-  electron.nativeTheme.themeSource = appearance();
-  /** The window background before a page paints (no white flash in dark mode). */
-  const windowBackground = () => (electron.nativeTheme.shouldUseDarkColors ? WINDOW_BG.dark : WINDOW_BG.light);
-  electron.nativeTheme.on('updated', () => {
-    for (const e of registry.all()) if (!e.win.isDestroyed()) e.win.setBackgroundColor(windowBackground());
-  });
-  function setAppearance(value) {
-    if (!APPEARANCES.includes(value)) return;
-    store.set('appearance', value);
-    electron.nativeTheme.themeSource = value;
+  // ---- language: this device's choice (null: System default), for every window and server
+  let systemLanguage = 'en';
+  const languageChoice = () => normalizeLanguage(store.get('language')) || null;
+  const language = () => languageChoice() || systemLanguage;
+  const t = (key, vars) => translate(language(), key, vars);
+  function setLanguage(code) {
+    const next = code === null ? null : normalizeLanguage(code);
+    if (code !== null && !next) return;
+    store.set('language', next);
     rebuildMenu();
+    const msg = { choice: languageChoice(), language: language() };
+    for (const wc of electron.webContents.getAllWebContents()) { try { wc.send('desktop:language-changed', msg); } catch { /* gone */ } }
   }
 
-  // macOS hands links over before the app is ready: keep them until it is.
-  const earlyLinks = [];
-  let linksReady = false;
-  app.on('open-url', (e, url) => { e.preventDefault(); if (linksReady) openLink(url); else earlyLinks.push(url); });
-  // The protocol handler also names the running app (Windows, Linux: argv of a second launch).
-  const linksFromArgv = (argv) => (argv || []).filter((a) => typeof a === 'string' && /^webaitex:\/\//i.test(a)).slice(0, 4);
-
-  // This app's launcher, for the other edition to hand links over.
-  const launcher = () => ({
-    exe: process.env.APPIMAGE || process.execPath,
-    bundle: process.platform === 'darwin' ? path.resolve(process.execPath, '..', '..', '..') : null,
-    packaged: app.isPackaged,
-  });
-
-  const shellApi = {
-    edition,
-    configDir,
-    store,
-    icon,
-    t,
-    registry,
-    get language() { return language; },
-    /** The focused window, else the last used one (menu actions, About, dialogs). */
-    get window() { return focusedWin(); },
-    get origin() { return appOrigin; },
-    /** The server origin the windows show (null: none, e.g. on the connection page). */
-    setOrigin(origin) {
-      const next = origin ? new URL(origin).origin : null;
-      if (next !== appOrigin && browserPasskey) browserPasskey.abandon();
-      appOrigin = next;
-      versions.setOrigin(appOrigin); // another server: its version is asked for again
-    },
-    setHome(url) { homeUrl = url; },
-    setCheckout(dir) { checkout = dir || null; },
-    /** Edition hooks: changeServer(win), root(win), showServerLog, reopen, connectTo(origin), ownServer(), windowCreated(win). */
-    setMenuActions(actions) { Object.assign(editionHooks, actions); rebuildMenu(); },
-    setLanguage,
-    rebuildMenu,
-    createWindow,
-    windows: () => registry.all().filter((e) => !e.win.isDestroyed()),
-    showConnectPage,
-    isConnectPage,
-    isAppUrl: (url) => isAppUrl(url),
-    focus: (entry) => showEntry(entry),
-    openLink: (text, opts) => openLink(text, opts),
-    serverRoot: (origin = appOrigin) => serverRecord(origin).serverRoot || null,
-    serverRecord: (origin = appOrigin) => serverRecord(origin),
-    setServerRecord: (origin, patch) => setServerRecord(origin, patch),
-    errorBox(title, message, win = focusedWin()) {
-      return dialog.showMessageBox(win || undefined, { type: 'error', title, message: title, detail: message, buttons: [t('ok')], ...(icon ? { icon } : {}) });
-    },
+  // ---- the saved servers
+  const servers = createServerList(path.join(configDir, 'servers.json'), { onChange: () => { rebuildMenu(); broadcastServers(); } });
+  const server = (id) => (id ? servers.get(id) : null);
+  const display = (id) => { const s = server(id); return s ? displayAddress(s.address) : ''; };
+  const serverRoot = (id) => { const s = server(id); return s ? s.serverRoot : null; };
+  const localRoot = (id) => effectiveLocalRoot(server(id));
+  const logFile = (id) => path.join(configDir, 'servers', id, 'backend.log');
+  const sessionOf = (id) => {
+    const ses = session.fromPartition(id ? partitionOf(id) : LIST_PARTITION);
+    setupSession(ses, id);
+    return ses;
   };
-
-  function setLanguage(tag) {
-    const lang = normalizeLanguage(tag);
-    if (!lang || lang === language) return;
-    language = lang;
-    store.set('language', lang);
-    rebuildMenu();
+  const configured = new WeakSet();
+  function setupSession(ses, id) {
+    if (configured.has(ses)) return;
+    configured.add(ses);
+    const allowed = (url) => { const s = server(id); try { return !!s && new URL(url).origin === originOf(s.address); } catch { return false; } };
+    ses.setPermissionRequestHandler((_wc, permission, cb, details) => cb(PERMISSIONS.has(permission) && allowed(details.requestingUrl)));
+    ses.setPermissionCheckHandler((_wc, permission, origin) => PERMISSIONS.has(permission) && allowed(origin));
   }
 
-  // ---- per-server records (keyed by origin): cached server root, local root (Remote)
-  function serverRecord(origin) { return (origin && (store.get('servers') || {})[origin]) || {}; }
-  function setServerRecord(origin, patch) {
-    if (!origin) return;
-    const all = { ...(store.get('servers') || {}) };
-    all[origin] = { ...(all[origin] || {}), ...patch };
-    store.set('servers', all);
+  // ---- servers run with the app
+  const runner = createRunner({
+    probe: (url) => probe(url),
+    prepare: (s) => prepareServer(s),
+    start: (s, cfg, { onExit }) => startBackend({ ...cfg, port: s.address.port }, { logFile: logFile(s.id), onExit }),
+    onExit: (id, code, tail) => {
+      const message = `${t('serverStopped')}${code === null ? '' : ` (exit code ${code})`}\n\n${tail.trim().split('\n').slice(-8).join('\n')}`;
+      for (const e of liveEntries().filter((x) => x.serverId === id)) showList(e, { error: { message, log: true } });
+    },
+  });
+  /** The window's server answers: started if needed (run with the app), else checked. Throws { message, command, guide }. */
+  async function reach(s, user) {
+    const url = urlOf(s.address);
+    if (s.run) {
+      try { await runner.acquire(s, user, url); } catch (e) {
+        if (e instanceof RunError) throw { message: t(e.key, e.vars), command: e.command, guide: e.guide, detail: e.detail };
+        throw { message: `${t('startFailed')}\n\n${String((e && e.message) || e)}`, log: true };
+      }
+      return url;
+    }
+    const ses = sessionOf(s.id);
+    const r = await checkServer(url, { fetchImpl: (u, init) => ses.fetch(u, init) });
+    if (!r.ok) throw { message: r.cancelled ? t('errTimeout') : t(r.key, r.vars), guide: s.address.host && isThisComputer(s.address.host) ? 'this-computer' : 'vps' };
+    return url;
   }
-  /** The page reported the server root (from authenticated responses only). */
-  function noteServerRoot(origin, root) {
-    if (!origin || !root) return;
-    const rec = serverRecord(origin);
-    if (rec.serverRoot === root) return;
-    // Said once, in Change Server Address…: the server root changed (relative links keep working).
-    setServerRecord(origin, { serverRoot: root, rootFetchedAt: Date.now(), ...(rec.serverRoot ? { rootChange: { from: rec.serverRoot, to: root } } : {}) });
-    rebuildMenu();
+
+  // ---- per-server versions and the version notice (one window at a time for all servers)
+  const trackers = new Map();
+  const notices = new Map();
+  let dialogChain = Promise.resolve();
+  let dialogParent = null;
+  function trackerOf(id) {
+    if (!trackers.has(id)) {
+      trackers.set(id, createVersionTracker({
+        appVersion: app.getVersion(),
+        fetchImpl: (...a) => net.fetch(...a),
+        onChange: () => rebuildMenu(),
+        onChecked: (state) => noticeOf(id).checked(state),
+      }));
+    }
+    return trackers.get(id);
+  }
+  function noticeOf(id) {
+    if (!notices.has(id)) {
+      notices.set(id, createNotice({
+        present: (state, kind) => presentAppDialog(id, state, kind),
+        front: () => { if (dialogParent && !dialogParent.isDestroyed()) showEntry(entryOf(dialogParent)); },
+        canShow: () => liveEntries().some((e) => e.serverId === id && e.win.isVisible()),
+        isIgnored: (state) => !!state.required && (server(id) || {}).ignoredRequired === state.required,
+        ignore: (state) => { if (server(id)) servers.update(id, { ignoredRequired: state.required }); },
+        refresh: () => trackerOf(id).refresh(),
+      }));
+    }
+    return notices.get(id);
+  }
+  function presentAppDialog(id, state, kind) {
+    const run = async () => {
+      const s = server(id);
+      const d = appDialog(t, { platform: process.platform, arch: process.arch, run: !!(s && s.run), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, ...state });
+      // The window: the focused one when it shows this server, else the last used one on it.
+      const f = focusedEntry();
+      const onServer = liveEntries().filter((e) => e.serverId === id).sort((a, b) => b.lastUsed - a.lastUsed);
+      const e = f && (f.serverId === id || kind === 'about') ? f : onServer[0] || f;
+      const win = e ? e.win : null;
+      dialogParent = win;
+      try {
+        const r = await dialog.showMessageBox(win || undefined, {
+          type: d.mismatch ? 'warning' : 'info', title: d.title, message: d.message, detail: d.detail,
+          buttons: d.buttons, defaultId: d.defaultId, cancelId: d.cancelId, noLink: true, ...(icon ? { icon } : {}),
+        });
+        const action = d.actions[r.response] || null;
+        if (action === 'copy') {
+          clipboard.writeText(d.commands);
+          const c = copiedDialog(t, { platform: process.platform });
+          const cr = await dialog.showMessageBox(win || undefined, { type: 'info', message: c.message, buttons: c.buttons, defaultId: c.defaultId, cancelId: c.cancelId, noLink: true, ...(icon ? { icon } : {}) });
+          if (c.actions[cr.response] === 'terminal') execFile('open', ['-a', 'Terminal'], () => {});
+        } else if (action === 'release' && d.releaseUrl) shell.openExternal(d.releaseUrl);
+        return action;
+      } finally { dialogParent = null; }
+    };
+    const p = dialogChain.then(run, run);
+    dialogChain = p.catch(() => {});
+    return p;
+  }
+  async function about() {
+    const e = focusedEntry();
+    const id = e && e.serverId;
+    if (!id) { presentAppDialog(null, { desktop: app.getVersion(), server: null, required: null, status: 'none' }, 'about'); return; }
+    const tracker = trackerOf(id);
+    const n = noticeOf(id);
+    if (n.open) { n.about(tracker.snapshot()); return; }
+    if (tracker.snapshot().status === 'unavailable') tracker.refresh();
+    n.about(await tracker.settled(3000));
   }
 
   // ---- windows
@@ -182,102 +231,226 @@ function createShell({ edition }) {
   function showEntry(e) {
     if (!e || e.win.isDestroyed()) return;
     // Back from the background (the Dock or tray icon, a project): the notice may show again.
-    if (!e.win.isVisible() && inBackground()) notice.trigger();
+    if (!e.win.isVisible() && inBackground() && e.serverId) noticeOf(e.serverId).trigger();
     if (e.win.isMinimized()) e.win.restore();
     if (!e.win.isVisible()) e.win.show();
     e.win.focus();
     if (process.platform === 'darwin' && app.dock) app.dock.show();
   }
+  /** Before a window is shown: whether the app was in the background (no window visible). */
+  const inBackground = () => !liveEntries().some((e) => e.win.isVisible());
+
+  /** The owning window of any page (a pop-up belongs to the window that opened it). */
+  function ownerOf(wc) {
+    if (!wc) return null;
+    if (popupOwner.has(wc.id)) return registry.get(popupOwner.get(wc.id));
+    return entryOf(BrowserWindow.fromWebContents(wc));
+  }
+  /** A URL of the window's own server. */
+  function isServerUrl(e, url) {
+    const s = e && server(e.serverId);
+    try { return !!s && new URL(url).origin === originOf(s.address); } catch { return false; }
+  }
+  function isServersPage(url) {
+    try {
+      const u = new URL(url);
+      return u.protocol === 'file:' && path.resolve(decodeURIComponent(u.pathname.replace(/^\/([A-Za-z]:)/, '$1'))) === path.resolve(SERVERS_PAGE);
+    } catch { return false; }
+  }
+  // Only WebAiTeX's own pages (the window's server, main frame) may use the bridge.
+  const fromApp = (ev) => !!(ev.senderFrame && ev.senderFrame === ev.sender.mainFrame && isServerUrl(ownerOf(ev.sender), ev.senderFrame.url));
+  const guard = (fn) => (ev, ...args) => { if (!fromApp(ev)) throw new Error('not allowed'); return fn(ev, ...args); };
+
+  const titleOf = (e) => {
+    if (!e.serverId) return APP_NAME;
+    const r = reports.get(e.id);
+    const repo = r && r.repo && !r.repo.directoryOnly ? r.repo.name : APP_NAME;
+    return `${repo} — ${display(e.serverId)}`;
+  };
+  const updateTitle = (e) => { if (!e.win.isDestroyed()) e.win.setTitle(titleOf(e)); };
+
+  const webPreferences = (serverId) => {
+    const s = server(serverId);
+    return {
+      preload: path.join(__dirname, 'preload.js'),
+      partition: serverId ? partitionOf(serverId) : LIST_PARTITION,
+      // The preload tells the page the app's version and draws the window's badge (the server's kind and address).
+      additionalArguments: [`--webaitex-version=${app.getVersion()}`, ...(s ? [`--webaitex-server=${kindOf(s.address)}|${displayAddress(s.address)}`] : [])],
+      // Hidden or minimized, the page keeps its connection and timers so that notifications arrive.
+      backgroundThrottling: false,
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
+      webSecurity: true,
+      navigateOnDragDrop: false,
+    };
+  };
+
+  /**
+   * A window on a server (serverId), or the server list (null).
+   * near: the window to offset from; bounds/state: a replaced window's place;
+   * list: what the server list shows ({ error, edit, focus }).
+   */
+  function createWindow({ serverId = null, near = null, bounds = null, maximized = false, fullscreen = false, list = null } = {}) {
+    let b = bounds;
+    if (!b) {
+      const prev = near && !near.isDestroyed() ? near.getBounds() : null;
+      const area = prev ? screen.getDisplayMatching(prev).workArea : screen.getPrimaryDisplay().workArea;
+      b = offsetFrom(prev, area);
+    }
+    if (serverId) sessionOf(serverId);
+    const win = new BrowserWindow({
+      ...b,
+      minWidth: 640,
+      minHeight: 420,
+      title: APP_NAME,
+      show: false,
+      backgroundColor: windowBackground(),
+      ...(icon ? { icon } : {}),
+      webPreferences: webPreferences(serverId),
+    });
+    const back = inBackground(); // the first window at launch, or one opened from the background
+    const id = registry.add(win, { serverId });
+    const entry = registry.get(id);
+    if (maximized) win.maximize();
+    if (fullscreen) win.setFullScreen(true);
+    win.once('ready-to-show', () => { win.show(); if (back && serverId) noticeOf(serverId).trigger(); });
+    updateTitle(entry);
+    // The window list (macOS Window and Dock menus) shows the repository and server, not the page title.
+    win.on('page-title-updated', (ev) => ev.preventDefault());
+    win.on('focus', () => { registry.touch(id); rebuildMenu(); });
+    background.attach(win);
+    // A new page (reload, the server list) asks for pending opens again once it is ready.
+    win.webContents.on('did-start-navigation', (e, _url, isSameDocument, isMainFrame) => {
+      const main = e && typeof e.isMainFrame === 'boolean' ? e.isMainFrame : isMainFrame;
+      const same = e && typeof e.isSameDocument === 'boolean' ? e.isSameDocument : isSameDocument;
+      if (main && !same) { projects.pageReset(id); reports.delete(id); }
+    });
+    // Each page of the server asks for its version again (a restarted or upgraded server).
+    win.webContents.on('did-finish-load', () => {
+      if (!win.isDestroyed() && isServerUrl(entry, win.webContents.getURL())) trackerOf(serverId).refresh();
+    });
+    win.webContents.on('did-fail-load', (_e, code, description, failed, isMainFrame) => {
+      if (!isMainFrame || code === -3 /* ERR_ABORTED: a navigation replaced it */ || isServersPage(failed) || !isServerUrl(entry, failed)) return;
+      trackerOf(serverId).unavailable();
+      const key = /CERT/.test(description) ? 'errCertificate' : /SSL|TLS/.test(description) ? 'errTls' : /REFUSED/.test(description) ? 'errRefused' : 'errOther';
+      showList(entry, { error: { message: t(key, { code: description || code }) } });
+    });
+    win.on('closed', () => {
+      registry.remove(id); reports.delete(id); projects.windowClosed(id);
+      if (serverId && server(serverId) && server(serverId).run) runner.release(serverId, id);
+      if (browserPasskey.windowOf === win) browserPasskey.abandon();
+      rebuildMenu();
+    });
+    if (serverId) connect(entry); else showList(entry, list || {});
+    rebuildMenu();
+    return entry;
+  }
+
+  /** Load the window's server: start or check it first; on failure the server list shows the error with Retry. */
+  async function connect(e) {
+    const s = server(e.serverId);
+    if (!s) { showList(e, {}); return; }
+    trackerOf(s.id);
+    showList(e, { connecting: true });
+    let url;
+    try { url = await reach(s, e.id); } catch (err) {
+      if (!e.win.isDestroyed()) showList(e, { error: err });
+      return;
+    }
+    if (e.win.isDestroyed()) return;
+    trackerOf(s.id).setOrigin(url);
+    e.win.loadURL(url).catch(() => { /* reported by did-fail-load */ });
+  }
+
+  /** The server list in a window (state: { connecting, error, edit, focus }). */
+  function showList(e, state = {}) {
+    if (!e || e.win.isDestroyed()) return;
+    listStates.set(e.win.webContents.id, { mode: 'window', ...state });
+    e.win.loadFile(SERVERS_PAGE).catch(() => {});
+  }
+  const listStates = new Map(); // webContents id -> what the page shows
+
+  /** Move a window to another server: a window on that server in the same place replaces it. */
+  function moveWindow(e, serverId) {
+    if (!e || e.win.isDestroyed()) return null;
+    if (e.serverId === serverId) { connect(e); return e; }
+    const w = e.win;
+    const next = createWindow({ serverId, bounds: w.isMaximized() || w.isFullScreen() ? w.getNormalBounds() : w.getBounds(), maximized: w.isMaximized(), fullscreen: w.isFullScreen() });
+    w.destroy();
+    return next;
+  }
+  /** New Window, and opening the app: a window on the default server, or the server list without one. */
+  const newWindow = ({ near = focusedWin() } = {}) => createWindow({ serverId: servers.defaultId, near });
+
+  // ---- the server manager (Manage Servers…, Root…): one window, not a server window
+  let manager = null;
+  function openManager(state = {}) {
+    if (manager && !manager.isDestroyed()) {
+      listStates.set(manager.webContents.id, { mode: 'manage', ...state });
+      manager.webContents.send('servers:show', state);
+      if (manager.isMinimized()) manager.restore();
+      manager.show(); manager.focus();
+      return;
+    }
+    manager = new BrowserWindow({
+      width: 760, height: 640, minWidth: 520, minHeight: 420, title: t('serversTitle'), show: false,
+      backgroundColor: windowBackground(), ...(icon ? { icon } : {}), webPreferences: webPreferences(null),
+    });
+    listStates.set(manager.webContents.id, { mode: 'manage', ...state });
+    manager.once('ready-to-show', () => manager.show());
+    manager.on('closed', () => { manager = null; });
+    manager.loadFile(SERVERS_PAGE).catch(() => {});
+  }
+  const showRoot = (id) => openManager({ edit: id, focus: 'root' });
+
+  // ---- the appearance (View → Appearance, this computer's choice)
+  const appearance = () => (APPEARANCES.includes(store.get('appearance')) ? store.get('appearance') : 'system');
+  electron.nativeTheme.themeSource = appearance();
+  const windowBackground = () => (electron.nativeTheme.shouldUseDarkColors ? WINDOW_BG.dark : WINDOW_BG.light);
+  electron.nativeTheme.on('updated', () => {
+    for (const e of registry.all()) if (!e.win.isDestroyed()) e.win.setBackgroundColor(windowBackground());
+  });
+  function setAppearance(value) {
+    if (!APPEARANCES.includes(value)) return;
+    store.set('appearance', value);
+    electron.nativeTheme.themeSource = value;
+    rebuildMenu();
+  }
 
   const background = setupBackground(electron, {
-    store, t, icon, edition, aumid,
+    store, t, icon, aumid: AUMID,
     entries: liveEntries,
     lastEntry: () => focusedEntry(),
     showEntry,
-    entryOf,
-    isAppUrl: (url) => isAppUrl(url),
+    entryOf: (win) => entryOf(win),
+    fromApp,
     appName: () => app.getName(),
     reopen: () => activate(),
     onChange: () => rebuildMenu(),
   });
-  shellApi.background = background;
 
   const projects = setupProjects(electron, {
-    store, t, edition, background,
+    store, t,
     entries: liveEntries,
-    entryOf,
+    entryOf: (win) => entryOf(win),
     lastEntry: () => focusedEntry(),
     showEntry,
-    newWindow: (opts) => createWindow(opts),
-    get origin() { return appOrigin; },
-    serverRoot: () => shellApi.serverRoot(),
-    localRoot: () => serverRecord(appOrigin).localRoot || null,
-    isAppUrl: (url) => isAppUrl(url),
+    newWindow: ({ serverId, near }) => createWindow({ serverId, near }),
+    fromApp,
+    isServerUrl,
+    server,
+    defaultId: () => servers.defaultId,
+    localRoot,
+    serverRoot,
+    display: (id) => `${KIND_ICONS[kindOf(server(id).address)]} ${display(id)}`,
+    fetchFor: (id) => { const ses = sessionOf(id); return (u, init) => ses.fetch(u, init); },
+    baseUrl: (id) => urlOf(server(id).address),
+    ensure: async (id) => { const s = server(id); if (s && s.run) await reach(s, `resolve-${id}`).finally(() => runner.release(id, `resolve-${id}`)); },
     rebuildMenu: () => rebuildMenu(),
-    showRootDialog: (win) => editionHooks.root && editionHooks.root(win),
-    ownServer: () => (editionHooks.ownServer ? editionHooks.ownServer() : null),
+    showRoot,
   });
-  shellApi.projects = projects;
-
-  // The connected server's version beside the desktop app's, and the one
-  // window of About and the version notice (compat.js appDialog), which
-  // opens by itself while this app is not the desktop version the server
-  // requires (notice.js decides when).
-  const versions = createVersionTracker({
-    appVersion: app.getVersion(),
-    fetchImpl: (...a) => electron.net.fetch(...a),
-    onChange: () => rebuildMenu(),
-    onChecked: (state) => notice.checked(state),
-  });
-  shellApi.versions = versions;
-
-  // Ignore This Version: the required version, in this app's settings (Remote: per server).
-  const ignoredRequired = (origin) => (edition === 'remote' ? serverRecord(origin).ignoredRequired : store.get('ignoredRequired')) || null;
-  let dialogParent = null; // the window the open About or notice belongs to
-  const notice = createNotice({
-    present: (state, kind) => presentAppDialog(state, kind),
-    front: () => { if (dialogParent && !dialogParent.isDestroyed()) showEntry(entryOf(dialogParent)); },
-    canShow: () => liveEntries().some((e) => e.win.isVisible()),
-    isIgnored: (state) => !!state.required && ignoredRequired(state.origin) === state.required,
-    ignore: (state) => {
-      if (edition === 'remote') setServerRecord(state.origin, { ignoredRequired: state.required });
-      else store.set('ignoredRequired', state.required);
-    },
-    refresh: () => versions.refresh(),
-  });
-  shellApi.notice = notice;
-
-  async function presentAppDialog(state, kind) {
-    const d = appDialog(t, { edition, platform: process.platform, arch: process.arch, checkout, appName: app.getName(), ...state });
-    const win = focusedWin();
-    dialogParent = win;
-    try {
-      const r = await dialog.showMessageBox(win || undefined, {
-        type: d.mismatch ? 'warning' : 'info', title: d.title, message: d.message, detail: d.detail,
-        buttons: d.buttons, defaultId: d.defaultId, cancelId: d.cancelId, noLink: true, ...(icon ? { icon } : {}),
-      });
-      const action = d.actions[r.response] || null;
-      if (action === 'copy') {
-        clipboard.writeText(d.commands);
-        // Confirm the copy; on macOS (one paste does it all) offer to open Terminal.
-        const c = copiedDialog(t, { onePaste: d.onePaste });
-        const cr = await dialog.showMessageBox(win || undefined, { type: 'info', message: c.message, buttons: c.buttons, defaultId: c.defaultId, cancelId: c.cancelId, noLink: true, ...(icon ? { icon } : {}) });
-        if (c.actions[cr.response] === 'terminal') execFile('open', ['-a', 'Terminal'], () => {});
-      } else if (action === 'guide') shell.openExternal(GUIDE_URL);
-      else if (action === 'release' && d.releaseUrl) shell.openExternal(d.releaseUrl);
-      return action;
-    } finally { dialogParent = null; }
-  }
-
-  async function about() {
-    if (notice.open) { notice.about(versions.snapshot()); return; }
-    // A version not known yet (or unavailable): ask the server, briefly, before showing it.
-    if (versions.snapshot().status === 'unavailable') versions.refresh();
-    notice.about(await versions.settled(3000));
-  }
-
-  /** Before a window is shown: whether the app was in the background (no window visible). */
-  const inBackground = () => !liveEntries().some((e) => e.win.isVisible());
 
   /** A menu item for the page: sent to the focused window, which runs it like its key. */
   function pageAction(id) {
@@ -285,23 +458,14 @@ function createShell({ edition }) {
     if (!e || !PAGE_ACTION_IDS.has(id)) return;
     e.win.webContents.send('desktop:menu-action', id);
   }
-  /** Web Settings at the Root field, in a window (loading the server's page first when it shows another). */
-  shellApi.openServerRootSetting = (win = focusedWin()) => {
-    if (!win || win.isDestroyed()) return;
-    showEntry(entryOf(win));
-    if (isAppUrl(win.webContents.getURL())) { win.webContents.send('desktop:menu-action', 'openRootSetting'); return; }
-    if (!homeUrl) return;
-    win.webContents.once('did-finish-load', () => { if (!win.isDestroyed()) win.webContents.send('desktop:menu-action', 'openRootSetting'); });
-    win.loadURL(homeUrl).catch(() => {});
-  };
 
   function rebuildMenu() {
     if (!app.isReady()) return;
     const open = (url) => () => shell.openExternal(url);
     const focused = focusedEntry();
+    const current = focused ? focused.serverId : null;
     const template = buildMenuTemplate({
       platform: process.platform,
-      edition,
       appName: app.getName(),
       t,
       page: focused ? reports.get(focused.id) || null : null,
@@ -309,11 +473,18 @@ function createShell({ edition }) {
       systemNotifications: background.systemNotifications(),
       openInNewWindow: !!store.get('openInNewWindow'),
       appearance: appearance(),
+      language: languageChoice(),
       projects: projects.menuProjects(),
+      servers: servers.list().map((s) => ({ id: s.id, label: serverLabel(s) })),
+      currentServer: current,
+      serverLog: !!(current && runner.started(current) && fs.existsSync(logFile(current))),
       actions: {
         ...projects.menuActions,
         page: pageAction,
-        newWindow: () => createWindow({ near: focusedWin() }),
+        newWindow: () => newWindow(),
+        newWindowOn: (id) => createWindow({ serverId: id, near: focusedWin() }),
+        switchServer: (id) => { const e = focusedEntry(); if (e) moveWindow(e, id); else createWindow({ serverId: id }); },
+        manageServers: () => openManager({}),
         openLink: () => {
           const e = focusedEntry();
           // The page asks for the link (a text field); without one, the clipboard's link is offered.
@@ -324,11 +495,11 @@ function createShell({ edition }) {
         setSystemNotifications: (on) => background.setSystemNotifications(on),
         setOpenInNewWindow: (on) => { store.set('openInNewWindow', !!on); rebuildMenu(); },
         setAppearance,
+        setLanguage,
         about,
-        root: editionHooks.root ? () => editionHooks.root(focusedWin()) : null,
-        changeServer: () => editionHooks.changeServer && editionHooks.changeServer(focusedWin()),
-        showServerLog: () => editionHooks.showServerLog && editionHooks.showServerLog(),
-        closeWindow: () => { const w = focusedWin(); if (w && !w.isDestroyed()) w.close(); },
+        root: () => { const e = focusedEntry(); if (e && e.serverId) showRoot(e.serverId); },
+        showServerLog: () => { const e = focusedEntry(); if (e && e.serverId) shell.openPath(logFile(e.serverId)); },
+        closeWindow: () => { const w = BrowserWindow.getFocusedWindow() || focusedWin(); if (w && !w.isDestroyed()) w.close(); },
         toggleDevTools: () => { const w = BrowserWindow.getFocusedWindow() || focusedWin(); if (w && !w.isDestroyed()) w.webContents.toggleDevTools(); },
         help: open(`${REPO_URL}#readme`),
         reportIssue: open(`${REPO_URL}/issues/new`),
@@ -338,13 +509,14 @@ function createShell({ edition }) {
     Menu.setApplicationMenu(Menu.buildFromTemplate(template));
     background.updateTray();
     updateIconMenus();
+    if (manager && !manager.isDestroyed()) manager.setTitle(t('serversTitle'));
   }
 
   /** New Window in the app icon's menu: the Dock (macOS) and the taskbar jump list (Windows). */
   function updateIconMenus() {
     if (process.platform === 'darwin' && app.dock) {
       const list = liveEntries().map((e) => ({ id: e.id, title: e.win.getTitle() }));
-      app.dock.setMenu(Menu.buildFromTemplate(dockMenuTemplate({ t, windows: list, actions: { newWindow: () => createWindow({ near: focusedWin() }), focus: (id) => showEntry(registry.get(id)) } })));
+      app.dock.setMenu(Menu.buildFromTemplate(dockMenuTemplate({ t, windows: list, actions: { newWindow: () => newWindow(), focus: (id) => showEntry(registry.get(id)) } })));
     }
     if (process.platform === 'win32') {
       try {
@@ -353,15 +525,6 @@ function createShell({ edition }) {
     }
   }
 
-  function isConnectPage(url) {
-    try {
-      const u = new URL(url);
-      return u.protocol === 'file:' && path.resolve(decodeURIComponent(u.pathname.replace(/^\/([A-Za-z]:)/, '$1'))) === path.resolve(CONNECT_PAGE);
-    } catch { return false; }
-  }
-  function isAppUrl(url) {
-    try { return appOrigin !== null && new URL(url).origin === appOrigin; } catch { return false; }
-  }
   function external(url) {
     try {
       const u = new URL(url);
@@ -370,22 +533,8 @@ function createShell({ edition }) {
     } catch { /* not a URL */ }
   }
 
-  const webPreferences = () => ({
-    preload: path.join(__dirname, 'preload.js'),
-    // The preload tells WebAiTeX's page which edition and version show it.
-    additionalArguments: [`--webaitex-edition=${edition}`, `--webaitex-version=${app.getVersion()}`],
-    // Hidden or minimized, the page keeps its connection and timers so that notifications arrive.
-    backgroundThrottling: false,
-    contextIsolation: true,
-    sandbox: true,
-    nodeIntegration: false,
-    nodeIntegrationInSubFrames: false,
-    webSecurity: true,
-    navigateOnDragDrop: false,
-  });
-
-  // Every page and frame: no <webview>, no navigation away from the server
-  // (other links open in the system browser), same-origin pop-ups only.
+  // Every page and frame: no <webview>, no navigation away from the window's
+  // server (other links open in the system browser), same-origin pop-ups only.
   app.on('web-contents-created', (_e, wc) => {
     wc.on('will-attach-webview', (ev) => ev.preventDefault());
     // A page (or an HTML preview) that asks before unloading: ask the user,
@@ -398,57 +547,63 @@ function createShell({ edition }) {
       if (choice === 0) ev.preventDefault();
     });
     wc.on('will-navigate', (ev, url) => {
-      if (isAppUrl(url) || isConnectPage(url)) return;
+      if (isServersPage(url) || isServerUrl(ownerOf(wc), url)) return;
       ev.preventDefault();
       external(url);
     });
     wc.setWindowOpenHandler(({ url }) => {
-      if (isAppUrl(url)) {
-        return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, ...(icon ? { icon } : {}), webPreferences: webPreferences() } };
+      const owner = ownerOf(wc);
+      if (owner && isServerUrl(owner, url)) {
+        return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, ...(icon ? { icon } : {}), webPreferences: webPreferences(owner.serverId) } };
       }
       external(url);
       return { action: 'deny' };
     });
+    wc.on('did-create-window', (child) => {
+      const owner = ownerOf(wc);
+      if (owner) { popupOwner.set(child.webContents.id, owner.id); child.on('closed', () => popupOwner.delete(child.webContents.id)); }
+    });
   });
 
-  // Only WebAiTeX's own pages (the server origin, main frame) may use the bridge.
-  const fromApp = (ev) => !!(ev.senderFrame && ev.senderFrame === ev.sender.mainFrame && isAppUrl(ev.senderFrame.url));
-  const guard = (fn) => (ev, ...args) => { if (!fromApp(ev)) throw new Error('not allowed'); return fn(ev, ...args); };
-
-  ipcMain.on('desktop:language', (ev, lang) => {
+  // ---- the page's bridge (preload.js)
+  // The language: read once per page (synchronously, before the page renders), set from any entry point.
+  ipcMain.on('desktop:get-language', (ev) => { ev.returnValue = { choice: languageChoice(), language: language() }; });
+  ipcMain.handle('desktop:set-language', (ev, code) => {
     const url = ev.senderFrame && ev.senderFrame.url;
-    if (url && (isAppUrl(url) || isConnectPage(url))) setLanguage(lang);
+    if (!fromApp(ev) && !(url && isServersPage(url))) throw new Error('not allowed');
+    setLanguage(typeof code === 'string' ? code : null);
+    return { choice: languageChoice(), language: language() };
   });
 
   // The page's state for the menu bar (each window its own; the menu follows the focused one).
   ipcMain.on('desktop:report-state', (ev, raw) => {
     if (!fromApp(ev)) return;
-    const e = entryOf(BrowserWindow.fromWebContents(ev.sender));
+    const e = ownerOf(ev.sender);
     const r = cleanReport(raw);
-    if (!e || !r) return;
+    if (!e || !r || !e.serverId) return;
     const prev = reports.get(e.id) || {};
     reports.set(e.id, r);
     const repo = r.repo && !r.repo.directoryOnly ? r.repo : null;
     registry.setRepo(e.id, repo ? repo.path : null);
-    e.win.setTitle(repo ? repo.name : app.getName());
-    if (r.serverRoot) noteServerRoot(appOrigin, r.serverRoot);
-    // Remote: the sign-in belongs to the app. Signing out (or a revoked session) in one
-    // window sends the others to the sign-in screen; signing in restores them all.
-    if (edition === 'remote' && r.authenticated !== null && prev.authenticated !== null && prev.authenticated !== undefined && prev.authenticated !== r.authenticated) {
+    updateTitle(e);
+    // The server root, cached with the server (shown read-only in its form).
+    const s = server(e.serverId);
+    if (r.serverRoot && s && s.serverRoot !== r.serverRoot) servers.update(s.id, { serverRoot: r.serverRoot, rootFetchedAt: Date.now() });
+    // Signing out (or a revoked session) in one window sends the server's other windows to the
+    // sign-in screen; signing in restores them all. Other servers keep their own sign-in.
+    if (r.authenticated !== null && prev.authenticated !== null && prev.authenticated !== undefined && prev.authenticated !== r.authenticated) {
       for (const other of liveEntries()) {
-        if (other.id === e.id) continue;
+        if (other.id === e.id || other.serverId !== e.serverId) continue;
         const o = reports.get(other.id);
         if (o && o.authenticated !== null && o.authenticated !== r.authenticated) { reports.delete(other.id); other.win.webContents.reload(); }
       }
     }
-    saveSession();
     rebuildMenu();
   });
   ipcMain.handle('desktop:menu-shortcuts', guard(() => nativeShortcuts({ platform: process.platform, t })));
-  // File → Print… for a PDF: the system's PDF app (Local: the file; Remote: a downloaded copy).
+  // File → Print… for a PDF: the system's PDF app opens a copy downloaded through the window's session.
   ipcMain.handle('desktop:open-pdf', guard((ev, req) => openPdf(req, {
-    edition,
-    isAppUrl,
+    isAppUrl: (url) => isServerUrl(ownerOf(ev.sender), url),
     tmpDir: app.getPath('temp'),
     openPath: (f) => shell.openPath(f),
     fetchPdf: async (url) => {
@@ -457,25 +612,204 @@ function createShell({ edition }) {
       return Buffer.from(await res.arrayBuffer());
     },
   })));
-  ipcMain.handle('desktop:new-window', guard(() => { createWindow({ near: focusedWin() }); return true; }));
+  ipcMain.handle('desktop:new-window', guard((ev) => { const e = ownerOf(ev.sender); createWindow({ serverId: e ? e.serverId : servers.defaultId, near: e && e.win }); return true; }));
   ipcMain.handle('desktop:open-link', guard((ev, url) => {
     if (typeof url !== 'string' || url.length > 4096) return { ok: false, reason: 'too-long' };
     return openLink(url, { from: BrowserWindow.fromWebContents(ev.sender) });
   }));
-  ipcMain.handle('desktop:local-root', guard(() => ({ localRoot: serverRecord(appOrigin).localRoot || null, serverRoot: serverRecord(appOrigin).serverRoot || null })));
-  ipcMain.handle('desktop:show-root-dialog', guard((ev) => { if (editionHooks.root) editionHooks.root(BrowserWindow.fromWebContents(ev.sender)); return true; }));
+  ipcMain.handle('desktop:local-root', guard((ev) => { const e = ownerOf(ev.sender); return { localRoot: e ? localRoot(e.serverId) : null, serverRoot: e ? serverRoot(e.serverId) : null }; }));
+  ipcMain.handle('desktop:show-root-dialog', guard((ev) => { const e = ownerOf(ev.sender); if (e && e.serverId) showRoot(e.serverId); return true; }));
 
-  // ---- links (webaitex:// and https:// direct links): one target, one path
+  // ---- passkey sign-in through the system browser (a server that offers the hand-off over HTTPS)
+  const browserPasskey = createBrowserPasskey({
+    fetchFor: (win) => (url, init) => win.webContents.session.fetch(url, init),
+    openExternal: (url) => shell.openExternal(url),
+    origin: (win) => { const e = entryOf(win); const s = e && server(e.serverId); return s ? originOf(s.address) : null; },
+    emit: (win, ev) => { if (!win.isDestroyed()) win.webContents.send('desktop:browser-passkey', ev); },
+    setCookie: async (win, origin, header) => {
+      const d = cookieDetails(origin, header);
+      if (d) await win.webContents.session.cookies.set(d);
+    },
+    signedIn: (win) => {
+      const e = entryOf(win);
+      for (const x of liveEntries()) if (e && x.serverId === e.serverId && isServerUrl(x, x.win.webContents.getURL())) x.win.webContents.reload();
+      if (!win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); app.focus({ steal: true }); }
+    },
+  });
+  ipcMain.handle('desktop:browser-passkey-start', guard(async (ev) => {
+    const win = BrowserWindow.fromWebContents(ev.sender);
+    try { return { ok: true, ...(await browserPasskey.start(win)) }; } catch (e) { return { ok: false, message: String(e.message || e) }; }
+  }));
+  ipcMain.handle('desktop:browser-passkey-cancel', guard(() => { browserPasskey.cancel(); return true; }));
 
-  /** The other edition, for handing a link over: { installed, server, launcher } or null. */
-  function otherEdition() {
-    try { return peerEdition(edition); } catch { return null; }
+  // ---- the server list page (pages/servers.html): in a window, or the manager
+  const fromList = (ev) => !!(ev.senderFrame && isServersPage(ev.senderFrame.url));
+  const listGuard = (fn) => (ev, ...a) => { if (!fromList(ev)) throw new Error('not allowed'); return fn(ev, ...a); };
+  const listEntry = (ev) => entryOf(BrowserWindow.fromWebContents(ev.sender));
+  const listWin = (ev) => BrowserWindow.fromWebContents(ev.sender);
+  const describe = (s) => ({
+    id: s.id, address: s.address, display: displayAddress(s.address), kind: kindOf(s.address), label: serverLabel(s), local: isThisComputer(s.address.host),
+    run: s.run, checkout: s.checkout, localRoot: s.localRoot, effectiveLocalRoot: localRoot(s.id), serverRoot: s.serverRoot, rootFetchedAt: s.rootFetchedAt,
+    isDefault: servers.defaultId === s.id, windows: liveEntries().filter((e) => e.serverId === s.id).length,
+  });
+  function listState(ev) {
+    const st = listStates.get(ev.sender.id) || { mode: 'window' };
+    const e = listEntry(ev);
+    const lang = language();
+    return {
+      lang,
+      strings: { ...STRINGS.en, ...STRINGS[lang] },
+      icon: icon ? pathToFileURL(icon).href : null,
+      platform: process.platform,
+      mode: st.mode,
+      windowServer: e ? e.serverId : null,
+      connecting: !!st.connecting,
+      error: st.error ? { message: st.error.message || String(st.error), command: st.error.command || null, guide: st.error.guide || null, detail: st.error.detail || null, log: !!st.error.log } : null,
+      edit: st.edit || null,
+      focus: st.focus || null,
+      add: st.add || null,
+      servers: servers.list().map(describe),
+      defaultId: servers.defaultId,
+      prompts: PROMPTS,
+      starts: STARTS,
+      installAgentUrl: INSTALL_AGENT_URL,
+      defaultCheckout: DEFAULT_CHECKOUT,
+    };
   }
-  function handOver(other, url) {
-    const l = other.launcher || {};
-    if (process.platform === 'darwin' && l.bundle) execFile('open', ['-a', l.bundle, url], () => {});
-    else if (l.exe) spawn(l.exe, [url], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+  function broadcastServers() {
+    for (const wc of electron.webContents.getAllWebContents()) {
+      try { if (isServersPage(wc.getURL())) wc.send('servers:changed'); } catch { /* gone */ }
+    }
   }
+  const message = (r) => ({ ok: false, field: r.field || null, message: t(r.error, r.vars) });
+  ipcMain.handle('servers:state', listGuard((ev) => listState(ev)));
+  ipcMain.handle('servers:preview', listGuard((_ev, input, exceptId) => {
+    const r = servers.check(input, exceptId || null);
+    if (!r.ok) return message(r);
+    return { ok: true, url: r.url, display: displayAddress(r.connection), kind: kindOf(r.connection), local: isThisComputer(r.connection.host), insecure: r.connection.protocol === 'http' && !isLoopbackHost(r.connection.host) };
+  }));
+  const cleanInput = (o) => ({
+    ...(o && o.address ? { address: o.address } : {}),
+    ...(o && typeof o.run === 'boolean' ? { run: o.run } : {}),
+    ...(o && 'checkout' in o ? { checkout: typeof o.checkout === 'string' && o.checkout.trim() ? o.checkout.trim() : null } : {}),
+    ...(o && 'localRoot' in o ? { localRoot: typeof o.localRoot === 'string' && o.localRoot ? o.localRoot : null } : {}),
+  });
+  ipcMain.handle('servers:add', listGuard((_ev, input) => { const r = servers.add(cleanInput(input)); return r.ok ? { ok: true, server: describe(r.server) } : message(r); }));
+  ipcMain.handle('servers:update', listGuard((_ev, id, patch) => {
+    const before = server(id);
+    const r = servers.update(String(id), cleanInput(patch));
+    if (!r.ok) return message(r);
+    // A changed address: the server's windows show the list (their pages belong to the old address).
+    if (before && (before.address.host !== r.server.address.host || before.address.port !== r.server.address.port || before.address.protocol !== r.server.address.protocol)) {
+      if (before.run) runner.stop(id);
+      trackers.delete(id); notices.delete(id);
+      for (const e of liveEntries().filter((x) => x.serverId === id)) connect(e);
+    }
+    return { ok: true, server: describe(r.server) };
+  }));
+  ipcMain.handle('servers:remove', listGuard(async (ev, id) => {
+    const s = server(String(id));
+    if (!s) return { ok: false };
+    const c = await dialog.showMessageBox(listWin(ev), {
+      type: 'warning', title: t('removeServerTitle', { address: displayAddress(s.address) }), message: t('removeServerTitle', { address: displayAddress(s.address) }),
+      detail: t('removeServerDetail'), buttons: [t('remove'), t('cancel')], defaultId: 1, cancelId: 1, noLink: true,
+    });
+    if (c.response !== 0) return { ok: false, cancelled: true };
+    await runner.forget(s.id);
+    // Its windows show the server list; then its partition goes: cookies, storage and cache.
+    for (const e of liveEntries().filter((x) => x.serverId === s.id)) moveWindow(e, null);
+    servers.remove(s.id);
+    trackers.delete(s.id); notices.delete(s.id);
+    projects.serverRemoved(s.id);
+    const ses = session.fromPartition(partitionOf(s.id));
+    await ses.clearStorageData().catch(() => {});
+    await ses.clearCache().catch(() => {});
+    try { fs.rmSync(path.join(configDir, 'servers', s.id), { recursive: true, force: true }); } catch { /* none */ }
+    return { ok: true };
+  }));
+  ipcMain.handle('servers:set-default', listGuard((_ev, id) => servers.setDefault(id ? String(id) : null)));
+  ipcMain.handle('servers:reorder', listGuard((_ev, ids) => servers.reorder(Array.isArray(ids) ? ids.map(String) : [])));
+  ipcMain.handle('servers:clear-cookies', listGuard(async (ev, id) => {
+    const s = server(String(id));
+    if (!s) return { ok: false };
+    const c = await dialog.showMessageBox(listWin(ev), {
+      type: 'warning', title: t('clearCookiesTitle', { address: displayAddress(s.address) }), message: t('clearCookiesTitle', { address: displayAddress(s.address) }),
+      detail: t('clearCookiesDetail'), buttons: [t('clearCookies'), t('cancel')], defaultId: 1, cancelId: 1, noLink: true,
+    });
+    if (c.response !== 0) return { ok: false, cancelled: true };
+    await sessionOf(s.id).clearStorageData({ storages: ['cookies'] });
+    // Its windows reload to the sign-in page; other servers stay signed in.
+    for (const e of liveEntries().filter((x) => x.serverId === s.id)) { reports.delete(e.id); if (isServerUrl(e, e.win.webContents.getURL())) e.win.webContents.reload(); }
+    return { ok: true };
+  }));
+  /** Connect: in a window, that window moves to the server; in the manager, a new window opens on it. */
+  ipcMain.handle('servers:connect', listGuard((ev, id) => {
+    if (!server(String(id))) return { ok: false };
+    const e = listEntry(ev);
+    if (e) moveWindow(e, String(id));
+    else createWindow({ serverId: String(id), near: focusedWin() });
+    return { ok: true };
+  }));
+  ipcMain.handle('servers:cancel', listGuard((ev) => {
+    const e = listEntry(ev);
+    if (e && e.serverId && server(e.serverId) && server(e.serverId).run) runner.release(e.serverId, e.id);
+    if (e) showList(e, {});
+    return true;
+  }));
+  ipcMain.handle('servers:choose-folder', listGuard(async (ev, purpose, current) => {
+    const win = listWin(ev);
+    const r = await dialog.showOpenDialog(win, {
+      title: t(purpose === 'checkout' ? 'pickCheckout' : 'pickLocalRoot'), buttonLabel: t('choose'),
+      ...(typeof current === 'string' && path.isAbsolute(current) ? { defaultPath: current } : {}),
+      properties: ['openDirectory', 'createDirectory', 'showHiddenFiles'],
+    });
+    if (r.canceled || !r.filePaths.length) return null;
+    const p = r.filePaths[0];
+    if (purpose === 'checkout' && process.platform === 'win32') {
+      // A checkout is a path inside WSL (\\wsl.localhost\<distro>\home\… → /home/…).
+      const m = /^\\\\(?:wsl\.localhost|wsl\$)\\[^\\]+(\\.*)?$/i.exec(p);
+      return m ? (m[1] || '\\').replace(/\\/g, '/') : { error: t('checkoutNotWsl') };
+    }
+    return p;
+  }));
+  ipcMain.handle('servers:check-checkout', listGuard(async (_ev, dir) => {
+    const host = hostFor(process.platform);
+    const home = await host.home();
+    const shown = typeof dir === 'string' && dir.trim() ? dir.trim() : DEFAULT_CHECKOUT;
+    const abs = shown === '~' ? home : shown.startsWith('~/') ? path.posix.join(home, shown.slice(2)) : shown;
+    const present = new Set();
+    for (const p of ['bin/webaitex.js', 'node_modules/ws/package.json', 'dist/index.html']) { const f = path.posix.join(abs, p); if (await host.exists(f)) present.add(f); }
+    const c = checkCheckout(abs, { exists: (f) => present.has(f) });
+    return c.ok ? { ok: true } : { ok: false, missing: c.missing, message: t(`checkout_${c.missing}`, { dir: shown }), command: c.command.split(abs).join(shown) };
+  }));
+  ipcMain.handle('servers:refresh-root', listGuard(async (_ev, id) => {
+    const s = server(String(id));
+    if (!s) return { ok: false, message: t('rootRefreshNoServer') };
+    try {
+      const res = await sessionOf(s.id).fetch(new URL('api/settings', urlOf(s.address)).href, { credentials: 'include', cache: 'no-store', headers: { accept: 'application/json' } });
+      if (res.status === 401 || res.status === 403) return { ok: false, message: t('rootRefreshSignIn') };
+      if (!res.ok) return { ok: false, message: t('errOther', { code: `HTTP ${res.status}` }) };
+      const body = await res.json();
+      if (typeof body.root !== 'string' || !body.root.startsWith('/')) return { ok: false, message: t('rootRefreshNoRoot') };
+      servers.update(s.id, { serverRoot: body.root, rootFetchedAt: Date.now() });
+      return { ok: true, serverRoot: body.root };
+    } catch (e) {
+      return { ok: false, message: t('errOther', { code: e.message || e }) };
+    }
+  }));
+  ipcMain.handle('servers:copy', listGuard((_ev, text) => { clipboard.writeText(String(text).slice(0, 10000)); return true; }));
+  ipcMain.handle('servers:open-guide', listGuard((_ev, section) => { shell.openExternal(guideUrl(language(), String(section || 'this-computer'))); return true; }));
+  ipcMain.handle('servers:open-log', listGuard((ev) => { const e = listEntry(ev); if (e && e.serverId) shell.openPath(logFile(e.serverId)); return true; }));
+  ipcMain.handle('servers:manage', listGuard(() => { openManager({}); return true; }));
+  ipcMain.handle('servers:set-language', listGuard((_ev, code) => { setLanguage(typeof code === 'string' ? code : null); return true; }));
+
+  // ---- links (webaitex:// and https:// direct links)
+  const earlyLinks = [];
+  let linksReady = false;
+  // macOS hands links over before the app is ready: keep them until it is.
+  app.on('open-url', (e, url) => { e.preventDefault(); if (linksReady) openLink(url); else earlyLinks.push(url); });
+  // The protocol handler also names the running app (Windows, Linux: argv of a second launch).
+  const linksFromArgv = (argv) => (argv || []).filter((a) => typeof a === 'string' && /^webaitex:\/\//i.test(a)).slice(0, 4);
   const linkReason = (reason) => t({ 'not-a-link': 'linkNotWebaitex', 'share-link': 'linkShare' }[reason] || 'linkBad');
 
   /** Open a link (File → Open Link…, a drop, the protocol handler): { ok, reason? }. */
@@ -487,31 +821,18 @@ function createShell({ edition }) {
       return { ok: false, reason: p.reason };
     }
     const target = { server: p.server, repo: p.repo, file: p.file };
-    const own = editionHooks.ownServer ? editionHooks.ownServer() : null;
-    const other = otherEdition();
-    const r = routeLink({ target, edition, own, other });
-    if (r.action === 'open') { projects.openTarget(target); return { ok: true }; }
-    if (r.action === 'handoff') {
-      handOver(other, writeWebaitexLink({ ...target, rel: p.repo }, null));
-      return { ok: true, handedOver: true };
-    }
-    const buttons = [t('openInBrowser'), ...(r.connect ? [t('connectToServer')] : []), t('cancel')];
+    const r = routeLink({ target, servers: servers.list(), windows: liveEntries().map((e) => ({ id: e.id, serverId: e.serverId, lastUsed: e.lastUsed })) });
+    if (r.action === 'window') { projects.openTarget(r.serverId, target, { entry: registry.get(r.id) }); return { ok: true }; }
+    if (r.action === 'new') { projects.openTarget(r.serverId, target, { entry: createWindow({ serverId: r.serverId, near: focusedWin() }) }); return { ok: true }; }
+    const buttons = [t('addServer'), t('openInBrowser'), t('cancel')];
     const choice = await dialog.showMessageBox(parent || undefined, {
       type: 'question', title: t('linkOtherServerTitle'), message: t('linkOtherServerTitle'),
-      detail: t('linkOtherServer', { origin: r.origin }), buttons, defaultId: 0, cancelId: buttons.length - 1, noLink: true,
+      detail: t('linkOtherServer', { origin: r.origin }), buttons, defaultId: 0, cancelId: 2, noLink: true,
     });
-    if (choice.response === 0) { shell.openExternal(writeDirectLink({ ...target, rel: p.repo }, null)); return { ok: true, browser: true }; }
-    if (r.connect && choice.response === 1 && editionHooks.connectTo) {
-      // Never silently: the full origin, and the windows that will reload.
-      const n = liveEntries().length;
-      const ok = await dialog.showMessageBox(parent || undefined, {
-        type: 'warning', title: t('connectConfirmTitle', { origin: r.origin }), message: t('connectConfirmTitle', { origin: r.origin }),
-        detail: t('connectConfirm', { origin: r.origin, n }), buttons: [t('connect'), t('cancel')], defaultId: 1, cancelId: 1, noLink: true,
-      });
-      if (ok.response !== 0) return { ok: false, reason: 'cancelled' };
-      await editionHooks.connectTo(serverOrigin(p.server));
-      projects.openTarget(target);
-      return { ok: true };
+    if (choice.response === 1) { shell.openExternal(writeDirectLink({ ...target, rel: p.repo }, null)); return { ok: true, browser: true }; }
+    if (choice.response === 0) {
+      openManager({ add: { address: { protocol: p.server.protocol, host: p.server.host.replace(/^\[(.*)\]$/, '$1'), port: Number(p.server.port) }, run: false } });
+      return { ok: false, reason: 'add-server' };
     }
     return { ok: false, reason: 'cancelled' };
   }
@@ -522,129 +843,56 @@ function createShell({ edition }) {
     dialog.showMessageBox(win || undefined, { type: 'info', title: t('openLink'), message: t('openLink'), detail: t('openLinkNoPage'), buttons: [t('ok')] }).catch(() => {});
   }
 
-  // ---- the browser passkey sign-in (Remote): the edition sets it up
-  let browserPasskey = null;
-  shellApi.setBrowserPasskey = (bp) => { browserPasskey = bp; };
-
-  app.whenReady().then(() => {
-    if (!language) language = pickLanguage(app.getPreferredSystemLanguages());
-    const allowed = (url) => isAppUrl(url);
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => cb(PERMISSIONS.has(permission) && allowed(details.requestingUrl)));
-    session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => PERMISSIONS.has(permission) && allowed(origin));
-    store.set('launcher', launcher());
-    rebuildMenu();
-  });
-
-  /** Start-up links (macOS open-url before ready, a link in argv): once the edition has a server. */
-  shellApi.linksReady = () => {
-    if (linksReady) return;
-    linksReady = true;
-    for (const url of [...earlyLinks.splice(0), ...linksFromArgv(process.argv)]) openLink(url);
-  };
+  // ---- start, the app icon, a second launch, quitting
+  /** The app icon, or a launch without a project: the last used window, else a new one. */
+  function activate() {
+    const c = chooseForActivate({ windows: liveEntries() });
+    if (c.kind === 'last') showEntry(registry.get(c.id));
+    else newWindow();
+  }
+  // macOS: clicking the Dock icon.
+  app.on('activate', () => { if (app.isReady() && linksReady) activate(); });
 
   // A second launch: a project, a link, New Window, Copy WebAiTeX Link, or just the app icon.
   app.on('second-instance', (_e, argv, workingDirectory) => {
-    if (argv.includes('--new-window')) { createWindow({ near: focusedWin() }); return; }
+    if (argv.includes('--new-window')) { newWindow(); return; }
     if (projects.copyLinkFromArgv(argv, workingDirectory)) return;
     const links = linksFromArgv(argv);
     if (links.length) { if (linksReady) links.forEach((l) => openLink(l)); else earlyLinks.push(...links); return; }
     if (!projects.secondInstance(argv, workingDirectory)) activate();
   });
 
-  /** The app icon, or a launch without a project: the last used window (never an additional one). */
-  function activate() {
-    const c = chooseForActivate({ windows: liveEntries() });
-    if (c.kind === 'last') showEntry(registry.get(c.id));
-    else if (editionHooks.reopen) editionHooks.reopen();
-    else createWindow();
-  }
-  shellApi.activate = activate;
-  // macOS: clicking the Dock icon.
-  app.on('activate', () => { if (app.isReady() && (linksReady || liveEntries().length)) activate(); });
-
-  // ---- window session: restored at the next start (repository, size, position)
-  let sessionTimer = null;
-  let quitting = false;
-  app.on('before-quit', () => { quitting = true; saveSessionNow(); });
-  function saveSessionNow() {
-    const list = liveEntries().sort((a, b) => a.lastUsed - b.lastUsed).map((e) => {
-      const w = e.win;
-      const bounds = w.isMaximized() || w.isMinimized() || w.isFullScreen() ? (e.normalBounds || w.getNormalBounds()) : w.getBounds();
-      return { repo: e.repo || null, bounds, maximized: w.isMaximized() };
-    });
-    if (list.length) store.set('windows', list);
-  }
-  function saveSession() { clearTimeout(sessionTimer); sessionTimer = setTimeout(saveSessionNow, 500); }
-  /** The windows to open at start: [{ repo, bounds, maximized }]. */
-  shellApi.restorePlan = () => {
-    const areas = screen.getAllDisplays()
-      .sort((a, b) => (a.id === screen.getPrimaryDisplay().id ? -1 : b.id === screen.getPrimaryDisplay().id ? 1 : 0))
-      .map((d) => d.workArea);
-    return restorePlan(store.get('windows'), areas);
-  };
-
-  /**
-   * A window. near: the window to offset from (New Window); bounds/maximized:
-   * restored; url: what to load (default: the server's start page, or nothing yet).
-   */
-  function createWindow({ bounds = null, maximized = false, near = null, url = undefined, repo = null } = {}) {
-    let b = bounds;
-    if (!b) {
-      const prev = near && !near.isDestroyed() ? near.getBounds() : null;
-      const area = prev ? screen.getDisplayMatching(prev).workArea : screen.getPrimaryDisplay().workArea;
-      b = offsetFrom(prev, area);
+  app.whenReady().then(() => {
+    systemLanguage = pickLanguage(app.getPreferredSystemLanguages());
+    if (process.platform === 'win32' && app.isPackaged) {
+      try { ensureShortcut({ electronShell: shell, appData: app.getPath('appData'), exe: process.execPath }); } catch { /* best effort */ }
     }
-    const win = new BrowserWindow({
-      ...b,
-      minWidth: 640,
-      minHeight: 420,
-      title: app.getName(),
-      show: false,
-      backgroundColor: windowBackground(),
-      ...(icon ? { icon } : {}),
-      webPreferences: webPreferences(),
-    });
-    const back = inBackground(); // the first window at launch, or one opened from the background
-    const id = registry.add(win, { repo });
-    const entry = registry.get(id);
-    if (maximized) win.maximize();
-    win.once('ready-to-show', () => { win.show(); if (back) notice.trigger(); });
-    // The window list (macOS Window and Dock menus) shows the repository, not the page title.
-    win.on('page-title-updated', (ev) => ev.preventDefault());
-    win.on('focus', () => { registry.touch(id); rebuildMenu(); });
-    for (const evName of ['resize', 'move', 'maximize', 'unmaximize']) {
-      win.on(evName, () => { if (!win.isMaximized() && !win.isMinimized() && !win.isFullScreen()) entry.normalBounds = win.getBounds(); saveSession(); });
-    }
-    win.on('close', () => { if (!quitting && liveEntries().length === 1) saveSessionNow(); });
-    background.attach(win);
-    // A new page (reload, another server) asks for pending opens again once it is ready.
-    win.webContents.on('did-start-navigation', (e, _url, isSameDocument, isMainFrame) => {
-      const main = e && typeof e.isMainFrame === 'boolean' ? e.isMainFrame : isMainFrame;
-      const same = e && typeof e.isSameDocument === 'boolean' ? e.isSameDocument : isSameDocument;
-      if (main && !same) { projects.pageReset(id); reports.delete(id); }
-    });
-    // Each page of the server asks for its version again (a restarted or upgraded server).
-    win.webContents.on('did-finish-load', () => {
-      if (!win.isDestroyed() && isAppUrl(win.webContents.getURL())) versions.refresh();
-    });
-    win.webContents.on('did-fail-load', (_e, code, _description, failed, isMainFrame) => {
-      if (isMainFrame && code !== -3 && isAppUrl(failed)) versions.unavailable();
-    });
-    win.on('closed', () => { registry.remove(id); reports.delete(id); projects.windowClosed(id); rebuildMenu(); });
-    if (editionHooks.windowCreated) editionHooks.windowCreated(win);
-    const target = url === undefined ? homeUrl : url;
-    if (target) win.loadURL(target).catch(() => { /* reported by did-fail-load */ });
     rebuildMenu();
-    return entry;
+    const copyOnly = process.argv.includes('--copy-webaitex-link');
+    // Opening the app: one window on the default server, or the server list (Set Up a Server… when empty).
+    if (!copyOnly) newWindow({ near: null });
+    linksReady = true;
+    for (const url of [...earlyLinks.splice(0), ...linksFromArgv(process.argv)]) openLink(url);
+    projects.openStartupPaths();
+  });
+
+  // Closing the last window: on macOS the app stays, elsewhere it quits.
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+
+  // Stop the servers the app started before quitting.
+  let stopped = false;
+  app.on('before-quit', () => browserPasskey.abandon());
+  app.on('will-quit', (e) => {
+    if (stopped) return;
+    e.preventDefault();
+    stopped = true;
+    runner.stopAll().finally(() => app.quit());
+  });
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(sig, () => { stopped = true; runner.stopAll().finally(() => app.exit(0)); });
   }
 
-  /** Show the bundled connection page in a window (query: mode=connect|starting). */
-  function showConnectPage(query = {}, win = focusedWin()) {
-    const w = win && !win.isDestroyed() ? win : createWindow({ url: null }).win;
-    return w.loadFile(CONNECT_PAGE, { query });
-  }
-
-  return shellApi;
+  return { store, servers, runner, registry, createWindow, moveWindow, openManager, openLink, setLanguage, language, t };
 }
 
-module.exports = { WINDOW_BG, createShell, desktopConfigDir, REPO_URL, CONNECT_PAGE, PERMISSIONS };
+module.exports = { WINDOW_BG, createApp, REPO_URL, SERVERS_PAGE, PERMISSIONS, LIST_PARTITION, LANGUAGES };

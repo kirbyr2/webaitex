@@ -10,7 +10,7 @@ This guide lists the **installation defaults**. To see or change the bindings th
 | --- | --- | --- |
 | PDF or Markdown preview in **Pointer** mode | Read, follow links, select text | Write a Note at once: inside selected text it quotes the selection, elsewhere it inserts a Note at that point (a middle-click does the same) |
 | TeX or Markdown source in **Normal editing** | Place the caret, select text | The browser’s own menu. Source Notes use the middle button and **Shift** (see below) |
-| Blue quotation in an expanded Note | Select and copy text | **Edit code here** at the word under the pointer (rest the pointer on a word to see this) |
+| Blue quotation in an expanded Note | Select and copy text. On a compiled PDF the quotation is the TeX source, trimmed to the selection: drag the handles at its ends inward to send less, or press one to see the text around it and drag outward to send more; **⟲ Reset** restores it. | **Edit code here** at the word under the pointer (rest the pointer on a word to see this) |
 | Elsewhere in an expanded Note | Each part keeps its own action; the empty part of the header collapses the card or hides the popup | Nothing special: a Note never collapses on a right-click |
 | **Send** button in the chat | Send the draft (chevron: send options) | Open the send options |
 | Model control in the chat | Model, effort and speed | The full model list |
@@ -55,7 +55,7 @@ Hover any button for a moment: its tooltip names both the left-click and the rig
 Stay in **Pointer** mode.
 
 1. **Quote a sentence:** drag across it with the middle button, or hold **Shift** and drag with the left button. The text is highlighted as you go; release to open its Note. To quote text you have already selected, right-click, middle-click or **Shift + left-click** inside it; on unselected space the same click inserts a Note at that point.
-2. **Frame an equation:** drag a box with the right button, or hold **Space** and drag with the left button. The rectangle follows the pointer; release to open its Note. Holding Space does not scroll the page.
+2. **Frame an equation:** drag a box with the right button, or hold **Space** and drag with the left button. The rectangle follows the pointer; release to open its Note. Holding Space does not scroll the page. On a compiled PDF its quotation is the TeX source of the words inside the rectangle, trimmed the same way as a text Note's.
 3. **The key can come later.** Start an ordinary left drag from A to B, then press **Shift**: the text from A to B is highlighted at once, even if the pointer is still. Press **Space** instead and the rectangle A–B appears. Once the gesture has started, releasing the key early does not cancel it.
 4. **Cancel** with **Esc** before releasing the button. Nothing is created.
 

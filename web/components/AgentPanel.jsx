@@ -29,8 +29,9 @@ import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, Ico
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
 import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';
+import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
+import { AgentIcon } from './AgentIcon.jsx';
 
-const AGENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
 
 function timeAgo(ms) {
   if (!ms) return '';
@@ -224,7 +225,7 @@ export function resolveAgentSettings(agent, caps, settings, native) {
   const nat = settings.useDefaults ? {} : native || {};
   const modelId = settings.model || nat.model || nd.model || null;
   const entry = findModel(models, modelId) || (!settings.model && agent === 'claude' ? findModel(models, nd.model) : null);
-  const modelName = (entry && entry.displayName) || (!settings.model && nd.modelName) || modelId || t('Default model');
+  const modelName = (entry && entry.displayName) || (!settings.model && nd.modelName) || modelId || t('Follow CLI default');
   const efforts = entry ? entry.efforts || [] : [];
   let effort = settings.effort || null;
   if (!effort && !settings.model) effort = nat.effort || nd.effort || null;
@@ -516,23 +517,14 @@ function AutoNote({ agent, note }) {
 }
 
 /**
- * The empty conversation's settings: a notice (not a message) with the
- * values this conversation will use, so they can be set before the first
- * message. Not interactive; announced once.
+ * The empty conversation's settings, shown in the input's placeholder below
+ * its first line: the values this conversation will use, so they can be set
+ * before the first message. Not interactive; the input's description.
  */
-function SettingsNotice({ agent, sessionId, chat }) {
+function SettingsHint({ agent, sessionId, chat }) {
   const caps = useStore((s) => s.caps);
   const own = useStore((s) => (s.agentSettings || {})[chatKey(agent, sessionId)]);
   useStore((s) => JSON.stringify(((s.settings || {}).agentDefaults || {})[agent] || {}));
-  const key = chatKey(agent, sessionId);
-  const announced = useRef(!!(chat && chat.noticeAnnounced));
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    setReady(true);
-    if (announced.current) return undefined;
-    const id = setTimeout(() => updateIn('chats', key, (c) => ({ ...(c || {}), noticeAnnounced: true })), 3000);
-    return () => clearTimeout(id);
-  }, [key]);
   const settings = own || agentSettingsFor(agent, sessionId);
   const r = resolveAgentSettings(agent, caps, settings, chat && chat.native);
   const view = permissionView(agent, settings, chat, caps);
@@ -541,16 +533,12 @@ function SettingsNotice({ agent, sessionId, chat }) {
   const netText = agent === 'codex'
     ? (view.selected === FULL_ACCESS ? t('Network access: on (Full access)') : view.workMode === 'plan' ? t('Network access: off (Plan is read-only)') : net ? t('Network access: on') : t('Network access: off'))
     : (net ? t('Web tools: on') : t('Web tools: off'));
+  const permission = agent === 'codex' ? `${t(view.workMode === 'plan' ? 'Plan' : 'Default')} · ${selectedText(agent, view)}` : selectedText(agent, view);
   return (
-    <div class="settings-notice" data-settings-notice aria-live={announced.current ? 'off' : 'polite'} tabIndex={-1}>
-      {ready && <>
-        <div class="settings-notice-head"><IconInfo size={14} /> {t('This conversation’s settings')}</div>
-        <div class="settings-notice-row" data-row="model">{r.modelName} · {effortLabel(r.effort)} · <span class={`speed-mark ${r.fast ? 'on' : 'off'}`}><IconBolt size={13} filled={r.fast} /><span class="sr-only">{speedLabel}</span></span></div>
-        <div class="settings-notice-row" data-row="permission"><ModeIcon kind={view.kind} size={14} /> {agent === 'codex' ? `${t(view.workMode === 'plan' ? 'Plan' : 'Default')} · ${selectedText(agent, view)}` : selectedText(agent, view)}</div>
-        <div class="settings-notice-row" data-row="network">{netText}</div>
-        <div class="settings-notice-foot muted">{t('They apply to this conversation only.')}</div>
-      </>}
-    </div>
+    <>
+      <span class="settings-hint-line" data-row="settings">{r.modelName} · {effortLabel(r.effort)} · <span class={`speed-mark ${r.fast ? 'on' : 'off'}`}><IconBolt size={12} filled={r.fast} /><span class="sr-only">{speedLabel}</span></span> · {permission} · {netText}</span>
+      <span class="settings-hint-foot">{t('These settings apply to this conversation only.')}</span>
+    </>
   );
 }
 // ---------------------------------------------------------------------------
@@ -862,7 +850,7 @@ export function AgentPanel({ agent }) {
   return (
     <div class="agent-panel" data-agent={agent} data-session-id={sessionId || undefined} ref={panelRef}>
       <div class="agent-head">
-        <span class="agent-icon">{agent === 'claude' ? <IconClaude size={16} /> : <IconCodex size={16} />}</span>
+        <span class="agent-icon"><AgentIcon agent={agent} size={16} /></span>
         <div role="button" tabIndex={0} class="session-btn" data-tip={current ? undefined : t('Show conversation history')} aria-label={t('Show conversation history')} aria-expanded={showSessions}
           onContextMenu={current ? (e) => sessionMenu(e, current) : undefined}
           onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setShowSessions(!showSessions); } if (e.key === 'F2' && current) { e.preventDefault(); setEditing('title'); } }}
@@ -899,7 +887,7 @@ export function AgentPanel({ agent }) {
       </div>
       {auth && !auth.signedIn && (
         <div class="signin-banner">
-          <b>{t('{a} is not signed in.', { a: AGENT_NAMES[agent] })}</b> {t('Sign in on the VPS over SSH:')} <code>{auth.signInCommand}</code>
+          <b>{t('{a} is not signed in.', { a: NATIVE_NAMES[agent] })}</b> {t('Sign in on the VPS over SSH:')} <code>{auth.signInCommand}</code>
           <button class="btn small" onClick={async () => { const r = await api.get('/api/agents/capabilities'); setState({ caps: r.capabilities, agentAuth: r.auth }); }}>{t('Check again')}</button>
         </div>
       )}
@@ -925,10 +913,9 @@ export function AgentPanel({ agent }) {
               )}
             </div>
             <p>{t('Select text in the PDF to add notes, or write a general comment below.')}</p>
-            <p class="muted small">{t('Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds no prompt.', { a: AGENT_NAMES[agent] })}</p>
+            <p class="muted small">{t('Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds one sentence to its instructions: compile checks go to its temporary directory.', { a: NATIVE_NAMES[agent] })}</p>
           </div>
         )}
-        {settingsNoticeVisible(chat) && <SettingsNotice agent={agent} sessionId={sessionId} chat={chat} />}
         {chat && interleaveNotes(msgs, chat.autoNotes).map(({ msg: m, note }) => {
           if (note) return <AutoNote key={note.id} agent={agent} note={note} />;
           const k = msgs.indexOf(m);
@@ -973,7 +960,8 @@ export function AgentPanel({ agent }) {
             ))}
           </div>
         )}
-        <DraftComposer agent={agent} onSend={onSend} sending={sending} suggestion={suggestion} onUpArrow={recallLastPrompt} />
+        <DraftComposer agent={agent} onSend={onSend} sending={sending} suggestion={suggestion} onUpArrow={recallLastPrompt}
+          hint={settingsNoticeVisible(chat) ? <SettingsHint agent={agent} sessionId={sessionId} chat={chat} /> : null} />
         <div class="composer-row">
           <PermissionsMenu agent={agent} sessionId={sessionId} />
           <ModelSelector agent={agent} sessionId={sessionId} />

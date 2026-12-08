@@ -10,6 +10,7 @@ import { t } from '../i18n.js';
 import { errorToast, toast, showDialog, confirmDialog, openRepo, selectConversation, activeTab } from '../actions.js';
 import { IconClose, IconSettings, IconBell } from './icons.jsx';
 import { TaskNoticePopup } from './GoalTask.jsx';
+import { AGENT_NAMES } from '../agentnames.js';
 
 export const EVENT_LABELS = {
   loginCode: 'Login verification code',
@@ -21,7 +22,7 @@ export const EVENT_LABELS = {
 /** Notices without a row of their own follow this row's channels and pause (server/notify.js). */
 const ROUTE_OF = { taskRunning: 'longTask', taskStopFailed: 'longTask', limitHit: 'usageLimit', queueStarted: 'usageLimit', queuePaused: 'usageLimit', queueFinished: 'longTask' };
 export const routeOf = (type) => (EVENT_LABELS[type] ? type : ROUTE_OF[type] || 'longTask');
-const AGENT = { codex: 'Codex', claude: 'Claude Code' };
+const AGENT = AGENT_NAMES;
 const MASK = '••••••••';
 
 export async function loadNotifications() {
@@ -34,7 +35,7 @@ export async function loadNotifications() {
 const SYSTEM_KEY = 'webaitex-system-notifications';
 
 /**
- * WebAiTeX Desktop (Electron Local and Remote): the app's bridge for native
+ * The desktop app (WebAiTeX): the app's bridge for native
  * notifications (null in a browser). The app shows them while its window is
  * minimized, hidden in the background or not focused; a click restores the
  * window and calls back with the notification's id.

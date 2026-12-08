@@ -1,17 +1,18 @@
 // Interface translations. English strings are the keys; other languages map
 // them to translations and fall back to English when a string is missing.
-import { getState } from './store.js';
+import { getState, setState } from './store.js';
 import zh from './locales/zh.js';
 import ja from './locales/ja.js';
 import zhHant from './locales/zh-Hant.js';
 import fr from './locales/fr.js';
 import de from './locales/de.js';
 
+/** The languages, each in its own language, in the order every language list shows them (after System default). */
 export const LANGUAGES = [
   { id: 'en', label: 'English' },
   { id: 'zh', label: '简体中文' },
-  { id: 'ja', label: '日本語' },
   { id: 'zh-Hant', label: '繁體中文' },
+  { id: 'ja', label: '日本語' },
   { id: 'fr', label: 'Français' },
   { id: 'de', label: 'Deutsch' },
 ];
@@ -63,17 +64,69 @@ export function detectLanguage(prefs = (typeof navigator !== 'undefined' && (nav
   return 'en';
 }
 
+// ---------------------------------------------------------------------------
+// This device's language. It is chosen and kept on each device, never on the
+// server: in a browser under webaitex.language in localStorage (shared by the
+// sign-in page, the app and share pages of one server, followed by the other
+// tabs through the storage event; System default removes the key); in the
+// desktop app by the app (its config, for every window and server), which
+// pages read and set through the preload bridge and never through
+// localStorage. System default: the first supported language of
+// navigator.languages (again on languagechange), or the app's system language.
+
 const LANG_KEY = 'webaitex.language';
-/** The language saved in this browser by a manual choice, or null. */
-export function savedLanguage() {
-  try { const v = localStorage.getItem(LANG_KEY); return LANGUAGES.some((l) => l.id === v) ? v : null; } catch { return null; }
+const valid = (id) => LANGUAGES.some((l) => l.id === id);
+const appBridge = () => {
+  const d = typeof window !== 'undefined' ? window.webaitexDesktop : null;
+  return d && typeof d.language === 'function' && typeof d.setLanguage === 'function' ? d : null;
+};
+
+/** This device's choice: a language id, or null for System default. */
+export function languageChoice() {
+  const app = appBridge();
+  if (app) { const st = app.language() || {}; return valid(st.choice) ? st.choice : null; }
+  try { const v = localStorage.getItem(LANG_KEY); return valid(v) ? v : null; } catch { return null; }
 }
-export function saveLanguage(id) {
-  try { localStorage.setItem(LANG_KEY, id); } catch { /* private mode */ }
+
+/** The language in effect on this device. */
+export function deviceLanguage() {
+  const app = appBridge();
+  if (app) { const st = app.language() || {}; return valid(st.language) ? st.language : 'en'; }
+  return languageChoice() || detectLanguage();
 }
-/** Forget this browser's manual choice (Restore all default settings). */
-export function clearSavedLanguage() {
-  try { localStorage.removeItem(LANG_KEY); } catch { /* private mode */ }
+
+/** Put the device's language into effect on this page (no reload). */
+export function applyLanguage() {
+  const language = deviceLanguage();
+  const choice = languageChoice();
+  const s = getState();
+  if ((s.settings || {}).language !== language || s.languageChoice !== choice) {
+    setState((st) => ({ settings: { ...(st.settings || {}), language }, languageChoice: choice }));
+  }
+  return language;
 }
-/** Saved choice first; the device preferences only when nothing is saved. */
-export const browserLanguage = () => savedLanguage() || detectLanguage();
+
+/** Choose the language on this device (null: System default); every entry point does this. */
+export function chooseLanguage(id) {
+  const choice = valid(id) ? id : null;
+  const app = appBridge();
+  if (app) {
+    // The app saves it and tells every window, this one included.
+    Promise.resolve(app.setLanguage(choice)).then(applyLanguage, applyLanguage);
+    return;
+  }
+  try { if (choice) localStorage.setItem(LANG_KEY, choice); else localStorage.removeItem(LANG_KEY); } catch { /* private mode: this page only */ }
+  applyLanguage();
+}
+
+let watching = false;
+/** Follow changes made elsewhere: other tabs, the system's languages, the app's menu. */
+export function watchLanguage() {
+  applyLanguage();
+  if (watching || typeof window === 'undefined') return;
+  watching = true;
+  const app = appBridge();
+  if (app) { if (typeof app.onLanguage === 'function') app.onLanguage(() => applyLanguage()); return; }
+  window.addEventListener('storage', (e) => { if (e.key === LANG_KEY || e.key === null) applyLanguage(); });
+  window.addEventListener('languagechange', () => applyLanguage());
+}

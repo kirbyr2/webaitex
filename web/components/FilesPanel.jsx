@@ -18,6 +18,8 @@ import {
   IconFolder, IconFile, IconChevronRight, IconChevronDown, IconChevronLeft, IconUpload, IconSort, IconNewFolder, IconRefresh, IconRepo, IconPdf, IconLink, IconPlus, IconCodex, IconClaude, IconTrash,
 } from './icons.jsx';
 import { deleteWithUndo, openTrash } from '../trash.js';
+import { agentName, hasCustomName } from '../agentnames.js';
+import { AgentIcon } from './AgentIcon.jsx';
 
 // ---------------------------------------------------------------------------
 // Uploads with conflict handling (shared by Upload Files and paste).
@@ -141,9 +143,11 @@ export async function openRepoMenu(ev, repo) {
 
 /** Send to Claude / Send to Codex for the items, one per available agent. */
 function sendItems(items) {
-  const label = { claude: t('Send to Claude'), codex: t('Send to Codex') };
-  // The sidebar's logos, in its order, without a hidden agent.
-  const icon = { claude: <IconClaude size={15} />, codex: <IconCodex size={15} /> };
+  // A custom display name (Settings → Agents) replaces the native one: Send to Qwen.
+  const named = (a) => (hasCustomName(a) ? t('Send to {a}', { a: agentName(a) }) : null);
+  const label = { claude: named('claude') || t('Send to Claude'), codex: named('codex') || t('Send to Codex') };
+  // The sidebar's logos (or custom emoji), in its order, without a hidden agent.
+  const icon = { claude: <AgentIcon agent="claude" size={15} />, codex: <AgentIcon agent="codex" size={15} /> };
   return visibleAgents((getState().settings || {}).activityIcons)
     .map((a) => ({ label: label[a], icon: icon[a], action: `send-to-${a}`, onClick: () => { setState({ treePicked: [] }); sendToAgent(a, items); } }));
 }

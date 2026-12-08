@@ -31,6 +31,8 @@ import { SettingsPanel } from './Settings.jsx';
 import { AgentPanel } from './AgentPanel.jsx';
 import { DocumentArea, reverseSync, forwardSync, syncMarkdown, syncHtml } from './DocumentArea.jsx';
 import { viewerApis, editorApis } from '../panes.js';
+import { agentName } from '../agentnames.js';
+import { AgentIcon } from './AgentIcon.jsx';
 
 const ACTIVITY_MIME = 'application/x-webaitex-activity';
 
@@ -96,13 +98,14 @@ function ActivityBar({ onMoveStart }) {
     if (tab && tab.type === 'paper') return ((s.paperStatus || {})[tab.root] || {}).errors || 0;
     return Object.values(s.paperStatus || {}).reduce((a, p) => a + (p.errors || 0), 0);
   });
+  useStore((s) => JSON.stringify((s.settings || {}).agentAppearance || null)); // names and icons follow Settings
   const running = useStore((s) => Object.entries(s.chats || {}).filter(([, c]) => c && c.running).map(([k]) => k.split(':')[0]));
   const items = [
     { id: 'files', icon: <IconFiles size={20} />, label: t('Files') },
     { id: 'search', icon: <IconSearch size={20} />, label: t('Search'), needsRepo: true },
     { id: 'diagnostics', icon: <IconWarning size={20} />, label: t('Build Diagnostics'), badge: errorCount, needsRepo: true },
-    { id: 'codex', icon: <IconCodex size={20} />, label: 'Codex', needsRepo: true, busy: running.includes('codex') },
-    { id: 'claude', icon: <IconClaude size={20} />, label: 'Claude Code', needsRepo: true, busy: running.includes('claude') },
+    { id: 'codex', icon: <AgentIcon agent="codex" size={20} />, label: agentName('codex'), needsRepo: true, busy: running.includes('codex') },
+    { id: 'claude', icon: <AgentIcon agent="claude" size={20} />, label: agentName('claude'), needsRepo: true, busy: running.includes('claude') },
     { id: 'terminal', icon: <IconTerminal size={20} />, label: t('Terminal') },
     { id: 'git', icon: <IconGit size={20} />, label: t('Git'), needsRepo: true },
   ];
@@ -244,7 +247,7 @@ function HomeTools() {
             <button key={a} class="btn small" data-agent={a} disabled={!dir} onClick={() => {
               if (repo && repo.directoryOnly) setState({ activity: a, lastAgent: a });
               else openDirectoryWorkspace(dir, a);
-            }}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {a === 'codex' ? 'Codex' : 'Claude Code'}</button>
+            }}><AgentIcon agent={a} size={15} /> {agentName(a)}</button>
           ))}
           <button class="btn small" disabled={!dir} onClick={() => setState({ activity: 'terminal' })}><IconTerminal size={15} /> {t('Terminal')}</button>
         </div>
@@ -369,7 +372,7 @@ export function Workbench() {
       if (e.key === 'Escape' && getState().popupNoteId && !e.defaultPrevented) setState({ popupNoteId: null });
       tabViewShortcut(e);
     };
-    // Find (Mod+F, and Edit → Find in the desktop apps): the last clicked document pane
+    // Find (Mod+F, and Edit → Find in the desktop app): the last clicked document pane
     // (a pane of a split view) gets the find bar; elsewhere the Search panel opens.
     const findInDocument = () => {
       const zone = lastZone();

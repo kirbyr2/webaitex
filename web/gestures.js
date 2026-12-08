@@ -15,6 +15,8 @@
 // double-click is left to the browser (word selection). Buttons that no
 // binding uses keep their ordinary behaviour.
 import { useEffect, useRef } from 'preact/hooks';
+import { EditorView } from '@codemirror/view';
+import { undo, isolateHistory } from '@codemirror/commands';
 import { gestureBindings, gesturesEnabled, isMac } from './prefs.js';
 
 /** PDF links take no pointer events (the reader hit-tests them): is the pointer over one? */
@@ -33,6 +35,48 @@ export const DRAG_THRESHOLD = 5;
 const BUTTON = { 0: 'left', 1: 'middle', 2: 'right' };
 const keyOf = (e) => (e.key === ' ' || e.code === 'Space' ? 'Space' : e.key === 'Shift' ? 'Shift' : e.key === 'Alt' ? 'Alt' : null);
 const editable = (el) => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .cm-editor'));
+
+// Space typed into a field just before a Space + drag gesture. Pressing Space
+// in a field types a space as usual (you may just be typing); the first
+// press remembers the field, its text and its selection. If a gesture then
+// starts while that Space is held, the field goes back to how it was, through
+// its own editing path: an input event for a text field, the editor's own
+// history for a source editor (CodeMirror). Released without a gesture, or
+// with focus elsewhere, nothing is undone.
+let spaceField = null;
+
+function rememberField(target) {
+  const cm = target.closest && target.closest('.cm-editor');
+  if (cm) {
+    const view = EditorView.findFromDOM(cm);
+    if (!view) return null;
+    // The spaces start a history event of their own, so one undo removes exactly them.
+    view.dispatch({ annotations: isolateHistory.of('full') });
+    return { kind: 'cm', view, doc: view.state.doc.toString(), sel: view.state.selection };
+  }
+  if (target.matches && target.matches('input, textarea') && typeof target.value === 'string') {
+    return { kind: 'input', el: target, value: target.value, start: target.selectionStart, end: target.selectionEnd, dir: target.selectionDirection };
+  }
+  return null;
+}
+
+function restoreField(f) {
+  if (!f) return;
+  if (f.kind === 'input') {
+    const el = f.el;
+    if (!el.isConnected || el.value === f.value) return;
+    el.value = f.value;
+    try { el.setSelectionRange(f.start, f.end, f.dir || 'none'); } catch { /* not a text input */ }
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+    return;
+  }
+  const { view } = f;
+  if (!view.dom.isConnected || view.state.doc.toString() === f.doc) return;
+  undo(view);
+  if (view.state.doc.toString() !== f.doc) {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: f.doc }, selection: f.sel, annotations: isolateHistory.of('full') });
+  } else view.dispatch({ selection: f.sel });
+}
 
 const winOf = (el) => (el && el.ownerDocument && el.ownerDocument.defaultView) || window;
 
@@ -215,6 +259,8 @@ export function usePreviewGestures(ref, handlers) {
         // A key already held: this drag is the gesture; no native selection.
         const held = heldMode() || (e.shiftKey && modeForKey('Shift'));
         if (held) d.keyMode = held;
+        // Space + drag from a field: the spaces it typed go again.
+        if (held && S.keys.has('Space') && modeForKey('Space') === held && spaceField) { const f = spaceField; spaceField = null; restoreField(f); d.spaceGesture = true; }
         if (held || d.shiftClick) { e.preventDefault(); el.setPointerCapture(e.pointerId); d.captured = true; }
         return;
       }
@@ -295,7 +341,18 @@ export function usePreviewGestures(ref, handlers) {
         return;
       }
       if (!k) return;
-      if (!on() || editable(e.target)) { S.keys.add(k); return; }
+      if (!on() || editable(e.target)) {
+        if (k === 'Space' && on() && modeForKey('Space')) {
+          // During a Space gesture its key repeats type nothing.
+          if (S.down && !S.down.cancelled && S.down.keyMode) { e.preventDefault(); S.keys.add(k); return; }
+          if (!e.repeat && !S.keys.has('Space') && !(spaceField && spaceField.at === e.timeStamp)) {
+            const f = rememberField(e.target);
+            spaceField = f ? { ...f, at: e.timeStamp } : null;
+          }
+        }
+        S.keys.add(k);
+        return;
+      }
       S.keys.add(k);
       const d = S.down;
       const m = modeForKey(k);
@@ -315,6 +372,7 @@ export function usePreviewGestures(ref, handlers) {
       const k = keyOf(e);
       if (!k) return;
       S.keys.delete(k);
+      if (k === 'Space') spaceField = null;
       if (k === 'Space' && S.spacePending) {
         const p = S.spacePending;
         S.spacePending = false;
@@ -323,7 +381,7 @@ export function usePreviewGestures(ref, handlers) {
     };
     // While a left-button gesture is active the browser's own drag selection stays out of the way.
     const mm = (e) => { const d = S.down; if (d && d.mode && d.btn === 'left') e.preventDefault(); };
-    const blur = () => { S.keys.clear(); S.spacePending = false; };
+    const blur = () => { S.keys.clear(); S.spacePending = false; spaceField = null; };
     const enter = () => { S.over = true; };
     const leave = () => { S.over = false; };
 

@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { checkServer, describeNetError } = require('../src/remote/check');
+const { checkServer, describeNetError } = require('../src/shared/check');
 
 function server(handler) {
   return new Promise((resolve) => { const s = http.createServer(handler).listen(0, '127.0.0.1', () => resolve(s)); });

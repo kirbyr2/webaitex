@@ -5,6 +5,7 @@ import { pressElement } from '../draftdrag.js';
 import { isMac } from '../prefs.js';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { handledRequests } from '../readpos.js';
+import { textInBoxes } from './recttext.js';
 import { pdfjsLib, loadDocument, getTextContent, itemBox, pageString, rangeToItems, charsBox, escapeRegExp, textInRect, renderRegion, cachedPage, storePage } from './pdf.js';
 
 import { rectangleHandle, dragRectangle } from './rectangle.js';
@@ -145,7 +146,7 @@ export function PdfViewer({
   url, version, zoom = 'fit-width', onZoom, initialPage = 1, onPage, tool = 'text', notes = [], popupNoteId,
   renderPopup, onCreateNote, onNoteClick, onReverse, onPopupDismiss, highlights = [], scrollRequest, apiRef, className = '', emptyMessage, onUserScroll,
   onLinkJump, onFileLink, onLinkNewTab, notesDraggable = false, pickedIds = [], rotation = 0, initialFrac = 0, onPosition, positionId = null,
-  trim = false, margins = null, onMargins = null,
+  trim = false, margins = null, onMargins = null, onLoadResult = null, renderError = null,
 }) {
   const rot = normRotation(rotation);
   /** A page's displayed size (rotated by a quarter turn: width and height swap). */
@@ -187,11 +188,16 @@ export function PdfViewer({
       if (cancelled) return;
       docUrlRef.current = url;
       setError(null);
+      if (onLoadResult) onLoadResult(url, null);
       setLinks({});
       setLinkPreview(null);
       setSizes(s);
       setDoc(d);
-    }).catch((e) => { if (!cancelled) setError(e.message || String(e)); });
+    }).catch((e) => {
+      if (cancelled) return;
+      setError(e.message || String(e));
+      if (onLoadResult) onLoadResult(url, e);
+    });
     return () => { cancelled = true; };
   }, [url]);
 
@@ -581,13 +587,51 @@ export function PdfViewer({
     return dragRectangle(start.pt, end, sizes[start.pt.page - 1], start.hit?.note.rect, start.hit?.handle);
   }
 
+  /**
+   * The text items of a page as its rendered text layer shows them, with the
+   * measured box of every character (pdf.js scales each span to its glyphs);
+   * null while the page has no text layer.
+   */
+  function measuredItems(page) {
+    const el = scrollRef.current && scrollRef.current.querySelector(`.pdf-page[data-page="${page}"]`);
+    const spans = el ? [...el.querySelectorAll('.textLayer span')].filter((x) => x.childNodes.length === 1 && x.firstChild.nodeType === 3 && x.textContent) : [];
+    if (!spans.length) return null;
+    const bounds = el.getBoundingClientRect();
+    const toPage = (X, Y) => undisp(page, (X - bounds.left) / scale, (Y - bounds.top) / scale);
+    const range = document.createRange();
+    const items = [];
+    for (const span of spans) {
+      const node = span.firstChild;
+      const chars = [];
+      let off = 0;
+      let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity;
+      for (const ch of Array.from(node.nodeValue)) {
+        range.setStart(node, off);
+        range.setEnd(node, off + ch.length);
+        off += ch.length;
+        const r = range.getBoundingClientRect();
+        const p = toPage(r.left, r.top);
+        const q = toPage(r.right, r.bottom);
+        const x = Math.min(p.x, q.x);
+        const w = Math.abs(q.x - p.x);
+        chars.push({ x, w });
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x + w); y0 = Math.min(y0, p.y, q.y); y1 = Math.max(y1, p.y, q.y);
+      }
+      if (!(x1 > x0) || !(y1 > y0)) continue;
+      items.push({ str: node.nodeValue, x: x0, y: y0, w: x1 - x0, h: y1 - y0, base: y1, chars });
+    }
+    return items.length ? items : null;
+  }
+
   /** The rectangle Note for a drag from start (page point + page element) to a client point. */
   async function createRectNote(start, e) {
     const rect = rectForEvent(start, e);
     if (!start.hit && (rect.w < 1 || rect.h < 1)) return;
     const page = start.pt.page;
     const content = await getTextContent(doc, page);
-    const quote = textInRect(content, sizes[page - 1].h, rect);
+    // Real character positions from the text layer; the estimate only without one.
+    const measured = measuredItems(page);
+    const quote = measured ? textInBoxes(measured, rect) : textInRect(content, sizes[page - 1].h, rect);
     const { x, y, w, h } = rect;
     const dx = Math.min(2, w / 2), dy = Math.min(2, h / 2);
     // SyncTeX lookups at the text inside the box are more precise than its corners.
@@ -1136,7 +1180,7 @@ export function PdfViewer({
 
   return (
     <div class={`pdf-viewer ${className} tool-${tool}`}>
-      {error && <div class="pdf-error">{error}</div>}
+      {error && (renderError ? renderError(error) : <div class="pdf-error">{error}</div>)}
       <div class="pdf-scroll" ref={scrollRef} tabIndex={0} onScroll={onScroll} onPointerDown={handleMouseDown} onPointerUp={handleMouseUp} onPointerMove={handleMouseMove} onPointerCancel={(e) => { edgeRelease(e, true); mouseRef.current = null; setDrag(null); }} onPointerLeave={() => setHoverLink(null)} onKeyDown={handleKeyDown}
         onPointerDownCapture={(e) => {
           // A middle press on a link, seen before the preview gestures (which stop the

@@ -10,7 +10,7 @@ import { t } from '../i18n.js';
 import { errorToast, toast, confirmDialog, promptText, copyText } from '../actions.js';
 import { pageOutboundIp } from './Chrome.jsx';
 import { confirmRisky, cliValue } from './risky.jsx';
-import { desktop, desktopEdition } from '../desktop.js';
+import { desktop } from '../desktop.js';
 
 /** Whether this browser can use passkeys on this page (a secure context with WebAuthn). */
 export const passkeysSupported = () => typeof window !== 'undefined' && !!window.isSecureContext && browserSupportsWebAuthn();
@@ -65,13 +65,13 @@ export function PasskeySignIn({ onDone, blocked = false }) {
 }
 
 /**
- * Whether the sign-in page offers "Use a passkey in your browser" (Electron
- * Remote on an HTTPS server with the hand-off and passkeys): true, false, or
+ * Whether the sign-in page offers "Use a passkey in your browser" (the
+ * desktop app, on an HTTPS server with the hand-off and passkeys): true, false, or
  * null while that is being asked. Where it is offered, the in-page "Sign in
  * with a passkey" is not shown: Electron can't reach the system's passkeys.
  */
 export function useBrowserPasskey(info) {
-  const offered = !!(desktop && desktopEdition === 'remote' && info && info.passkeyHandoff && location.protocol === 'https:');
+  const offered = !!(desktop && info && info.passkeyHandoff && location.protocol === 'https:');
   const [available, setAvailable] = useState(null);
   useEffect(() => {
     if (!offered) return;
@@ -81,7 +81,7 @@ export function useBrowserPasskey(info) {
 }
 
 /**
- * Electron Remote: sign in with a passkey in the system browser. The app
+ * The desktop app: sign in with a passkey in the system browser. The app
  * starts a transaction (its secret stays in the app), shows a matching code,
  * opens the browser at this server's address and waits; once the passkey is
  * approved there, the app receives its own session and reloads its windows.

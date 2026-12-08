@@ -748,6 +748,19 @@ code, pre { font-family: var(--mono); }
 .note-quote .caret-mark { color: var(--accent); font-weight: 800; }
 .note-quote .quote-word { border-radius: 3px; }
 .note-quote .quote-word:focus { outline: 2px solid var(--accent); outline-offset: 1px; background: var(--c-note-quote-quote-word-bg); }
+.note-quote.source-quote { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; max-height: calc(6 * 1.5em + 16px); position: relative; cursor: text; }
+.source-quote .quote-part.excluded { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent); }
+.source-quote .quote-part.context { opacity: 0.55; }
+.source-quote .quote-edge { display: inline-block; width: 0; height: 1.3em; vertical-align: -0.25em; border-left: 1px dashed var(--muted); margin: 0 1px; }
+.source-quote .quote-handle { position: relative; display: inline-block; width: 2px; height: 1.35em; vertical-align: -0.3em; margin: 0 2px; background: var(--accent); border-radius: 1px; cursor: ew-resize; touch-action: none; outline: none; }
+.source-quote .quote-handle::before { content: ""; position: absolute; left: -11px; right: -11px; top: -8px; bottom: -8px; }
+.source-quote .quote-handle .knob { position: absolute; left: 50%; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: var(--accent); pointer-events: none; }
+.source-quote .quote-handle.start .knob { top: -6px; }
+.source-quote .quote-handle.end .knob { bottom: -6px; }
+.source-quote .quote-handle:focus-visible, .source-quote .quote-handle.pressed { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+@media (pointer: coarse) { .source-quote .quote-handle::before { left: -21px; right: -21px; top: -14px; bottom: -14px; } }
+.note-summary.source { font-family: var(--mono); font-size: 12px; }
+.note-head .reset-range { white-space: nowrap; }
 .note-shot { max-width: 100%; display: block; border-radius: 4px; }
 .note-warn { font-size: 12px; color: var(--c-status-pill-conflict-text); background: var(--c-note-warn-bg); border-radius: 6px; padding: 5px 8px; }
 .note-input { width: 100%; resize: none; border: 1.5px solid var(--c-note-input-line); border-radius: 8px; padding: 8px 10px; min-height: 38px; outline: none; font-size: 15px; line-height: 1.35; }
@@ -1202,12 +1215,11 @@ code, pre { font-family: var(--mono); }
 .chat-perm-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .perm-picker.card { margin-left: auto; }
 .auto-note.error { color: var(--red); }
-/* The empty conversation's settings: a notice, not a message. */
-.settings-notice { pointer-events: none; user-select: none; margin: 12px auto; max-width: 340px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-soft); color: var(--text); padding: 8px 12px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
-.settings-notice:empty { display: none; }
-.settings-notice-head { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--muted); font-size: 11.5px; text-transform: none; }
-.settings-notice-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.settings-notice-foot { font-size: 11.5px; }
+/* The empty conversation's settings, in the input's placeholder. */
+.input-hint { position: absolute; left: 0; right: 0; top: 0; z-index: 1; pointer-events: none; user-select: none; padding: 11px 13px 10px; display: flex; flex-direction: column; gap: 3px; font-size: 15px; line-height: 1.35; color: var(--muted); }
+.input-hint.hidden { visibility: hidden; }
+.input-hint .settings-hint-line, .input-hint .settings-hint-foot { font-size: 12px; opacity: 0.85; }
+.input-hint .settings-hint-line .speed-mark svg { vertical-align: -2px; }
 .split-btn.send-claude .btn.primary { background: var(--claude-fill); border-color: var(--claude); color: var(--c-button-on-text); }
 .split-btn.send-claude .btn.primary:hover:not(:disabled) { background: var(--claude-dark); }
 .split-btn.send-codex .btn.primary { background: var(--codex-fill); border-color: var(--codex); color: var(--c-button-on-text); }
@@ -1353,6 +1365,9 @@ code, pre { font-family: var(--mono); }
 .disabled-block { opacity: .5; pointer-events: none; }
 .field-label { font-size: 12.5px; color: var(--muted); }
 .model-picker-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); max-height: 300px; }
+/* Settings → Agents → Defaults: the list belongs to the picker (the sidebar clips anything placed against it). */
+.agent-defaults .model-picker { position: relative; }
+.model-picker-list.up { top: auto; bottom: calc(100% + 4px); }
 .signin-command { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: var(--c-cmd-bg); color: var(--c-cmd-text); padding: 8px 10px; border-radius: 8px; }
 .signin-command code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .signin-command .btn { background: var(--c-signin-command-btn-bg); color: var(--c-signin-command-btn-text); }
@@ -1822,6 +1837,7 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .preview-editor { max-height: 62vh; overflow: auto; padding: 4px; }
 .send-preview { max-height: 62vh; overflow: auto; }
 .send-preview .msg-images img { max-height: 120px; }
+.send-preview blockquote.source-q { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; background: var(--c-note-quote-bg); border-left: 3px solid var(--note-color, var(--accent)); border-radius: 6px; padding: 8px 12px; margin: 6px 0; color: inherit; }
 
 /* Tool buttons: a pushpin in the upper-left corner (outlined on hover, filled while pinned). */
 .tool-wrap { position: relative; display: inline-flex; }
@@ -2307,3 +2323,9 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 
 /* A server update noticed by an open page (UpdateBar). */
 .update-bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2000; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); border: 1px solid var(--border); font-size: 13px; }
+/* A compiled paper's PDF that PDF.js couldn't open twice: the message and Rebuild. */
+.pdf-error.pdf-damaged { display: flex; align-items: center; gap: 10px; max-width: calc(100% - 40px); }
+/* A harness's custom emoji in place of its icon. */
+.agent-emoji { display: inline-flex; align-items: center; justify-content: center; flex: none; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.agent-appearance-fields { display: grid; gap: 2px; margin: 6px 0 4px; }
+.agent-appearance-fields .agent-emoji-input { width: 5em; font-size: 18px; text-align: center; }

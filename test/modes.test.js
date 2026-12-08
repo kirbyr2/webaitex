@@ -265,3 +265,38 @@ test('environment file: proxy settings for the service', async () => {
   assert.match(out, /Environment from .*environment: HTTPS_PROXY/);
   assert.doesNotMatch(out, /secret/);
 });
+
+test('the server stores no interface language: each device keeps its own', async () => {
+  const { base, cfg } = await startServer(['--local']);
+  const json = { 'Content-Type': 'application/json' };
+  const auth = await (await get(`${base}/api/auth`)).json();
+  assert.ok(!('language' in auth));
+  const put = await (await fetch(`${base}/api/settings`, { method: 'PUT', headers: json, body: JSON.stringify({ language: 'de', swapPanels: true }) })).json();
+  assert.ok(!('language' in put.settings));
+  assert.equal(put.settings.swapPanels, true);
+  const saved = JSON.parse(fs.readFileSync(path.join(cfg, 'config.json'), 'utf8'));
+  assert.ok(!('language' in saved));
+  const restored = await (await fetch(`${base}/api/settings/restore-defaults`, { method: 'POST', headers: json, body: '{}' })).json();
+  assert.ok(!restored.keys.includes('language'));
+  // The CLI refuses it like any unknown setting.
+  const r = spawnSync(process.execPath, [CLI, 'config', 'set', 'language', 'de'], { env: { ...process.env, WEBAITEX_CONFIG_DIR: tempConfig() }, encoding: 'utf8' });
+  assert.notEqual(r.status, 0);
+});
+
+test('agentAppearance: per harness, off by default, merged, validated; switching off keeps the values', async () => {
+  const { base, cfg } = await startServer(['--local']);
+  const put = async (v) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentAppearance: v }) });
+  const initial = (await (await get(`${base}/api/settings`)).json()).settings.agentAppearance;
+  assert.deepEqual(initial, { codex: { enabled: false, name: '', emoji: '' }, claude: { enabled: false, name: '', emoji: '' } });
+  let r = await put({ codex: { enabled: true, name: '  Qwen ', emoji: '🐼' } });
+  assert.equal(r.status, 200);
+  assert.deepEqual((await r.json()).settings.agentAppearance.codex, { enabled: true, name: 'Qwen', emoji: '🐼' });
+  r = await (await put({ codex: { enabled: false } })).json();
+  assert.deepEqual(r.settings.agentAppearance.codex, { enabled: false, name: 'Qwen', emoji: '🐼' }, 'the values are kept');
+  assert.deepEqual(r.settings.agentAppearance.claude, { enabled: false, name: '', emoji: '' }, 'each harness its own');
+  assert.equal((await put({ claude: { emoji: '' } })).status, 200, 'a blank emoji: the native icon');
+  for (const bad of [{ codex: { emoji: 'ab' } }, { codex: { emoji: '🐼🐼' } }, { codex: { name: 'x'.repeat(41) } }, { codex: { enabled: 'yes' } }, { opencode: {} }, { codex: { model: 'x' } }]) {
+    assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cfg, 'config.json'), 'utf8')).agentAppearance.codex, { enabled: false, name: 'Qwen', emoji: '🐼' });
+});

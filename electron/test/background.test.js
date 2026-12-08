@@ -50,7 +50,7 @@ test('tray menu and the File menu item are translated', () => {
     for (const i of tray) if (i.label) assert.ok(!/\{\w+\}/.test(i.label), `${lang}: ${i.label}`);
     assert.deepEqual(tray.filter((i) => i.id).map((i) => i.id), ['tray-show', 'tray-keep', 'tray-quit']);
     assert.equal(tray.find((i) => i.id === 'tray-keep').checked, true);
-    const file = buildMenuTemplate({ platform: 'linux', edition: 'local', appName: 'WebAiTeX', t, keepInBackground: false, actions: { ...actions, closeWindow() {} } })[0].submenu;
+    const file = buildMenuTemplate({ platform: 'linux', appName: 'WebAiTeX', t, keepInBackground: false, actions: { ...actions, closeWindow() {} } })[0].submenu;
     const keep = file.find((i) => i.id === 'keep-in-background');
     assert.equal(keep.type, 'checkbox');
     assert.equal(keep.checked, false);
@@ -110,10 +110,12 @@ test('background: bridge for the server origin only, clicks go to the right wind
   const showEntry = (e) => { if (e.win.isMinimized()) e.win.restore(); e.win.show(); e.win.focus(); };
   let changed = 0;
   const bg = setupBackground(f.electron, {
-    store, t: (k, v) => translate('en', k, v), icon: '/icon.png', edition: 'remote',
+    store, t: (k, v) => translate('en', k, v), icon: '/icon.png',
     entries: () => entries.filter((e) => !e.closed), lastEntry: () => entries.filter((e) => !e.closed).sort((a, b) => b.lastUsed - a.lastUsed)[0], showEntry,
     entryOf: (win) => entries.find((e) => e.win === win) || null,
-    isAppUrl: (u) => u.startsWith('https://tex.example.com/'), appName: () => 'WebAiTeX Remote', onChange: () => { changed += 1; },
+    // The window's own server, main frame only (app.js: popupOwner + isServerUrl).
+    fromApp: (e) => !!e.senderFrame && e.senderFrame === e.sender.mainFrame && e.senderFrame.url.startsWith('https://tex.example.com/'),
+    appName: () => 'WebAiTeX', onChange: () => { changed += 1; },
   });
   const mainFrame = { url: 'https://tex.example.com/' };
   const from = (win) => ({ senderFrame: mainFrame, sender: { mainFrame, owner: win } });
@@ -167,7 +169,7 @@ test('background: bridge for the server origin only, clicks go to the right wind
   w1.emit('close', { preventDefault: () => { prevented = true; } });
   assert.ok(prevented);
   assert.equal(w1.visible, false);
-  assert.equal(f.shown.at(-1).o.title, 'WebAiTeX Remote is still running');
+  assert.equal(f.shown.at(-1).o.title, 'WebAiTeX is still running');
   assert.equal(data.backgroundHintShown, true);
   f.app.quit();
   prevented = false;

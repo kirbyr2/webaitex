@@ -20,8 +20,9 @@ import {
 import { openContextMenu } from './ContextMenu.jsx';
 import { openNotificationSettings } from './Notifications.jsx';
 import { IconClose, IconSettings, IconBell } from './icons.jsx';
+import { AGENT_NAMES } from '../agentnames.js';
 
-const AGENT = { codex: 'Codex', claude: 'Claude Code' };
+const AGENT = AGENT_NAMES;
 // Mirrors server/notify-agents.js.
 export const REMINDER_CHOICES = [5, 10, 30, 60, 120, 300];
 export const STOP_DURATIONS = [30, 60, 120, 300, 600];

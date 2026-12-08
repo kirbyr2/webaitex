@@ -1,4 +1,4 @@
-// Electron Remote's passkey sign-in through the system browser: the
+// The desktop app's passkey sign-in through the system browser: the
 // transaction lifecycle (server/handoff.js).
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';

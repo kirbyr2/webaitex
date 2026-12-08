@@ -1,10 +1,10 @@
 # WebAiTeX
 
-WebAiTeX is a self-hosted, PDF-first LaTeX workbench for mathematicians. It runs as a background service on your own computer or server, and you use it from a web browser. It supports Linux (x64 and ARM64), macOS (Intel and Apple Silicon) and Windows through WSL 2.
+WebAiTeX is a self-hosted, PDF-first LaTeX workbench for mathematicians. It runs on your own computer or server, and you use it in its desktop app or a web browser. It supports Linux (x64 and ARM64), macOS (Intel and Apple Silicon) and Windows through WSL 2.
 
 You read the typeset paper, mark a step of a proof, and ask **Codex** or **Claude Code** about it. The agent can then edit the source, and you review the typeset result without leaving the PDF.
 
-WebAiTeX drives the official `codex` and `claude` command-line tools you already have. It adds no prompt of its own, and it keeps no chat database: conversations are the CLIs' own history, so you can continue any of them in a terminal.
+WebAiTeX drives the official `codex` and `claude` command-line tools you already have. It adds no prompt of its own (only one sentence about where to compile), and it keeps no chat database: conversations are the CLIs' own history, so you can continue any of them in a terminal.
 
 The interface is available in English, 简体中文, 繁體中文, 日本語, Français and Deutsch.
 
@@ -26,7 +26,7 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 ### Papers and PDFs
 
 - **Repositories.** Each paper project is a Git repository on the server. A repository browser lets you open existing repositories, create new ones (or let an agent create one), and upload, download, move and extract files.
-- **Builds.** Builds use `latexmk` and honour the project's `.latexmkrc`, including `$out_dir`. They can be automatic after every change or manual. **Build Diagnostics** lists errors and warnings with their source lines and shows the full log.
+- **Builds.** Builds use `latexmk` and honour the project's `.latexmkrc` and `% !TeX program` directive. They can be automatic after every change or manual. **Build Diagnostics** lists errors and warnings with their source lines and shows the full log. WebAiTeX builds in its own directory, `.webaitex-local/build/<paper>/`, and only puts the PDF and its SyncTeX file into the paper's output directory (`.latexmkrc`'s `$out_dir`, else beside the main file), each written under a temporary name and renamed over the old one: another `latexmk` run on the same paper (yours, or an agent's) can't mix its files with WebAiTeX's, and a reader never sees a half-written PDF from WebAiTeX. Agents are told to check compilation in their own temporary directory. If a compiled PDF can't be opened, the viewer waits for the next change of the file and tries once more; then it says the PDF is damaged and offers **Rebuild** (a full `latexmk -g` build).
 - **SyncTeX in both directions.** Cmd/Ctrl+click in the PDF jumps to the source. Cmd+Control+J (macOS) or Ctrl+Alt+J (Windows/Linux) jumps from the source to the PDF.
 - **Views.** TeX, PDF and **Split** views, with optional synchronized scrolling. **Settings → Reader defaults** chooses the view a paper opens in (PDF, Source or Split; a paper without a PDF yet opens in Split) and the view of Markdown and HTML files (Preview, Source or Split). It applies to plain opens (the file tree, the repository overview, Open Recent, a project entry); a link or SyncTeX to a line, a Note and an open tab keep their own view, and a `.tex` file other than the paper's root opens in its source.
 - **PDF reader.** Page thumbnails, the document outline, zoom, find, internal links with a return position, and standalone reader tabs for any PDF.
@@ -52,6 +52,7 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 - In the PDF or a preview, a **Note** quotes text, frames a rectangle (a formula, a diagram), or marks a point. In the source editor, it quotes a range or marks a position.
 - Mouse and trackpad shortcuts create Notes without changing tools, for example a middle-drag, a right-drag, or Shift and Space with the left button. Every gesture can be rebound in Settings.
 - A rectangle over a displayed formula quotes the whole display from the source.
+- On a compiled PDF a text or rectangle Note quotes the TeX source of exactly the selected words (shown and sent as is); drag the handles at its ends to send less, or press one to see the source around it and drag outward to send more; **⟲ Reset** restores it.
 - Each Note is sent with its source location from SyncTeX (`File: path:line`) and the quoted passage.
 - Notes are numbered and can carry screenshots and images. They live in **drafts**: one draft per message, with tabs, drag-and-drop between drafts, and **Preview & edit message** to see exactly what will be sent. Every window and device open on the repository shows the same drafts: a Note written or deleted in one appears or goes in the others at once.
 - From a Note's quotation, **Edit code here** opens the TeX source at that word.
@@ -106,56 +107,52 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 - **Git**: stage, unstage, discard, commit, view history and restore, and create or switch branches.
 - **Terminal**: an interactive shell in the repository.
 - **Share links** (authenticated mode): give someone read-only access to a file without an account. Links have a lifetime and can be revoked.
-- **Print…** (⌘P on macOS, Ctrl+P elsewhere; fixed, not configurable) in a tab's File menu, the desktop apps' File menu and the phone's file menu. The page takes the key, so the browser never prints the workbench.
-  - **PDF**: the PDF the tab shows opens on its own (a new browser tab with the browser's PDF viewer; in the desktop apps the system's PDF app), to print with all the usual options. During a build, the last built PDF opens.
+- **Print…** (⌘P on macOS, Ctrl+P elsewhere; fixed, not configurable) in a tab's File menu, the desktop app's File menu and the phone's file menu. The page takes the key, so the browser never prints the workbench.
+  - **PDF**: the PDF the tab shows opens on its own (a new browser tab with the browser's PDF viewer; in the desktop app the system's PDF app), to print with all the usual options. During a build, the last built PDF opens.
   - **Markdown**: the rendered document, with math, images and code, dark on white, titled with the file name.
   - **HTML**: the page as authored, from the preview frame (or alone in a new tab, if the frame can't print).
   - DjVu, source files, images and diffs can't be printed (DjVu: download the file to print it).
 - **Project entries**: a small `.webaitex` file opens its repository, and optionally one of its documents, from the repository browser's **Open** button or with a double-click on a desktop that has a WebAiTeX app ([details](#project-entries)).
 - **Mobile layout**: on a phone, one document fills the screen. Rectangle Notes go straight to an agent, and the drawer holds files, chat and history. The magnifying glass in the reading toolbar searches the document (PDFs, compiled LaTeX, DjVu with a text layer, Markdown and HTML), with highlighted matches, a match count and previous/next buttons; rotating a PDF or DjVu page is in the **…** menu there.
-- **Notifications**: workbench popups, optional Telegram and e-mail (SMTP) messages for sign-in codes, sign-ins, an agent waiting for your input, long tasks that have finished, and usage limits, and native system notifications in the [desktop apps](#desktop-apps-optional).
+- **Notifications**: workbench popups, optional Telegram and e-mail (SMTP) messages for sign-in codes, sign-ins, an agent waiting for your input, long tasks that have finished, and usage limits, and native system notifications in the [desktop app](#the-desktop-app).
 - **Shortcuts**: every keyboard shortcut and Note gesture can be rebound under **Settings → Shortcuts and gestures**.
 
 ### Appearance
 
-WebAiTeX is light or dark as the browser says (`prefers-color-scheme`), and follows a switch at once. Chrome sets it under **Settings → Appearance → Mode**, Firefox under **Website appearance**; Safari and phone browsers follow the system. The desktop apps have **View → Appearance** (System, Light, Dark), saved on that computer for all its windows. Light or dark is never a server setting; the server's `theme` is the UI style, and each style has both. PDF and DjVu pages keep their own colors.
+WebAiTeX is light or dark as the browser says (`prefers-color-scheme`), and follows a switch at once. Chrome sets it under **Settings → Appearance → Mode**, Firefox under **Website appearance**; Safari and phone browsers follow the system. The desktop app has **View → Appearance** (System, Light, Dark), saved on that computer for all its windows. Light or dark is never a server setting; the server's `theme` is the UI style, and each style has both. PDF and DjVu pages keep their own colors.
+
+### Language
+
+The interface is in English, 简体中文, 繁體中文, 日本語, Français or Deutsch. The language is chosen on each device, never on the server: **System default** (the first of the browser's or system's languages that WebAiTeX has, else English) or one language. A browser keeps the choice for the server's address (localStorage `webaitex.language`), so the sign-in page, the workbench and share pages of that server use it, and other tabs follow at once; the desktop app keeps it for every window and server (**View → Language**). It can be changed in **Settings → Language**, on the sign-in page and on share pages; in the app, these change the app's language. **Restore all default settings** leaves it alone. Guests on a share page see their own choice, else their system's language.
 
 The [mouse, trackpad and keyboard guide](docs/tutorial/en.md) describes every gesture and shortcut. It is also available in [简体中文](docs/tutorial/zh.md), [繁體中文](docs/tutorial/zh-Hant.md), [日本語](docs/tutorial/ja.md), [Français](docs/tutorial/fr.md) and [Deutsch](docs/tutorial/de.md).
 
 ## Requirements
 
-| Platform | Architectures | Browser (background service) | Electron Local | Electron Remote |
-| --- | --- | --- | --- | --- |
-| Linux | x64, ARM64 | systemd user unit | desktop app | desktop app |
-| macOS | Intel, Apple Silicon | launchd LaunchAgent | desktop app | desktop app |
-| Windows | x64, ARM64 | systemd inside **WSL 2** | native app, server inside WSL 2 | native app, no WSL |
+| Platform | Architectures | The server | The desktop app |
+| --- | --- | --- | --- |
+| Linux | x64, ARM64 | a systemd user service, or run by the app | x64 (download) |
+| macOS | Intel, Apple Silicon | a launchd LaunchAgent, or run by the app | both (download) |
+| Windows | x64, ARM64 | inside **WSL 2**: a systemd service, or run by the app | x64 (installer) |
 
-The WebAiTeX server runs on Linux, macOS and, on Windows, inside a WSL 2 distribution; native Windows and WSL 1 cannot run it. In a browser installation on Windows, open WebAiTeX in a Windows browser at `http://127.0.0.1:9328`. The two optional desktop apps are described under [Desktop apps](#desktop-apps-optional).
+The WebAiTeX server runs on Linux, macOS and, on Windows, inside a WSL 2 distribution; native Windows and WSL 1 cannot run it. You use it in the [desktop app](#the-desktop-app) or in a web browser (on Windows, a Windows browser at `http://127.0.0.1:9328`).
 
 - An ordinary (non-root) user account.
-- Node.js 20 or newer (the current LTS release is recommended), npm, Git and Python 3.9 or newer (for the built-in terminal). On Apple Silicon, use a native arm64 Node.js.
+- Node.js 20 or newer (the `engines` field of `package.json`; the current LTS release is recommended), npm, Git and Python 3.9 or newer (for the built-in terminal). On Apple Silicon, use a native arm64 Node.js.
 - TeX Live, MacTeX or TinyTeX with `latexmk` and `synctex`. The installer does not require them: if they are not on `PATH`, it finishes with a note, and you can set the TeX bin directory later in **Settings → LaTeX → LaTeX environment**.
 - Optional:
   - The agents: [Codex CLI](https://github.com/openai/codex) and/or [Claude Code](https://docs.anthropic.com/en/docs/claude-code).
   - `bubblewrap` (`bwrap`, Linux and WSL), which confines Claude Code's writes to the repository.
 
-The server and the web app are installed from source: there are no prebuilt packages or installers for them, you build them on your own machine, which takes a minute, and use WebAiTeX in the browser you already have or in a desktop app. Electron Remote for Apple Silicon Macs may be downloaded from this repository's [GitHub Releases](https://github.com/kirbyr2/webaitex/releases) and nowhere else; Electron Local, and Electron Remote on other platforms and Intel Macs, you build yourself from `electron/`. The core project has no Electron dependency.
+The server and the web app are installed from source: there are no prebuilt packages or installers for them, you build them on your own machine, which takes a minute. The desktop app is downloaded from this repository's [GitHub Releases](https://github.com/kirbyr2/webaitex/releases) and nowhere else. The core project has no Electron dependency.
 
 ## Installation
 
+**Start with the install guide: [docs/install/en.md](docs/install/en.md)** (also in [简体中文](docs/install/zh.md), [繁體中文](docs/install/zh-Hant.md), [日本語](docs/install/ja.md), [Français](docs/install/fr.md) and [Deutsch](docs/install/de.md)). It covers the app, a server on your computer, a server on a VPS and updating, each with a coding agent first and by hand after.
+
 ### With a coding agent
 
-[INSTALL_AGENT.md](INSTALL_AGENT.md) is written for coding agents such as Claude Code or Codex. Ask your agent to follow it, for example:
-
-> Install WebAiTeX on this machine following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md
-
-The agent asks which of three options you want and installs only what that option needs:
-
-- **Browser:** the WebAiTeX server as a background service (systemd or launchd) that you open in your web browser. It uses authenticated mode, whether you later connect with a browser or with Electron Remote; the agent uses local mode only if you ask for it.
-- **Electron Local:** a desktop app with its own WebAiTeX server. It starts the server with `--local` when it opens and stops it when it quits, without a background service or a browser. It is a choice for your own computer and has nothing to do with a server you install on a VPS. On Windows the server runs inside WSL 2.
-- **Electron Remote:** a desktop client for an existing WebAiTeX server, for example one on a VPS. It installs and runs no server, and needs no TeX, Python, AI CLIs or WSL.
-
-The agent installs the missing dependencies (Node.js, TeX, the AI CLIs, WSL 2 on Windows) with your consent, configures an optional proxy, builds the app you chose, and verifies the result. You sign in to the AI CLIs yourself. The same guide covers switching the authentication mode from the command line and updates, which keep the current mode and settings.
+[INSTALL_AGENT.md](INSTALL_AGENT.md) is written for coding agents such as Claude Code or Codex. The app's **Set Up a Server** gives you the prompt to paste, for a server on this computer or on a VPS; the agent installs what is missing (Node.js, TeX, the AI CLIs, WSL 2 on Windows) with your consent, configures an optional proxy, verifies the result, and ends by telling you exactly what to enter in the app. You sign in to the AI CLIs yourself. The same guide covers switching the authentication mode and updates, which keep the current mode and settings.
 
 ### By hand
 
@@ -165,12 +162,11 @@ Install as the user who will run WebAiTeX. Nothing is installed system-wide, and
 git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex
 cd ~/.local/share/webaitex
 scripts/install.sh --check              # what is installed and what is missing; changes nothing
-scripts/install.sh --service            # authenticated mode (browser sign-in), for a browser or Electron Remote
+scripts/install.sh                      # a server the desktop app runs (Add Server → This computer)
+scripts/install.sh --service            # or: a background service in authenticated mode, for a VPS or a browser
 ```
 
-Add `--local` only for a personal computer that you use from its own browser, without sign-in (see [Operating modes](#operating-modes)).
-
-Then open <http://127.0.0.1:9328>.
+Add `--local` to `--service` only for a personal computer that you use from its own browser, without sign-in (see [Operating modes](#operating-modes)). With a service, open <http://127.0.0.1:9328>.
 
 The installer:
 
@@ -187,59 +183,43 @@ The service copies your shell's `PATH`, so it finds `latexmk`, `claude` and `cod
 
 On Windows, WSL starts the service when the distribution starts. [INSTALL_AGENT.md](INSTALL_AGENT.md#starting-with-windows-wsl-2) shows how to start it automatically when you sign in to Windows.
 
-### Desktop apps (optional)
+### The desktop app
 
-`electron/` is a separate npm project that builds two desktop apps from the same code. Its Electron dependencies are installed into `electron/node_modules` only, and only when you build an app. On an Apple Silicon Mac you download Electron Remote instead (below). Electron Local is always built from the checkout that runs its server, and Remote elsewhere on the computer that runs it; [INSTALL_AGENT.md](INSTALL_AGENT.md#the-desktop-apps-electron-local-and-electron-remote) has the full steps for each platform, including the launcher, the Linux sandbox and Windows.
+One app, **WebAiTeX**, for every server: macOS (Apple Silicon and Intel), Windows x64 and Linux x64, downloaded from [GitHub Releases](https://github.com/kirbyr2/webaitex/releases) as described in the [install guide](docs/install/en.md#app). Each release that changes `electron/` carries four files, built by GitHub Actions (`.github/workflows/desktop.yml`), with an **Install the desktop app** section in the release notes that gives each platform's commands:
 
-**Download Electron Remote (Apple Silicon Mac).** At every release that changes `electron/`, GitHub Actions (`.github/workflows/desktop.yml`) builds Electron Remote on an Apple Silicon Mac (it runs no test suite: the tests run before the release, `npm test` below; only the app's smoke test runs before packaging), signs it ad hoc and attaches it to the release on [GitHub Releases](https://github.com/kirbyr2/webaitex/releases) as `WebAiTeX-Remote-<version>-mac-arm64.zip` (`WebAiTeX Remote.app`). Electron Local, Intel Macs, Linux and Windows are not built. If that run fails, it can be repeated for the same tag (Actions → Desktop apps → Run workflow, or `gh workflow run desktop.yml -f tag=v<version>`), which replaces the zip on that release. Install with `curl`, which adds no quarantine attribute, so macOS opens the ad-hoc-signed app without a prompt. Set `v` to the desktop version the server requires (see *Versions*); the command replaces the old app in `~/Applications` and keeps its settings:
+| File | Installs to |
+| --- | --- |
+| `WebAiTeX-<version>-mac-arm64.zip`, `WebAiTeX-<version>-mac-x64.zip` | `~/Applications/WebAiTeX.app` |
+| `WebAiTeX-<version>-win-x64-setup.exe` | `%LOCALAPPDATA%\Programs\WebAiTeX` (per user, no admin rights, `/S` for a silent install) |
+| `WebAiTeX-<version>-linux-x64.tar.gz` | `~/.local/share/webaitex-desktop/app`, with a `.desktop` launcher |
 
-```sh
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-curl -fLO "$base/WebAiTeX-Remote-$v-mac-arm64.zip" && rm -rf ~/Applications/"WebAiTeX Remote.app" && ditto -x -k "WebAiTeX-Remote-$v-mac-arm64.zip" ~/Applications
-```
+None is signed by a developer ID: after a browser download, run `xattr -cr ~/Applications/WebAiTeX.app` on macOS, or choose *More info → Run anyway* in Windows SmartScreen. The commands use `curl` and `Invoke-WebRequest`, which need neither. The app keeps its settings in `~/.config/webaitex-desktop` (`%APPDATA%\webaitex-desktop` on Windows).
 
-A zip downloaded with a browser gets the quarantine attribute: after unzipping, run `xattr -cr ~/Applications/"WebAiTeX Remote.app"`. Each desktop release's page on GitHub has an **Install on an Apple Silicon Mac** section with these commands for its version, plus a first line that quits the running app (and waits for it) and a last one that opens the new one: the same lines as the app's **Copy Update Commands**.
+**Servers.** The app keeps a list of servers, each known by its address: 🖥 for this computer (`localhost`, `127.0.0.1`, `::1`), 🌐 for another one. On first launch the list is empty and **Set Up a Server** explains how to get one, with a prompt for a coding agent (**Copy Prompt**) for this computer and for a VPS. **Add Server** offers **This computer** (prefilled with `http://127.0.0.1:9328` and *Run this server with the app*) and **Another server**. Each server has its own sign-in, cookies and storage (a separate session partition), its own local root and its own *Ignore This Version*. One server can be the **default**: opening the app and **File → New Window** connect to it; without one, they show the list. **File → Servers ▸** switches the focused window to another server, **File → New Window on Server ▸** opens one there, and **Manage Servers…** edits, reorders (drag), removes or clears the cookies of a server. Every window shows its server at the bottom left.
 
-**Build Electron Local (every platform).** Electron Local runs the server of a checkout on this computer, so it is built from that checkout, which is updated first (a downloaded app would still need it). On a Mac:
+**Run this server with the app.** For a server on this computer, the app can start the server itself: when a window connects to it, the app checks the checkout (`~/.local/share/webaitex` by default; inside the default WSL distribution on Windows), reads your login shell's `PATH` and proxy variables (`$SHELL -l -i`, at most 10 seconds), checks Node.js against the checkout's `engines`, and starts `webaitex serve --local`. It stops the server 30 seconds after its last window closes, and when the app quits. If a server already answers at that address (a service), the app uses it and never stops it. Anything missing is shown in the window with the command that fixes it and a link to the guide; **Help → Show Server Log** opens the log.
 
-```sh
-cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh
-cd electron && npm ci && npm run package:local
-rm -rf ~/Applications/"WebAiTeX.app" && mkdir -p ~/Applications && ditto "out/WebAiTeX-darwin-$(node -p process.arch)/WebAiTeX.app" ~/Applications/"WebAiTeX.app"
-```
+**Signing in.** You sign in on each server's own page, as in a browser, and certificates are checked normally. On an HTTPS server with passkeys, the passkey button is **Use a passkey in your browser** (the system browser confirms the passkey and the app receives the session); the in-page **Sign in with a passkey** isn't shown there, since Electron can't reach the system's passkeys (iCloud Keychain, Google Password Manager).
 
-Use your checkout's folder if it is elsewhere. Linux and Windows install the built app as in [INSTALL_AGENT.md 6D](INSTALL_AGENT.md#6d-install-the-built-desktop-app).
+**Versions.** The server and the desktop app have separate versions. The server's is `version` in the root `package.json`, bumped at every release; the desktop app's is `version` in `electron/package.json`. The desktop version changes only in a release that changes something under `electron/` (tests under `electron/test/` do not count), and then it is set to that release's server version. So desktop versions skip numbers, and a desktop version names the release whose `electron/` code it is. **Each server requires exactly one desktop app version**: `electron/package.json`'s version in the server's own release, which the server reports as `desktopVersion` before sign-in (`GET /api/auth`) and `webaitex status` prints as *Required desktop app version*. The installed app must equal it exactly; nothing else is compared. Each server is checked on its own: with servers on different releases, only the windows on a mismatched server show the notice, and it names that server. About and the notice are one window: the versions (the app's, the focused window's server's, the required one, whether they match), then either **OK** or, on a mismatch, the commands for this computer with **Copy Update Commands** (the default), **Open Release Page**, **Later** and **Ignore This Version** (per server). For a server not run with the app, the commands install the required version; for a server the app runs, they update its checkout (`git pull --ff-only && scripts/install.sh`), read the desktop version it now requires and install that. Either way they quit the app first and open it again last, so one paste into a terminal (PowerShell on Windows) does it all; on a Mac the confirmation offers **Open Terminal**. The notice opens by itself at launch, when the app comes back from the background and a window opens, and when a server's version or requirement changes. A browser loads the server's own web interface and needs no check.
 
-- **Electron Local** (`WebAiTeX`) runs the server of a local checkout while it is open, started with `--local` on `127.0.0.1` unless its `desktop.json` says otherwise. If a WebAiTeX server already answers on its port, it shows that one and leaves it running.
-- **Electron Remote** (`WebAiTeX Remote`) connects to an existing server. The first launch asks for the protocol (HTTP or HTTPS), the host (a name, an IPv4 or an IPv6 address) and the port. The app remembers the address and your sign-in session and reconnects at the next start. **File → Change Server Address…** changes the address. You sign in on the server's own page, as in a browser, and certificates are checked normally. On an HTTPS server with passkeys, its passkey button is **Use a passkey in your browser** (the system browser confirms the passkey and the app receives the session); the in-page **Sign in with a passkey** isn't shown there, since Electron can't reach the system's passkeys (iCloud Keychain, Google Password Manager).
+**Menu bar.** The native menu bar runs the same actions as the page's keys, with the keys shown next to them (the shortcuts configured in **Settings → Shortcuts and gestures**; the menu only shows them, the page handles each key once). **File**: New Window, New Window on Server ▸, Open Repository or Folder…, Open Project Entry…, Open Recent, **Open Link…**, New Git Repository…, Create Project Entry…, Save, **Print…**, Settings (Windows, Linux; on macOS in the app menu), Servers ▸, **Root…**, the file manager integration, **Keep Running When the Window Is Closed**, **Open Projects in a New Window** and **Show System Notifications**. **Edit**: the usual items and Find. **View**: Show Source, Show Preview, Show Split View, Jump Between Source and Preview, Swap with the Return Position, **Appearance** (System, Light, Dark), **Language** (System Default and the six languages), reload and zoom. **Window**: Pin or Auto-Hide the Sidebar, Document Full Screen, Focus Mode, Previous Tab and Next Tab. **Help**: the guide, Report an Issue, Show Server Log. An item is disabled when it does not apply to the focused window.
 
-**Versions.** The server and the desktop app have separate versions. The server's is `version` in the root `package.json`, bumped at every release; the desktop app's is `version` in `electron/package.json` (Electron Local and Remote share it). The desktop version changes only in a release that changes something under `electron/` (tests under `electron/test/` do not count, since they are not part of the app), and then it is set to that release's server version, not to the next number of a series of its own. So desktop versions skip numbers: the desktop app stays 0.2.7 through server releases 0.2.8 to 0.2.11, and becomes 0.2.12 in the release that next changes `electron/`. A desktop version thus names the release whose `electron/` code it is: the tag `v<desktop version>` is its source. **Each server requires exactly one desktop app version**: `electron/package.json`'s version in the server's own release, which the server reports as `desktopVersion` before sign-in (`GET /api/auth`) and `webaitex status` prints as *Required desktop app version*. Two checks keep this simple. At release, a test fails when the desktop version is greater than the server version, or differs from it after a change to `electron/`. In the desktop app, the installed version must equal the server's required version exactly; nothing else is compared. For example, a server 0.2.10 that changed only the server still requires desktop app 0.2.9: only 0.2.9 matches, and both 0.2.8 and a later 0.2.11 do not. To get the required app on an Apple Silicon Mac, download that version from GitHub Releases (the release `v<required version>` carries it); elsewhere, build it from the server's release, the tag `v<server version>`: its `electron/` is exactly the required version, whichever side was newer. About and the version notice are one window: the app's name and the versions (the desktop app's, the connected server's, the required desktop version and whether the app matches), then either the description with **OK** or, on a mismatch, the commands for this computer, the download on an Apple Silicon Mac (with the update of the checkout for Electron Local) and the build elsewhere, with **Copy Update Commands** (the default), **Open Update Guide**, **Later** and **Ignore This Version**; [INSTALL_AGENT.md section 9](INSTALL_AGENT.md#9-update) explains the steps. On a Mac, the commands that install the app (Remote's download, Local's build) quit the app first and open the new one last, so one paste into Terminal does it all, as the window says; after copying, a confirmation offers **Open Terminal**. For the download, **Open Release Page** (the release `v<required version>`, with the same commands) replaces Open Update Guide, and the window says how to install a zip downloaded with a browser (`xattr -cr`). On a mismatch it opens by itself at launch, when the app comes back from the background and a window opens (the Dock or tray icon, opening a project), when the connected server's version or requirement changes, and in Remote after Change Server Address: once per such event, one window for all windows (another event or About brings it to the front). **Later** reminds at the next of these; **Ignore This Version** stops the reminders for that required version on this computer (in Remote for that server), stored in the app's own settings, until the server requires another version. About always shows the mismatch and its buttons, ignored or not. A browser loads the server's own web interface and needs no check. The web interface shows the server's version beside the logo on the sign-in screen, in the repository overview and, on a phone, at the bottom of the drawer.
+**Multiple windows.** **File → New Window** (Command-N on macOS, Ctrl-Shift-N elsewhere; also in the Dock menu and the Windows taskbar's jump list) opens another window on the default server. A project opened from the system, Open Recent or a link goes to a window on the right server that already shows its repository, otherwise to the last used window there; with **Open Projects in a New Window** it gets a new window instead. Clicking the app icon brings back the last used window and never opens another one. Windows are not restored at the next start.
 
-**Menu bar.** Both apps have a native menu bar that runs the same actions as the page's keys, with the keys shown next to them. They are the shortcuts configured in **Settings → Shortcuts and gestures**, so a changed or removed key changes the menu too (the menu only shows them; the page still handles each key once). **File**: New Window, Open Repository or Folder…, Open Project Entry…, Open Recent (Local), **Open Link…**, Save, **Print…** (⌘P, for the tabs that can be printed), Settings (Windows, Linux; on macOS in the app menu), **Root…** and Change Server Address… (Remote), the file manager integration, **Keep Running When the Window Is Closed**, **Open Projects in a New Window** and **Show System Notifications**. **Edit**: the usual items and Find. **View**: Show Source, Show Preview, Show Split View, Jump Between Source and Preview, Swap with the Return Position, **Appearance** (System, Light, Dark; see [Appearance](#appearance)), and reload and zoom. **Window**: Pin or Auto-Hide the Sidebar, Document Full Screen, Focus Mode, Previous Tab and Next Tab. An item is disabled when it does not apply to the focused window, for example before sign-in. Settings → Shortcuts and gestures warns when a key you choose is one of the menu bar's own keys.
+**Language and appearance.** **View → Language** and **View → Appearance** apply to every window at once and are kept in the app's settings on this computer, never on a server. Pages in the app take their language from the app; web Settings → Language, the sign-in page and share pages change the app's language there. The app keeps WebAiTeX's own context menus and keyboard shortcuts and uses the WebAiTeX logo. Its pages run sandboxed, with context isolation and without Node.js.
 
-**Multiple windows.** **File → New Window** (Command-N on macOS, Ctrl-Shift-N elsewhere; also in the Dock menu and the Windows taskbar's jump list) opens another window, each with its own repository. A project opened from the system, Open Recent or a link goes to the window that already shows its repository, otherwise to the last used window; with **Open Projects in a New Window** it gets a new window instead. Clicking the app icon brings back the last used window and never opens another one. The windows, their repositories, sizes and positions are restored at the next start, moved back onto a visible display when one was disconnected. All windows of Electron Remote share one server and one sign-in: **Change Server Address…** reloads every window after a confirmation, and signing out (or a session revoked on the server) sends every window to the sign-in screen; signing in from any window restores them all.
+**Native notifications.** The app shows the workbench notifications (an agent waiting for input or approval, long tasks that finished or are still running) as system notifications only while no WebAiTeX window is in focus. While one is in focus, that window shows the usual workbench popup instead, never both. **Show System Notifications** in the File menu turns them off for this computer. They use the event selection, pauses and sound setting under **Settings → Notifications**. Clicking a notification opens the window that shows its repository, else the window that showed it, and opens the agent conversation it is about. There is no push service: notifications arrive only while the app runs and is connected. On Windows, notifications need the Start menu shortcut with the app ID `io.github.kirbyr2.webaitex`; the installer creates it, and the app recreates it at launch when it is missing or wrong.
 
-Both apps follow WebAiTeX's language setting (the menus switch as soon as you change it), keep WebAiTeX's own context menus and keyboard shortcuts, and use the WebAiTeX logo. Their pages run sandboxed, with context isolation and without Node.js.
+**Closing and quitting.** With **Keep Running When the Window Is Closed** (File menu, or the tray or menu bar icon), closing the last window keeps the app running in the background with a tray icon (Windows, Linux) or a menu bar icon (macOS); **Quit** in that icon's menu, or the app's Quit command, stops it and its notifications. It is on by default on macOS and Windows and off on Linux, where not every desktop shows tray icons. Browser, Telegram and e-mail notifications are unchanged.
 
-**Native notifications.** The apps show the workbench notifications (an agent waiting for input or approval, long tasks that finished or are still running) as system notifications only while no WebAiTeX window is in focus. While one is in focus, that window shows the usual workbench popup instead, never both. **Show System Notifications** in the File menu turns them off for this computer (the choice made in web Settings before 0.2.7 is carried over once). They use the event selection, pauses and sound setting under **Settings → Notifications**. Clicking a notification opens the window that shows its repository, else the window that showed it, and opens the agent conversation it is about. There is no push service: notifications arrive only while the app runs and is connected to its server.
+**Opening projects.** The app has no repository browser of its own for any server: its home screen and **File** menu use the system's folder dialogs (Finder's on macOS, File Explorer's on Windows, the desktop's file chooser on Linux): **Open Repository or Folder…**, **Open Project Entry…**, **New Git Repository…** (the usual form with the `.gitignore` and `.latexmkrc` templates; existing files are kept) and **Create Project Entry…**. **File → Open Recent** lists each server's recently opened repositories. A folder or entry from this computer (a dialog, a drop on a window or the Dock icon, the command line, a file manager) is resolved by a server: the app sends the native path, the path relative to that server's [local root](#server-root-and-local-root) and, for an entry, its contents, and the server answers with its own path (POST `/api/desktop/resolve`): the native path if it lies inside the server root (on Windows, `C:\…` and `\\wsl.localhost\<distro>\…` paths are translated when the server runs in that WSL distribution), else the relative path under the server root, else an error. The focused window's server is asked first, then the other windows' servers by last use, then the default server; if none sees it, one message names the folder and each server's roots. Inside a repository, the file tree and everything else work as before.
 
-**Closing and quitting.** With **Keep Running When the Window Is Closed** (File menu, or the tray or menu bar icon), closing the last window keeps the app running in the background with a tray icon (Windows, Linux) or a menu bar icon (macOS); **Quit** in that icon's menu, or the app's Quit command, stops it and its notifications. It is on by default on macOS and Windows and off on Linux, where not every desktop shows tray icons. Electron Local keeps its server running while the app runs in the background. Browser, Telegram and e-mail notifications are unchanged.
+**Opening from the system.** The app opens a folder or a `.webaitex` entry that you drop on its window, or on its icon where the system supports it, that you pass on the command line, or that a file manager hands over. If the app is already running, that instance comes to the front; the open waits until the page is loaded and, if needed, signed in. **File → Show “Open in WebAiTeX” in …** adds, on request, explicit actions to the file manager and removes them again: **Open in WebAiTeX** and **Copy WebAiTeX Link** (see [Links](#links)) as Finder Quick Actions on macOS (`~/Library/Services`), context-menu commands and an *Open with* handler for `.webaitex` files on Windows (in `HKCU\Software\Classes`), and Nautilus scripts, a Dolphin service menu and Nemo actions on Linux, with a MIME type for `.webaitex` files. The same switch registers the `webaitex://` link handler. How folders open by default is not changed; `.webaitex` files and `webaitex://` links get the app as their default only where no other program is.
 
-**Opening projects in Electron Local.** The server's files are this computer's, so Electron Local has no repository browser of its own. Its home screen and **File** menu use the system's folder dialogs (Finder's on macOS, File Explorer's on Windows, the desktop's file chooser on Linux): **Open Repository or Folder…**, **Open Project Entry…**, **New Git Repository…** (the usual form with the `.gitignore` and `.latexmkrc` templates; existing files are kept) and **Create Project Entry…**. **File → Open Recent** lists the recently opened repositories; one that was moved or deleted is reported and can be removed from the list, and **Clear Recent Projects** empties it. A folder that is not a Git repository can be initialized, or opened for Codex or Claude Code; a folder inside a repository opens that repository. Inside a repository, the file tree and everything else work as before. On Windows the server runs inside WSL 2: a folder on a drive (`D:\Papers` → `/mnt/d/Papers`) or inside WSL (`\\wsl.localhost\Ubuntu\home\…` → `/home/…`) is translated to the server's path and checked before anything opens; folders in another WSL distribution, on other network shares, or under a custom automount root other than `/mnt/` are refused with an explanation. In a browser and in Electron Remote the repository browser is unchanged, since the files belong to the server.
+Platform notes, honestly stated: notification delivery, permissions, click handling, the native dialogs, drops, the file-manager actions and `open-file` events were tested with automated tests that stand in for Electron, not on real macOS, Windows or Linux desktops. Whether a given Linux file manager or desktop offers the actions depends on that desktop.
 
-**Opening from the system.** Both apps open a folder or a `.webaitex` entry that you drop on their window, or on their icon where the system supports it (macOS Dock icon; on Windows and Linux, a launcher or shortcut that passes the path), that you pass on the command line, or that a file manager hands over. If the app is already running, that instance comes to the front; the open waits until the page is loaded and, if needed, signed in, and never starts a second server. **File → Show “Open in WebAiTeX” in …** adds, on request, explicit actions to the file manager and removes them again: **Open in WebAiTeX** and **Copy WebAiTeX Link** (see [Links](#links)) as Finder Quick Actions on macOS (`~/Library/Services`), context-menu commands and an *Open with* handler for `.webaitex` files on Windows (in the current user's registry, `HKCU\Software\Classes`), and Nautilus scripts, a Dolphin service menu and Nemo actions on Linux, with a MIME type for `.webaitex` files. The same switch registers the `webaitex://` link handler (macOS declares it in the app's `Info.plist`; Windows `HKCU\Software\Classes\webaitex`; Linux `x-scheme-handler/webaitex` in the hidden `.desktop` file). How folders open by default is not changed; `.webaitex` files and `webaitex://` links get the app as their default only where no other program is, and otherwise `.webaitex` files appear under *Open with*. This needs the packaged app.
-
-**The local root in Electron Remote.** If you keep the server's tree in sync with a folder on your computer (Syncthing, Nextcloud, …), set that folder as this computer's root with **File → Root…**. Electron Remote then opens a local folder or `.webaitex` entry by turning its path into one relative to the local root, such as `Math/Algebra`, which the server resolves against its own [root](#server-root-and-local-root). With `/Users/mei/Papers` or `D:\Papers` as the local root, double-clicking `Math/Algebra/Algebra.webaitex` opens `Math/Algebra` under the server root. A folder outside the local root, or one that is not on the server (not synced yet, or moved), is explained, with **Root…**. The local root is saved on this computer, per server. Paired folders from earlier versions become the local root on upgrade; if the pairing was made for another server folder than the current server root, the app asks once whether to keep it. WebAiTeX does not sync files itself.
-
-Platform notes, honestly stated: notification delivery, permissions and click handling were tested with automated tests that stand in for Electron, not on real macOS, Windows or Linux desktops. On macOS the system asks once whether WebAiTeX may show notifications (System Settings → Notifications); an app you build yourself is not signed by a developer ID, and macOS may list or treat it differently from a signed app. On Windows, notifications are attributed to the app ID `io.github.kirbyr2.webaitex` (or `.remote`); Windows may only show them for apps that have a Start menu shortcut. The same holds for opening projects: the native dialogs, drops on the window or icon, the file-manager actions (macOS Quick Action, Windows registry commands, Nautilus/Dolphin/Nemo files), `open-file` events and the WSL path translation were tested with unit tests and a simulated desktop bridge in a browser, not inside Electron on real macOS, Windows or Linux desktops. Whether a given Linux file manager or desktop offers the actions depends on that desktop.
-
-```sh
-cd electron
-npm ci                                  # Electron and @electron/packager (Node.js 22.12 or newer)
-node scripts/desktop-config.js          # Electron Local only: write desktop.json for this checkout
-npm run package:local                   # or: npm run package:remote; the app is in electron/out/
-```
+For development, `npm run start` in `electron/` runs the app from source and `npm run package` builds it for this computer into `electron/out/` (`npm ci` there first; Node.js 22.12 or newer).
 
 ### Managing the service
 
@@ -279,7 +259,7 @@ cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh --service
 
 WebAiTeX doesn't migrate data from older versions. If something left by an older version misbehaves, reinstall and delete the `.webaitex-local/` folder in each repository (or use **Reset WebAiTeX state…** in the repository overview or on the repository's entry in Recent). `.webaitex` project entries are your own files and stay.
 
-The installer keeps the service's mode and port. `webaitex status` shows the version that is running. The desktop apps need a new copy (Electron Remote downloaded on an Apple Silicon Mac; Electron Local, and Remote elsewhere, rebuilt) only when the release notes say so or the app shows its update dialog (see *Versions* under [Desktop apps](#desktop-apps-optional)); their settings (`desktop.json`, the server address, the sign-in session, the local root and the windows) are kept, and so is a file-manager integration you added. See [INSTALL_AGENT.md](INSTALL_AGENT.md#9-update).
+Leave out `--service` for a server the desktop app runs. The installer keeps the service's mode and port. `webaitex status` shows the version that is running. The desktop app needs a new copy only when a server requires another version: it says so for that server, with the commands (see *Versions* under [The desktop app](#the-desktop-app)); its servers, sign-ins and local roots are kept, and so is a file-manager integration you added. See [docs/install/en.md](docs/install/en.md#update) and [INSTALL_AGENT.md](INSTALL_AGENT.md#9-update).
 
 ### Uninstalling
 
@@ -290,7 +270,7 @@ rm -rf ~/.local/share/webaitex      # the program
 rm -rf ~/.config/webaitex           # settings and sign-in sessions
 ```
 
-Each repository keeps its WebAiTeX state in `.webaitex-local/`; delete those folders as well if you want. `.webaitex` project entries are ordinary files of your repositories and stay. Before removing a desktop app, turn off **File → Show “Open in WebAiTeX” in …** if you turned it on ([INSTALL_AGENT.md](INSTALL_AGENT.md#10-uninstall) lists the files and registry keys).
+Each repository keeps its WebAiTeX state in `.webaitex-local/`; delete those folders as well if you want. `.webaitex` project entries are ordinary files of your repositories and stay. Before removing the desktop app, turn off **File → Show “Open in WebAiTeX” in …** if you turned it on ([INSTALL_AGENT.md](INSTALL_AGENT.md#10-uninstall) lists the files and registry keys).
 
 ### Command-line reference
 
@@ -316,7 +296,7 @@ The same code runs in two modes. The mode is chosen when the server starts, on t
 
 | | Authenticated mode (default) | Local mode (`--local`) |
 | --- | --- | --- |
-| For | Servers, VPSs, shared machines, any remote access, browsers and Electron Remote alike | A personal computer used only from its own browser, and Electron Local's own server |
+| For | Servers, VPSs, shared machines, any remote access, browsers and the desktop app alike | A personal computer used only from its own browser, and a server the desktop app runs |
 | Sign-in | Browser sign-in approved from a terminal ([below](#signing-in)) | None |
 | Reachable from | Wherever you expose it (SSH tunnel, HTTPS reverse proxy) | This computer only |
 | Share links | Yes | No (nobody else could open them); direct and WebAiTeX links work |
@@ -341,11 +321,11 @@ A project entry is a file with the extension `.webaitex` that opens a repository
 
 If the repository is missing or not a Git repository, WebAiTeX says so and opens nothing. If the repository is valid but the document is missing or outside it, the repository opens with a message about the document.
 
-**Create Project Entry…** is in the repository browser's toolbar and its menus, in the file tree's menu (right-click empty space: the open repository, even when a subfolder is selected; right-click a file: **Create WebAiTeX Entry for This File…**), and in Electron Local's File menu. It suggests a name from the document or the folder, saves at the repository root unless you choose another folder (then `repository` is recalculated from there), shows the repository and document it will open and its exact contents, and never replaces an existing file: with a name that is taken it suggests another one, such as `main 2.webaitex`. A repository can have several named entries.
+**Create Project Entry…** is in the repository browser's toolbar and its menus, in the file tree's menu (right-click empty space: the open repository, even when a subfolder is selected; right-click a file: **Create WebAiTeX Entry for This File…**), and in the desktop app's File menu. It suggests a name from the document or the folder, saves at the repository root unless you choose another folder (then `repository` is recalculated from there), shows the repository and document it will open and its exact contents, and never replaces an existing file: with a name that is taken it suggests another one, such as `main 2.webaitex`. A repository can have several named entries.
 
 Nested repositories work as expected. With `Papers/` and `Papers/Algebra/` both Git repositories and the entry in `Papers/Algebra/`, `{"repository":".","open":"main.tex"}` opens the `Algebra` workspace and `{"repository":"..","open":"Algebra/main.tex"}` opens the `Papers` workspace; both show the same document.
 
-The same rules apply to the repository browser's **Open** button (and a double-click on the entry there), to a double-click or drop in the desktop apps, and, through the [local root](#server-root-and-local-root), to Electron Remote. Entries contain only relative paths, so they keep working when the folder is synced to another computer or moved as a whole.
+The same rules apply to the repository browser's **Open** button (and a double-click on the entry there), and to a double-click or drop in the desktop app, which the server resolves through the [local root](#server-root-and-local-root). Entries contain only relative paths, so they keep working when the folder is synced to another computer or moved as a whole.
 
 ## Server root and local root
 
@@ -353,9 +333,9 @@ The same rules apply to the repository browser's **Open** button (and a double-c
 
 The root is not a security boundary: AI agents can read anything the WebAiTeX user can, and the Terminal is an unrestricted shell. Files outside the root open normally; only their link, share and entry items are disabled. Everything else (browsing, every file operation, opening repositories and files, the recent list) is unrestricted, so you can move a downloaded file from `~/Downloads` into the tree, or move a repository in with **Move into the root…** in its menu.
 
-Electron Remote has a second root, this computer's **local root** (**File → Root…**): the folder on this computer that holds the same tree, saved for this server only. With both set, `papers/algebra/main.tex` names the same file everywhere, and different computers can use different local roots. Electron Local needs no local root; its server root is already a folder on this computer (on Windows, the WSL path is translated).
+The desktop app has a second root per server, this computer's **local root** (**File → Root…**, or the server's form in Manage Servers): the folder on this computer that holds the same tree, for example a folder synced with Syncthing or Nextcloud. When it is not set, it is the server root itself if that folder exists on this computer (a server on this computer, or a tree synced to the same path). With both set, `papers/algebra/main.tex` names the same file everywhere, and different computers can use different local roots. WebAiTeX does not sync files itself.
 
-Each value has one place where it is set, and each place shows the others read-only with a button to where they live: web Settings → Root (server root; in Electron it also shows the local root with **Set this computer's root…**), **Root…** (local root; shows the server root with **Open the server root setting** and **Server address…**), and **Change Server Address…** (shows the local root and a cached copy of the server root with **Refresh**). The cached copy lets the app convert links before sign-in; it is filled after sign-in, updated whenever the page sees another value, and never read from the unauthenticated `/api/auth`. When it changes, the dialog says so once.
+Each value has one place where it is set, and each place shows the others read-only: web Settings → Root (the server root; in the app it also shows the local root with **Set this computer's root…**), and the server's form in the app (the local root with **Choose…** and **Reset**; the server root read-only, as last seen, with **Refresh**). The app's copy of the server root is filled after sign-in and updated whenever the page sees another value.
 
 ## Links
 
@@ -366,21 +346,21 @@ Each value has one place where it is set, and each place shows the others read-o
 | Share link | `https://…/s/<token>` | any browser, without signing in | letting someone read one file |
 | `.webaitex` entry | a file next to the project | the app that opens the file | double-clicking in a file manager |
 
-Direct and `webaitex://` links name the server and a repository and file relative to the server root, so they keep working when the tree moves; old links with an absolute `repo` still open. Each context menu that offers **Copy direct link** (the file tree for files and folders, the repository name, the document tab's **…** menu, the repository list) also offers **Copy WebAiTeX link**, each also as Markdown, for example `[main.tex](webaitex://…) ([web](https://…))`: the link is percent-encoded so that Markdown editors treat it as one URL, and the `https://` part works on a phone. In the file manager, **Copy WebAiTeX Link** does the same for a file or folder on this computer: Electron Local uses the server root, Electron Remote the local root, so a link copied from a synced folder names the server copy. Items outside the root have no link.
+Direct and `webaitex://` links name the server and a repository and file relative to the server root, so they keep working when the tree moves; old links with an absolute `repo` still open. Each context menu that offers **Copy direct link** (the file tree for files and folders, the repository name, the document tab's **…** menu, the repository list) also offers **Copy WebAiTeX link**, each also as Markdown, for example `[main.tex](webaitex://…) ([web](https://…))`: the link is percent-encoded so that Markdown editors treat it as one URL, and the `https://` part works on a phone. In the file manager, **Copy WebAiTeX Link** does the same for a file or folder on this computer, relative to the local root of the focused window's server (else the default server's), so a link copied from a synced folder names the server copy. Items outside the root have no link.
 
-**Which program opens a link.** The system gives a `webaitex://` link to one registered app. Electron Remote opens links for the server it is connected to, Electron Local links for its own local server. A link for the other edition's server is handed to it; a link for a server neither opens offers **Open in Browser**, and in Remote **Connect to This Server…**, which always asks first and shows the full address. A link to the current server with an expired session goes through sign-in first. The target opens like a project from the file manager: in the window that shows its repository, or the last used one.
+**Which window opens a link.** The system gives a `webaitex://` link to the app. A link for a server that a window shows opens in the most recently used window on it; for a saved server without a window, in a new window on it; for a server that isn't in the list, the app offers **Add Server** (prefilled with its address) or **Open in Browser**, and never adds or switches servers silently. `localhost`, `127.0.0.1` and `::1` count as one host. A link to a server whose session expired goes through sign-in first.
 
 **In the app.** **File → Open Link…** takes a direct link or a `webaitex://` link (or drop one on a window). A share link or another site is explained and not opened.
 
-**In a browser.** When a browser opens a direct link from outside, a small prompt offers **Open in app**, **Always open in the app** and **Don't show again**. It disappears after about ten seconds, never on phones and tablets, and never inside the desktop apps. With **Always open in the app**, later direct links hand off to the app automatically; the tab then offers **Stay in the browser** and **Stop opening links in the app**. Telegram and email notification links stay `https://`, so they work everywhere.
+**In a browser.** When a browser opens a direct link from outside, a small prompt offers **Open in app**, **Always open in the app** and **Don't show again**. It disappears after about ten seconds, never on phones and tablets, and never inside the desktop app. With **Always open in the app**, later direct links hand off to the app automatically; the tab then offers **Stay in the browser** and **Stop opening links in the app**. Telegram and email notification links stay `https://`, so they work everywhere.
 
-**Synced folders and Obsidian.** With the tree synced between the server and this computer and the local root set in Electron Remote, links copied from the web file tree or from the local file manager both name the server copy. Pasted into an Obsidian note as Markdown, they open that copy in Electron Remote.
+**Synced folders and Obsidian.** With the tree synced between the server and this computer and the local root set in the app, links copied from the web file tree or from the local file manager both name the server copy. Pasted into an Obsidian note as Markdown, they open that copy in the app.
 
-Examples: in Electron Local on a laptop, right-click `main.tex` in Finder → **Copy WebAiTeX Link** gives `webaitex://127.0.0.1:9328/open?repo=papers%2Falgebra&file=main.tex`. In Electron Remote with the local root `~/Sync/Tree`, the same action on `~/Sync/Tree/papers/algebra/main.tex` gives `webaitex://latex.example.org:443/open?repo=papers%2Falgebra&file=main.tex`.
+Examples: with a window on this computer's server, right-click `main.tex` in Finder → **Copy WebAiTeX Link** gives `webaitex://127.0.0.1:9328/open?repo=papers%2Falgebra&file=main.tex`. With a window on a VPS whose local root is `~/Sync/Tree`, the same action on `~/Sync/Tree/papers/algebra/main.tex` gives `webaitex://latex.example.org:443/open?repo=papers%2Falgebra&file=main.tex`.
 
 ## Signing in
 
-This section applies to authenticated mode. WebAiTeX has no passwords. A browser, phone or Electron Remote signs in with a one-time code approved from a shell on the server, or with a [passkey](#passkeys). Both give the same kind of session.
+This section applies to authenticated mode. WebAiTeX has no passwords. A browser, phone or the desktop app signs in with a one-time code approved from a shell on the server, or with a [passkey](#passkeys). Both give the same kind of session.
 
 ### One-time code
 
@@ -399,11 +379,11 @@ A passkey signs you in with Face ID, Touch ID, Windows Hello, a device PIN or a 
 
 The domain cannot be changed later without making the existing passkeys unusable: a passkey belongs to the domain it was created for.
 
-**Sign in:** choose **Sign in with a passkey** on the sign-in page (in Electron Remote: **Use a passkey in your browser**). With a provider that syncs passkeys, a passkey created on one device is offered on your others: with iCloud Keychain, one created on a Mac is offered on an iPhone or iPad signed in to the same Apple Account, which confirms it with Face ID or Touch ID. The one-time code stays on the sign-in page for devices, browsers and addresses without passkeys.
+**Sign in:** choose **Sign in with a passkey** on the sign-in page (in the desktop app: **Use a passkey in your browser**). With a provider that syncs passkeys, a passkey created on one device is offered on your others: with iCloud Keychain, one created on a Mac is offered on an iPhone or iPad signed in to the same Apple Account, which confirms it with Face ID or Touch ID. The one-time code stays on the sign-in page for devices, browsers and addresses without passkeys.
 
 **Manage:** the list shows each passkey's name, creation date, last use and how many sessions it signed in. **Remove** deletes the passkey on the server and ends the sessions signed in with it at once (also `webaitex passkeys revoke <id>` on the server). Deleting a passkey from a device's password manager does **not** remove it on the server or sign anything out, so remove it in WebAiTeX as well. Where the browser supports it, removing a passkey in WebAiTeX also tells that browser's provider that it no longer exists.
 
-What was tested: registration, sign-in with a synced copy on a second device, re-authorization, removal, expiry and the one-time-code fallback, with software authenticators in automated tests and Chrome's virtual authenticator. Real iCloud Keychain sync, Face ID and Touch ID, Windows Hello and Android were not tested. Electron Remote adds **Use a passkey in your browser**: the app opens the server's page in your default browser, both show the same short code (such as `K7-42`), you approve with your passkey there, and the app signs in. Nothing comes back through a URL or a local listener; the app asks the server about every two seconds with a secret that never leaves it, and the server sets the app's session cookie in that answer. The request expires after five minutes. Only the app is signed in; the browser stays as it was. The one-time code remains available.
+What was tested: registration, sign-in with a synced copy on a second device, re-authorization, removal, expiry and the one-time-code fallback, with software authenticators in automated tests and Chrome's virtual authenticator. Real iCloud Keychain sync, Face ID and Touch ID, Windows Hello and Android were not tested. The desktop app adds **Use a passkey in your browser**: the app opens the server's page in your default browser, both show the same short code (such as `K7-42`), you approve with your passkey there, and the app signs in. Nothing comes back through a URL or a local listener; the app asks the server about every two seconds with a secret that never leaves it, and the server sets the app's session cookie in that answer. The request expires after five minutes. Only the app is signed in; the browser stays as it was. The one-time code remains available.
 
 ### Sessions
 
@@ -448,7 +428,7 @@ location / {
 
 To serve HTTPS directly instead, set `tlsCert` and `tlsKey` (paths to PEM files).
 
-In a browser, open the proxy's address. In [Electron Remote](#desktop-apps-optional), enter its protocol, host and port (for example HTTPS, `latex.example.org`, 443), or HTTP, `127.0.0.1` and the tunnel's port for an SSH tunnel. The certificate must be one that the operating system trusts.
+In a browser, open the proxy's address. In [the desktop app](#the-desktop-app), add it as a server (for example `https://latex.example.org`), or `http://127.0.0.1:<port>` for an SSH tunnel. The certificate must be one that the operating system trusts.
 
 ## Agents
 
@@ -461,12 +441,14 @@ codex login --device-auth
 
 The agent panels and Settings show whether each CLI is signed in.
 
-- **Messages are exactly what you see.** **Send ▾ → Preview & edit message** shows the Markdown and images that will be sent. WebAiTeX adds no system prompt or instructions.
+- **Messages are exactly what you see.** **Send ▾ → Preview & edit message** shows the Markdown and images that will be sent. WebAiTeX adds no system prompt; its only addition to the agents' instructions is one sentence, given at the start of every session (Claude Code: `--append-system-prompt`; Codex: the thread's developer instructions): "WebAiTeX compiles the paper by itself after your changes; to check that it compiles, run latexmk with -outdir in your temporary directory ($TMPDIR), never in the paper's output directory."
   - A message with one Note starts with `File: path:line` (or `path:first–last`), followed by the quoted passage as `> ` lines and your question.
   - With several Notes, each is numbered `[1]`, `[2]`, … and an optional general comment comes last.
 - **History is the CLIs' own**: Claude Code sessions in `~/.claude/projects/` and Codex threads through `codex app-server`.
   - A conversation started in the browser can be continued in a terminal, and the other way round. The history menu copies the exact resume command.
   - A Codex conversation is released after each turn, so the terminal can resume it.
+- **Third-party models.** A compatible model provider, endpoint and credentials configured in the native CLI on the server (for example Claude Code with another Anthropic-compatible endpoint, or a Codex model provider) work in that harness's panel as they do in a terminal. **Settings → Agents → Codex / Claude Code → Customize third-party model name and emoji** (off by default) gives the harness a display name and an emoji, such as 🐼 *Qwen*: the emoji replaces its icon in the sidebar and the panel, and the name appears in the chat panel, tooltips, accessible labels and send actions (**Send to Qwen**); the Settings list shows **🐼 Codex + Qwen**. It changes appearance only: sign-in, models, execution and conversations stay the harness's. Blank values use the native name and icon; switching it off restores them and keeps the values.
+- **The model beside the input** is the one the next message uses: the conversation's choice, else the model the CLI reports, else **Follow CLI default**.
 - **Model, effort and speed** are passed to the CLI natively:
   - Codex: `turn/start` parameters.
   - Claude Code: `--model`, `--effort` and fast mode.
@@ -482,10 +464,10 @@ The agent panels and Settings show whether each CLI is signed in.
 
 ## Where settings live
 
-- **Web Settings** hold the server's settings (`config.json` on the server): the same in every browser and both desktop apps.
-- **The desktop app's menu bar** holds this computer's settings: Root… (Remote), Keep Running When the Window Is Closed, the file manager integration, Open Projects in a New Window and Show System Notifications.
+- **Web Settings** hold the server's settings (`config.json` on the server): the same in every browser and in the desktop app. The language is the exception: it is kept on each device (see below).
+- **The desktop app** keeps this computer's settings (`~/.config/webaitex-desktop`): the saved servers and, per server, the local root, Run this server with the app and Ignore This Version; the language, the appearance, Keep Running When the Window Is Closed, the file manager integration, Open Projects in a New Window and Show System Notifications.
 - **Each repository's `.webaitex-local/`** holds its tabs and their views (the “…” menu's choices, such as trimmed reading), drafts and per-document state, such as adjusted PDF margins, and its trash.
-- **This browser** keeps only its own switches, such as desktop notifications for a background tab and **Always open in the app**.
+- **This browser** keeps only its own switches: the language, desktop notifications for a background tab and **Always open in the app**.
 
 ## Configuration
 
@@ -498,7 +480,6 @@ In the table, **restart** marks keys that apply after a restart, and **lockout**
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `host`, `port` | `127.0.0.1`, `9328` | **Restart, lockout.** Listening address. `WEBAITEX_HOST`/`WEBAITEX_PORT` and `--host`/`--port` override them. In local mode the host must be a loopback address. |
-| `language` | `en` | `en`, `zh`, `zh-Hant`, `ja`, `fr` or `de`. |
 | `theme` | `default` | The UI style, shared by every device (currently only `default`). Independent of light and dark, which each device chooses ([Appearance](#appearance)); every style has both. |
 | `autoBuild` | `true` | Default build mode for newly opened repositories (automatic or manual). |
 | `reviewMode` | `direct` | Default for newly opened repositories: `direct` or `review`. |
@@ -508,6 +489,7 @@ In the table, **restart** marks keys that apply after a restart, and **lockout**
 | `fileBrowserRoot` | home directory | The [root](#server-root-and-local-root) (Settings → Root): links and entries are relative to it, and the repository browser starts here. |
 | `agentDefaults` | CLI defaults | `{ model, effort, speed }` per agent for new conversations. Each conversation's own settings are saved with the repository's workspace. |
 | `predictNext` | on for both | Suggested next messages, per agent. |
+| `agentAppearance` | off for both | `{ enabled, name, emoji }` per agent: the custom display name and emoji ([Agents](#agents)). Appearance only. |
 | `sandbox` | `auto` | `auto` confines Claude Code with `bwrap` when `bwrap` works on the machine; `off` never uses it. |
 | `sessionDays` | `180` | **Lockout.** Lifetime of sign-in sessions (authenticated mode). |
 | `passkey` | not set | **Lockout.** `{ "rpId": "latex.example.org", "origins": ["https://latex.example.org"] }`: the passkey domain and the origins where passkeys work (Settings → Login and Security). |
@@ -531,7 +513,7 @@ WebAiTeX gives a signed-in browser the same power as an SSH session for the WebA
 - Keep it on loopback behind an SSH tunnel or an HTTPS reverse proxy.
 - Revoke sessions you no longer use.
 
-Electron Remote holds a signed-in session like a browser does; sign out on the server's page to end it.
+The desktop app holds a signed-in session per server like a browser does; sign out on the server's page to end it, or use **Clear Cookies** in its form under Manage Servers.
 
 In local mode, any browser and any program of your user account on the computer has that power without signing in. The checks under [Operating modes](#operating-modes) keep out other computers, other websites and (on Linux) other accounts. Local mode is not a substitute for authenticated mode on a shared or remotely reachable machine.
 
@@ -548,16 +530,15 @@ WEBAITEX_CONFIG_DIR=/tmp/webaitex-dev node bin/webaitex.js serve --port 9400
 Use a separate `WEBAITEX_CONFIG_DIR` for a development server, so that its sessions and settings stay apart from your own installation. Approve the development browser with `WEBAITEX_CONFIG_DIR=/tmp/webaitex-dev node bin/webaitex.js login <code>`, or add `--local` to skip sign-in.
 
 ```sh
-npm test                                       # tests (node:test): operating modes, environment file, desktop apps
+npm test                                       # tests (node:test): operating modes, environment file, the desktop app
 ```
 
-The desktop apps' tests (`electron/test/`) need no Electron; `smoke.test.js` loads both apps' main process with a stand-in `electron` module, so a broken import or a missing name fails there. `test/e2e.test.js` drives the web interface in headless Chrome or Chromium from the system (`$CHROME`, else found on `PATH`; skipped without one) against a local server and a stand-in Claude Code, also with a phone's touch screen; its SyncTeX test needs `latexmk`. `test/trim.test.js` checks trimmed reading on the PDFs in `test/fixtures/trim/` (each built from the `.tex` beside it) with pdf.js and `@napi-rs/canvas` (pdfjs-dist's optional dependency). To run the apps from the source tree:
+The desktop app's tests (`electron/test/`) need no Electron; `smoke.test.js` loads its main process with a stand-in `electron` module, so a broken import or a missing name fails there. `test/e2e.test.js` drives the web interface in headless Chrome or Chromium from the system (`$CHROME`, else found on `PATH`; skipped without one) against a local server and a stand-in Claude Code, also with a phone's touch screen; its SyncTeX test needs `latexmk`. `test/trim.test.js` checks trimmed reading on the PDFs in `test/fixtures/trim/` (each built from the `.tex` beside it) with pdf.js and `@napi-rs/canvas` (pdfjs-dist's optional dependency). To run the app from the source tree:
 
 ```sh
 cd electron && npm ci
-npm run start:local                            # Electron Local, with desktop.json (node scripts/desktop-config.js)
-npm run start:remote                           # Electron Remote
-WEBAITEX_DESKTOP_CONFIG_DIR=/tmp/wtx-remote npm run start:remote   # with separate settings
+npm run start                                  # the app, with its settings in ~/.config/webaitex-desktop
+WEBAITEX_DESKTOP_CONFIG_DIR=/tmp/wtx-desktop npm run start   # with separate settings
 ```
 
 To try the service scripts without touching your own service, give the instance another name and configuration directory. Keep the directory path short, because the control socket inside it must fit the Unix socket path limit:
@@ -571,7 +552,7 @@ Release checklist:
 
 1. Bump `version` in the root `package.json` (and `package-lock.json`).
 2. When something under `electron/` other than `electron/test/` changed since the last release, set `electron/package.json` (and `electron/package-lock.json`) to the new server version; otherwise leave it. `npm test` fails when `electron/` changed and the desktop version is not the server version.
-3. Nothing else declares desktop compatibility: the server requires exactly the desktop version in its `electron/package.json`. `npm test` also fails when that version is greater than the server version. When step 2 changed the desktop version, say in the release notes that every desktop app must be rebuilt from this release's tag.
+3. Nothing else declares desktop compatibility: the server requires exactly the desktop version in its `electron/package.json`. `npm test` also fails when that version is greater than the server version. When step 2 changed the desktop version, the release's GitHub Actions run builds the four app files; say in the release notes that the app must be updated. Before tagging, `gh workflow run desktop.yml -f ref=<branch>` makes a trial build of the four files from a branch (kept as workflow artifacts for 3 days, no release).
 4. `npm run sync-shared` after changing `shared/links.js`, then `npm test` and `npm run build`.
 5. Commit the release as one commit, tag it `v<server version>` (`git tag -a v0.2.8 -m "Release 0.2.8"`), and push the commit and the tag together: `git push origin main --tags`.
 
@@ -580,13 +561,14 @@ Code layout:
 - `bin/webaitex.js`: the command-line entry point.
 - `scripts/install.sh`, `scripts/service.sh`: the installer and the systemd/launchd service management.
 - `test/`: automated tests (`npm test`).
-- `electron/`: the optional desktop apps (a separate npm project): `src/shared/` (menus, languages, window and security policy, preload), `src/local/` (Electron Local's server supervisor), `src/remote/` and `src/pages/` (Electron Remote's connection dialog), `scripts/` (packaging, icons, `desktop-config.js`).
+- `electron/`: the desktop app (a separate npm project): `src/shared/` (the app, saved servers, running a server, menus, languages, window and security policy, preload), `src/pages/` (the server list and Set Up a Server), `scripts/` (packaging, icons, the Windows installer).
 - `INSTALL_AGENT.md`: installation, update and verification steps for coding agents.
 - `server/`: the Node.js HTTP and WebSocket server, builds, SyncTeX, Git, files, sign-in and local mode (`localmode.js`), notifications, and the Codex (`codex app-server`) and Claude Code (`claude -p --input-format stream-json`) drivers.
 - `shared/`: code used by both the server and the client, such as the message format and TeX parsing helpers.
 - `web/`: the Preact client, with pdf.js, CodeMirror 6, xterm.js and KaTeX. `scripts/build.js` bundles it with esbuild.
 - `web/locales/`: interface translations. English strings are the keys.
 - `docs/tutorial/`: the mouse, trackpad and keyboard guide.
+- `docs/install/`: the install guide for people.
 - `branding/`: the logo and model marks. `node branding/build-logo.cjs` and `node branding/build-model-icons.cjs` regenerate them. Both scripts need Chrome and `npm install --no-save puppeteer-core`.
 
 ## Author and credits

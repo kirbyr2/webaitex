@@ -12,6 +12,7 @@ import { useStore, getState, setState } from '../store.js';
 import { t, fmtAgo } from '../i18n.js';
 import { activateTab, updateTab } from '../actions.js';
 import { IconArrowDown, IconArrowUp } from './icons.jsx';
+import { agentName } from '../agentnames.js';
 
 const basename = (p) => String(p || '').split('/').pop();
 const ago = (time) => (time ? fmtAgo(time.at, { seconds: true, narrow: true }) : '—');
@@ -112,7 +113,7 @@ export function CompareTab({ tab }) {
       <div class="toolbar compare-toolbar">
         <b class="compare-badge">{t('Source comparison · Read-only')}</b>
         <span class="compare-file" title={tab.file}>{tab.file}</span>
-        {data && data.agent && <span class="muted small">{data.agent === 'claude' ? 'Claude Code' : 'Codex'}</span>}
+        {data && data.agent && <span class="muted small">{agentName(data.agent)}</span>}
         <span class="spacer" />
         {blocks.length > 0 && <span class="muted small">{t('Change {i} of {n}', { i: cur < 0 ? '–' : cur + 1, n: blocks.length })}</span>}
         <button class="btn icon small" data-action="prev-change" disabled={!blocks.length} title={t('Previous change')} aria-label={t('Previous change')} onClick={() => step(-1)}><IconArrowUp size={14} /></button>

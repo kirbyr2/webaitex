@@ -4,12 +4,14 @@ import { t } from '../i18n.js';
 import { saveSettings } from '../actions.js';
 import { activityIds, visibleActivities } from '../../shared/activity.js';
 import { IconFiles, IconSearch, IconWarning, IconCodex, IconClaude, IconGit, IconTerminal } from './icons.jsx';
+import { agentName } from '../agentnames.js';
+import { AgentIcon } from './AgentIcon.jsx';
 
 const icons = { files: IconFiles, search: IconSearch, diagnostics: IconWarning, codex: IconCodex, claude: IconClaude, terminal: IconTerminal, git: IconGit };
 const MIME = 'application/x-webaitex-activity';
 
 export function activityLabel(id) {
-  return { files: t('Files'), search: t('Search'), diagnostics: t('Build Diagnostics'), codex: 'Codex', claude: 'Claude Code', terminal: t('Terminal'), git: t('Git') }[id];
+  return { files: t('Files'), search: t('Search'), diagnostics: t('Build Diagnostics'), codex: agentName('codex'), claude: agentName('claude'), terminal: t('Terminal'), git: t('Git') }[id];
 }
 
 /** Drag icons within Visible to reorder, to Hidden to hide, and back to restore. */
@@ -45,7 +47,7 @@ export function PanelLayout({ settings }) {
         const Icon = icons[id];
         return <span key={id} data-activity-id={id} class="activity-chip" title={activityLabel(id)} draggable
           onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(MIME, id); }}>
-          <Icon size={16} />{activityLabel(id)}
+          {id === 'codex' || id === 'claude' ? <AgentIcon agent={id} size={16} /> : <Icon size={16} />}{activityLabel(id)}
         </span>;
       })}
       {!(show ? visible : hidden).length && <span class="muted small">{show ? t('Drag icons here to show them') : t('Drag icons here to hide them')}</span>}

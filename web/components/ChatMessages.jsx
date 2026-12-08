@@ -17,6 +17,8 @@ import { replyBase } from '../replynotes.jsx';
 import { effortLabel } from './AgentPanel.jsx';
 import { IconCopy, IconInfo, IconImage, IconEdit, IconRefresh, IconCodex, IconClaude } from './icons.jsx';
 import { DEFAULT_USER_EMOJI } from '../../shared/emoji.js';
+import { AGENT_NAMES, agentName } from '../agentnames.js';
+import { AgentIcon } from './AgentIcon.jsx';
 
 // Tiny identity marks: the user's emoji (upper right of their messages) and
 // the model's logo (upper left of replies), the agent's logo when the model
@@ -26,7 +28,7 @@ const MODEL_MARKS = [[/claude|opus|sonnet|haiku|fable/i, 'claude', false], [/gpt
 function ReplyMark({ agent, model }) {
   const [failed, setFailed] = useState(false);
   const hit = model && !failed ? MODEL_MARKS.find(([re]) => re.test(model)) : null;
-  const title = model || (agent === 'claude' ? 'Claude Code' : 'Codex');
+  const title = model || agentName(agent);
   if (hit) {
     return (
       <span class="reply-mark" title={title} aria-hidden="true">
@@ -35,14 +37,13 @@ function ReplyMark({ agent, model }) {
       </span>
     );
   }
-  return <span class={`reply-mark agent-${agent}`} title={title} aria-hidden="true">{agent === 'claude' ? <IconClaude size={11} /> : <IconCodex size={11} />}</span>;
+  return <span class={`reply-mark agent-${agent}`} title={title} aria-hidden="true"><AgentIcon agent={agent} size={11} /></span>;
 }
 function UserMark() {
   const emoji = useStore((s) => (s.settings && s.settings.userEmoji) || DEFAULT_USER_EMOJI);
   return <span class="user-mark" aria-hidden="true">{emoji}</span>;
 }
 
-const AGENT_NAMES = { codex: 'Codex', claude: 'Claude Code' };
 const imageSrc = (im) => (im.url ? im.url : im.data ? `data:${im.mime || 'image/png'};base64,${im.data}` : null);
 
 /** The images of a user message: live (attachment URLs) or from native history (inline data). */

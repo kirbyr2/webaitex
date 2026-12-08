@@ -198,7 +198,7 @@ export function keyFromEvent(e) {
 
 /**
  * Shortcuts that are taken in the same context: the reference keys, other
- * actions and, in the desktop apps, the native menu's own shortcuts
+ * actions and, in the desktop app, the native menu's own shortcuts
  * (`nativeShortcuts`: [{ keys, label }] from the app, e.g. Reload, Full
  * Screen, New Window). In a browser, Open Settings is not checked: the
  * browser may take its key anyway.

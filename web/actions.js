@@ -11,7 +11,7 @@ import { encodePath, parseDirectLink } from '../shared/links.js';
 import { api, live } from './api.js';
 import { getState, setState, updateIn } from './store.js';
 import { resetStateText } from './repostate.js';
-import { t, browserLanguage, saveLanguage, clearSavedLanguage } from './i18n.js';
+import { t, deviceLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { newViewPrefs, newTabView } from './prefs.js';
@@ -19,6 +19,7 @@ import { visibleActivities, visibleAgents } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
 import { sendQueues, sendButtonState, holdLineState, btwAvailable } from './sendstate.js';
+import { agentName } from './agentnames.js';
 
 export { sendQueues, sendButtonState, holdLineState, btwAvailable };
 
@@ -116,7 +117,7 @@ export function linkProblem(reason, extra = {}) {
  * Open a link's target on this server: `repo` relative to the root (or
  * absolute, for a repository outside it) and an optional repository-relative file.
  * Direct links, webaitex:// links handed over by a desktop app and the
- * desktop apps' File → Open Link… all end here. Unavailable targets show a
+ * desktop app's File → Open Link… all end here. Unavailable targets show a
  * message.
  */
 export async function openTarget(repo, file = null) {
@@ -180,7 +181,7 @@ export async function openResolved(r) {
 export async function loadSettings() {
   const r = await api.get('/api/settings');
   // The interface language is per browser: a saved choice, else the device preferences.
-  setState({ settings: { ...r.settings, language: browserLanguage() }, ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, checkout: r.checkout, listen: r.listen || null, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
+  setState({ settings: { ...r.settings, language: deviceLanguage() }, ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, checkout: r.checkout, listen: r.listen || null, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
 }
 
 /** Download a URL with the browser's normal download flow (its save location preferences apply). */
@@ -205,10 +206,9 @@ export async function copyText(text, done = t('Copied')) {
 }
 
 export async function saveSettings(patch) {
-  if (patch.language) { saveLanguage(patch.language); setState((s) => ({ settings: { ...s.settings, language: patch.language } })); }
   try {
     const r = await api.put('/api/settings', patch);
-    setState((s) => ({ settings: r.settings, ...(r.texTools ? { serverInfo: { ...s.serverInfo, texTools: r.texTools } } : {}) }));
+    setState((s) => ({ settings: { ...r.settings, language: deviceLanguage() }, ...(r.texTools ? { serverInfo: { ...s.serverInfo, texTools: r.texTools } } : {}) }));
   } catch (e) { errorToast(e); }
 }
 
@@ -237,15 +237,14 @@ export async function restoreDefaultShortcuts() {
  */
 export async function restoreAllDefaultSettings() {
   const ok = await confirmDialog(t('Restore all default settings?'),
-    t('These return to this version’s defaults: UI (theme, language, toolbar and panel layout, reader and editor defaults, sidebar auto-hide, file-browser sorting, chat emoji), keyboard shortcuts, mouse gestures and tab switching, agent defaults and next-message suggestions, LaTeX build and review options, templates and new-file defaults. Not affected: repositories, documents, conversations, drafts, share links, sign-in and security settings, signed-in devices, notification channels, TeX paths and the file-browser root.'),
+    t('These return to this version’s defaults: UI (theme, toolbar and panel layout, reader and editor defaults, sidebar auto-hide, file-browser sorting, chat emoji), keyboard shortcuts, mouse gestures and tab switching, agent defaults and next-message suggestions, LaTeX build and review options, templates and new-file defaults. Not affected: repositories, documents, conversations, drafts, share links, sign-in and security settings, signed-in devices, notification channels, TeX paths, the file-browser root and this device’s language.'),
     { okLabel: t('Restore all defaults') });
   if (!ok) return false;
   try {
     const r = await api.post('/api/settings/restore-defaults', {});
-    // This browser's preferences: language (back to the browser's), sidebar, sorting, first-use tips.
-    clearSavedLanguage();
+    // This browser's preferences: sidebar, sorting, first-use tips. The language stays: it is this device's choice.
     for (const k of ['webaitex.sidebarAutoHide', 'webaitex.sort.picker', 'webaitex.sort.tree', 'webaitex.expandButton']) { try { localStorage.removeItem(k); } catch { /* blocked */ } }
-    setState({ settings: { ...r.settings, language: browserLanguage() }, sidebarAutoHide: false, gestureTipShown: {} });
+    setState({ settings: { ...r.settings, language: deviceLanguage() }, sidebarAutoHide: false, gestureTipShown: {} });
     toast(t('All settings restored to their defaults'), 'info');
     return true;
   } catch (e) { errorToast(e); return false; }
@@ -1125,7 +1124,7 @@ export function handleLive(msg) {
       break;
     case 'settings':
       // The interface language stays this browser's own; the server root goes to the desktop app's cache.
-      setState({ settings: { ...msg.settings, language: (s.settings || {}).language || msg.settings.language }, ...(msg.root ? { serverRoot: msg.root } : {}) });
+      setState({ settings: { ...msg.settings, language: deviceLanguage() }, ...(msg.root ? { serverRoot: msg.root } : {}) });
       break;
     case 'subscribed':
       for (const r of msg.running || []) markRunning(r);
@@ -1745,7 +1744,7 @@ function onAgentEvent(msg) {
         if (item) setTimeout(() => releaseDraft(item.draftId), 0); // the agent took it
         return { ...(cur || {}), messages: msgs, queue: queue.filter((q) => q.id !== msg.clientId), running: true, suggestion: null, typedSince: true };
       });
-      if (msg.mode === 'next') toast(t('The reply finished before {a} took the message; it was sent as the next message.', { a: msg.agent === 'claude' ? 'Claude Code' : 'Codex' }));
+      if (msg.mode === 'next') toast(t('The reply finished before {a} took the message; it was sent as the next message.', { a: agentName(msg.agent) }));
       break;
     }
     case 'steer_failed': {
@@ -1900,7 +1899,7 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   // A draft bound by the pencil rewrites its conversation from that message.
   const binding = draftBinding(did);
   if (binding && !binding.rewound) {
-    if (binding.agent !== agent) { toast(t('This draft rewrites a {a} conversation. Send it from that panel, or clear the binding with ×.', { a: binding.agent === 'claude' ? 'Claude Code' : 'Codex' }), 'error', 7000); return false; }
+    if (binding.agent !== agent) { toast(t('This draft rewrites a {a} conversation. Send it from that panel, or clear the binding with ×.', { a: agentName(binding.agent) }), 'error', 7000); return false; }
     return sendRewrite({ agent, tab, did, binding });
   }
   // /btw <question> in the Claude panel: a side question, not a message.
@@ -2366,7 +2365,7 @@ export async function stopAgent(agent, sessionId) {
       : g && g.status === 'active' && agent === 'claude' ? t('Stopped. The goal stays set; your next message continues it.')
         : t('Stopped.'), 'info');
   } catch (e) {
-    toast(t('Could not stop {a}: {e}', { a: agent === 'claude' ? 'Claude Code' : 'Codex', e: e.message }), 'error', 10000);
+    toast(t('Could not stop {a}: {e}', { a: agentName(agent), e: e.message }), 'error', 10000);
   } finally {
     updateIn('chats', key, (c) => ({ ...(c || {}), stopping: false }));
   }

@@ -22,8 +22,10 @@ import { SettingsPanel } from '../components/Settings.jsx';
 import { TabContent } from '../components/DocumentArea.jsx';
 import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconCodex, IconClaude, IconSettings, IconHome } from '../components/icons.jsx';
 import { ServerVersion } from '../components/Chrome.jsx';
+import { AGENT_NAMES } from '../agentnames.js';
+import { AgentIcon } from '../components/AgentIcon.jsx';
 
-const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
+const AGENT_NAME = AGENT_NAMES;
 
 /** Track the small-screen layout (a narrow viewport; "Request desktop site" widens it). */
 export function watchMobile() {
@@ -149,7 +151,7 @@ function MobilePicker() {
           <section class="m-section m-folder-chat">
             <div class="muted small">{t('Ask an agent to work in this folder (no Git repository needed):')}</div>
             <div class="m-agent-buttons">
-              {visibleAgents(getState().settings?.activityIcons).map((a) => <button key={a} class="btn" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}>{a === 'codex' ? <IconCodex size={15} /> : <IconClaude size={15} />} {AGENT_NAME[a]}</button>)}
+              {visibleAgents(getState().settings?.activityIcons).map((a) => <button key={a} class="btn" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}><AgentIcon agent={a} size={15} /> {AGENT_NAME[a]}</button>)}
             </div>
           </section>
         )}
@@ -196,7 +198,7 @@ function MobileWorkbench({ repo }) {
         {!repo.directoryOnly && (
           <button class="btn icon" data-action="open-agent" data-agent={shown} aria-label={t('Open {a}', { a: AGENT_NAME[shown] })} title={AGENT_NAME[shown]}
             onClick={() => { setState({ activity: shown }); open('agent'); }}>
-            {shown === 'claude' ? <IconClaude size={18} /> : <IconCodex size={18} />}
+            <AgentIcon agent={shown} size={18} />
           </button>
         )}
       </div>

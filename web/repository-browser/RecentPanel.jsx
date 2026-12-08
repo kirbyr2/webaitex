@@ -43,7 +43,7 @@ export function RecentPanel() {
           </button>
         ))}
       </div>
-      {/* Electron Local opens folders with the system's dialogs: no folder tree of its own. */}
+      {/* The desktop app opens folders with the system's dialogs: no folder tree of its own. */}
       {!nativeProjects && <div class="section-label recent-tree-label">{t('Folders')}</div>}
       {!nativeProjects && <DirTree />}
     </div>

@@ -1,21 +1,23 @@
 // Several windows in one app (pure: no Electron here, so it can be tested
-// anywhere). The registry knows each window's repository and which window
-// was used last; the routing functions decide where an open goes, and the
-// restore functions place restored and new windows on a visible display.
+// anywhere). The registry knows each window's server, its repository and
+// which window was used last; the routing functions decide where an open
+// goes, and offsetFrom places a new window next to the last one. Windows
+// are not restored from the last session.
 'use strict';
 
 /**
- * The windows of the app: { id, win, repo, lastUsed }. `win` is opaque here
- * (an Electron BrowserWindow in the app, anything in tests).
+ * The windows of the app: { id, win, serverId, repo, lastUsed }. `win` is
+ * opaque here (an Electron BrowserWindow in the app, anything in tests);
+ * serverId is the saved server the window shows (null: the server list).
  */
 function createRegistry() {
   const entries = new Map();
   let seq = 0;
   let clock = 0;
   return {
-    add(win, { repo = null } = {}) {
+    add(win, { repo = null, serverId = null } = {}) {
       const id = ++seq;
-      entries.set(id, { id, win, repo, lastUsed: ++clock });
+      entries.set(id, { id, win, serverId, repo, lastUsed: ++clock });
       return id;
     },
     remove(id) { entries.delete(id); },
@@ -24,6 +26,9 @@ function createRegistry() {
     /** The window was focused (or used): it becomes the last used one. */
     touch(id) { const e = entries.get(id); if (e) e.lastUsed = ++clock; },
     setRepo(id, repo) { const e = entries.get(id); if (e) e.repo = repo || null; },
+    setServer(id, serverId) { const e = entries.get(id); if (e) { e.serverId = serverId || null; e.repo = null; } },
+    /** The windows on a server. */
+    onServer(serverId) { return [...entries.values()].filter((e) => e.serverId === serverId); },
     all() { return [...entries.values()]; },
     count() { return entries.size; },
     /** The last used window, or null. */
@@ -41,6 +46,7 @@ const sameRepo = (a, b) => !!a && !!b && String(a).replace(/\/+$/, '') === Strin
  *   { kind: 'last', id }      the last used window
  *   { kind: 'new' }           a new window (no window, or "Open projects in a new window")
  * `repo`: the repository on the server when known (a folder or link), else null.
+ * `windows` are those of one server (the caller filters them).
  */
 function chooseWindow({ windows, repo = null, newWindow = false }) {
   if (repo) {
@@ -63,27 +69,9 @@ function chooseForActivate({ windows }) {
 const DEFAULT_SIZE = { width: 1440, height: 920 };
 const OFFSET = 28;
 
-/** Whether enough of the bounds lies on one of the displays' work areas to grab its title bar. */
-function visibleOn(b, areas) {
-  return areas.some((a) => b.x < a.x + a.width - 100 && b.x + b.width > a.x + 100 && b.y >= a.y - 10 && b.y < a.y + a.height - 100);
-}
-
 /** Clamp a size to a work area. */
 function fit(size, area) {
   return { width: Math.min(size.width, area.width), height: Math.min(size.height, area.height) };
-}
-
-/**
- * Bounds for a window: saved bounds when they are on a visible display,
- * otherwise moved back onto the primary display (keeping the size where it
- * fits). `areas`: work areas of the displays, the primary one first.
- */
-function placeSaved(saved, areas) {
-  const primary = areas[0];
-  if (!saved || !(saved.width > 400 && saved.height > 300)) return { ...fit(DEFAULT_SIZE, primary) };
-  const size = fit(saved, primary);
-  if (Number.isInteger(saved.x) && Number.isInteger(saved.y) && visibleOn(saved, areas)) return { x: saved.x, y: saved.y, width: saved.width, height: saved.height };
-  return { x: primary.x + Math.round((primary.width - size.width) / 2), y: primary.y + Math.round((primary.height - size.height) / 2), ...size };
 }
 
 /**
@@ -102,21 +90,4 @@ function offsetFrom(prev, area) {
   return { x, y, ...size };
 }
 
-/**
- * The windows to restore at start: [{ repo, bounds, maximized }] from the
- * saved list, each placed on a visible display; two windows with the same
- * position are offset from each other. An empty list gives one window.
- */
-function restorePlan(saved, areas) {
-  const list = Array.isArray(saved) ? saved.filter((w) => w && typeof w === 'object').slice(0, 12) : [];
-  if (!list.length) return [{ repo: null, bounds: placeSaved(null, areas), maximized: false }];
-  const out = [];
-  for (const w of list) {
-    let bounds = placeSaved(w.bounds, areas);
-    if (out.some((o) => o.bounds.x === bounds.x && o.bounds.y === bounds.y)) bounds = offsetFrom(out[out.length - 1].bounds, areas[0]);
-    out.push({ repo: typeof w.repo === 'string' && w.repo.startsWith('/') ? w.repo : null, bounds, maximized: !!w.maximized });
-  }
-  return out;
-}
-
-module.exports = { createRegistry, chooseWindow, chooseForActivate, placeSaved, offsetFrom, restorePlan, visibleOn, DEFAULT_SIZE, OFFSET };
+module.exports = { createRegistry, chooseWindow, chooseForActivate, offsetFrom, DEFAULT_SIZE, OFFSET };

@@ -1,5 +1,7 @@
-// The Local edition's backend: the WebAiTeX server of a local checkout, run
-// for as long as the app is open.
+// A server the app runs (Run this server with the app): the WebAiTeX server
+// of a checkout on this computer, in local mode (no sign-in), started when a
+// window connects to it and stopped when no window uses it any more and when
+// the app quits (runner.js decides when).
 //
 // The server runs under a small supervisor (plain Node). The supervisor
 // starts the server in its own process group and stops the whole group when
@@ -42,50 +44,21 @@ child.on('exit', (code) => process.exit(code === null ? 1 : code));
 const BOOT = "eval(Buffer.from(process.argv[1],'base64').toString())";
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 
-class ConfigError extends Error {}
-
 /**
- * The Local edition's settings (desktop.json), with WEBAITEX_DESKTOP_MODE and
- * WEBAITEX_DESKTOP_PORT as overrides. Paths are POSIX paths: on Windows they
- * are paths inside the WSL 2 distribution (wslDistro, default: the default one).
+ * The command that runs the supervised server: { command, args, options }.
+ * cfg: { checkout, node, env (PATH and proxies, from the login shell), port }.
  */
-function readLocalConfig(file, env = process.env, platform = process.platform) {
-  let c;
-  try { c = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
-    throw new ConfigError(e.code === 'ENOENT' ? `${file} is missing. INSTALL_AGENT.md describes how to create it.` : `${file}: ${e.message}`);
-  }
-  if (!c || typeof c !== 'object') throw new ConfigError(`${file}: not a JSON object`);
-  for (const k of ['checkout', 'node']) {
-    if (typeof c[k] !== 'string' || !c[k].startsWith('/')) throw new ConfigError(`${file}: "${k}" must be an absolute path${platform === 'win32' ? ' inside WSL' : ''}`);
-  }
-  const mode = String(env.WEBAITEX_DESKTOP_MODE || c.mode || 'local').toLowerCase();
-  if (!['local', 'auth'].includes(mode)) throw new ConfigError(`mode must be "local" or "auth", not "${mode}"`);
-  const port = Number(env.WEBAITEX_DESKTOP_PORT || c.port || DEFAULT_PORT);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError(`port must be from 1 to 65535`);
-  const wslDistro = c.wslDistro == null ? '' : String(c.wslDistro);
-  if (wslDistro && !/^[\w.-]+$/.test(wslDistro)) throw new ConfigError(`${file}: invalid "wslDistro"`);
-  return {
-    checkout: c.checkout.replace(/\/+$/, ''),
-    node: c.node,
-    path: typeof c.path === 'string' && c.path ? c.path : '/usr/local/bin:/usr/bin:/bin',
-    port,
-    mode,
-    wslDistro,
-  };
-}
-
-/** The command that runs the supervised server: { command, args, options }. */
 function backendCommand(cfg, { platform = process.platform, env = process.env, home = os.homedir() } = {}) {
   const spec = {
-    argv: [path.posix.join(cfg.checkout, 'bin', 'webaitex.js'), 'serve', '--port', String(cfg.port), ...(cfg.mode === 'local' ? ['--local'] : [])],
-    env: { PATH: cfg.path, WEBAITEX_MODE: cfg.mode },
+    argv: [path.posix.join(cfg.checkout, 'bin', 'webaitex.js'), 'serve', '--port', String(cfg.port), '--local'],
+    env: { ...(cfg.env || {}), WEBAITEX_MODE: 'local' },
   };
   const nodeArgs = ['-e', BOOT, b64(SUPERVISOR), b64(JSON.stringify(spec))];
   const stdio = ['pipe', 'pipe', 'pipe'];
   if (platform === 'win32') {
     return {
       command: 'wsl.exe',
-      args: [...(cfg.wslDistro ? ['-d', cfg.wslDistro] : []), '--cd', '~', '--exec', cfg.node, ...nodeArgs],
+      args: ['--cd', '~', '--exec', cfg.node, ...nodeArgs],
       options: { stdio, windowsHide: true, env },
     };
   }
@@ -120,7 +93,8 @@ function startBackend(cfg, { logFile, onExit, platform = process.platform, timeo
   const { command, args, options } = backendCommand(cfg, { platform });
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const log = fs.createWriteStream(logFile, { flags: 'a' });
-  log.write(`\n--- ${new Date().toISOString()} starting WebAiTeX (${cfg.mode} mode, port ${cfg.port}${platform === 'win32' ? ', WSL 2' : ''})\n`);
+  log.write(`\n--- ${new Date().toISOString()} starting WebAiTeX (local mode, port ${cfg.port}${platform === 'win32' ? ', WSL 2' : ''}) from ${cfg.checkout} with ${cfg.node}\n`);
+  if (cfg.envError) log.write(`--- the login shell's environment: ${cfg.envError}\n`);
   const child = spawn(command, args, options);
   let tail = '';
   let serverPid = null;
@@ -167,7 +141,7 @@ function startBackend(cfg, { logFile, onExit, platform = process.platform, timeo
     if (!done) {
       if (platform === 'win32' && serverPid) {
         // Make sure nothing keeps running inside WSL.
-        spawn('wsl.exe', [...(cfg.wslDistro ? ['-d', cfg.wslDistro] : []), '--exec', 'kill', '-KILL', `-${serverPid}`], { stdio: 'ignore', windowsHide: true });
+        spawn('wsl.exe', ['--exec', 'kill', '-KILL', `-${serverPid}`], { stdio: 'ignore', windowsHide: true });
       }
       try { child.kill('SIGKILL'); } catch { /* gone */ }
     }
@@ -176,4 +150,4 @@ function startBackend(cfg, { logFile, onExit, platform = process.platform, timeo
   return ready;
 }
 
-module.exports = { DEFAULT_PORT, ConfigError, readLocalConfig, backendCommand, listeningUrl, probe, startBackend, SUPERVISOR, BOOT };
+module.exports = { DEFAULT_PORT, backendCommand, listeningUrl, probe, startBackend, SUPERVISOR, BOOT };

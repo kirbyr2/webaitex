@@ -1,5 +1,4 @@
-// The desktop apps' menu bar (Electron Local and Remote, from 0.2.7): the
-// page reports what the menu shows (each action's current keys and whether it
+// The desktop app's menu bar: the page reports what the menu shows (each action's current keys and whether it
 // applies now), and runs the actions the menu sends back through the same
 // code as the keys (keyactions.js). The menu shows the keys without
 // registering them (registerAccelerator: false), so a key press reaches the

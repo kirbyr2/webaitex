@@ -13,6 +13,7 @@ import { loadConfig } from '../config.js';
 import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { FULL_ACCESS, autoDecision, nativeValue, networkOn } from '../../shared/permission-modes.js';
 import { codexLimitError, codexReset } from './ratelimit.js';
+import { COMPILE_INSTRUCTION } from './instructions.js';
 
 function cli() { return loadConfig().codexPath || 'codex'; }
 
@@ -323,13 +324,13 @@ export class CodexSession extends EventEmitter {
       if (this.threadLoaded()) return;
       if (attempt >= 3) throw new Error('Codex could not keep the conversation loaded; try again');
       if (this.sessionId) {
-        const r = await this.server.request('thread/resume', { threadId: this.sessionId, cwd: this.repo, excludeTurns: true });
+        const r = await this.server.request('thread/resume', { threadId: this.sessionId, cwd: this.repo, excludeTurns: true, developerInstructions: COMPILE_INSTRUCTION });
         this.loaded = true;
         this.loadedIn = this.server.generation;
         this.reportSettings(r);
         await this.readGoal().catch(() => {});
       } else {
-        const r = await this.server.request('thread/start', { cwd: this.repo, sandbox: 'workspace-write' });
+        const r = await this.server.request('thread/start', { cwd: this.repo, sandbox: 'workspace-write', developerInstructions: COMPILE_INSTRUCTION });
         this.sessionId = r.thread.id;
         this.loaded = true;
         this.loadedIn = this.server.generation;
@@ -379,7 +380,7 @@ export class CodexSession extends EventEmitter {
    */
   async forkFrom(sourceId, lastTurnId) {
     if (this.releasing) await this.releasing;
-    const r = await this.server.request('thread/fork', { threadId: sourceId, lastTurnId, cwd: this.repo, excludeTurns: true });
+    const r = await this.server.request('thread/fork', { threadId: sourceId, lastTurnId, cwd: this.repo, excludeTurns: true, developerInstructions: COMPILE_INSTRUCTION });
     this.sessionId = r.thread.id;
     this.loaded = true;
     this.loadedIn = this.server.generation;
