@@ -3104,3 +3104,211 @@ test('icons and avatar: a 1000×400 SVG uploaded as Codex\'s icon is stored as a
     fs.writeFileSync(scripts, '[]');
   }
 });
+
+test('code editor: a selection over several lines shows on the caret’s line (the current-line background lets it through)', { skip }, async () => {
+  const lines = ['first line of the selection test', 'second line of the selection test', 'third line of the selection test', 'fourth line'];
+  fs.writeFileSync(path.join(repo, 'selection.txt'), `${lines.join('\n')}\n`);
+  const page = await openPage(['selection.txt']);
+  await page.waitFor(`document.querySelectorAll('.cm-content .cm-line').length >= 4`);
+  // The middle of a line (CSS pixels): the start of the word at `col`.
+  const at = (line, col) => page.eval(`(() => {
+    const l = document.querySelectorAll('.cm-content .cm-line')[${line}]; const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT); const n = w.nextNode();
+    const r = document.createRange(); r.setStart(n, ${col}); r.setEnd(n, ${col} + 1); const b = r.getBoundingClientRect(); const lb = l.getBoundingClientRect();
+    return { x: b.left, y: (lb.top + lb.bottom) / 2, top: lb.top, bottom: lb.bottom, left: lb.left };
+  })()`);
+  const a = await at(0, 6);
+  const b = await at(2, 18);
+  await page.drag(a.x, a.y, b.x, b.y);
+  assert.equal(await page.eval(`(() => { const s = getSelection(); return String(s); })()`).catch(() => ''), 'line of the selection test\nsecond line of the selection test\nthird line of the ');
+  // The selection layer has a rectangle on the last line, ending at the caret.
+  const geo = await page.eval(`(() => {
+    const c = document.querySelector('.cm-cursorLayer .cm-cursor').getBoundingClientRect();
+    const rects = [...document.querySelectorAll('.cm-selectionLayer .cm-selectionBackground')].map((e) => e.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom }));
+    return { caret: { x: c.left, top: c.top, bottom: c.bottom }, rects };
+  })()`);
+  const last = geo.rects.find((r) => r.top <= b.y && r.bottom >= b.y);
+  assert.ok(last, `a selection rectangle on the last line: ${JSON.stringify(geo)}`);
+  assert.ok(Math.abs(last.right - geo.caret.x) <= 2, `it ends at the caret: ${JSON.stringify({ last, caret: geo.caret })}`);
+  // The pixel under the selected part of the last line, above the glyphs: the selection's colour, not the current line's.
+  const hex = (v) => { const m = v.trim().match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i); return m ? m.slice(1).map((x) => parseInt(x, 16)) : null; };
+  const vars = await page.eval(`(() => { const s = getComputedStyle(document.querySelector('.cm-editor')); return { sel: s.getPropertyValue('--cm-selection-focused'), gutter: s.getPropertyValue('--cm-active-line-gutter') }; })()`);
+  const sel = hex(vars.sel);
+  const oldActive = hex(vars.gutter); // the opaque current-line colour the line used to have
+  assert.ok(sel && oldActive, JSON.stringify(vars));
+  const px = await page.pixel(last.left + 1, last.top + 1);
+  const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  assert.ok(dist(px, sel) < 16, `the selection colour ${sel} shows on the caret's line: got ${px}`);
+  assert.ok(dist(px, oldActive) > dist(px, sel), `not the current-line colour ${oldActive}: got ${px}`);
+  // The line above (fully selected, not the current line) has the selection's colour.
+  const mid = geo.rects.find((r) => r.top < b.top - 4 && r.bottom > b.top - 4 && r.right > last.right + 40);
+  assert.ok(mid && dist(await page.pixel(mid.right - 20, b.top - 4), sel) < 6);
+});
+
+test('a point Note on the paper PDF: Code is the source line with ▏ where clicked; Screenshot is the line across the column, marked at the click', { skip: paperSkip }, async () => {
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  await resetMargins('notepaper/paper.pdf');
+  const page = await openNotePaper('text');
+  await scrollToPage(page, 1, 0);
+  // A click (no drag) at the start of "delta": an insertion Note.
+  const r = await wordsRect(page, 'delta', 'delta', 'delta');
+  await page.clickAt(r.left + 1, (r.top + r.bottom) / 2);
+  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.note-popup .quote-as [data-quote-as]')].map((b) => [b.dataset.quoteAs, b.disabled])`), [['code', false], ['pdf', false], ['screenshot', false]]);
+  assert.equal(await page.eval(`document.querySelector('.note-popup .note-quote .point-code').textContent`), 'Alpha bravo charlie ▏delta echo foxtrot golf hotel india juliet kilo lima mike');
+  assert.equal(await popupLoc(page), '• Line 3');
+  // PDF: the text around the click.
+  await clickInPlace(page, '.note-popup [data-quote-as=pdf]');
+  await page.waitFor(`/charlie\\s*▏\\s*delta/.test((document.querySelector('.note-popup .note-quote') || {}).textContent || '')`);
+  // Screenshot: the line across the column (not a fixed strip), with a bar in the Note's colour at the click.
+  await clickInPlace(page, '.note-popup [data-quote-as=screenshot]');
+  await page.waitFor(`!!document.querySelector('.note-popup img.note-shot') && document.querySelector('.note-popup img.note-shot').complete && document.querySelector('.note-popup img.note-shot').naturalWidth > 0`, 15000);
+  const shot = await page.eval(`(() => {
+    const img = document.querySelector('.note-popup img.note-shot');
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data;
+    const color = getComputedStyle(document.querySelector('.pdf-note-anchor.caret')).backgroundColor.match(/\\d+/g).map(Number);
+    // Columns where most pixels have the Note's colour: the bar.
+    const cols = [];
+    for (let x = 0; x < c.width; x++) {
+      let n = 0;
+      for (let y = 0; y < c.height; y++) { const i = (y * c.width + x) * 4; if (Math.abs(d[i] - color[0]) + Math.abs(d[i + 1] - color[1]) + Math.abs(d[i + 2] - color[2]) < 40) n++; }
+      if (n >= c.height * 0.5) cols.push(x);
+    }
+    // Where "delta" starts in the page, as a fraction of the line's column: from the text layer.
+    const page = document.querySelector('.pdf-page[data-page="1"]').getBoundingClientRect();
+    const a = document.querySelector('.pdf-note-anchor.caret').getBoundingClientRect();
+    return { w: c.width, h: c.height, cols, anchorX: (a.left - page.left), pageW: page.width };
+  })()`);
+  const SCALE = 2.5;
+  assert.ok(shot.w / SCALE > 300, `the whole column's width (${shot.w / SCALE}pt), not a 240pt strip`);
+  assert.ok(shot.h / SCALE < 30, `one line (${shot.h / SCALE}pt)`);
+  assert.ok(shot.cols.length >= 2 && shot.cols.length <= 6, `a thin bar: ${shot.cols}`);
+  assert.ok(shot.cols.at(-1) - shot.cols[0] < 8, `one bar: ${shot.cols}`);
+  // The bar is where the click was: the Note's point from the region's left edge (the line's, less the 4pt margin).
+  let note = null;
+  for (const end = Date.now() + 10000; !note && Date.now() < end; await new Promise((res) => setTimeout(res, 200))) note = (await savedNotes()).find((n) => n.kind === 'point' && n.pointLine);
+  assert.ok(note.pointLine && note.pointLine.w > 300, JSON.stringify(note.pointLine));
+  const expected = (note.point.x - Math.max(0, note.pointLine.x - 4)) * SCALE;
+  const bar = (shot.cols[0] + shot.cols.at(-1)) / 2;
+  assert.ok(Math.abs(bar - expected) <= 3, `bar at ${bar}px, expected ${expected}px`);
+  // The message: the location and the image.
+  await page.key('Escape', 'Escape', 27);
+  const { text } = await sendPreviewText(page);
+  assert.match(text, /notepaper\/paper\.tex:3/);
+  assert.ok(!/▏/.test(text), 'a screenshot replaces the quotation');
+  await page.key('Escape', 'Escape', 27);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+test('Note cards: two rows as displayed until expanded; Expand / Collapse only when something is cut', { skip: paperSkip }, async () => {
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  await resetMargins('notepaper/paper.pdf');
+  const page = await openNotePaper('text');
+  await scrollToPage(page, 1, 0);
+  // 1: a long paragraph of PDF text (reflowed into one line), sent as PDF text.
+  const drag = async (from, to) => {
+    const a = await wordsRect(page, from, from, from);
+    const b = await wordsRect(page, to, to, to);
+    await page.drag(a.left + 1, (a.top + a.bottom) / 2, b.right - 1, (b.top + b.bottom) / 2, 16);
+  };
+  await drag('Alpha', 'zulu');
+  await page.waitFor(`!!document.querySelector('.note-popup [data-quote-as=pdf]:not([disabled])')`, 15000);
+  await clickInPlace(page, '.note-popup [data-quote-as=pdf]');
+  await page.key('Escape', 'Escape', 27);
+  // 2: many source lines, sent as Code (the text tool again: it did its one action).
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+  await drag('harmonic', 'Closing');
+  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
+  await page.key('Escape', 'Escape', 27);
+  // 3: a short quote.
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+  await textNote(page, 'ordinary', 'ordinary', 'words');
+  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
+  await page.key('Escape', 'Escape', 27);
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  const cards = '.agent-panel .note-card[data-note-id]';
+  await page.waitFor(`document.querySelectorAll(${q(cards)}).length === 3`);
+  for (let i = 0; i < 3; i++) {
+    if (await page.eval(`document.querySelectorAll(${q(cards)})[${i}].classList.contains('collapsed')`)) {
+      const r = await page.eval(`(() => { const b = document.querySelectorAll(${q(cards)})[${i}].getBoundingClientRect(); return { x: b.left + 20, y: b.top + 10 }; })()`);
+      await page.clickAt(r.x, r.y);
+      await page.waitFor(`!document.querySelectorAll(${q(cards)})[${i}].classList.contains('collapsed')`);
+      await page.key('Escape', 'Escape', 27); // the click also opened the popup on the document
+    }
+  }
+  const state = (i) => page.eval(`(() => {
+    const card = document.querySelectorAll(${q(cards)})[${i}]; const p = card.querySelector('.note-preview-text');
+    const cs = getComputedStyle(p); const lh = parseFloat(cs.lineHeight); const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    const more = card.querySelector('.note-preview-more');
+    return { kind: p.dataset.kind, rows: Math.round((p.clientHeight - pad) / lh), cut: p.scrollHeight > p.clientHeight + 1, more: more ? more.dataset.action : null, text: p.textContent };
+  })()`);
+  await page.waitFor(`document.querySelectorAll(${q(cards)})[2].querySelector('.note-preview-text') !== null`);
+  const s0 = await state(0);
+  const s1 = await state(1);
+  const s2 = await state(2);
+  assert.deepEqual([s0.kind, s0.rows, s0.cut, s0.more], ['text', 2, true, 'expand-preview'], JSON.stringify(s0));
+  assert.ok(!s0.text.includes('\n'), 'a single line of PDF text');
+  assert.deepEqual([s1.kind, s1.rows, s1.cut, s1.more], ['code', 2, true, 'expand-preview'], JSON.stringify(s1));
+  assert.ok(s1.text.split('\n').length >= 3, 'many source lines');
+  assert.deepEqual([s2.kind, s2.more], ['code', null], JSON.stringify(s2));
+  assert.equal(s2.rows, 1);
+  // Expand shows everything; Collapse folds it again.
+  for (const i of [0, 1]) {
+    await page.eval(`document.querySelectorAll(${q(cards)})[${i}].querySelector('.note-preview-more').click()`);
+    await page.waitFor(`document.querySelectorAll(${q(cards)})[${i}].querySelector('.note-preview-more').dataset.action === 'collapse-preview'`);
+    const open = await state(i);
+    assert.ok(open.rows > 2 && !open.cut, JSON.stringify(open));
+    await page.eval(`document.querySelectorAll(${q(cards)})[${i}].querySelector('.note-preview-more').click()`);
+    await page.waitFor(`document.querySelectorAll(${q(cards)})[${i}].querySelector('.note-preview-more').dataset.action === 'expand-preview'`);
+    const folded = await state(i);
+    assert.deepEqual([folded.rows, folded.cut], [2, true]);
+  }
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+// 0.3.3 §5: keyboard shortcuts in two sets.
+test('Settings → Shortcuts: a browser on Linux edits the Windows and Linux set; the macOS set is left as it is, also by Restore All', { skip }, async () => {
+  const settings = async () => (await (await fetch(`${base}/api/settings`)).json()).settings.keyBindings;
+  const put = (keyBindings) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ keyBindings }) });
+  // A Mac's change first.
+  assert.ok((await put({ set: 'mac', id: 'sync', keys: 'Mod+Ctrl+K' })).ok);
+  assert.ok((await put({ set: 'other', reset: true })).ok);
+  // The earlier shared map is refused.
+  assert.equal((await put({ sync: 'Mod+Ctrl+K' })).status, 400);
+  const page = await openPage([]);
+  await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
+  const pageId = await page.waitFor(`(() => { const b = [...document.querySelectorAll('.settings-cat')].find((x) => /shortcut/i.test(x.textContent)); return b ? b.dataset.page : null; })()`);
+  await page.click(`.settings-cat[data-page=${q(pageId)}]`);
+  await page.waitFor(`!!document.querySelector('.shortcut-row[data-action=sync]')`);
+  assert.equal(await page.eval(`document.querySelector('[data-note=key-set]').textContent`), 'These shortcuts are for Windows and Linux. macOS has its own.');
+  assert.equal(await page.eval(`document.querySelector('[data-action=restore-shortcuts]').textContent`), 'Restore All Windows and Linux Shortcuts');
+  const shown = () => page.eval(`document.querySelector('.shortcut-row[data-action=sync] .key-capture kbd').textContent`);
+  assert.equal(await shown(), 'Ctrl+Alt+J', 'this platform’s default, not the Mac entry');
+  // Record Alt+Shift+K: only this action of this set is saved.
+  await page.click('.shortcut-row[data-action=sync] .key-capture');
+  await page.key('K', 'KeyK', 75, 1 | 8);
+  await page.waitFor(`document.querySelector('.shortcut-row[data-action=sync] .key-capture kbd').textContent === 'Alt+Shift+K'`);
+  assert.deepEqual(await settings(), { mac: { sync: 'Mod+Ctrl+K' }, other: { sync: 'Alt+Shift+K' } });
+  // Recording the default again removes the entry.
+  await page.click('.shortcut-row[data-action=sync] .key-capture');
+  await page.key('J', 'KeyJ', 74, 1 | 2);
+  await page.waitFor(`document.querySelector('.shortcut-row[data-action=sync] .key-capture kbd').textContent === 'Ctrl+Alt+J'`);
+  for (let i = 0; i < 50 && Object.keys((await settings()).other).length; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await settings(), { mac: { sync: 'Mod+Ctrl+K' }, other: {} });
+  // None, then Restore All: only this set is cleared.
+  await page.click('.shortcut-row[data-action=viewSource] [data-action=key-none]');
+  await page.waitFor(`document.querySelector('.shortcut-row[data-action=viewSource] .key-capture kbd').textContent === 'None'`);
+  assert.deepEqual(await settings(), { mac: { sync: 'Mod+Ctrl+K' }, other: { viewSource: '' } });
+  await page.click('[data-action=restore-shortcuts]');
+  await page.waitFor(`!!document.querySelector('.modal .modal-actions .btn.primary')`);
+  await page.click('.modal .modal-actions .btn.primary');
+  await page.waitFor(`document.querySelector('.shortcut-row[data-action=viewSource] .key-capture kbd').textContent === 'Alt+Shift+X'`);
+  assert.deepEqual(await settings(), { mac: { sync: 'Mod+Ctrl+K' }, other: {} });
+  assert.ok((await put({ set: 'mac', reset: true })).ok);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

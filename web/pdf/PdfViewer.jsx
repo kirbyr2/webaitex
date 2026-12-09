@@ -6,7 +6,7 @@ import { isMac } from '../prefs.js';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { handledRequests } from '../readpos.js';
 import { textInBoxes } from './recttext.js';
-import { pdfjsLib, loadDocument, getTextContent, itemBox, pageString, rangeToItems, charsBox, escapeRegExp, textInRect, renderRegion, cachedPage, storePage } from './pdf.js';
+import { pdfjsLib, loadDocument, getTextContent, itemBox, lineAcrossColumn, pageString, rangeToItems, charsBox, escapeRegExp, textInRect, renderRegion, cachedPage, storePage } from './pdf.js';
 
 import { rectangleHandle, dragRectangle } from './rectangle.js';
 import { followTrim, pageBox, dragEdge, withMargins } from './trim.js';
@@ -681,7 +681,8 @@ export function PdfViewer({
     const left = flat.slice(a, off).replace(/\s+/g, ' ').trimStart();
     const right = flat.slice(off, b).replace(/\s+/g, ' ').trimEnd();
     const quote = `${left.replace(/\s+$/, '')} ▏ ${right.replace(/^\s+/, '')}`.trim();
-    return { quote, caret: { x: best.b.x + (best.b.w * ci) / Math.max(1, n), y: best.b.y, h: best.b.h } };
+    const line = lineAcrossColumn(content.items.map((it) => (it.str ? itemBox(it, H) : null)), best.i);
+    return { quote, caret: { x: best.b.x + (best.b.w * ci) / Math.max(1, n), y: best.b.y, h: best.b.h }, line };
   }
 
   function selectionInfo() {
@@ -846,7 +847,7 @@ export function PdfViewer({
     const ctx = await insertionContext(page, x, y);
     const caret = ctx.caret || { x, y: y - 6, h: 12 };
     const point = { x: caret.x, y: caret.y + caret.h / 2, h: caret.h };
-    onCreateNote?.({ kind: 'point', page, point, quote: ctx.quote, startPoint: { page, x: point.x, y: point.y }, endPoint: null });
+    onCreateNote?.({ kind: 'point', page, point, quote: ctx.quote, pointLine: ctx.line || null, startPoint: { page, x: point.x, y: point.y }, endPoint: null });
   }
 
   // A press outside the open Note popup hides it first (see gestures.js).

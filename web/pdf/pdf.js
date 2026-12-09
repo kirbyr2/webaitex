@@ -1,6 +1,7 @@
 // pdf.js loading and text-geometry helpers.
 import * as pdfjsLib from 'pdfjs-dist/build/pdf.mjs';
 import { textInBoxes } from './recttext.js';
+export { lineAcrossColumn } from './recttext.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/assets/pdf.worker.min.mjs';
 

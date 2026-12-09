@@ -4,7 +4,24 @@
 import { getState } from './store.js';
 import { t } from './i18n.js';
 
-export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+/**
+ * Which set of custom keyboard shortcuts a client uses (settings.keyBindings
+ * holds one per set): 'mac' for the desktop app on macOS and for macOS, iPadOS
+ * and iOS browsers; 'other' for Windows, Linux, Android, ChromeOS and anything
+ * else (their defaults are the same). desktopPlatform: the desktop app's
+ * process.platform, else null.
+ */
+export function keySetOf({ desktopPlatform = null, platform = '', userAgent = '' } = {}) {
+  if (desktopPlatform) return desktopPlatform === 'darwin' ? 'mac' : 'other';
+  const s = `${platform || ''} ${userAgent || ''}`;
+  if (/Android|CrOS/.test(s)) return 'other';
+  return /Mac|iPhone|iPad|iPod/.test(s) ? 'mac' : 'other';
+}
+const nav = typeof navigator !== 'undefined' ? navigator : {};
+const bridge = typeof window !== 'undefined' && window.webaitexDesktop && typeof window.webaitexDesktop === 'object' ? window.webaitexDesktop : null;
+/** This client's shortcut set. */
+export const KEY_SET = keySetOf({ desktopPlatform: bridge && typeof bridge.platform === 'string' ? bridge.platform : null, platform: nav.platform, userAgent: nav.userAgent });
+export const isMac = KEY_SET === 'mac';
 
 export const READER_DEFAULTS = { pdfZoom: 'fit-width', showLineNumbers: true, wordWrap: true, showStatusBar: true, syncScroll: false, mdZoom: 1, showPdfNav: true, trimMargins: true, paperView: 'pdf', docView: 'preview' };
 export const PAPER_VIEWS = ['pdf', 'tex', 'split'];
@@ -120,23 +137,25 @@ export const keyName = (k) => (k ? t('Hold {k} and left-drag', { k: k === 'Alt' 
 // Cmd+Control (Cmd+Option+letter is often taken by Chrome and macOS, e.g.
 // Cmd+Option+C opens Inspect); Windows / Linux defaults are unchanged.
 
-export const KEY_ACTIONS = [
-  { id: 'sync', label: 'Jump between source and preview', where: 'TeX, PDF and Markdown views', def: isMac ? 'Mod+Ctrl+J' : 'Mod+Alt+J', editable: true },
-  { id: 'returnSwap', label: 'Swap with the return position', where: 'Chat history, PDF, Markdown, HTML and DjVu readers', def: isMac ? 'Mod+Ctrl+Z' : 'Alt+Shift+Z', editable: true },
-  { id: 'prevTab', label: 'Documents: Previous tab', where: 'Document tabs, wherever the focus is', def: isMac ? 'Mod+Ctrl+A' : 'Alt+Shift+A', editable: true },
-  { id: 'nextTab', label: 'Documents: Next tab', where: 'Document tabs, wherever the focus is', def: isMac ? 'Mod+Ctrl+S' : 'Alt+Shift+S', editable: true },
+const KEY_ACTION_LIST = [
+  { id: 'sync', label: 'Jump between source and preview', where: 'TeX, PDF and Markdown views', defs: { mac: 'Mod+Ctrl+J', other: 'Mod+Alt+J' }, editable: true },
+  { id: 'returnSwap', label: 'Swap with the return position', where: 'Chat history, PDF, Markdown, HTML and DjVu readers', defs: { mac: 'Mod+Ctrl+Z', other: 'Alt+Shift+Z' }, editable: true },
+  { id: 'prevTab', label: 'Documents: Previous tab', where: 'Document tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+A', other: 'Alt+Shift+A' }, editable: true },
+  { id: 'nextTab', label: 'Documents: Next tab', where: 'Document tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+S', other: 'Alt+Shift+S' }, editable: true },
   // The document pair plus Shift on macOS (⌘⌃Q, ⌘⌃D and ⌘⌃F are the system's); Q / W elsewhere (no Ctrl+Alt: AltGr types characters).
-  { id: 'prevPromptTab', label: 'Prompt: Previous tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', def: isMac ? 'Mod+Ctrl+Shift+A' : 'Alt+Shift+Q', editable: true },
-  { id: 'nextPromptTab', label: 'Prompt: Next tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', def: isMac ? 'Mod+Ctrl+Shift+S' : 'Alt+Shift+W', editable: true },
-  { id: 'viewSource', label: 'Show source', where: 'TeX, Markdown and HTML tabs', def: isMac ? 'Mod+Ctrl+X' : 'Alt+Shift+X', editable: true },
-  { id: 'viewPreview', label: 'Show preview', where: 'TeX (PDF), Markdown and HTML tabs', def: isMac ? 'Mod+Ctrl+C' : 'Alt+Shift+C', editable: true },
-  { id: 'viewSplit', label: 'Show split view', where: 'TeX, Markdown and HTML tabs', def: isMac ? 'Mod+Ctrl+V' : 'Alt+Shift+V', editable: true },
-  { id: 'toggleSidebar', label: 'Pin or auto-hide the sidebar', where: 'Repository home screen and workbench', def: 'Mod+B', editable: true },
-  { id: 'docFullscreen', label: 'Toggle document full screen', where: 'Document workspace', def: isMac ? 'Mod+Ctrl+E' : 'Alt+Shift+E', editable: true },
-  { id: 'focusMode', label: 'Toggle Focus mode', where: 'Document workspace', def: isMac ? 'Mod+Ctrl+R' : 'Alt+Shift+R', editable: true },
+  { id: 'prevPromptTab', label: 'Prompt: Previous tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Shift+A', other: 'Alt+Shift+Q' }, editable: true },
+  { id: 'nextPromptTab', label: 'Prompt: Next tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Shift+S', other: 'Alt+Shift+W' }, editable: true },
+  { id: 'viewSource', label: 'Show source', where: 'TeX, Markdown and HTML tabs', defs: { mac: 'Mod+Ctrl+X', other: 'Alt+Shift+X' }, editable: true },
+  { id: 'viewPreview', label: 'Show preview', where: 'TeX (PDF), Markdown and HTML tabs', defs: { mac: 'Mod+Ctrl+C', other: 'Alt+Shift+C' }, editable: true },
+  { id: 'viewSplit', label: 'Show split view', where: 'TeX, Markdown and HTML tabs', defs: { mac: 'Mod+Ctrl+V', other: 'Alt+Shift+V' }, editable: true },
+  { id: 'toggleSidebar', label: 'Pin or auto-hide the sidebar', where: 'Repository home screen and workbench', defs: { mac: 'Mod+B', other: 'Mod+B' }, editable: true },
+  { id: 'docFullscreen', label: 'Toggle document full screen', where: 'Document workspace', defs: { mac: 'Mod+Ctrl+E', other: 'Alt+Shift+E' }, editable: true },
+  { id: 'focusMode', label: 'Toggle Focus mode', where: 'Document workspace', defs: { mac: 'Mod+Ctrl+R', other: 'Alt+Shift+R' }, editable: true },
   // Chrome and Safari use Mod+, for their own settings: in a browser the key may never reach the page.
-  { id: 'openSettings', label: 'Open Settings', where: 'Everywhere (the server settings, in this window)', def: 'Mod+,', editable: true, browserMayTake: true },
+  { id: 'openSettings', label: 'Open Settings', where: 'Everywhere (the server settings, in this window)', defs: { mac: 'Mod+,', other: 'Mod+,' }, editable: true, browserMayTake: true },
 ];
+/** The actions with their defaults for both sets (defs) and this client's (def). */
+export const KEY_ACTIONS = KEY_ACTION_LIST.map((a) => ({ ...a, def: a.defs[KEY_SET] }));
 export const KEY_REFERENCE = [
   { label: 'Find', keys: 'Mod+F', where: 'The last clicked view: PDF, TeX, Markdown, HTML, DjVu or the chat history' },
   { label: 'Save the focused source editor', keys: 'Mod+S', where: 'TeX and Markdown source' },
@@ -147,16 +166,38 @@ export const KEY_REFERENCE = [
   { label: 'Inverse SyncTeX: show the source of a point', keys: 'Mod+Click', where: 'Compiled PDF' },
 ];
 
-/** The current keys of an action: the saved binding, the default, or null when set to None (''). */
-export function keyBinding(id, s = getState()) {
-  const saved = ((s.settings || {}).keyBindings || {})[id];
+/** An action's default keys in a set. */
+export function keyDefault(id, set = KEY_SET) {
+  const a = KEY_ACTIONS.find((x) => x.id === id);
+  return a ? a.defs[set] : null;
+}
+
+/** A set's custom shortcuts (overrides only): { id: keys | '' }. */
+export function keyOverrides(s = getState(), set = KEY_SET) {
+  const v = ((s.settings || {}).keyBindings || {})[set];
+  return v && typeof v === 'object' ? v : {};
+}
+
+/** The current keys of an action in this client's set: its entry, else its platform's default; null when set to None (''). */
+export function keyBinding(id, s = getState(), set = KEY_SET) {
+  const saved = keyOverrides(s, set)[id];
   if (saved === '') return null;
-  return saved || KEY_ACTIONS.find((a) => a.id === id).def;
+  return saved || keyDefault(id, set);
 }
 
 /** Every action's current keys, for the desktop app's menu bar: { id: keys | null }. */
-export function keyBindings(s = getState()) {
-  return Object.fromEntries(KEY_ACTIONS.map((a) => [a.id, keyBinding(a.id, s)]));
+export function keyBindings(s = getState(), set = KEY_SET) {
+  return Object.fromEntries(KEY_ACTIONS.map((a) => [a.id, keyBinding(a.id, s, set)]));
+}
+
+/**
+ * The settings patch that records keys for an action in a set: one action at a
+ * time (the server merges it, so another set is never overwritten). keys: a
+ * key string, '' (None) or null (the default). Recording the set's default
+ * removes the entry.
+ */
+export function keyBindingPatch(id, keys, set = KEY_SET) {
+  return { keyBindings: { set, id, keys: keys === keyDefault(id, set) ? null : keys } };
 }
 
 /** Human-readable keys for this platform: ⌘⌃J on macOS, Ctrl+Alt+J elsewhere. */
@@ -206,13 +247,14 @@ export function keyFromEvent(e) {
  * Screen, New Window). In a browser, Open Settings is not checked: the
  * browser may take its key anyway.
  */
-export function keyConflict(id, keys, s = getState(), nativeShortcuts = s.nativeShortcuts || null) {
+/** What else uses these keys in this client's set (its platform's defaults and the set's entries), or null. */
+export function keyConflict(id, keys, s = getState(), nativeShortcuts = s.nativeShortcuts || null, set = KEY_SET) {
   if (!keys) return null;
   const action = KEY_ACTIONS.find((a) => a.id === id);
   if (action && action.browserMayTake && !nativeShortcuts) return null;
   const ref = KEY_REFERENCE.find((r) => r.keys === keys);
   if (ref) return t(ref.label);
-  const other = KEY_ACTIONS.find((a) => a.id !== id && keyBinding(a.id, s) === keys);
+  const other = KEY_ACTIONS.find((a) => a.id !== id && keyBinding(a.id, s, set) === keys);
   if (other) return t(other.label);
   const native = (nativeShortcuts || []).find((n) => n.keys === keys);
   return native ? t('{m} in the menu bar', { m: native.label }) : null;

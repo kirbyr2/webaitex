@@ -6,6 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import WebSocket from 'ws';
 
 /** The Chrome executable, or null. */
@@ -120,6 +121,24 @@ export async function launchBrowser(exe = findChrome()) {
       /** The center of the first element matching the selector (scrolled into view), or null. */
       async center(selector) {
         return page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      },
+      /** The colour on screen at a point (CSS pixels), as painted: [r, g, b]. */
+      async pixel(x, y) {
+        await toFront();
+        const { data } = await call('Page.captureScreenshot', { format: 'png', clip: { x: Math.floor(x), y: Math.floor(y), width: 1, height: 1, scale: 1 } });
+        const png = Buffer.from(data, 'base64');
+        const idat = [];
+        let colorType = 0;
+        for (let o = 8; o < png.length;) {
+          const len = png.readUInt32BE(o); const type = png.toString('latin1', o + 4, o + 8);
+          if (type === 'IHDR') colorType = png[o + 17];
+          if (type === 'IDAT') idat.push(png.subarray(o + 8, o + 8 + len));
+          o += 12 + len;
+        }
+        // One pixel: whatever the row's filter, with no neighbours its bytes are the colour.
+        const raw = zlib.inflateSync(Buffer.concat(idat));
+        if (colorType !== 2 && colorType !== 6) throw new Error(`unexpected PNG colour type ${colorType}`);
+        return [raw[1], raw[2], raw[3]];
       },
       /** A real mouse click: button 'left' | 'middle' | 'right' (opens the context menu); modifiers: 2 Ctrl, 4 Meta, 8 Shift. */
       /** A real mouse click at a point. */

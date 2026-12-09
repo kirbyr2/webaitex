@@ -1,17 +1,26 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { closeAction, cleanNotification, clickTarget, trayMenuTemplate, defaultKeepInBackground, windowsAumidCommands } = require('../src/shared/background');
+const { closeAction, cleanNotification, clickTarget, trayMenuTemplate, defaultKeepInBackground, canKeepInBackground, windowsAumidCommands } = require('../src/shared/background');
 const { buildMenuTemplate } = require('../src/shared/menu');
 const { LANGUAGES, translate } = require('../src/shared/i18n');
 
-test('closing the window hides it only when the app keeps running and is not quitting', () => {
-  assert.equal(closeAction({ quitting: false, keepInBackground: true }), 'hide');
-  assert.equal(closeAction({ quitting: true, keepInBackground: true }), 'close', 'Quit always quits');
-  assert.equal(closeAction({ quitting: false, keepInBackground: false }), 'close');
+test('macOS: closing the last window hides it only when the app keeps running and is not quitting', () => {
+  assert.equal(closeAction({ quitting: false, keepInBackground: true, platform: 'darwin' }), 'hide');
+  assert.equal(closeAction({ quitting: true, keepInBackground: true, platform: 'darwin' }), 'close', 'Quit always quits');
+  assert.equal(closeAction({ quitting: false, keepInBackground: false, platform: 'darwin' }), 'close');
   assert.equal(defaultKeepInBackground('darwin'), true);
-  assert.equal(defaultKeepInBackground('win32'), true);
-  assert.equal(defaultKeepInBackground('linux'), false, 'not every Linux desktop shows tray icons');
+  assert.equal(canKeepInBackground('darwin'), true);
+});
+
+test('Windows and Linux: closing the last window always closes it (the app quits), whatever was stored', () => {
+  for (const platform of ['win32', 'linux']) {
+    assert.equal(defaultKeepInBackground(platform), false, platform);
+    assert.equal(canKeepInBackground(platform), false, platform);
+    for (const quitting of [false, true]) for (const keepInBackground of [false, true]) {
+      assert.equal(closeAction({ quitting, keepInBackground, platform }), 'close', `${platform} ${quitting} ${keepInBackground}`);
+    }
+  }
 });
 
 test('notification requests from pages are checked and trimmed', () => {
@@ -50,8 +59,9 @@ test('tray menu and the File menu item are translated', () => {
     for (const i of tray) if (i.label) assert.ok(!/\{\w+\}/.test(i.label), `${lang}: ${i.label}`);
     assert.deepEqual(tray.filter((i) => i.id).map((i) => i.id), ['tray-show', 'tray-keep', 'tray-quit']);
     assert.equal(tray.find((i) => i.id === 'tray-keep').checked, true);
-    const file = buildMenuTemplate({ platform: 'linux', appName: 'WebAiTeX', t, keepInBackground: false, actions: { ...actions, closeWindow() {} } })[0].submenu;
-    const keep = file.find((i) => i.id === 'keep-in-background');
+    // macOS: the item is in the app menu's settings (the first menu is the app's own).
+    const keep = buildMenuTemplate({ platform: 'darwin', appName: 'WebAiTeX', t, keepInBackground: false, actions: { ...actions, closeWindow() {} } })
+      .flatMap((menu) => menu.submenu || []).find((i) => i.id === 'keep-in-background');
     assert.equal(keep.type, 'checkbox');
     assert.equal(keep.checked, false);
     assert.equal(keep.label, t('trayKeep'));
@@ -99,7 +109,7 @@ function fakeWindow() {
   return w;
 }
 
-test('background: bridge for the server origin only, clicks go to the right window, the last window hides until Quit', async () => {
+test('background (macOS): bridge for the server origin only, clicks go to the right window, the last window hides until Quit', async () => {
   const { setupBackground } = require('../src/shared/background');
   const f = fakeElectron();
   const data = {};
@@ -110,7 +120,7 @@ test('background: bridge for the server origin only, clicks go to the right wind
   const showEntry = (e) => { if (e.win.isMinimized()) e.win.restore(); e.win.show(); e.win.focus(); };
   let changed = 0;
   const bg = setupBackground(f.electron, {
-    store, t: (k, v) => translate('en', k, v), icon: '/icon.png',
+    platform: 'darwin', store, t: (k, v) => translate('en', k, v), icon: '/icon.png',
     entries: () => entries.filter((e) => !e.closed), lastEntry: () => entries.filter((e) => !e.closed).sort((a, b) => b.lastUsed - a.lastUsed)[0], showEntry,
     entryOf: (win) => entries.find((e) => e.win === win) || null,
     // The window's own server, main frame only (app.js: popupOwner + isServerUrl).
@@ -126,7 +136,7 @@ test('background: bridge for the server origin only, clicks go to the right wind
   const state = f.handlers['desktop:state'](from(w1));
   assert.equal(state.notifications, true);
   assert.equal(state.systemNotifications, true);
-  assert.equal(state.keepInBackground, defaultKeepInBackground(process.platform));
+  assert.equal(state.keepInBackground, true, 'macOS keeps running by default');
   // A focused WebAiTeX window shows its own popup: no native notification.
   w1.focused = true;
   assert.equal(f.handlers['desktop:notify'](from(w1), { id: 'n0', title: 'x' }), false);
@@ -179,6 +189,34 @@ test('background: bridge for the server origin only, clicks go to the right wind
   f.handlers['desktop:set-keep-in-background'](from(w1), false);
   assert.ok(f.trays.at(-1).destroyed);
   assert.throws(() => f.handlers['desktop:set-keep-in-background'](from(w1), 'yes'), /not allowed/);
+});
+
+test('background (Windows and Linux): no tray icon, a stored Keep Running is not read, closing the last window closes it', () => {
+  const { setupBackground } = require('../src/shared/background');
+  for (const platform of ['win32', 'linux']) {
+    const f = fakeElectron();
+    const data = { keepInBackground: true }; // stored by an earlier version: ignored
+    const store = { get: (k) => data[k], set: (k, v) => { data[k] = v; } };
+    const w1 = fakeWindow();
+    const entries = [{ id: 1, win: w1, repo: '/p/a', lastUsed: 1 }];
+    const mainFrame = { url: 'https://tex.example.com/' };
+    const from = (win) => ({ senderFrame: mainFrame, sender: { mainFrame, owner: win } });
+    const bg = setupBackground(f.electron, {
+      platform, store, t: (k, v) => translate('en', k, v), icon: '/icon.png',
+      entries: () => entries, lastEntry: () => entries[0], showEntry: () => {}, entryOf: () => entries[0],
+      fromApp: () => true, appName: () => 'WebAiTeX',
+    });
+    assert.equal(f.handlers['desktop:state'](from(w1)).keepInBackground, false, platform);
+    assert.equal(bg.keepInBackground(), false);
+    assert.equal(f.handlers['desktop:set-keep-in-background'](from(w1), true), false, 'cannot be turned on');
+    bg.updateTray();
+    assert.equal(f.trays.length, 0, `${platform}: no tray icon`);
+    bg.attach(w1);
+    let prevented = false;
+    w1.emit('close', { preventDefault: () => { prevented = true; } });
+    assert.ok(!prevented, `${platform}: the last window closes (window-all-closed quits)`);
+    assert.ok(!f.shown.some((n) => n.o.title === 'WebAiTeX is still running'), 'no "still running" notice');
+  }
 });
 
 test('Windows: the notification identity is registered for this user only', () => {

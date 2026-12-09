@@ -14,7 +14,7 @@ import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaudeCo
 import { PanelLayout } from './PanelLayout.jsx';
 import {
   readerDefaults, editorDefaults, GESTURE_ACTIONS, MOUSE_CHOICES, KEY_CHOICES, gestureBindings, gestureConflicts, gesturesEnabled,
-  mouseName, KEY_ACTIONS, KEY_REFERENCE, keyBinding, keyLabel, keyFromEvent, keyConflict, isMac,
+  mouseName, KEY_ACTIONS, KEY_REFERENCE, KEY_SET, keyBinding, keyBindingPatch, keyLabel, keyFromEvent, keyConflict, isMac,
 } from '../prefs.js';
 import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
@@ -304,12 +304,13 @@ function GestureContext({ context, title, bindings, onChange }) {
 }
 
 function ShortcutRow({ action }) {
-  const settings = useStore((s) => s.settings || {});
+  useStore((s) => s.settings);
   const cur = keyBinding(action.id);
   const [recording, setRecording] = useState(false);
   const [pending, setPending] = useState(null);
   const conflict = pending ? keyConflict(action.id, pending) : null;
-  const save = (keys) => saveSettings({ keyBindings: { ...(settings.keyBindings || {}), [action.id]: keys } });
+  // Only this action in this client's set (macOS, or Windows and Linux): the server merges it.
+  const save = (keys) => saveSettings(keyBindingPatch(action.id, keys));
   return (
     <div class="shortcut-row" data-action={action.id}>
       <div class="gesture-name"><span>{t(action.label)}</span><span class="muted small">{t(action.where)}</span></div>
@@ -364,9 +365,10 @@ function GestureSettings({ settings }) {
         <button class="btn small" onClick={() => setState({ gestureTipShown: {} })}>{t('Show first-use tips again')}</button>
       </div>
       <h4 id="keyboard-shortcuts">{t('Keyboard shortcuts')}</h4>
+      <p class="muted small" data-note="key-set" data-set={KEY_SET}>{KEY_SET === 'mac' ? t('These shortcuts are for macOS. Windows and Linux have their own.') : t('These shortcuts are for Windows and Linux. macOS has its own.')}</p>
       {KEY_ACTIONS.map((a) => <ShortcutRow key={a.id} action={a} />)}
       <div class="row-actions">
-        <button class="btn small" data-action="restore-shortcuts" onClick={() => restoreDefaultShortcuts()}>{t('Restore all default keyboard shortcuts')}</button>
+        <button class="btn small" data-action="restore-shortcuts" onClick={() => restoreDefaultShortcuts()}>{KEY_SET === 'mac' ? t('Restore All macOS Shortcuts') : t('Restore All Windows and Linux Shortcuts')}</button>
       </div>
       <div class="tab-direction" data-setting="tab-direction">
         <Check checked={settings.reverseTrackpadTabs !== false} onChange={(v) => saveSettings({ reverseTrackpadTabs: v })} title={t('Document tabs and draft tabs')}>{t('Reverse horizontal trackpad swipes')}</Check>

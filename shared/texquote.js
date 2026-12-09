@@ -239,6 +239,82 @@ export function buildSourceQuote({ file, lines, base = 1, from, to, quote, rect 
   };
 }
 
+// ---- Point Notes: the place of a click in the source.
+
+const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The words of PDF text, as written in the source: ligatures unfolded, words broken by hyphenation joined. */
+function pdfWords(text) {
+  const s = String(text || '').normalize('NFKC').replace(/([\p{L}\p{N}])-\s+([\p{L}\p{N}])/gu, '$1$2');
+  return s.match(/[\p{L}\p{N}]+/gu) || [];
+}
+// Between two words of the source: whitespace and line breaks, comments,
+// simple markup (\emph{, }, ~, --, \,) and punctuation, but no other word.
+const GAP = '(?:\\s|~|%[^\\n]*(?:\\n|$)|\\\\[a-zA-Z]+\\*?\\s*\\{?|\\\\[,;:! ]|[{}()[\\].,;:!?\'"`$-])*?';
+
+/**
+ * Where a point Note's click falls in the source. quote: the PDF text around
+ * the click, "before ▏ after"; lines: the file's lines from line `base`;
+ * from, to: the lines SyncTeX gives (searched with one line around them).
+ * The last words before the click and the first words after it must meet at
+ * exactly one place (allowing whitespace, line breaks and simple markup
+ * between them): three words each side, then two, then one, while nothing
+ * matches. Several matches, or none: null. Else { line, column, text } (the
+ * line's text; column: where ▏ goes).
+ */
+export function locatePoint({ lines, base = 1, from, to = from, quote }) {
+  const q = String(quote || '');
+  const at = q.indexOf('▏');
+  if (at < 0 || !lines || !lines.length) return null;
+  const before = pdfWords(q.slice(0, at));
+  const after = pdfWords(q.slice(at + 1));
+  if (!before.length && !after.length) return null;
+  const last = base + lines.length - 1;
+  const lo = Math.max(base, (from || base) - 1);
+  const hi = Math.min(last, (to || from || base) + 1);
+  if (lo > hi) return null;
+  const region = lines.slice(lo - base, hi - base + 1).join('\n');
+  const tried = new Set();
+  for (const n of [3, 2, 1]) {
+    const b = before.slice(-n);
+    const a = after.slice(0, n);
+    const key = `${b.length}/${a.length}`;
+    if (tried.has(key)) continue;
+    tried.add(key);
+    const B = b.map(escapeRe).join(GAP);
+    const A = a.map(escapeRe).join(GAP);
+    const body = b.length && a.length ? `(${B})(${GAP})(${A})` : b.length ? `(${B})()()` : `()()(${A})`;
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'gu');
+    const found = [...region.matchAll(re)];
+    if (!found.length) continue;
+    if (found.length > 1) return null;
+    const m = found[0];
+    const gapStart = m.index + m[1].length;
+    const gap = m[2];
+    // ▏ goes after the gap's last whitespace ("bound} ▏\emph{holds"), else before its markup.
+    let off;
+    if (!b.length) off = m.index;
+    else if (!a.length) off = gapStart;
+    else {
+      const ws = Math.max(gap.lastIndexOf(' '), gap.lastIndexOf('\n'), gap.lastIndexOf('\t'));
+      const markup = gap.search(/[\\{]/);
+      off = gapStart + (ws >= 0 ? ws + 1 : markup >= 0 ? markup : gap.length);
+    }
+    const head = region.slice(0, off);
+    const line = lo + (head.match(/\n/g) || []).length;
+    const column = off - (head.lastIndexOf('\n') + 1);
+    return { line, column, text: lines[line - base] };
+  }
+  return null;
+}
+
+/** What Code sends for a point Note: its source line with ▏ at the click. */
+export function pointText(note) {
+  const p = note && note.texPoint;
+  if (!p || typeof p.text !== 'string') return '';
+  const col = Math.max(0, Math.min(p.column || 0, p.text.length));
+  return `${p.text.slice(0, col)}▏${p.text.slice(col)}`.trimEnd();
+}
+
 /** The part of a Note's source quotation that is sent: [a, b]. */
 export function sentRange(note) {
   const src = note && note.texSource;
@@ -248,8 +324,9 @@ export function sentRange(note) {
   return [src.qs, src.qe];
 }
 
-/** The text that is sent (the source between the handles). */
+/** The text that is sent (the source between the handles; a point Note's line with ▏). */
 export function sentText(note) {
+  if (note && note.kind === 'point') return pointText(note);
   const r = sentRange(note);
   return r ? note.texSource.text.slice(r[0], r[1]) : '';
 }

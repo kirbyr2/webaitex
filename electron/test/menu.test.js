@@ -60,7 +60,9 @@ test('File: New Window on Server ▸, Servers ▸ with the current one checked a
   const actions = { ...baseActions(), newWindowOn: (id) => picked.push(`new ${id}`), switchServer: (id) => picked.push(`switch ${id}`), manageServers: () => picked.push('manage') };
   for (const p of PLATFORMS) {
     const m = build(p, null, { actions });
-    for (const id of ['new-window', 'new-window-on', 'open-link', 'servers', 'root', 'server-log', 'keep-in-background', 'system-notifications', 'open-in-new-window', 'file-manager']) assert.ok(ids(m).includes(id), `${p} ${id}`);
+    for (const id of ['new-window', 'new-window-on', 'open-link', 'servers', 'root', 'server-log', 'system-notifications', 'open-in-new-window', 'file-manager']) assert.ok(ids(m).includes(id), `${p} ${id}`);
+    // Keep Running When the Window Is Closed: macOS only; on Windows and Linux the last window quits.
+    assert.equal(ids(m).includes('keep-in-background'), p === 'darwin', `${p} keep-in-background`);
     assert.ok(!ids(m).includes('change-server'), 'no Change Server Address');
     const servers = byId(m, 'servers').submenu;
     assert.deepEqual(servers.filter((i) => i.type === 'checkbox').map((i) => [i.label, i.checked]), [['🖥 localhost:9328', false], ['🌐 tex.example.org', true]]);
@@ -147,7 +149,7 @@ test('valid roles, no shortcuts except shown ones, labelled, clickable', () => {
 test('the switches show their state and report the new one', () => {
   const got = [];
   const actions = { ...baseActions(), setSystemNotifications: (on) => got.push(['n', on]), setOpenInNewWindow: (on) => got.push(['w', on]), setKeepInBackground: (on) => got.push(['k', on]) };
-  const m = build('linux', 'remote', { actions, systemNotifications: false, openInNewWindow: true, keepInBackground: true });
+  const m = build('darwin', 'remote', { actions, systemNotifications: false, openInNewWindow: true, keepInBackground: true });
   assert.equal(byId(m, 'system-notifications').checked, false);
   assert.equal(byId(m, 'open-in-new-window').checked, true);
   assert.equal(byId(m, 'keep-in-background').checked, true);

@@ -26,6 +26,8 @@ export const RESTART_SETTINGS = new Set(['host', 'port', 'tlsCert', 'tlsKey', 's
 export const LOCKOUT_SETTINGS = new Set(['host', 'port', 'trustProxy', 'trustedProxies', 'cookieSecure', 'sessionDays', 'tlsCert', 'tlsKey', 'passkey']);
 
 const plainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** The sets of custom keyboard shortcuts: macOS, and Windows with Linux. */
+export const KEY_SETS = ['mac', 'other'];
 const bad = (message) => new HttpError(400, message);
 
 /** Validate (and merge into the saved values) the nested preference groups. */
@@ -76,9 +78,23 @@ function checkPreferences(patch) {
     patch.gestures = { ...cur.gestures, ...v };
   }
   if ('keyBindings' in patch) {
-    // null: the default; '': no shortcut (None).
+    // Two sets of custom shortcuts, 'mac' and 'other' (Windows and Linux), each { id: keys } with
+    // overrides only ('' is None). A client sends one action of its own set, { set, id, keys }
+    // (keys null removes the entry), or clears its set, { set, reset: true }; it is merged here,
+    // so clients on the two platforms never overwrite each other's set.
     const v = patch.keyBindings;
-    if (!plainObject(v) || !Object.values(v).every((x) => x === null || (typeof x === 'string' && x.length < 40))) throw bad('Invalid keyboard shortcuts');
+    const KEYS = /^(?:(?:Mod|Ctrl|Alt|Shift|Meta)\+){1,4}[^\s+]{1,20}$/;
+    const only = (keys) => Object.keys(v).every((k) => keys.includes(k));
+    const valid = plainObject(v) && KEY_SETS.includes(v.set) && (v.reset === true ? only(['set', 'reset'])
+      : only(['set', 'id', 'keys']) && typeof v.id === 'string' && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(v.id)
+        && (v.keys === null || v.keys === '' || (typeof v.keys === 'string' && KEYS.test(v.keys))));
+    if (!valid) throw bad('Invalid keyboard shortcuts');
+    const kb = cur.keyBindings || {};
+    const next = { mac: { ...(kb.mac || {}) }, other: { ...(kb.other || {}) } };
+    if (v.reset) next[v.set] = {};
+    else if (v.keys === null) delete next[v.set][v.id];
+    else next[v.set][v.id] = v.keys;
+    patch.keyBindings = next;
   }
   for (const k of ['reverseTrackpadTabs', 'reverseWheelTabs']) if (k in patch && typeof patch[k] !== 'boolean') throw bad('Invalid tab-switching direction');
   // 'default' (the built-in avatar), null (none) or an uploaded image's name (icons.js).

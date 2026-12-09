@@ -165,26 +165,34 @@ export function draftHasImage(store, draftId) {
 }
 
 /**
- * What a text or rectangle Note on a PDF can send, each true (enabled) or
- * false (disabled): { code, pdf, screenshot }.
+ * What a Note on a PDF can send, each true (enabled) or false (disabled):
+ * { code, pdf, screenshot }. A text or rectangle Note:
  *   code: the TeX source between the handles, only on a compiled paper, once
  *     the source is found (texSource);
  *   pdf: the text as typeset (note.quote), when the selection has text;
  *   screenshot: the capture of the selection, always.
- * null for Notes with no choice: points, Notes made in the source editor,
- * agent-reply quotes, Notes on a Markdown or HTML preview.
+ * A point Note on a compiled paper's PDF:
+ *   code: its source line with ▏ at the click, once the click's place is
+ *     found in the source, at exactly one place (texPoint);
+ *   pdf: the text around the click (note.quote, "before ▏ after"), when there is some;
+ *   screenshot: the text line at the click across its column, marked, always.
+ * null for Notes with no choice: points elsewhere (a standalone PDF or DjVu),
+ * Notes made in the source editor, agent-reply quotes, Notes on a Markdown or
+ * HTML preview.
  */
 export function noteQuoteChoices(n) {
-  if (!n || n.reply || n.origin === 'source' || !n.pdfUrl || (n.kind !== 'text' && n.kind !== 'rect')) return null;
-  const paper = typeof n.doc === 'string' ? n.doc.startsWith('paper:') : !!(n.mapping || n.texSource || n.source || n.sourceError);
+  if (!n || n.reply || n.origin === 'source' || !n.pdfUrl) return null;
+  const paper = typeof n.doc === 'string' ? n.doc.startsWith('paper:') : !!(n.mapping || n.texSource || n.texPoint || n.source || n.sourceError);
+  if (n.kind === 'point') return paper ? { code: !!n.texPoint, pdf: !!(n.quote || '').replace('▏', '').trim(), screenshot: true } : null;
+  if (n.kind !== 'text' && n.kind !== 'rect') return null;
   return { ...(paper ? { code: !!n.texSource } : {}), pdf: !!(n.quote && n.quote.trim()), screenshot: true };
 }
 
 /**
  * What a Note sends: 'code' | 'pdf' | 'screenshot', or null (no choice).
  * The user's choice (quoteAs) while it is available; else the default: a
- * screenshot for a box with no text, Code once the source is found, else the
- * PDF text. The default
+ * screenshot for a box with no text, Code once the source is found (a point:
+ * found at one place), else the PDF text. The default
  * is computed, never stored, so a kept choice returns when it is available again.
  */
 export function noteQuoteAs(n) {

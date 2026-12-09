@@ -47,3 +47,47 @@ export function textInBoxes(items, rect) {
   }
   return out.split('\n').map((l) => l.replace(/[ \t ]+/g, ' ').trim()).filter((l, i, a) => l || (i > 0 && i < a.length - 1)).join('\n').trim();
 }
+
+/**
+ * The text line at item `i` across its column, for a point Note's screenshot:
+ * { x, y, w, h } in PDF points (top-left origin). boxes: itemBox()es of the
+ * page's text items. The line: the items on the same baseline, joined while
+ * the gaps between them are word spaces. Its column: the left and right edges
+ * most lines nearby share (the 10th and 90th percentiles), so a short last line
+ * still shows the column's width and a heading across two columns doesn't widen it.
+ */
+export function lineAcrossColumn(boxes, i) {
+  const b0 = boxes[i];
+  if (!b0) return null;
+  const sameLine = (b, ref) => Math.abs(b.base - ref.base) <= ref.h * 0.4;
+  const lineOf = (k) => {
+    const ref = boxes[k];
+    const items = boxes.filter((b) => b && b.w > 0 && sameLine(b, ref)).sort((p, q) => p.x - q.x);
+    let at = items.indexOf(ref);
+    if (at < 0) { items.push(ref); items.sort((p, q) => p.x - q.x); at = items.indexOf(ref); }
+    const gapMax = Math.max(2 * ref.h, 12);
+    let lo = at; let hi = at;
+    while (lo > 0 && items[lo].x - (items[lo - 1].x + items[lo - 1].w) <= gapMax) lo -= 1;
+    while (hi < items.length - 1 && items[hi + 1].x - (items[hi].x + items[hi].w) <= gapMax) hi += 1;
+    const part = items.slice(lo, hi + 1);
+    const top = Math.min(...part.map((b) => b.y));
+    return { x0: part[0].x, x1: Math.max(...part.map((b) => b.x + b.w)), top, bottom: Math.max(...part.map((b) => b.y + b.h)), base: ref.base };
+  };
+  const line = lineOf(i);
+  // Lines within a dozen lines above and below that overlap this one horizontally.
+  const seen = new Set();
+  const lines = [];
+  boxes.forEach((b, k) => {
+    if (!b || !(b.w > 0) || Math.abs(b.base - line.base) > 12 * b0.h) return;
+    if (b.x > line.x1 || b.x + b.w < line.x0) return;
+    const key = Math.round(b.base);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const l = lineOf(k);
+    if (l.x0 <= line.x1 && l.x1 >= line.x0) lines.push(l);
+  });
+  const pct = (xs, p) => { const v = [...xs].sort((a, c) => a - c); return v[Math.min(v.length - 1, Math.max(0, Math.round((v.length - 1) * p)))]; };
+  const x0 = Math.min(line.x0, lines.length ? pct(lines.map((l) => l.x0), 0.1) : line.x0);
+  const x1 = Math.max(line.x1, lines.length ? pct(lines.map((l) => l.x1), 0.9) : line.x1);
+  return { x: x0, y: line.top, w: x1 - x0, h: line.bottom - line.top };
+}

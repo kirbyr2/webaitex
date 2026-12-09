@@ -57,7 +57,7 @@ function chooseWindow({ windows, repo = null, newWindow = false }) {
   return { kind: 'last', id: lastUsed(windows).id };
 }
 
-/** Clicking the app icon or launching it again without a project: the last used window, or a new one only when none exists. */
+/** The macOS Dock icon: the last used window, or a new one only when none exists (a second launch opens a new window: launch.js). */
 function chooseForActivate({ windows }) {
   const w = lastUsed(windows);
   return w ? { kind: 'last', id: w.id } : { kind: 'new' };

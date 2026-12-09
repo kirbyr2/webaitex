@@ -59,9 +59,12 @@
   --cm-invalid: #ff0000;
   --cm-selection: #d7e4fc;
   --cm-selection-focused: #b6cff9;
-  --cm-active-line: #f2f5fb;
-  --cm-matching-bracket: #cdeccf;
-  --cm-selection-match: #e3ecd9;
+  /* Translucent: CodeMirror draws the selection under the text lines, so an opaque line or mark
+     background would hide the selection on the caret's line (these look as the opaque ones did on --bg). */
+  --cm-active-line: rgba(30, 80, 200, .056);
+  --cm-active-line-gutter: #f2f5fb;
+  --cm-matching-bracket: rgba(0, 160, 20, .2);
+  --cm-selection-match: rgba(80, 140, 20, .16);
   --c-btn-primary-bg: #154fd0;
   --c-btn-on-line: #b9cdfb;
   --c-chip-on-line: #9db8f7;
@@ -299,9 +302,10 @@
     --cm-invalid: #ff6b6b;
     --cm-selection: #2a3a57;
     --cm-selection-focused: #34507f;
-    --cm-active-line: #24272d;
-    --cm-matching-bracket: #2e4a34;
-    --cm-selection-match: #33402a;
+    --cm-active-line: rgba(255, 255, 255, .035);
+    --cm-active-line-gutter: #24272d;
+    --cm-matching-bracket: rgba(70, 200, 90, .26);
+    --cm-selection-match: rgba(120, 170, 60, .24);
     --c-btn-primary-bg: #3b78e8;
     --c-btn-on-line: #325093;
     --c-chip-on-line: #3a589f;
@@ -754,14 +758,18 @@ code, pre { font-family: var(--mono); }
 .note-head-loc { font-size: 15px; }
 .note-quote { background: var(--c-note-quote-bg); border-radius: 8px; padding: 8px 12px; font-family: var(--serif); font-size: 15.5px; cursor: pointer; line-height: 1.35; max-height: 160px; overflow: auto; white-space: pre-wrap; }
 .note-quote .caret-mark { color: var(--accent); font-weight: 800; }
+.note-quote .point-code { font-family: var(--mono); font-size: 13px; }
 /* A Note card's preview (NoteEditor CardPreview): what is sent; a click opens the popup on the document. */
 .note-preview-text { background: var(--c-note-quote-bg); border-radius: 8px; padding: 8px 12px; font-family: var(--serif); font-size: 15.5px; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
 .note-preview-text.code { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
 .note-preview-text:hover { outline: 1px solid var(--border); }
 .note-preview-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Two rows as displayed (after wrapping), ending in "…", until expanded; a screenshot as tall as two text rows, its top part. */
+.note-preview-text.folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .note-preview-more { font-size: 12px; margin-top: 2px; }
 .note-preview.shot { cursor: pointer; }
-.note-preview.shot .note-shot { max-height: 120px; max-width: 100%; border-radius: 6px; display: block; }
+.note-preview.shot .note-shot { max-width: 100%; border-radius: 6px; display: block; }
+.note-preview.shot.folded .note-shot { width: 100%; height: auto; max-height: calc(2 * 1.35 * 15.5px + 16px); object-fit: cover; object-position: top; }
 .note-quote .quote-word { border-radius: 3px; }
 .note-quote .quote-word:focus { outline: 2px solid var(--accent); outline-offset: 1px; background: var(--c-note-quote-quote-word-bg); }
 .note-quote.source-quote { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; max-height: calc(6 * 1.5em + 16px); position: relative; cursor: text; }

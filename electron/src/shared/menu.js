@@ -106,7 +106,8 @@ function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInB
   };
 
   const settingsItems = [];
-  if (actions.setKeepInBackground) settingsItems.push({ id: 'keep-in-background', type: 'checkbox', label: t('trayKeep'), checked: !!keepInBackground, click: (item) => actions.setKeepInBackground(item.checked) });
+  // Keep running with the windows closed: macOS only (elsewhere, as with Chrome, the last window quits).
+  if (actions.setKeepInBackground && platform === 'darwin') settingsItems.push({ id: 'keep-in-background', type: 'checkbox', label: t('trayKeep'), checked: !!keepInBackground, click: (item) => actions.setKeepInBackground(item.checked) });
   if (actions.setOpenInNewWindow) settingsItems.push({ id: 'open-in-new-window', type: 'checkbox', label: t('openInNewWindow'), checked: !!openInNewWindow, click: (item) => actions.setOpenInNewWindow(item.checked) });
   if (actions.setSystemNotifications) settingsItems.push({ id: 'system-notifications', type: 'checkbox', label: t('showSystemNotifications'), checked: !!systemNotifications, click: (item) => actions.setSystemNotifications(item.checked) });
 

@@ -4,8 +4,8 @@ import { getState, setState } from './store.js';
 import { t } from './i18n.js';
 import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNoteAgent, openPath, toolActionDone } from './actions.js';
 import { loadDocument, renderRegion } from './pdf/pdf.js';
-import { noteBounds } from './pdf/PdfViewer.jsx';
-import { buildSourceQuote, refreshSourceQuote } from '../shared/texquote.js';
+import { noteBounds, noteColor } from './pdf/PdfViewer.jsx';
+import { buildSourceQuote, refreshSourceQuote, locatePoint } from '../shared/texquote.js';
 import { uuid, noteQuoteAs } from '../shared/draftmodel.js';
 import { viewerApis } from './panes.js';
 
@@ -24,9 +24,9 @@ const isStructural = (line) => STRUCTURAL.test(line);
 export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existingId) {
   const doc = tabKey(tab);
   const geometry = {
-    kind: info.kind, page: info.page, rects: info.rects, point: info.point, rect: info.rect, quote: info.quote || '',
+    kind: info.kind, page: info.page, rects: info.rects, point: info.point, rect: info.rect, quote: info.quote || '', pointLine: info.pointLine || null,
     pdfVersion: version, pdfUrl, pdfPath, tabId: tab.id, selection: info.selection,
-    source: null, sourceError: null, sourceWritable: false, texFragment: '', texSource: null, texRange: null, mapping: tab.type === 'paper',
+    source: null, sourceError: null, sourceWritable: false, texFragment: '', texSource: null, texRange: null, texPoint: null, mapping: tab.type === 'paper',
   };
   const id = existingId || addNote(doc, geometry);
   if (!existingId) toolActionDone(tab.id); // a temporary tool did its one action
@@ -111,6 +111,17 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
         patch.source = { file, startLine: q.startLine, endLine: q.endLine };
       }
     } catch { /* keep the PDF text */ }
+  }
+  if (info.kind === 'point') {
+    // The click's place in the source: the text before and after it meeting at exactly one place (Code).
+    try {
+      const sn = await api.post('/api/paper/snippet', { repo, file, from: Math.max(1, startLine - 1), to: endLine + 1, context: 0 });
+      const p = locatePoint({ lines: sn.lines, base: sn.from, from: startLine, to: endLine, quote: info.quote || '' });
+      if (p) {
+        patch.texPoint = { file, line: p.line, column: p.column, text: p.text };
+        patch.source = { file, startLine: p.line, endLine: p.line };
+      }
+    } catch { /* PDF text only */ }
   }
   saveMapping(patch);
   await refreshCapture(id, info.rect);
@@ -236,8 +247,38 @@ export async function screenshotNote(note) {
   const page = await doc.getPage(note.page);
   const [, , w, h] = page.view;
   const rect = { x: Math.max(0, b.x - pad), y: Math.max(0, b.y - pad), w: Math.min(w, b.w + pad * 2), h: Math.min(h, b.h + pad * 2) };
-  if (note.kind === 'point') { rect.x = Math.max(0, b.x - 120); rect.w = Math.min(w - rect.x, 240); rect.y = Math.max(0, b.y - 10); rect.h = 36; }
+  if (note.kind === 'point') return pointScreenshot(note, doc, w, h);
   return renderRegion(doc, note.page, rect, 2.5);
+}
+
+const SHOT_SCALE = 2.5;
+/**
+ * A point Note's screenshot: the text line at the click across its column
+ * (pointLine, found when the Note was made), with a bar in the Note's colour
+ * at the click, the height of the line, drawn onto the image.
+ */
+async function pointScreenshot(note, doc, pageW, pageH) {
+  const pad = 4;
+  const pt = note.point;
+  const lh = (pt && pt.h) || 12;
+  const line = note.pointLine || { x: pt.x - 120, y: pt.y - lh / 2, w: 240, h: lh };
+  const x = Math.max(0, line.x - pad);
+  const y = Math.max(0, line.y - pad);
+  const rect = { x, y, w: Math.min(pageW - x, line.w + pad * 2), h: Math.min(pageH - y, line.h + pad * 2) };
+  const url = await renderRegion(doc, note.page, rect, SHOT_SCALE);
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  ctx.fillStyle = noteColor(note.num || 1);
+  const bw = Math.max(2, Math.round(SHOT_SCALE));
+  const top = (pt.y - lh / 2 - rect.y) * SHOT_SCALE;
+  ctx.fillRect(Math.round((pt.x - rect.x) * SHOT_SCALE - bw / 2), Math.round(top), bw, Math.round(lh * SHOT_SCALE));
+  return canvas.toDataURL('image/png');
 }
 
 /**

@@ -85,7 +85,8 @@ export const DEFAULTS = {
   mdEncoding: 'UTF-8',
   // Note mouse shortcuts and keyboard shortcuts (null = installation default).
   gestures: { enabled: true, bindings: {} },
-  keyBindings: {},
+  // Custom keyboard shortcuts (overrides only), one set for macOS and one for Windows and Linux.
+  keyBindings: { mac: {}, other: {} },
   // Horizontal tab switching on the document and draft tab strips: reverse the
   // direction of trackpad swipes (on by default) or of a mouse wheel (off).
   reverseTrackpadTabs: true,
@@ -116,6 +117,10 @@ export function loadConfig() {
   cache.agentAppearance = { codex: { ...DEFAULTS.agentAppearance.codex, ...appearance((data.agentAppearance || {}).codex) }, claude: { ...DEFAULTS.agentAppearance.claude, ...appearance((data.agentAppearance || {}).claude) } };
   cache.newTexDefaults = { ...DEFAULTS.newTexDefaults, ...(data.newTexDefaults || {}) };
   cache.gestures = { enabled: true, bindings: {}, ...(data.gestures || {}) };
+  // The two shortcut sets; anything else stored (the earlier map shared by every client) is not read.
+  const keySet = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === 'string')) : {});
+  const kb = data.keyBindings || {};
+  cache.keyBindings = { mac: keySet(kb.mac), other: keySet(kb.other) };
   return cache;
 }
 

@@ -9,23 +9,27 @@
 // the page opens its repository, document or agent conversation.
 //
 // No push service is involved: notifications arrive only while the app runs
-// and is connected. Closing the window can keep the app running in the
-// background (a tray or menu bar icon); Quit stops it and its notifications.
+// and is connected. On macOS, closing the windows can keep the app running in
+// the background (a menu bar icon); Quit stops it and its notifications. On
+// Windows and Linux, as with Chrome, closing the last window quits the app.
 'use strict';
 
 const MAX_TITLE = 200;
 const MAX_BODY = 600;
 const MAX_LIVE = 20;
 
-/** Closing the window keeps the app running by default where a tray or menu bar icon is dependable. */
-const defaultKeepInBackground = (platform) => platform === 'darwin' || platform === 'win32';
+/** Only macOS keeps the app running with its windows closed (the menu bar icon); elsewhere the last window quits it. */
+const canKeepInBackground = (platform) => platform === 'darwin';
+/** Closing the window keeps the app running by default: macOS only. */
+const defaultKeepInBackground = (platform) => canKeepInBackground(platform);
 
 /**
- * What closing the main window does: 'hide' (keep running in the background)
- * or 'close' (close it; on macOS the app keeps running, elsewhere the last one quits it).
+ * What closing the last window does: 'hide' (keep running in the background,
+ * macOS only) or 'close' (close it; on macOS the app stays in the Dock,
+ * elsewhere it quits).
  */
-function closeAction({ quitting, keepInBackground }) {
-  return !quitting && keepInBackground ? 'hide' : 'close';
+function closeAction({ quitting, keepInBackground, platform = process.platform }) {
+  return canKeepInBackground(platform) && !quitting && keepInBackground ? 'hide' : 'close';
 }
 
 /** A notification request from a page, checked and trimmed; null when malformed. */
@@ -78,17 +82,19 @@ function trayMenuTemplate({ t, appName, keepInBackground, actions }) {
 
 /**
  * Wire notifications, the tray icon and close-to-background into a shell.
- * electron: the Electron module; shell: { store, t, icon, entries(), lastEntry(), showEntry(e), entryOf(win), fromApp(ev), appName, reopen }.
+ * electron: the Electron module; shell: { platform (default process.platform), store, t, icon, entries(), lastEntry(), showEntry(e), entryOf(win), fromApp(ev), appName, reopen }.
  */
 function setupBackground(electron, shell) {
   const { app, ipcMain, Notification, Tray, Menu, nativeImage } = electron;
+  const platform = shell.platform || process.platform;
   const live = new Map(); // id -> Notification (kept referenced until clicked or closed)
   let tray = null;
   let quitting = false;
   let hintShown = !!shell.store.get('backgroundHintShown');
   const keep = () => {
+    if (!canKeepInBackground(platform)) return false; // a stored choice is not read here
     const v = shell.store.get('keepInBackground');
-    return typeof v === 'boolean' ? v : defaultKeepInBackground(process.platform);
+    return typeof v === 'boolean' ? v : defaultKeepInBackground(platform);
   };
 
   /** Tray Show, a click: the last used window (a new one when none is open). */
@@ -100,20 +106,17 @@ function setupBackground(electron, shell) {
 
   function trayImage() {
     if (!shell.icon) return null;
-    const size = process.platform === 'darwin' ? 18 : process.platform === 'win32' ? 16 : 22;
     const img = nativeImage.createFromPath(shell.icon);
-    return img.isEmpty() ? null : img.resize({ width: size, height: size, quality: 'best' });
+    return img.isEmpty() ? null : img.resize({ width: 18, height: 18, quality: 'best' });
   }
 
+  /** The menu bar icon (macOS, while keeping running in the background); no tray icon elsewhere. */
   function updateTray() {
     if (!app.isReady()) return;
     if (!keep()) { if (tray) { tray.destroy(); tray = null; } return; }
     const img = trayImage();
     if (!img) return;
-    if (!tray) {
-      tray = new Tray(img);
-      tray.on('click', () => { if (process.platform !== 'darwin') showWindow(); });
-    }
+    if (!tray) tray = new Tray(img);
     tray.setToolTip(shell.appName());
     tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate({
       t: shell.t, appName: shell.appName(), keepInBackground: keep(),
@@ -122,6 +125,7 @@ function setupBackground(electron, shell) {
   }
 
   function setKeepInBackground(on) {
+    if (!canKeepInBackground(platform)) return;
     shell.store.set('keepInBackground', !!on);
     updateTray();
     if (shell.onChange) shell.onChange();
@@ -138,7 +142,7 @@ function setupBackground(electron, shell) {
   function notify(p, source) {
     if (!Notification.isSupported() || !systemNotifications()) return false;
     if (shell.entries().some((e) => e.win.isFocused() && e.win.isVisible())) return false;
-    const n = new Notification({ title: p.title, body: p.body, silent: p.silent, ...(shell.icon && process.platform !== 'darwin' ? { icon: shell.icon } : {}) });
+    const n = new Notification({ title: p.title, body: p.body, silent: p.silent, ...(shell.icon && platform !== 'darwin' ? { icon: shell.icon } : {}) });
     const forget = () => live.delete(p.id);
     const sourceId = source ? source.id : null;
     n.on('click', () => {
@@ -163,7 +167,7 @@ function setupBackground(electron, shell) {
   const fromApp = (ev) => shell.fromApp(ev);
   ipcMain.handle('desktop:state', (ev) => {
     if (!fromApp(ev)) throw new Error('not allowed');
-    return { notifications: Notification.isSupported(), systemNotifications: systemNotifications(), keepInBackground: keep(), platform: process.platform };
+    return { notifications: Notification.isSupported(), systemNotifications: systemNotifications(), keepInBackground: keep(), platform: platform };
   });
   ipcMain.handle('desktop:notify', (ev, payload) => {
     if (!fromApp(ev)) throw new Error('not allowed');
@@ -178,7 +182,7 @@ function setupBackground(electron, shell) {
 
   app.on('before-quit', () => { quitting = true; });
 
-  if (process.platform === 'win32' && shell.aumid) {
+  if (platform === 'win32' && shell.aumid) {
     const { execFile } = require('node:child_process');
     for (const args of windowsAumidCommands({ aumid: shell.aumid, appName: shell.appName(), icon: shell.icon })) {
       execFile('reg.exe', args, { windowsHide: true }, () => { /* best effort: notifications may still work */ });
@@ -194,23 +198,23 @@ function setupBackground(electron, shell) {
     systemNotifications,
     get quitting() { return quitting; },
     /**
-     * Attach to a window: closing the last open window hides it while the app
-     * keeps running in the background; other windows close.
+     * Attach to a window: on macOS, closing the last open window hides it while
+     * the app keeps running in the background; other windows close.
      */
     attach(win) {
       win.on('close', (e) => {
         const others = shell.entries().filter((x) => x.win !== win && x.win.isVisible());
-        if (others.length || closeAction({ quitting, keepInBackground: keep() }) !== 'hide') return;
+        if (others.length || closeAction({ quitting, keepInBackground: keep(), platform: platform }) !== 'hide') return;
         e.preventDefault();
         if (win.isFullScreen()) { win.once('leave-full-screen', () => win.hide()); win.setFullScreen(false); } else win.hide();
         if (!hintShown && Notification.isSupported()) {
           hintShown = true;
           shell.store.set('backgroundHintShown', true);
-          new Notification({ title: shell.t('backgroundTitle', { app: shell.appName() }), body: shell.t(process.platform === 'darwin' ? 'backgroundBodyMac' : 'backgroundBody', { app: shell.appName() }), silent: true }).show();
+          new Notification({ title: shell.t('backgroundTitle', { app: shell.appName() }), body: shell.t('backgroundBodyMac', { app: shell.appName() }), silent: true }).show();
         }
       });
     },
   };
 }
 
-module.exports = { setupBackground, closeAction, cleanNotification, clickTarget, trayMenuTemplate, defaultKeepInBackground, windowsAumidCommands };
+module.exports = { setupBackground, closeAction, cleanNotification, clickTarget, trayMenuTemplate, defaultKeepInBackground, canKeepInBackground, windowsAumidCommands };

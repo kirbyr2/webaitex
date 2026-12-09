@@ -162,16 +162,17 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
   useEffect(() => () => { if (dirtyRef.current) save(); markDirty(path, false); }, [path]);
 
   // The line to show: in the same task as the render that brings it when the
-  // editor is there already (a prepared code pane), else once it is created.
-  const revealed = useRef(null);
+  // editor is there already (a prepared code pane), else once it is created
+  // (the passive effect, after the editor's own); not both for one render.
+  const shownInLayout = useRef(false);
   const doReveal = () => {
-    if (!reveal || !reveal.line || !editorApi.current || file.loading || file.path !== path || revealed.current === reveal.at) return;
-    if (reveal.file && reveal.file !== path) return;
-    revealed.current = reveal.at;
+    if (!reveal || !reveal.line || !editorApi.current || file.loading || file.path !== path) return false;
+    if (reveal.file && reveal.file !== path) return false;
     editorApi.current.gotoLine(reveal.line, reveal.column || 0, { flash: reveal.flash !== false, length: reveal.length || 0 });
+    return true;
   };
-  useLayoutEffect(doReveal, [reveal && reveal.at, file.loading, file.path]);
-  useEffect(doReveal, [reveal && reveal.at, file.loading, file.path]);
+  useLayoutEffect(() => { shownInLayout.current = doReveal(); }, [reveal && reveal.at, file.loading, file.path]);
+  useEffect(() => { if (!shownInLayout.current) doReveal(); shownInLayout.current = false; }, [reveal && reveal.at, file.loading, file.path]);
 
   useEffect(() => {
     if (searchMarks && editorApi.current && !file.loading) editorApi.current.setSearchMarks(searchMarks.matches, searchMarks.current);

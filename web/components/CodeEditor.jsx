@@ -130,7 +130,7 @@ export function schemeTheme(dark) {
     '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--cm-selection-focused)' },
     '.cm-activeLine': { backgroundColor: 'var(--cm-active-line)' },
     '.cm-gutters': { backgroundColor: 'var(--bg-soft)', color: 'var(--muted)', borderRight: '1px solid var(--border)' },
-    '.cm-activeLineGutter': { backgroundColor: 'var(--cm-active-line)' },
+    '.cm-activeLineGutter': { backgroundColor: 'var(--cm-active-line-gutter)' },
     '&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--cm-matching-bracket)' },
     '.cm-selectionMatch': { backgroundColor: 'var(--cm-selection-match)' },
     '.cm-tooltip': { backgroundColor: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border-strong)' },

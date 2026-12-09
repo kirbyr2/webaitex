@@ -14,7 +14,7 @@ import { resetStateText } from './repostate.js';
 import { t, deviceLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
-import { newViewPrefs, newTabView } from './prefs.js';
+import { newViewPrefs, newTabView, KEY_SET } from './prefs.js';
 import { visibleActivities, visibleAgents } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
@@ -220,13 +220,19 @@ export async function refreshTexTools() {
   } catch (e) { errorToast(e); }
 }
 
-/** Restore all default keyboard shortcuts (gestures and other settings unchanged), after confirmation. */
+/**
+ * Restore this client's set of keyboard shortcuts (macOS, or Windows and
+ * Linux) to the defaults, after confirmation; the other set, gestures and
+ * other settings are unchanged.
+ */
 export async function restoreDefaultShortcuts() {
-  const ok = await confirmDialog(t('Restore all default keyboard shortcuts?'),
-    t('Every keyboard shortcut returns to this version’s default, including the ones you changed. Mouse gestures, tab-switching directions and all other settings stay as they are.'),
+  const mac = KEY_SET === 'mac';
+  const ok = await confirmDialog(mac ? t('Restore all macOS shortcuts?') : t('Restore all Windows and Linux shortcuts?'),
+    mac ? t('Every macOS keyboard shortcut returns to this version’s default, including the ones you changed. The Windows and Linux shortcuts, mouse gestures, tab-switching directions and all other settings stay as they are.')
+      : t('Every Windows and Linux keyboard shortcut returns to this version’s default, including the ones you changed. The macOS shortcuts, mouse gestures, tab-switching directions and all other settings stay as they are.'),
     { okLabel: t('Restore shortcuts') });
   if (!ok) return false;
-  await saveSettings({ keyBindings: {} });
+  await saveSettings({ keyBindings: { set: KEY_SET, reset: true } });
   toast(t('Keyboard shortcuts restored to their defaults'), 'info');
   return true;
 }

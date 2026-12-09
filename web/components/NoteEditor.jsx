@@ -121,6 +121,7 @@ async function syncTexHint(note, fraction) {
 /** Header location: Line 81 / Lines 81–83 for code Notes, Page 4 for PDF Notes. */
 export function noteLocation(note) {
   if (note.reply) return t('{a} reply', { a: AGENT_NAMES[note.reply.agent] });
+  if (note.kind === 'point' && note.texPoint) return t('Line {n}', { n: note.texPoint.line });
   if (note.texSource && note.kind !== 'point') {
     // A PDF Note quoting the source: the lines of the part that is sent.
     const l = sentLines(note);
@@ -137,31 +138,53 @@ export function noteLocation(note) {
  * `base` is the text's offset within the quotation's textContent.
  */
 // A Note card's preview folds past this many lines.
-const PREVIEW_LINES = 5;
 /**
  * A Note card's preview of what it sends: the selected code (without its
- * context), the PDF text, or the screenshot. A click opens the Note's popup
- * on the document, where the range and the kind are changed.
+ * context), the PDF text, or the screenshot, two rows as displayed (after
+ * wrapping) until expanded; a screenshot as tall as two rows, its top part.
+ * Expand / Collapse only when something is cut (measured, again when the
+ * card's width changes). A click opens the Note's popup on the document,
+ * where the range and the kind are changed.
  */
 function CardPreview({ note, code, usingCapture, onOpen }) {
   const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const box = useRef();
   const go = (e) => { e.stopPropagation(); onOpen(); };
   const keys = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } };
+  // What is sent: the code, the PDF text (a point's with ▏ where it was clicked), or the region.
+  const text = usingCapture ? '' : code ? sentText(note) : note.kind === 'rect' && !(note.quote || '').trim() ? t('Selected region') : note.kind === 'point' ? (note.quote || '') : (note.quote || '').replace('▏', '');
+  const shot = usingCapture ? attachmentUrl(note.capture.uuid) : null;
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || open) return undefined; // expanded: Collapse stays until folded again
+    const measure = () => {
+      if (!el.isConnected) return;
+      if (el.tagName === 'IMG') {
+        if (!el.naturalWidth) return;
+        el.style.maxWidth = `${el.naturalWidth}px`;
+        setCut(el.clientWidth * (el.naturalHeight / el.naturalWidth) > el.clientHeight + 1);
+      } else setCut(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+    if (el.tagName === 'IMG') el.addEventListener('load', measure);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    if (ro) ro.observe(el);
+    return () => { if (ro) ro.disconnect(); el.removeEventListener('load', measure); };
+  }, [open, text, shot, code]);
+  const more = cut && <button class="linkish note-preview-more" data-action={open ? 'collapse-preview' : 'expand-preview'} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{open ? t('Collapse') : t('Expand')}</button>;
   if (usingCapture) {
     return (
-      <div class="note-preview shot" role="button" tabIndex={0} title={t('Show in the document')} onClick={go} onKeyDown={keys}>
-        <img class="note-shot" src={attachmentUrl(note.capture.uuid)} alt={t('Screenshot of the selected area')} draggable={false} />
+      <div class={`note-preview shot${open ? '' : ' folded'}`} role="button" tabIndex={0} title={t('Show in the document')} onClick={go} onKeyDown={keys}>
+        <img ref={box} class="note-shot" src={shot} alt={t('Screenshot of the selected area')} draggable={false} />
+        {more}
       </div>
     );
   }
-  const text = code ? sentText(note) : note.kind === 'rect' && !(note.quote || '').trim() ? t('Selected region') : (note.quote || '').replace('▏', '');
-  const lines = text.split('\n');
-  const long = lines.length > PREVIEW_LINES;
-  const shown = open || !long ? text : lines.slice(0, PREVIEW_LINES).join('\n');
   return (
     <div class="note-preview">
-      <div class={`note-preview-text${code ? ' code' : ''}${long && !open ? ' folded' : ''}`} data-kind={code ? 'code' : 'text'} role="button" tabIndex={0} title={t('Show in the document')} onClick={go} onKeyDown={keys}>{shown}</div>
-      {long && <button class="linkish note-preview-more" onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{open ? t('Collapse') : t('Expand')}</button>}
+      <div ref={box} class={`note-preview-text${code ? ' code' : ''}${open ? '' : ' folded'}`} data-kind={code ? 'code' : 'text'} role="button" tabIndex={0} title={t('Show in the document')} onClick={go} onKeyDown={keys}>{text}</div>
+      {more}
     </div>
   );
 }
@@ -265,7 +288,9 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   // What the Note sends (Code / PDF / Screenshot); the source quotation with its handles only for Code.
   const choices = noteQuoteChoices(note);
   const quoteAs = noteQuoteAs(note);
-  const sourceQuote = quoteAs === 'code';
+  // Code: a text or rectangle Note's source between handles; a point Note's source line with ▏.
+  const sourceQuote = quoteAs === 'code' && note.kind !== 'point';
+  const pointCode = quoteAs === 'code' && note.kind === 'point';
   // While a handle is pressed the header doesn't change: ⟲ Reset shows (or not) as at the press.
   const [pressedReset, setPressedReset] = useState(null); // null: not pressed; else whether Reset showed
   const showReset = sourceQuote && (pressedReset != null ? pressedReset : rangeAdjusted(note));
@@ -361,6 +386,11 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     updateNote(note.id, { quoteAs: as });
   };
   const choiceTitle = (as) => {
+    if (note.kind === 'point') {
+      if (as === 'code') return choices.code ? t('Send the source line, marked where you clicked') : note.mapping ? t('Looking up the TeX source…') : t('The place wasn’t found in the source');
+      if (as === 'pdf') return choices.pdf ? t('Send the text around the click as it appears in the PDF') : t('No extractable text in the selection');
+      return t('Send a screenshot of the line, marked where you clicked');
+    }
     if (as === 'code') return choices.code ? t('Send the TeX source of the selection') : note.mapping ? t('Looking up the TeX source…') : (note.sourceError || t('The TeX source of the selection was not found.'));
     if (as === 'pdf') return choices.pdf ? t('Send the text as it appears in the PDF') : t('No extractable text in the selection');
     return t('Send a screenshot of the selection');
@@ -451,6 +481,11 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     if (note.kind === 'rect' && !(note.quote && note.quote.trim())) return <span>{t('Selected region')}</span>;
     const q = note.quote || '';
     const words = (text, base) => <QuoteWords text={text} base={base} active={wordFocus != null ? wordFocus : firstWordOffset} onFocusWord={setWordFocus} />;
+    if (pointCode) {
+      const code = sentText(note);
+      const at = code.indexOf('▏');
+      return <span class="point-code">{code.slice(0, at)}<b class="caret-mark">▏</b>{code.slice(at + 1)}</span>;
+    }
     if (note.kind === 'point') {
       const [a = '', b = ''] = q.split('▏');
       return <span>“{words(a, 1)}<b class="caret-mark">▏</b>{words(b, 1 + a.length + 1)}”</span>;
@@ -465,7 +500,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
         onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) return; onToggle && onToggle(false); onLocate(note, {}); }}>
         <span class="note-num" style={{ background: color }}>{note.num}</span>
         <span class="note-loc-chip">{noteLocation(note)}</span>
-        <span class={`note-summary${sourceQuote ? ' source' : ''}`}>{usingCapture ? t('Screenshot') : sourceQuote ? sentText(note).replace(/\s+/g, ' ').slice(0, 80) : (note.kind === 'rect' && !note.quote ? t('Selected region') : `“${(note.quote || '').slice(0, 80)}”`)}</span>
+        <span class={`note-summary${sourceQuote ? ' source' : ''}`}>{usingCapture ? t('Screenshot') : sourceQuote || pointCode ? sentText(note).replace(/\s+/g, ' ').slice(0, 80) : (note.kind === 'rect' && !note.quote ? t('Selected region') : `“${(note.quote || '').slice(0, 80)}”`)}</span>
         {note.comment && <span class="note-q-hint">— {note.comment.slice(0, 40)}</span>}
         {(note.images || []).length > 0 && <span class="note-img-count muted small">· {t('{n} image(s)', { n: note.images.length })}</span>}
         <IconChevronRight size={16} class="chev" />
@@ -510,7 +545,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
         <button class="dot-btn red" title={t('Delete note')} aria-label={t('Delete note')} onClick={async (e) => { e.stopPropagation(); if (await confirmDeleteElements([note.id])) onDelete?.(); }}><IconClose size={13} /></button>
       </div>
       {mode === 'card'
-        ? <CardPreview note={note} code={sourceQuote && !!note.texSource} usingCapture={usingCapture} onOpen={() => onLocate(note, {})} />
+        ? <CardPreview note={note} code={(sourceQuote && !!note.texSource) || pointCode} usingCapture={usingCapture} onOpen={() => onLocate(note, {})} />
         : sourceQuote
         ? <SourceQuote note={note} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip} onPress={(on) => setPressedReset(on ? rangeAdjusted(note) : null)}
             words={(text, base) => <QuoteWords text={text} base={base} active={wordFocus != null ? wordFocus : firstWordOffset} onFocusWord={setWordFocus} />}

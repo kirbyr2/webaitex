@@ -34,6 +34,7 @@ const { STRINGS, LANGUAGES, normalizeLanguage, pickLanguage, translate } = requi
 const { createStore } = require('./store');
 const { desktopConfigDir } = require('./paths');
 const { setupBackground } = require('./background');
+const { handleSecondLaunch, bringToFront } = require('./launch');
 const { setupProjects } = require('./projects');
 const { createVersionTracker } = require('./versions');
 const { appDialog, copiedDialog, AGENT_PROMPT } = require('./compat');
@@ -298,7 +299,7 @@ function createApp() {
    * near: the window to offset from; bounds/state: a replaced window's place;
    * list: what the server list shows ({ error, edit, focus }).
    */
-  function createWindow({ serverId = null, near = null, bounds = null, maximized = false, fullscreen = false, list = null } = {}) {
+  function createWindow({ serverId = null, near = null, bounds = null, maximized = false, fullscreen = false, list = null, front = false } = {}) {
     let b = bounds;
     if (!b) {
       const prev = near && !near.isDestroyed() ? near.getBounds() : null;
@@ -321,7 +322,9 @@ function createApp() {
     const entry = registry.get(id);
     if (maximized) win.maximize();
     if (fullscreen) win.setFullScreen(true);
-    win.once('ready-to-show', () => { win.show(); if (back && serverId) noticeOf(serverId).trigger(); });
+    // A second launch's window: shown and brought to the front at once (Windows allows that only briefly).
+    if (front) bringToFront(app, win);
+    win.once('ready-to-show', () => { if (!front) win.show(); if (back && serverId) noticeOf(serverId).trigger(); });
     updateTitle(entry);
     // The window list (macOS Window and Dock menus) shows the repository and server, not the page title.
     win.on('page-title-updated', (ev) => ev.preventDefault());
@@ -396,7 +399,7 @@ function createApp() {
     return next;
   }
   /** New Window, and opening the app: a window on the default server, or the server list without one. */
-  const newWindow = ({ near = focusedWin() } = {}) => createWindow({ serverId: servers.defaultId, near });
+  const newWindow = ({ near = focusedWin(), front = false } = {}) => createWindow({ serverId: servers.defaultId, near, front });
 
   // ---- the server manager (Manage Servers…, Root…): one window, not a server window
   let manager = null;
@@ -860,7 +863,7 @@ function createApp() {
   }
 
   // ---- start, the app icon, a second launch, quitting
-  /** The app icon, or a launch without a project: the last used window, else a new one. */
+  /** The macOS Dock icon (and a notification or tray Show with no window): the last used window, else a new one. */
   function activate() {
     const c = chooseForActivate({ windows: liveEntries() });
     if (c.kind === 'last') showEntry(registry.get(c.id));
@@ -869,13 +872,15 @@ function createApp() {
   // macOS: clicking the Dock icon.
   app.on('activate', () => { if (app.isReady() && linksReady) activate(); });
 
-  // A second launch: a project, a link, New Window, Copy WebAiTeX Link, or just the app icon.
+  // A second launch: a project, a link, New Window, Copy WebAiTeX Link, or just the app (a new window, in front).
   app.on('second-instance', (_e, argv, workingDirectory) => {
-    if (argv.includes('--new-window')) { newWindow(); return; }
-    if (projects.copyLinkFromArgv(argv, workingDirectory)) return;
-    const links = linksFromArgv(argv);
-    if (links.length) { if (linksReady) links.forEach((l) => openLink(l)); else earlyLinks.push(...links); return; }
-    if (!projects.secondInstance(argv, workingDirectory)) activate();
+    handleSecondLaunch(argv, workingDirectory, {
+      newWindow: () => newWindow({ front: true }),
+      copyLink: (a, cwd) => projects.copyLinkFromArgv(a, cwd),
+      links: linksFromArgv,
+      openLinks: (links) => { if (linksReady) links.forEach((l) => openLink(l)); else earlyLinks.push(...links); },
+      openProjects: (a, cwd) => projects.secondInstance(a, cwd),
+    });
   });
 
   app.whenReady().then(() => {
