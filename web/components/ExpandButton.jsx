@@ -7,6 +7,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { setDocHidden } from '../layoutmodes.js';
 import { IconMaximize } from './icons.jsx';
+import { hint } from '../hint.js';
 
 const KEY = 'webaitex.expandButton';
 const MARGIN = 8;
@@ -74,7 +75,7 @@ export function ExpandButton() {
   };
   return (
     <button ref={ref} class={`expand-doc-btn ${dragging ? 'dragging' : ''}`} data-action="show-doc"
-      title={t('Show the document workspace (drag to move this button)')} aria-label={t('Show document workspace')}
+      {...hint(`${t('Show the document workspace')}\n${t('Drag: {a}', { a: t('move this button') })}`)} aria-label={t('Show document workspace')}
       style={pos ? { right: `${pos.right}px`, bottom: `${pos.bottom}px` } : { right: '16px', bottom: '16px', visibility: 'hidden' }}
       onPointerDown={down}
       onClick={(e) => { if (e.detail === 0) setDocHidden(false); /* keyboard */ }}>

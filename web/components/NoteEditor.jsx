@@ -21,6 +21,7 @@ import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevro
 import { InlineSourceEditor } from './InlineSourceEditor.jsx';
 import { openLightbox } from './Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
+import { hint } from '../hint.js';
 
 /** Images pasted into an input (clipboard files). */
 export const pastedImages = (e) => [...(e.clipboardData?.files || [])].filter((f) => (f.type || '').startsWith('image/'));
@@ -496,7 +497,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   const sendTo = (a) => onSend(a);
   if (mode === 'card' && collapsed) {
     return (
-      <div ref={rootRef} class={`note-card collapsed ${picked ? 'picked el-selected' : ''} ${lifted ? 'lifted' : ''} ${gapBefore ? 'gap-before' : ''}`} data-note-id={note.id} title={t('Click to expand this Note')} {...dragProps} {...bodyGestures}
+      <div ref={rootRef} class={`note-card collapsed ${picked ? 'picked el-selected' : ''} ${lifted ? 'lifted' : ''} ${gapBefore ? 'gap-before' : ''}`} data-note-id={note.id} {...hint(`${t('Click: {a}', { a: t('expand this Note') })}\n${t('Drag: {a}', { a: t('move or reorder it') })}`)} {...dragProps} {...bodyGestures}
         onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) return; onToggle && onToggle(false); onLocate(note, {}); }}>
         <span class="note-num" style={{ background: color }}>{note.num}</span>
         <span class="note-loc-chip">{noteLocation(note)}</span>
@@ -519,7 +520,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
       // Image files (local or from the repository) attach to this Note.
       {...imageDropProps(owner)}
     >
-      <div class="note-head" {...dragProps} title={mode === 'popup' ? t('Click to hide this Note (drag to move it to another draft)') : t('Click to collapse this Note (drag to move or reorder it)')} onClick={(e) => {
+      <div class="note-head" {...dragProps} {...hint(mode === 'popup' ? `${t('Click: {a}', { a: t('hide this Note') })}\n${t('Drag: {a}', { a: t('move it to another draft') })}` : `${t('Click: {a}', { a: t('collapse this Note') })}\n${t('Drag: {a}', { a: t('move or reorder it') })}`)} onClick={(e) => {
         if (e.target.closest('button, .note-num, .note-head-loc, .note-head-actions')) return;
         // The card re-renders collapsed before the click bubbles on; its
         // "expand" handler must not see this click.

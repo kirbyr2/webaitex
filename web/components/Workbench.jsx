@@ -33,6 +33,7 @@ import { DocumentArea, reverseSync, forwardSync, syncMarkdown, syncHtml } from '
 import { viewerApis, editorApis } from '../panes.js';
 import { agentName } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
+import { hint } from '../hint.js';
 
 const ACTIVITY_MIME = 'application/x-webaitex-activity';
 
@@ -47,10 +48,10 @@ function SidebarEdgeStrip({ onMoveStart }) {
   const key = keyLabel(keyBinding('toggleSidebar'));
   const edge = swapped ? t('right') : t('left');
   const tip = autoHide
-    ? `${t('Pin the sidebar')} (${key})\n${t('Drag to move the sidebar to the other side.')}`
-    : `${t('Hide the sidebar')} (${key})\n${t('It then appears when you hover the {edge} edge of the window.', { edge })}\n${t('Drag to move the sidebar to the other side.')}`;
+    ? `${t('Pin the sidebar')} (${key})\n${t('Drag: {a}', { a: t('move the sidebar to the other side') })}`
+    : `${t('Hide the sidebar')} (${key})\n${t('It then appears when you hover the {edge} edge of the window.', { edge })}\n${t('Drag: {a}', { a: t('move the sidebar to the other side') })}`;
   return (
-    <button class={`sidebar-edge-strip ${autoHide ? 'auto' : 'pinned'}`} data-action="sidebar-pin" title={tip} aria-label={autoHide ? t('Pin the sidebar') : t('Hide the sidebar')} aria-pressed={!autoHide}
+    <button class={`sidebar-edge-strip ${autoHide ? 'auto' : 'pinned'}`} data-action="sidebar-pin" {...hint(tip)} aria-label={autoHide ? t('Pin the sidebar') : t('Hide the sidebar')} aria-pressed={!autoHide}
       onPointerDown={(e) => { if (e.button === 0) onMoveStart(e, { onClick: toggleSidebarPin }); }}
       onClick={(e) => { if (e.detail === 0) toggleSidebarPin(); /* keyboard; pointer clicks come from the move gesture */ }}>
       <span class="strip-grip" aria-hidden="true" />
@@ -162,7 +163,7 @@ function ActivityBar({ onMoveStart }) {
     return (drag.at < icons.length ? r.left - 2 : r.right + 1) - box.left + scrollRef.current.scrollLeft;
   })();
   return (
-    <div class={`activity-bar ${drag ? 'dragging-icon' : ''}`} role="tablist" title={t('Drag empty space here to the other side to swap the sidebar and the document')}
+    <div class={`activity-bar ${drag ? 'dragging-icon' : ''}`} role="tablist" {...hint(t('Drag to the other side: {a}', { a: t('swap the sidebar and the document') }))}
       onPointerDown={(e) => {
         // Empty background of the icon row (not an icon, the trash or the row's scrollbar) moves the sidebar.
         if (e.button !== 0 || window.innerWidth <= 760 || e.target.closest('button, .act-trash, .menu')) return;

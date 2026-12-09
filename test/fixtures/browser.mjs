@@ -182,6 +182,8 @@ export async function launchBrowser(exe = findChrome()) {
       },
       /** Mouse: move to (x, y) with no button (hover). */
       async mouseTo(x, y) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); },
+      /** A mouse wheel at (x, y); modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift. */
+      async wheel(x, y, deltaX, deltaY, modifiers = 0) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX, deltaY, modifiers }); },
       async hover(selector) {
         await toFront();
         const c = await page.center(selector);

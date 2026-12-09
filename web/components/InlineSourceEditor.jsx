@@ -57,7 +57,13 @@ export function InlineSourceEditor({ source, onClose, onSaved, target = null, at
       // prompt's caret) alone; one the user just opened or moved takes it.
       if (snip.writable && autoFocus) v.contentDOM.focus({ preventScroll: true });
       setFound({ ...hit, word: target && target.word });
-      if (box.current) box.current.scrollIntoView({ block: 'nearest' });
+      // Within the popup only (it scrolls inside when taller than the view); the document stays.
+      const pop = box.current && box.current.closest('.note-popup');
+      if (pop && pop.scrollHeight > pop.clientHeight) {
+        const r = box.current.getBoundingClientRect(), pr = pop.getBoundingClientRect();
+        if (r.bottom > pr.bottom) pop.scrollTop += Math.min(r.bottom - pr.bottom, r.top - pr.top);
+        else if (r.top < pr.top) pop.scrollTop -= pr.top - r.top;
+      }
     }, 30);
     return () => clearTimeout(h);
   }, [snip, at]);

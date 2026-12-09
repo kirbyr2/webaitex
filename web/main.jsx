@@ -5,6 +5,7 @@ import { useEffect } from 'preact/hooks';
 import 'katex/dist/katex.min.css';
 import './styles.css';
 import './tooltip.js';
+import './hint.js';
 import { api, live, setUnauthorizedHandler } from './api.js';
 import { initState, useStore, setState, getState } from './store.js';
 import { deviceLanguage, watchLanguage } from './i18n.js';

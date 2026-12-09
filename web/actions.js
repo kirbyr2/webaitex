@@ -355,7 +355,7 @@ export async function loadMarkdownCounts() {
     if (getState().repo?.path === repo.path) setState({ markdownCounts: r });
   } catch { /* signed out or gone */ }
 }
-/** Trimmed reading: the margins adjusted by hand, per PDF path (server/pdfmargins.js). */
+/** Trimmed reading: what is set for each PDF (its sides, edges set by hand), per path (server/pdfmargins.js); null until loaded. */
 export async function loadPdfMargins() {
   const repo = getState().repo;
   if (!repo || repo.directoryOnly) return;
@@ -364,7 +364,7 @@ export async function loadPdfMargins() {
     if (getState().repo?.path === repo.path) setState({ pdfMargins: r.margins || {} });
   } catch { /* signed out or gone */ }
 }
-/** Save one PDF's adjusted margins (null: back to the automatic ones), here and on every device. */
+/** Save what is set for one PDF (trim.js marginsRecord; null: nothing), here and on every device. */
 export async function savePdfMargins(rel, margins) {
   const s = getState();
   if (!s.repo || !rel) return;
@@ -619,7 +619,7 @@ export async function applyStateReset(repoPath) {
   lastSaved = '';
   savedParts = {};
   setState({
-    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, pdfMargins: {}, deletedFiles: {}, paperStatus: {},
+    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, pdfMargins: null, deletedFiles: {}, paperStatus: {},
     elementSelection: null, elementDrag: null, draftClose: null, activeNoteId: null, popupNoteId: null,
   });
   await openRepo(repoPath);
@@ -905,7 +905,48 @@ export function moveTab(fromId, toId) {
 
 const basename = (p) => p.split('/').pop();
 
-export async function openPath(rel, { line, view, anchor = null, background = false } = {}) {
+/**
+ * The open paper whose built PDF this is (its status's pdfRel), or null.
+ * (0.3.4 §6; papers not open are asked of the server: paperOfPdf.)
+ */
+export function openPaperOfPdf(rel, tabs, paperStatus) {
+  const t = (tabs || []).find((x) => x.type === 'paper' && paperStatus && paperStatus[x.root] && paperStatus[x.root].pdfRel === rel);
+  return t ? t.root : null;
+}
+
+/** The paper (root) whose build output this PDF is, or null: an open paper's pdfRel, else the SyncTeX file beside it. */
+async function paperOfPdf(rel) {
+  const s = getState();
+  const open = openPaperOfPdf(rel, s.tabs, s.paperStatus);
+  if (open) return open;
+  if (!s.repo) return null;
+  try { return (await api.post('/api/paper/of-pdf', { repo: s.repo.path, path: rel })).root || null; } catch { return null; }
+}
+
+/**
+ * A compiled PDF opened anywhere opens as its paper (0.3.4 §6): the paper's
+ * tab (reused when open), showing Preview (Split stays Split); `page` goes
+ * to that page, a `line` is a line of the main TeX file (forward SyncTeX).
+ */
+async function openPdfAsPaper(root, { line, page, background }) {
+  const before = getState().tabs.find((x) => x.type === 'paper' && x.root === root);
+  let tab = before;
+  if (before) {
+    // Open already: its tab as it is (the source file it shows stays), with the PDF showing.
+    if (before.view === 'tex') updateTab(before.id, { view: 'pdf' });
+    if (!background) activateTab(before.id);
+  } else tab = await openPath(root, { view: 'pdf', background });
+  if (!tab) return null;
+  const cur = () => getState().tabs.find((x) => x.id === tab.id) || tab;
+  if (line) {
+    const st = getState().paperStatus?.[root];
+    if (st && st.pdf) { const { forwardSync } = await import('./components/DocumentArea.jsx'); await forwardSync(cur(), root, line); }
+    else updateTab(tab.id, { view: 'split', texFile: root, reveal: { file: root, line, at: Date.now() } });
+  } else if (page) updateTab(tab.id, { page, pageFrac: 0, scrollRequest: { page, y: 0, top: true, at: Date.now() } });
+  return cur();
+}
+
+export async function openPath(rel, { line, view, anchor = null, page = null, background = false } = {}) {
   const s = getState();
   const lower = rel.toLowerCase();
   // DjVu: a desktop reader like the standalone PDF one.
@@ -934,10 +975,14 @@ export async function openPath(rel, { line, view, anchor = null, background = fa
     return tab;
   }
   if (lower.endsWith('.pdf')) {
-    const existing = s.tabs.find((x) => x.type === 'pdf' && x.path === rel && !x.independent);
-    if (existing) { if (!background) activateTab(existing.id); return existing; }
-    const tab = { id: newId('tab'), type: 'pdf', path: rel, title: basename(rel), page: 1, tool: 'normal', pinnedTool: 'normal', ...newViewPrefs('pdf'), ...savedPosition('pdf', rel) };
-    setState({ tabs: [...s.tabs, tab] });
+    const paper = await paperOfPdf(rel);
+    if (paper) return openPdfAsPaper(paper, { line, page, background });
+    // A plain PDF; `page` (a link's #page=N) goes to that page (also its starting place, should its view mount now).
+    const go = page ? { page, pageFrac: 0, scrollRequest: { page, y: 0, top: true, at: Date.now() } } : {};
+    const existing = getState().tabs.find((x) => x.type === 'pdf' && x.path === rel && !x.independent);
+    if (existing) { if (!background) activateTab(existing.id); if (page) updateTab(existing.id, go); return existing; }
+    const tab = { id: newId('tab'), type: 'pdf', path: rel, title: basename(rel), page: 1, tool: 'normal', pinnedTool: 'normal', ...newViewPrefs('pdf'), ...(page ? {} : savedPosition('pdf', rel)), ...go };
+    setState({ tabs: [...getState().tabs, tab] });
     if (!background) activateTab(tab.id);
     return tab;
   }

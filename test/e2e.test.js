@@ -481,6 +481,14 @@ test('switches are the accent blue, 2 × 1.1429 em with a 12/14 em knob, no tall
 async function openPdf(file, opts) {
   const page = await newPage(`${workbench()}&file=${encodeURIComponent(file)}`, opts);
   await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2', 20000);
+  // Settled: a two-sided PDF opened for the first time is aligned just after it shows (0.3.4).
+  let last = null;
+  for (let i = 0; i < 15; i++) {
+    const now = JSON.stringify(await page.eval(`[...document.querySelectorAll('.pdf-page')].map((e) => e.dataset.box || null)`));
+    if (now === last) break;
+    last = now;
+    await new Promise((r) => setTimeout(r, 400));
+  }
   return page;
 }
 const boxes = (page) => page.eval(`[...document.querySelectorAll('.pdf-page')].map((e) => e.dataset.box || null)`);
@@ -575,7 +583,8 @@ test('a click on a blue line shows that page break for now; another hides it aga
   await page.waitFor(`(() => { const b = document.querySelector('.pdf-page[data-page="3"]').dataset.box; return b && b.split(',')[1] === '0'; })()`);
   const shown2 = parseBox((await boxes(page))[1]);
   assert.ok(shown2.y + shown2.h > b2.y + b2.h + 50, 'page 2 shows its foot');
-  assert.equal(await page.eval('!!document.querySelector(\'.pdf-break[data-break="2"]\')'), false, 'nothing is hidden there now');
+  assert.equal(await page.eval('!!document.querySelector(\'.pdf-break[data-break="2"]:not(.open)\')'), false, 'nothing is hidden there now');
+  assert.ok(await page.eval('!!document.querySelector(\'.pdf-break.open[data-break="2"]\')'), 'a faint dashed line where it was');
   // The edge zone at that break hides it again.
   const r = await pageRect(page, 2);
   await page.clickAt(r.left + r.width / 2, r.bottom + 6);
@@ -686,9 +695,15 @@ test('SyncTeX both ways on a trimmed paper', { skip: skip || (!LATEXMK && 'latex
 /** Forget the margins adjusted by a test (also when it failed). */
 const resetMargins = (...files) => Promise.all(files.map((f) => fetch(`${base}/api/pdf/margins`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, path: f, margins: null }) })));
 
-test('dragging edges: oneside moves every page, twoside mirrors odd and even; kept after a reload, on another page and after a rebuild; Reset Margins', { skip }, async (t) => {
+test('dragging edges: oneside moves every page, twoside mirrors facing pages; kept after a reload, on another page and after a rebuild; Auto Trim Top and Bottom clears them', { skip }, async (t) => {
+  await resetMargins('book.pdf', 'article.pdf');
   t.after(() => resetMargins('book.pdf', 'article.pdf'));
   const page = await openPdf('book.pdf');
+  // Two-sided: aligned by itself on first opening (only the excess of the wider side margin goes).
+  await page.waitFor(`!!document.querySelector('[data-notice=align]')`, 15000);
+  for (let i = 0; i < 50 && !(savedMargins()['book.pdf'] || {}).sides; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(savedMargins()['book.pdf'], { sides: 'align', fixed: [] });
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box.split(',')[2] < 590`);
   const auto = (await boxes(page)).map((b) => b && parseBox(b));
   await scrollToPage(page, 3, 0.2);
   // Twoside: page 3's right edge (outer) 60 px outwards (inwards, a page never
@@ -717,21 +732,23 @@ test('dragging edges: oneside moves every page, twoside mirrors odd and even; ke
   await page.waitFor(`performance.getEntriesByType('resource').filter((e) => /\\/api\\/raw\\?.*book\\.pdf/.test(e.name)).some((e) => !${q(before)}.includes(e.name))`, 20000);
   await new Promise((res) => setTimeout(res, 1500));
   assert.equal((await boxes(page))[2], Object.values(after[2]).slice(0, 4).join(','));
-  // A drag that ends within the snap distance of the automatic edge is no adjustment.
-  // Reset Margins (only while adjusted).
-  await menuItem(page, 'reset-margins');
-  await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box === ${q(`${auto[2].x},${auto[2].y},${auto[2].w},${auto[2].h}`)}`);
+  // Auto Trim Top and Bottom: the full width, the edges set by hand gone (also on the other page); no Reset Margins.
+  await menuItem(page, 'trim-top-bottom');
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box.split(',')[2] >= 594.5`);
   await new Promise((res) => setTimeout(res, 300));
-  assert.equal(savedMargins()['book.pdf'], undefined);
+  assert.deepEqual(savedMargins()['book.pdf'], { sides: 'whole', fixed: [] });
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] .menu-toggle');
   await page.waitFor('!!document.querySelector("[data-action=trim-margins]")');
-  assert.equal(await page.eval('!!document.querySelector("[data-action=reset-margins]")'), false, 'no Reset Margins without an adjustment');
+  assert.deepEqual(await page.eval('[...document.querySelectorAll("[data-action=trim-margins], [data-action=trim-top-bottom], [data-action=trim-all-sides], [data-action=reset-margins]")].map((e) => [e.dataset.action, e.getAttribute("aria-checked")])'),
+    [['trim-margins', 'true'], ['trim-top-bottom', null], ['trim-all-sides', null]], 'one switch and two commands without check marks');
   await page.key('Escape', 'Escape', 27);
-  await other.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box === ${q(`${auto[2].x},${auto[2].y},${auto[2].w},${auto[2].h}`)}`);
+  await other.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box.split(',')[2] >= 594.5`);
 
-  // Oneside: page 2's left edge moves every page's.
+  // Oneside (after Auto Trim All Sides): page 2's left edge moves every page's.
   const art = await openPdf('article.pdf');
+  await menuItem(art, 'trim-all-sides');
+  await art.waitFor(`document.querySelector('.pdf-page[data-page="1"]').dataset.box.split(',')[0] > 50`);
   const a0 = (await boxes(art)).map((b) => b && parseBox(b));
   await art.eval(`document.querySelector('.pdf-page[data-page="2"]').scrollIntoView({ block: 'center' })`);
   const ar2 = await pageRect(art, 2);
@@ -747,7 +764,7 @@ test('dragging edges: oneside moves every page, twoside mirrors odd and even; ke
   await art.drag(ar3.left + 2, ar3.top + ar3.height / 2, ar3.left + 2 - (a1[1].x - a0[1].x) * s2 + 3, ar3.top + ar3.height / 2, 10);
   await art.waitFor(`document.querySelector('.pdf-page[data-page="1"]').dataset.box === ${q(`${a0[0].x},${a0[0].y},${a0[0].w},${a0[0].h}`)}`);
   await new Promise((res) => setTimeout(res, 300));
-  assert.equal(savedMargins()['article.pdf'], undefined, 'snapped back: no adjustment');
+  assert.deepEqual(savedMargins()['article.pdf'], { sides: 'auto', fixed: [] }, 'snapped back: no adjustment');
   // Inwards past the text: the edge is where it was put, on every page (line
   // numbers, a watermark); the text beyond it is cut.
   const ar4 = await pageRect(art, 2);
@@ -763,8 +780,12 @@ test('dragging edges: oneside moves every page, twoside mirrors odd and even; ke
   assert.deepEqual([...page.errors, ...other.errors, ...art.errors], []);
 });
 
-test('fit width with trimmed pages: a page that shows more (a wide figure, a page left whole) has the same scale, is wider and stays centred like the others', { skip }, async () => {
+test('fit width with trimmed pages: a page that shows more (a wide figure, a page left whole) has the same scale, is wider and stays centred like the others', { skip }, async (t) => {
+  t.after(() => resetMargins('mixed.pdf'));
   const page = await openPdf('mixed.pdf');
+  await menuItem(page, 'trim-all-sides');
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="4"]').dataset.box.split(',')[0] > 50`);
+  await new Promise((r) => setTimeout(r, 500));
   const geo = () => page.eval(`(() => { const sc = document.querySelector('.pdf-scroll'); const r = sc.getBoundingClientRect(); const mid = r.left + sc.clientWidth / 2; return { mid, width: sc.clientWidth, scrollable: sc.scrollWidth > sc.clientWidth, pages: [...document.querySelectorAll('.pdf-page')].map((e) => { const b = e.getBoundingClientRect(); const box = e.dataset.box ? e.dataset.box.split(',').map(Number) : null; return { w: b.width, mid: (b.left + b.right) / 2, scale: box ? b.width / box[2] : null }; }) }; })()`);
   const g = await geo();
   // Page 2 shows a wide figure and a margin note; page 3 (rotated) stays whole.
@@ -779,6 +800,8 @@ test('fit width with trimmed pages: a page that shows more (a wide figure, a pag
 });
 
 test('phone: a tap on a blue line shows the page break; a long press then a drag adjusts the margins; a swipe scrolls', { skip }, async (t) => {
+  await resetMargins('book.pdf');
+  await fetch(`${base}/api/pdf/margins`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, path: 'book.pdf', margins: { sides: 'auto', fixed: [] } }) });
   t.after(() => resetMargins('book.pdf'));
   const page = await openPdf('book.pdf', { phone: true });
   const auto = (await boxes(page)).map((b) => b && parseBox(b));
@@ -796,17 +819,19 @@ test('phone: a tap on a blue line shows the page break; a long press then a drag
   await page.waitFor(`document.querySelector('.pdf-scroll').scrollTop > ${top0 + 50}`);
   assert.equal((await boxes(page))[1], Object.values(auto[1]).slice(0, 4).join(','));
   // A long press, then a drag: the margins change.
+  await scrollToPage(page, 2, 0.3);
   const rr = await pageRect(page, 2);
   const line1 = await topLine(page);
-  const y = Math.max(rr.top, 0) + 120;
+  const y = Math.round(Math.max(rr.top, 0) + Math.min(rr.bottom - Math.max(rr.top, 0), 400) / 2); // within page 2, on screen
   await page.touchDrag(rr.right - 3, y, rr.right + 27, y, { hold: 700 });
+  // (Auto Trim All Sides: the right edge is trimmed, so it can move outwards.)
   await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box !== ${q(Object.values(auto[1]).slice(0, 4).join(','))}`);
   await new Promise((res) => setTimeout(res, 400));
   const line2 = await lineAt(page, line1);
   assert.ok(Math.abs(line2.d - line1.d) < 60, `it did not scroll: ${line1.d} → ${line2.d}`);
   await new Promise((res) => setTimeout(res, 300));
-  assert.ok(savedMargins()['book.pdf']);
-  await menuItem(page, 'reset-margins');
+  assert.ok(savedMargins()['book.pdf'].fixed.length);
+  await menuItem(page, 'trim-all-sides');
   await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box === ${q(Object.values(auto[1]).slice(0, 4).join(','))}`);
   assert.deepEqual(page.errors, []);
 });
@@ -2125,7 +2150,8 @@ test('phone layout: a space in the empty input accepts the suggestion, with no s
   const page = await suggestionPage({ phone: true });
   assert.equal(await page.eval('window.innerWidth <= 760'), true);
   assert.equal(await page.eval('document.querySelector(".agent-panel[data-agent=claude] .suggestion-key").textContent'), 'Space');
-  assert.equal(await page.eval('document.querySelector(".agent-panel[data-agent=claude] .suggestion-key").title'), 'Type a space or tap to accept');
+  // (A quick hint's text, for assistive technology; none is shown for touch.)
+  assert.equal(await page.eval('document.querySelector(".agent-panel[data-agent=claude] .suggestion-key").getAttribute("aria-description")'), 'Type a space or tap to accept');
   assert.equal(await page.eval(`document.querySelector(${q(SUGGEST_TA)}).getAttribute('aria-label')`), `Message Claude. Suggested: ${SUGGESTED}. Type a space to accept.`);
   await page.type(' ');
   await page.waitFor(`document.querySelector(${q(SUGGEST_TA)}).value === ${q(SUGGESTED)}`);
@@ -2412,7 +2438,10 @@ test('pressing a handle moves nothing on screen: in a popup, near the top of the
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
   await resetMargins('notepaper/paper.pdf'); // an earlier test's drag may have moved an edge by hand, hiding the first line
   const page = await openNotePaper('text');
-  await scrollToPage(page, 1, 0); // the first line well inside the view, whatever an earlier test left
+  // The top of the view, whatever an earlier test left: no room for the browser's selection autoscroll
+  // (the first line is near the top of the view at full width).
+  await page.eval(`document.querySelector('.pdf-scroll').scrollTop = 0`);
+  await new Promise((r) => setTimeout(r, 400));
   await textNote(page, 'echo', 'echo', 'india');
   assert.equal(await popupQuote(page), 'echo foxtrot golf hotel india');
   await pressChecks(page, '.note-popup');
@@ -3311,4 +3340,325 @@ test('Settings → Shortcuts: a browser on Linux edits the Windows and Linux set
   assert.ok((await put({ set: 'mac', reset: true })).ok);
   assert.deepEqual(page.errors, []);
   await page.close();
+});
+
+// 0.3.4 §1: a Note popup is shown whole, over its selection when it must be.
+test('a Note popup that grows ("Edit code here") stays whole inside the PDF view, over its selection; back next to it when it shrinks; above Note marks in a Markdown preview', { skip: paperSkip }, async () => {
+  await buildPaper('popuppaper/paper.tex', POPUP_PAPER);
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`, { height: 560 });
+  await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Pivotword'))`, 20000);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+  await wordAt(page, 'Pivotword', 0.85);
+  const n = await wordNote(page, 'Pivotword');
+  assert.equal(n.popup.side, 'above');
+  assert.ok(n.popup.bottom <= n.sel.top - 9 && inside(n.popup, n.area), `next to the selection: ${JSON.stringify(n)}`);
+  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
+  await page.waitFor(`[...document.querySelectorAll('.note-popup .note-actions button')].some((b) => /Edit code here/.test(b.textContent) && !b.disabled)`, 15000);
+  await page.eval(`[...document.querySelectorAll('.note-popup .note-actions button')].find((b) => /Edit code here/.test(b.textContent)).click()`);
+  await page.waitFor(`!!document.querySelector('.note-popup .inline-src .cm-content')`, 15000);
+  await new Promise((r) => setTimeout(r, 500));
+  const open = await rectOf(page, '.note-popup');
+  const area = await rectOf(page, '.pdf-scroll');
+  const save = await page.eval(`(() => { const b = [...document.querySelectorAll('.note-popup .inline-src button')].find((x) => x.textContent === 'Save'); const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`);
+  const prompt = await rectOf(page, '.note-popup .note-input');
+  assert.ok(inside(open, area), `the popup is whole inside the view: ${JSON.stringify({ open, area })}`);
+  assert.ok(open.scrollH <= open.clientH + 1, `no scrolling inside: ${open.scrollH} > ${open.clientH}`);
+  assert.ok(inside(save, open) && inside(prompt, open), 'Save and the prompt are visible');
+  assert.ok(overlaps(open, n.sel), `it covers part of the selection: ${JSON.stringify({ open, sel: n.sel })}`);
+  // Closed again: back next to the selection.
+  await page.eval(`[...document.querySelectorAll('.note-popup .inline-src button')].find((x) => x.textContent === 'Cancel').click()`);
+  await page.waitFor(`!document.querySelector('.note-popup .inline-src')`);
+  await new Promise((r) => setTimeout(r, 300));
+  const closed = await rectOf(page, '.note-popup');
+  assert.ok(near(closed.bottom, n.popup.bottom, 2) && closed.bottom <= n.sel.top - 9, `back above the selection: ${JSON.stringify({ closed, before: n.popup })}`);
+  await page.key('Escape', 'Escape', 27);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+
+  // Markdown preview: a rectangle over most of the view; the popup is inside it, at its bottom, and above its tint.
+  fs.writeFileSync(path.join(repo, 'tall-notes.md'), `# Tall\n\n${Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} of a tall Markdown file, long enough to fill the view.`).join('\n\n')}\n`);
+  const md = await openPage(['tall-notes.md']);
+  await md.waitFor(`!!document.querySelector('.md-doc')`);
+  await md.eval(`(() => { for (const x of document.querySelectorAll('[data-md-toolbar]')) x.removeAttribute('data-md-toolbar'); const tb = [...document.querySelectorAll('.toolbar')].find((t) => t.querySelector('[data-tool=rect]')); tb.setAttribute('data-md-toolbar', ''); })()`);
+  await md.click('[data-md-toolbar] [data-tool=rect]');
+  const a = await rectOf(md, '.md-scroll');
+  await md.drag(a.left + 60, a.top + 6, a.right - 60, a.bottom - 6, 12);
+  await md.waitFor(`!!document.querySelector('.note-popup') && getComputedStyle(document.querySelector('.note-popup')).visibility === 'visible'`, 15000);
+  const p = await rectOf(md, '.note-popup');
+  const r = await rectOf(md, '.md-note-rect');
+  assert.equal(p.side, 'inside', JSON.stringify({ p, r, a }));
+  assert.ok(inside(p, a) && p.bottom <= Math.min(r.bottom, a.bottom) - 7, `inside the selection, at its bottom: ${JSON.stringify({ p, r, a })}`);
+  const onTop = await md.eval(`(() => { const p = document.querySelector('.note-popup').getBoundingClientRect(); return [[p.left + 6, p.top + 3], [p.right - 6, p.top + 3], [p.left + 6, p.bottom - 3]].every(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.note-popup')); })()`);
+  assert.ok(onTop, 'the popup is above the rectangle’s tint and the marks');
+  await md.key('Escape', 'Escape', 27);
+  assert.deepEqual(md.errors, []);
+  await md.close();
+  fs.rmSync(path.join(repo, 'tall-notes.md'), { force: true });
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+// 0.3.4 §2: one switch and two one-time Auto Trim commands; two-sided layouts aligned once by themselves.
+const hintText = (page) => page.eval(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden ? h.innerText : null; })()`);
+const putMargins = (file, margins) => fetch(`${base}/api/pdf/margins`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, path: file, margins }) });
+test('margins: sides whole at first; Auto Trim All Sides narrows the pages, Auto Trim Top and Bottom restores the width, either turns the switch on; blue lines on trimmed sides; a two-sided document aligned once, with Undo', { skip }, async (t) => {
+  await resetMargins('article.pdf', 'book.pdf');
+  t.after(() => resetMargins('article.pdf', 'book.pdf'));
+  // One-sided, first time on: the page on screen is as wide as with the switch off.
+  const page = await openPdf('article.pdf');
+  const w = () => page.eval(`document.querySelector('.pdf-page[data-page="2"]').getBoundingClientRect().width`);
+  const wOn = await w();
+  await menuItem(page, 'trim-margins');
+  await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(Math.abs((await w()) - wOn) < 1, `the same width: ${wOn} ${await w()}`);
+  // A command with the switch off turns it on (and trims at once).
+  await page.key('Escape', 'Escape', 27);
+  await menuItem(page, 'trim-all-sides');
+  await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[0] > 50`);
+  assert.deepEqual(savedMargins()['article.pdf'], { sides: 'auto', fixed: [] });
+  // A trimmed side: the blue line; scale fit width: the text is larger.
+  assert.ok((await page.eval(`getComputedStyle(document.querySelector('.pdf-page[data-page="2"] .pdf-edge.left'), '::after').opacity`)) === '1');
+  await menuItem(page, 'trim-top-bottom');
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[0] === '0'`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(Math.abs((await w()) - wOn) < 1, 'Auto Trim Top and Bottom: the full width again');
+  assert.deepEqual(savedMargins()['article.pdf'], { sides: 'whole', fixed: [] });
+  // An untrimmed side shows no line until the pointer comes near it; then its quick hint.
+  const op = () => page.eval(`getComputedStyle(document.querySelector('.pdf-page[data-page="2"] .pdf-edge.right'), '::after').opacity`);
+  assert.equal(await op(), '0');
+  await page.key('Escape', 'Escape', 27);
+  await scrollToPage(page, 2, 0.3);
+  const r = await pageRect(page, 2);
+  await page.mouseTo(r.right - 2, r.top + r.height * 0.6);
+  await page.mouseTo(r.right - 1, r.top + r.height * 0.6 + 2);
+  await page.waitFor(`getComputedStyle(document.querySelector('.pdf-page[data-page="2"] .pdf-edge.right'), '::after').opacity !== '0'`);
+  const tip = await page.waitFor(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden && h.innerText; })()`, 2000);
+  assert.match(tip, /^Drag: trim the side margins/);
+  await page.mouseTo(r.left + r.width / 2, r.top + r.height * 0.6);
+  await page.waitFor(`getComputedStyle(document.querySelector('.pdf-page[data-page="2"] .pdf-edge.right'), '::after').opacity === '0'`);
+  assert.equal(await hintText(page), null);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+
+  // Two-sided: aligned by itself on first opening, with a notice that goes by itself; the text columns of facing pages line up.
+  const book = await openPdf('book.pdf');
+  await book.waitFor(`!!document.querySelector('[data-notice=align]')`, 15000);
+  assert.match(await book.eval(`document.querySelector('[data-notice=align]').textContent`), /Two-sided layout detected/);
+  await book.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[2] < 590`);
+  const columns = () => book.eval(`[1, 2].map((n) => { const s = [...document.querySelectorAll('.pdf-page[data-page="' + (n + 1) + '"] .textLayer span')].filter((x) => x.textContent.trim().length > 20).map((x) => x.getBoundingClientRect().left); return Math.min(...s); })`);
+  await scrollToPage(book, 2, 0.3);
+  const [c2, c3] = await columns();
+  assert.ok(Math.abs(c2 - c3) < 3, `facing pages' text lines up: ${c2} ${c3}`);
+  await book.waitFor(`!document.querySelector('[data-notice=align]')`, 8000);
+  // Undo (from a fresh notice: reopen with the decision forgotten): the full width, and it doesn't align again.
+  await book.close();
+  await resetMargins('book.pdf');
+  const again = await openPdf('book.pdf');
+  await again.waitFor(`!!document.querySelector('[data-notice=align] [data-action=undo-align]')`, 15000);
+  // (The browser's "open in the app" banner may lie over it at this window size.)
+  await again.eval(`document.querySelector('[data-notice=align] [data-action=undo-align]').click()`);
+  await again.waitFor(`!document.querySelector('[data-notice=align]')`);
+  await again.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[2] >= 594.5`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(savedMargins()['book.pdf'], { sides: 'whole', fixed: [] });
+  await again.goto(`${workbench()}&file=book.pdf`);
+  await again.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2', 20000);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await again.eval(`!!document.querySelector('[data-notice=align]')`), false, 'not again');
+  assert.ok((await boxes(again)).every((b) => !b || parseBox(b).w >= 594.5), 'still the full width');
+  // Auto Trim All Sides on the two-sided book: the facing pages' text lines up too.
+  await menuItem(again, 'trim-all-sides');
+  await again.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[2] < 500`);
+  await scrollToPage(again, 2, 0.3);
+  const [d2, d3] = await again.eval(`[1, 2].map((n) => { const s = [...document.querySelectorAll('.pdf-page[data-page="' + (n + 1) + '"] .textLayer span')].filter((x) => x.textContent.trim().length > 20).map((x) => x.getBoundingClientRect().left); return Math.min(...s); })`);
+  assert.ok(Math.abs(d2 - d3) < 3, `facing pages' text lines up: ${d2} ${d3}`);
+  assert.deepEqual(again.errors, []);
+});
+
+// 0.3.4 §3: the page break explains itself on hover, like the cursor.
+test('page break: a quick hint on hover (the same zone as the ns-resize cursor); a click opens it with a dashed line, "Click: hide them again", a second click closes it; a drag still moves the margin', { skip }, async (t) => {
+  await resetMargins('article.pdf');
+  t.after(() => resetMargins('article.pdf'));
+  const page = await openPdf('article.pdf');
+  await scrollToPage(page, 1, 0.6);
+  const r = await pageRect(page, 1);
+  const x = r.left + r.width / 2;
+  // On the page side of the zone (2 px inside page 1), where only the cursor changed before.
+  await page.mouseTo(x, r.bottom - 6);
+  await page.mouseTo(x, r.bottom - 2);
+  const t0 = Date.now();
+  const tip = await page.waitFor(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden && h.innerText; })()`, 2000);
+  assert.ok(Date.now() - t0 < 700, `within half a second: ${Date.now() - t0} ms`);
+  assert.ok(await page.eval(`document.querySelector('.pdf-scroll').classList.contains('edge-ns')`), 'the same zone as the cursor');
+  assert.equal(tip, 'Margins and page headers are hidden here\nClick: show them here\nDrag up or down: adjust the top and bottom margins (every page)');
+  assert.equal(await page.eval(`document.querySelector('.hint-tip b').textContent`), 'Click:');
+  assert.equal(await page.eval(`document.querySelector('.pdf-break[data-break="1"]').hasAttribute('title')`), false, 'no native tooltip');
+  // Click: open, with a dashed line and its own hint.
+  await page.clickAt(x, r.bottom + 6);
+  await page.waitFor(`!!document.querySelector('.pdf-break.open[data-break="1"]')`);
+  assert.equal(await page.eval(`getComputedStyle(document.querySelector('.pdf-break.open'), '::after').borderTopStyle`), 'dashed');
+  const r2 = await pageRect(page, 1);
+  await page.mouseTo(x, r2.bottom + 5);
+  await page.mouseTo(x, r2.bottom + 6);
+  assert.equal(await page.waitFor(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden && h.innerText; })()`, 2000), 'Click: hide them again');
+  await page.clickAt(x, r2.bottom + 6);
+  await page.waitFor(`!document.querySelector('.pdf-break.open[data-break="1"]') && !!document.querySelector('.pdf-break[data-break="1"]')`);
+  // A drag still moves the margin (every page), and its start hides the hint.
+  const b0 = (await boxes(page)).map((b) => b && parseBox(b));
+  const r3 = await pageRect(page, 1);
+  await page.mouseTo(x, r3.bottom - 2);
+  await page.waitFor(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden; })()`, 2000);
+  await page.drag(x, r3.bottom - 2, x, r3.bottom + 28, 10);
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box !== ${q(Object.values(b0[1]).slice(0, 4).join(','))}`);
+  assert.equal(await hintText(page), null, 'gone when the drag started');
+  assert.deepEqual(savedMargins()['article.pdf'].fixed, ['b']);
+  assert.deepEqual(page.errors, []);
+});
+
+// 0.3.4 §5: a horizontal scroll bar at the bottom of the PDF view.
+test('horizontal scroll bar: at twice fit width it shows at the bottom of the view and goes after the pointer leaves; the wheel over it and Shift+wheel anywhere move sideways; its thumb drags; never at fit width', { skip }, async (t) => {
+  await resetMargins('article.pdf');
+  t.after(() => resetMargins('article.pdf'));
+  const page = await openPdf('article.pdf');
+  const geo = () => page.eval(`(() => { const sc = document.querySelector('.pdf-scroll'); const v = sc.closest('.pdf-viewer').getBoundingClientRect(); return { left: sc.scrollLeft, top: sc.scrollTop, over: sc.scrollWidth > sc.clientWidth + 1, x: v.left + v.width / 2, bottom: v.bottom, mid: v.top + v.height / 2, shown: !!document.querySelector('.hscroll.shown'), bar: !!document.querySelector('[data-hscroll]'), hidden: v.bottom - sc.getBoundingClientRect().top - sc.clientHeight }; })()`);
+  let g = await geo();
+  assert.equal(g.over, false);
+  await page.mouseTo(g.x, g.bottom - 5);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await geo()).bar, false, 'at fit width: no bar');
+  // Ctrl+wheel: twice fit width.
+  await page.wheel(g.x, g.mid, 0, -280, 2);
+  await page.waitFor(`(() => { const sc = document.querySelector('.pdf-scroll'); return sc.scrollWidth > sc.clientWidth * 1.8; })()`);
+  await new Promise((r) => setTimeout(r, 500));
+  g = await geo();
+  assert.ok(Math.abs(g.hidden) <= 1, `the native horizontal bar takes no room (it is below the view): ${g.hidden}`);
+  // The pointer at the bottom: the bar; away: gone a little later.
+  await page.mouseTo(g.x, g.mid);
+  await page.mouseTo(g.x, g.bottom - 5);
+  await page.waitFor(`!!document.querySelector('.hscroll.shown')`, 2000);
+  const tip = await page.waitFor(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden && h.innerText; })()`, 2000);
+  assert.equal(tip, 'Drag: move sideways\nWheel here: move sideways\nShift+wheel: move sideways anywhere');
+  // The wheel over the bar: sideways.
+  g = await geo();
+  await page.wheel(g.x, g.bottom - 5, 0, 120);
+  await page.waitFor(`document.querySelector('.pdf-scroll').scrollLeft > ${g.left + 50}`);
+  assert.equal((await geo()).top, g.top, 'not up or down');
+  // In the middle of the page: up and down.
+  g = await geo();
+  await page.mouseTo(g.x, g.mid);
+  await page.wheel(g.x, g.mid, 0, 120);
+  await page.waitFor(`document.querySelector('.pdf-scroll').scrollTop > ${g.top + 50}`);
+  assert.equal((await geo()).left, g.left);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal((await geo()).shown, false, 'gone after the pointer left');
+  // Shift+wheel in the middle: sideways (and no Note).
+  g = await geo();
+  await page.keyDown('Shift', 'ShiftLeft', 16, { modifiers: 8 });
+  await page.wheel(g.x, g.mid, 0, -120, 8);
+  await page.keyUp('Shift', 'ShiftLeft', 16);
+  await page.waitFor(`document.querySelector('.pdf-scroll').scrollLeft < ${g.left - 50}`);
+  assert.equal((await geo()).top, g.top);
+  assert.equal(await page.eval(`!!document.querySelector('.note-popup')`), false, 'Shift (a Note gesture key) did not take it');
+  // Dragging the thumb.
+  await page.mouseTo(g.x, g.bottom - 5);
+  await page.waitFor(`!!document.querySelector('.hscroll.shown')`, 2000);
+  g = await geo();
+  const th = await page.eval(`(() => { const r = document.querySelector('.hscroll-thumb').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await page.drag(th.x, th.y, th.x + 120, th.y, 8);
+  await page.waitFor(`document.querySelector('.pdf-scroll').scrollLeft > ${g.left + 100}`);
+  assert.equal((await geo()).top, g.top);
+  assert.deepEqual(page.errors, []);
+});
+
+// 0.3.4 §4: quick hints for hidden actions.
+test('quick hints: the Build button\'s within half a second, labels bold, no title; straight to Send at once; a press hides it; touch shows nothing; a plain button keeps its title', { skip: paperSkip }, async () => {
+  const page = await openNotePaper('normal');
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await page.waitFor('!!document.querySelector(".agent-panel[data-agent=claude] [data-action=send]")');
+  await page.mouseTo(5, 300);
+  await new Promise((r) => setTimeout(r, 600));
+  const tipNow = `(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden ? h.innerText : null; })()`;
+  const center = (sel) => page.eval(`(() => { const r = document.querySelector(${q(sel)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  const build = await center('.build-btn');
+  assert.equal(await page.eval(`document.querySelector('.build-btn').hasAttribute('title')`), false, 'no native tooltip');
+  assert.match(await page.eval(`document.querySelector('.build-btn').getAttribute('aria-description')`), /^Left-click: build this paper/);
+  await page.mouseTo(build.x - 3, build.y);
+  const t0 = Date.now();
+  await page.mouseTo(build.x, build.y);
+  const tip = await page.waitFor(tipNow, 2000);
+  assert.ok(Date.now() - t0 < 700, `within half a second: ${Date.now() - t0} ms`);
+  assert.equal(tip, 'Left-click: build this paper\nRight-click: open the build menu');
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.hint-tip b')].map((b) => b.textContent)`), ['Left-click:', 'Right-click:']);
+  // Straight to the Send button: its hint at once.
+  const send = await center('.agent-panel[data-agent=claude] [data-action=send]');
+  await page.mouseTo(send.x, send.y);
+  const t1 = Date.now();
+  const sendTip = await page.waitFor(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden && /open send options/.test(h.innerText) && h.innerText; })()`, 2000);
+  assert.ok(Date.now() - t1 < 150, `at once: ${Date.now() - t1} ms`);
+  assert.match(sendTip, /^Left-click: .*\nRight-click: open send options$/);
+  // A press hides it (and it stays hidden while the pointer stays).
+  await page.mouseDown(send.x, send.y, { button: 'right' });
+  await page.mouseUp(send.x, send.y, { button: 'right' });
+  await page.waitFor(`${tipNow} === null`, 1000);
+  await page.key('Escape', 'Escape', 27);
+  await new Promise((r) => setTimeout(r, 500));
+  // Touch: nothing.
+  await page.mouseTo(10, 10);
+  await new Promise((r) => setTimeout(r, 500));
+  const box = await center('.page-input');
+  await page.tap(box.x, box.y);
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(await page.eval(tipNow), null, 'no hint for touch');
+  // A plain button keeps its title (the usual tooltip).
+  assert.equal(await page.eval(`document.querySelector('[data-action=hide-doc]').getAttribute('title')`), 'Hide document workspace');
+  assert.equal(await page.eval(`document.querySelector('[data-action=hide-doc]').hasAttribute('data-hint')`), false);
+  assert.deepEqual(page.errors, []);
+});
+
+// 0.3.4 §6: a compiled PDF opens as its paper.
+test('a reply link to a paper\'s built PDF activates that paper\'s tab in Preview (no second tab); with the paper closed it opens one paper tab; #page=N reaches its page in a plain PDF', { skip: paperSkip }, async () => {
+  const page = await openNotePaper('normal');
+  const tabs = () => page.eval(`[...document.querySelectorAll('[data-tab-id]')].map((e) => e.querySelector('.tab-title, .tab-name')?.textContent || e.textContent.trim())`);
+  const view = () => page.eval(`(document.querySelector('[data-view][aria-selected=true]') || {}).dataset?.view || null`);
+  // The paper in Source, then another file in front.
+  await page.click('[data-view=tex]');
+  await page.waitFor(`document.querySelector('[data-view=tex]').getAttribute('aria-selected') === 'true'`);
+  await sendToClaude(page, `See [the PDF](<${repo}/notepaper/paper.pdf#page=1>), [page 3](article.pdf#page=3) and [line 5](notepaper/paper.pdf:5).`);
+  await page.waitFor('document.querySelectorAll(".msg.user .user-md a.file-ref").length === 3');
+  await idle(page);
+  // A plain PDF at its page.
+  await page.click('.msg.user .user-md a.file-ref[data-file-ref="article.pdf#page=3"]');
+  await page.waitFor(`/article\\.pdf/.test((document.querySelector('[data-tab-id][aria-selected=true]') || {}).textContent || '')`);
+  await page.waitFor(`document.querySelector('.page-input') && document.querySelector('.page-input').value === '3'`, 15000);
+  const before = await tabs();
+  // The built PDF: the paper's tab, in Preview; no new tab.
+  const link = `${repo}/notepaper/paper.pdf#page=1`;
+  await page.click(`.msg.user .user-md a.file-ref[data-file-ref=${q(link)}]`);
+  await page.waitFor(`/paper\\.tex/.test((document.querySelector('[data-tab-id][aria-selected=true]') || {}).textContent || '')`);
+  await page.waitFor(`document.querySelector('[data-view=pdf]') && document.querySelector('[data-view=pdf]').getAttribute('aria-selected') === 'true'`);
+  assert.deepEqual(await tabs(), before, 'no second tab');
+  assert.ok(!(await tabs()).some((x) => /paper\.pdf/.test(x)));
+  // A line of the PDF: a line of the main file (forward SyncTeX: highlighted in the PDF).
+  await page.click('.msg.user .user-md a.file-ref[data-file-ref="notepaper/paper.pdf:5"]');
+  await page.waitFor(`!!document.querySelector('.pdf-page[data-page="1"] .pdf-hl-sync')`, 10000);
+  assert.deepEqual(await tabs(), before);
+  // Closed: the same link opens one paper tab (in Preview).
+  // (Other tests may have left other papers named paper.tex open: this one is told by its tab id.)
+  const papers = `[...document.querySelectorAll('[data-tab-id]')].filter((e) => /paper\\.tex/.test(e.textContent)).length`;
+  const n = await page.eval(papers);
+  const closed = await page.eval(`document.querySelector('[data-tab-id][aria-selected=true]').dataset.tabId`);
+  await page.eval(`document.querySelector('[data-tab-id][aria-selected=true] .tab-close').click()`);
+  await page.waitFor(`!document.querySelector('[data-tab-id=${q(closed)}]')`);
+  assert.equal(await page.eval(papers), n - 1);
+  await page.click(`.msg.user .user-md a.file-ref[data-file-ref=${q(link)}]`);
+  await page.waitFor(`${papers} === ${n}`);
+  await page.waitFor(`/paper\\.tex/.test((document.querySelector('[data-tab-id][aria-selected=true]') || {}).textContent || '')`);
+  await page.waitFor(`document.querySelector('[data-view=pdf]') && document.querySelector('[data-view=pdf]').getAttribute('aria-selected') === 'true'`);
+  assert.ok(!(await tabs()).some((x) => /paper\.pdf/.test(x)), 'not a plain PDF tab');
+  assert.equal(await view(), 'pdf');
+  assert.deepEqual(page.errors, []);
 });

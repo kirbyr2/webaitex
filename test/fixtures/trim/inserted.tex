@@ -1,0 +1,16 @@
+% Trimmed reading fixture: a twoside book with a page inserted in the middle
+% (a blank page that keeps its page number for the next one), so from there on
+% the pages with the inner margin on the left have even PDF indices.
+\documentclass{book}
+\usepackage{lipsum}
+\begin{document}
+\chapter{Margins}
+\section{Before}
+\lipsum[1-9]
+\newpage
+\thispagestyle{empty}\mbox{}
+\newpage
+\addtocounter{page}{-1}
+\section{After}
+\lipsum[10-22]
+\end{document}

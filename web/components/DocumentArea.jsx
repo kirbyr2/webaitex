@@ -41,6 +41,7 @@ export { syncMarkdown } from './MarkdownTab.jsx';
 export { syncHtml } from './HtmlTab.jsx';
 import { HtmlTab } from './HtmlTab.jsx';
 import { DjvuTab } from '../djvu/DjvuTab.jsx';
+import { hint } from '../hint.js';
 
 const TAB_MIME = 'application/x-webaitex-tab';
 
@@ -119,7 +120,7 @@ export function TabBar() {
               onDragOver={(e) => { if (draggingTab) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
               onDrop={(e) => { e.preventDefault(); if (draggingTab && draggingTab !== tab.id) moveTab(draggingTab, tab.id); draggingTab = null; }}
               onClick={() => activateTab(tab.id)} onAuxClick={(e) => { if (e.button === 1) closeTab(tab.id); }} onContextMenu={(e) => tabMenu(e, tab)}
-              title={`${tab.root || tab.path}\n${clickTip(t('show this tab'), t('move, reveal, copy the path or close other tabs'))}`}>
+              {...hint(`${tab.root || tab.path}\n${clickTip(t('show this tab'), t('move, reveal, copy the path or close other tabs'))}`)}>
               {side && <span class="tab-side" aria-label={side === 'left' ? t('Left pane') : t('Right pane')}>{side === 'left' ? '◧' : '◨'}</span>}
               <span class={`tab-title${tabFiles(tab).some((p) => deleted[p]) ? ' deleted' : ''}`}>{tab.title}</span>
               <button class="tab-close" title={t('Close {name}', { name: tab.title })} aria-label={t('Close {name}', { name: tab.title })} onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}><IconClose size={14} /></button>
@@ -234,6 +235,8 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
   // Trimmed reading: on per view; margins adjusted by hand belong to the PDF (every device).
   const trim = useStore((s) => viewPref(tab, 'trimMargins', s) !== false);
   const margins = useStore((s) => (pdfPath && s.pdfMargins ? s.pdfMargins[pdfPath] || null : null));
+  // Until the repository's are loaded, a first opening is not decided (the automatic alignment waits).
+  const marginsReady = useStore((s) => !!s.pdfMargins);
   // The return position (per tab, see returnpos.js) and the Return button's display.
   const saved = useReturn(tab.id);
   const [btnAt, setBtnAt] = useState(null);
@@ -303,6 +306,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
         positionId={tab.id}
         trim={trim}
         margins={margins}
+        marginsReady={marginsReady}
         onMargins={pdfPath ? (m) => savePdfMargins(pdfPath, m) : null}
       />
       </div>

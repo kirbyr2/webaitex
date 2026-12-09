@@ -31,6 +31,7 @@ import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../sh
 import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';
 import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
+import { hint } from '../hint.js';
 
 
 function timeAgo(ms) {
@@ -306,7 +307,7 @@ function ModelSelector({ agent, sessionId }) {
   const factor = r.fast ? speedFactor(r.tier) : null;
   return (
     <div class="picker model-picker">
-      <button class={`picker-btn model-btn agent-${agent}`} title={`${label} · ${speedLabel}\n${clickTip(t('open model, effort and speed settings'), t('open the full model list'))}`} aria-label={t('Model: {m}, effort: {e}, {s}', { m: r.modelName, e: effortLabel(r.effort), s: speedLabel })} aria-haspopup="dialog" aria-expanded={open}
+      <button class={`picker-btn model-btn agent-${agent}`} {...hint(`${label} · ${speedLabel}\n${clickTip(t('open model, effort and speed settings'), t('open the full model list'))}`)} aria-label={t('Model: {m}, effort: {e}, {s}', { m: r.modelName, e: effortLabel(r.effort), s: speedLabel })} aria-haspopup="dialog" aria-expanded={open}
         onClick={() => { setOpen(!open); setList(false); if (!open) refreshModels(agent); }}
         onContextMenu={(e) => { e.preventDefault(); setOpen(true); setList(true); refreshModels(agent); }}>
         <span class="ellipsis">{label} ·</span>
@@ -600,7 +601,7 @@ function SessionRow({ s, agent, selected, detail, editing, onOpen, onEdit, onRen
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <div role="button" tabIndex={0} class={`session-item ${selected ? 'sel' : ''} ${s.pinned ? 'pinned' : ''}`} data-session={s.id} data-id={s.id}
-      title={clickTip(t('continue this conversation'), t('pin, rename, copy the resume command, open its repository or hide it'))}
+      {...hint(clickTip(t('continue this conversation'), t('pin, rename, copy the resume command, open its repository or hide it')))}
       onContextMenu={onMenu}
       onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(); } if (e.key === 'F2') { e.preventDefault(); onEdit(); } }}
       // The second press of a double-click cancels the pending open at once, and
@@ -973,8 +974,8 @@ export function AgentPanel({ agent }) {
             </span>
           )}
           <div class={`split-btn send-${agent}`} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!sending) setMenu(true); }}>
-            <button class="btn primary main" data-action="send" disabled={sending || foreign} data-send-state={sendState.kind} title={clickTip(sendState.tip, t('open send options'))} onClick={onSend}>{sendState.label}</button>
-            <button class="btn primary arrow" disabled={sending} title={clickTip(t('open send options'), t('open send options'))} aria-label={t('More send options')} aria-haspopup="menu" onClick={() => setMenu(!menu)}><IconChevronDown size={14} /></button>
+            <button class="btn primary main" data-action="send" disabled={sending || foreign} data-send-state={sendState.kind} {...hint(clickTip(sendState.tip, t('open send options')))} onClick={onSend}>{sendState.label}</button>
+            <button class="btn primary arrow" disabled={sending} {...hint(clickTip(t('open send options'), t('open send options')))} aria-label={t('More send options')} aria-haspopup="menu" onClick={() => setMenu(!menu)}><IconChevronDown size={14} /></button>
             <Popover open={menu} onClose={() => setMenu(false)} className="send-menu">
               {menuItems().map((it) => (it.sub || it.openAt
                 ? <button key={it.label} class="pop-item" data-action={it.action} disabled={it.disabled} title={it.title} aria-haspopup="menu" onClick={(e) => { setMenu(false); const r = e.currentTarget.getBoundingClientRect(); const at = { x: r.left, y: r.top }; setTimeout(() => (it.openAt ? it.openAt(at) : openContextMenu(at, [{ heading: t('Merge into another draft') }, ...it.sub()], { label: t('Merge into another draft') })), 0); }}>{it.label} ›</button>

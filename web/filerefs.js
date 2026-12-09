@@ -1,5 +1,5 @@
 // Links to repository files in agent replies (rendered by markdown.js as
-// <a class="file-ref" data-file-ref="path[:line][#L12|#anchor]">).
+// <a class="file-ref" data-file-ref="path[:line][#L12|#page=N|#anchor]">).
 //
 // Left-click opens and focuses the destination; middle-click or Cmd/Ctrl+click
 // opens it in the background; adding Shift focuses it. TeX files show the
@@ -11,29 +11,31 @@
 import { api } from './api.js';
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
-import { openPath, activateTab, updateTab, toast } from './actions.js';
+import { openPath, activateTab, updateTab, toast, openPaperOfPdf } from './actions.js';
 import { isMac, matchesKey, keyBinding } from './prefs.js';
 import { hasReturn } from './returnpos.js';
 import { renderMarkdownDocument } from './mdrender.js';
 
-/** "dir/a.tex:12", "/abs/b.md#L5-L9", "c.html#intro" → { path, line, anchor }. */
+/** "dir/a.tex:12", "/abs/b.md#L5-L9", "c.html#intro", "x.pdf#page=11" → { path, line, anchor, page }. */
 export function parseFileRef(target) {
   let s = String(target || '').trim();
   try { s = decodeURI(s); } catch { /* keep */ }
   if (!s || /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(mailto|javascript|data):/i.test(s)) return null;
   let line = null;
   let anchor = null;
+  let page = null;
   const hash = s.indexOf('#');
   if (hash >= 0) {
     const h = s.slice(hash + 1);
     s = s.slice(0, hash);
     const m = /^L(\d+)(?:C\d+)?(?:-L?\d+)?$/i.exec(h);
-    if (m) line = Number(m[1]); else if (h) anchor = h;
+    const pg = /^page=(\d+)(?:&|$)/i.exec(h);
+    if (m) line = Number(m[1]); else if (pg && Number(pg[1]) > 0) page = Number(pg[1]); else if (h) anchor = h;
   }
   const lc = /:(\d+)(?::\d+)?(?:-\d+)?$/.exec(s);
   if (lc && !line) { line = Number(lc[1]); s = s.slice(0, lc.index); }
   if (!s) return null;
-  return { path: s, line, anchor };
+  return { path: s, line, anchor, page };
 }
 
 const normalize = (p) => {
@@ -73,6 +75,8 @@ function existingTab(rel) {
   if (k === 'tex') return s.tabs.find((x) => x.type === 'paper' && (x.root === rel || x.texFile === rel)) || null;
   if (k === 'md') return s.tabs.find((x) => x.type === 'markdown' && x.path === rel) || null;
   if (k === 'html') return s.tabs.find((x) => x.type === 'html' && x.path === rel) || null;
+  const paper = /\.pdf$/i.test(rel) && openPaperOfPdf(rel, s.tabs, s.paperStatus);
+  if (paper) return s.tabs.find((x) => x.type === 'paper' && x.root === paper) || null;
   return s.tabs.find((x) => (x.type === 'file' || x.type === 'pdf' || x.type === 'djvu') && x.path === rel) || null;
 }
 
@@ -162,7 +166,8 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
       if (tab && (ref.line || ref.anchor)) updateTab(tab.id, { previewReveal: { line: ref.line || undefined, anchor: ref.anchor || undefined, at: Date.now() } });
     }
   } else {
-    tab = await openPath(rel, { line: ref.line || undefined, background });
+    // (A compiled PDF opens as its paper: openPath.)
+    tab = await openPath(rel, { line: ref.line || undefined, page: ref.page || undefined, background });
   }
   if (tab && !background) {
     rememberChat(spot, tab.id, fromTabId);

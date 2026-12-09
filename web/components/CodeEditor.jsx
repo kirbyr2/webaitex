@@ -138,6 +138,20 @@ export function schemeTheme(dark) {
   }, { dark });
 }
 
+/**
+ * An editor inside a Note popup ("Edit code here") scrolls only itself and the
+ * popup: CodeMirror would scroll every scrollable ancestor (the document under
+ * the popup) to show a line, so their positions are put back right after.
+ */
+const keepOuterScroll = EditorView.scrollHandler.of((view) => {
+  const popup = view.dom.closest('.note-popup');
+  if (!popup) return false;
+  const kept = [];
+  for (let el = popup.parentElement; el; el = el.parentElement) kept.push([el, el.scrollTop, el.scrollLeft]);
+  queueMicrotask(() => { for (const [el, top, left] of kept) if (el.scrollTop !== top || el.scrollLeft !== left) { el.scrollTop = top; el.scrollLeft = left; } });
+  return false;
+});
+
 export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onChange, onSave, fontSize = 14, onFontSize, apiRef, onCursor, extraKeys = EMPTY_KEYS, showNumbers = true, wordWrap = true, onSourceNote, sourceAnchor, onUserScroll,
   tabWidth = 4, indentWithTabs = false, assist = null, onGestureNote = null, history = null }) {
   const host = useRef();
@@ -171,7 +185,7 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
       const p = props.current;
       return [
         numbers.current.of(p.showNumbers ? [lineNumbers(p.firstLine === 1 ? {} : { formatNumber: (n) => String(n + p.firstLine - 1) }), highlightActiveLineGutter()] : []), noteRangeField, highlightActiveLine(), drawSelection(), historyExtension(), indentOnInput(), bracketMatching(),
-        syntaxHighlighting(highlightStyle, { fallback: true }), scheme.current.of(schemeTheme(isDark())), highlightSelectionMatches(), wrap.current.of(p.wordWrap ? EditorView.lineWrapping : []), marksField, flashField, gestureField,
+        syntaxHighlighting(highlightStyle, { fallback: true }), scheme.current.of(schemeTheme(isDark())), highlightSelectionMatches(), wrap.current.of(p.wordWrap ? EditorView.lineWrapping : []), marksField, flashField, gestureField, keepOuterScroll,
         indent.current.of(indentConfig(p.tabWidth, p.indentWithTabs)),
         ...(assist && assist.kind === 'tex' ? [texCompletion(() => cbs.current.assist), texHover(() => cbs.current.assist)] : []),
         ...(assist && assist.kind === 'markdown' ? [markdownHover(() => cbs.current.assist)] : []),

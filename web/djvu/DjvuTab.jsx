@@ -26,6 +26,7 @@ import { toggleElementSelection } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 import { IconReturn, IconChevronLeft, IconChevronRight, IconClose } from '../components/icons.jsx';
 import { NotePopup } from '../components/NotePopup.jsx';
+import { HScrollBar } from '../components/HScrollBar.jsx';
 
 const GUTTER = 44;
 const GAP = 12;
@@ -478,6 +479,7 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
           })}
         </div>
       </div>
+      <HScrollBar scrollRef={scrollRef} />
     </div>
   );
 }

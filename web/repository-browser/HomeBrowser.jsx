@@ -26,6 +26,7 @@ import {
 } from '../components/icons.jsx';
 import { agentName } from '../agentnames.js';
 import { AgentIcon } from '../components/AgentIcon.jsx';
+import { hint } from '../hint.js';
 
 const editableTarget = (el) => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .cm-editor'));
 
@@ -42,7 +43,7 @@ export function OpenButton({ path, label = null, disabled = false, className = '
   const g = path ? openGesture(path) : {};
   return (
     <button class={`btn primary small open-repo-btn ${className}`} data-open-repo={path || undefined} disabled={disabled || !path}
-      title={path ? t('Open the workbench (middle-click or {k}+click: new window)', { k: /Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl' }) : undefined} {...g}>
+      {...hint(path ? `${t('Click: {a}', { a: t('open the workbench') })}\n${t('Middle-click or {k}+click: {a}', { k: /Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl', a: t('open it in a new window') })}` : undefined)} {...g}>
       {label || t('Open')}
     </button>
   );

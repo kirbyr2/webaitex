@@ -21,7 +21,7 @@ import { relativeTo, completeRepo } from '../shared/links.js';
 import { checkSettings, applySettings } from './settings.js';
 import * as files from './files.js';
 import { HttpError, assertRepo, repoPath, relPath, canWrite, LOCAL_DIR } from './files.js';
-import { findRoot, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs, resetTexInstallRoot } from './papers.js';
+import { findRoot, paperOfPdf, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs, resetTexInstallRoot } from './papers.js';
 import { texStatus } from './texenv.js';
 import { getRepoContext, allContexts, dropRepoContext } from './repos.js';
 import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
@@ -1197,6 +1197,12 @@ route('POST', '/api/paper/open', async ({ body }) => {
   const p = await ctx.getPaper(root);
   if (ctx.settings.autoBuild && (p.pending || !p.pdfVersion()) && p.state !== 'building') p.scheduleBuild(50);
   return { root, status: p.status(), review: ctx.review.get(root) };
+});
+// A PDF that is a paper's build output (its SyncTeX names the paper): that paper's root, else null.
+route('POST', '/api/paper/of-pdf', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  const ctx = getRepoContext(repo);
+  return { root: await paperOfPdf(repo, String(body.path || ''), (root) => ctx.getPaper(root)) };
 });
 route('GET', '/api/paper/status', async ({ url }) => {
   const { p, ctx } = await paperOf({ repo: q(url, 'repo'), root: q(url, 'root') });

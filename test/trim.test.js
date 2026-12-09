@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { normalizeLine, isPageNumber, hasEdgeNumber, analyse, pageBox, modelBox, dragEdge, withMargins, measurePage } from '../web/pdf/trim.js';
+import { normalizeLine, isPageNumber, hasEdgeNumber, analyse, pageBox, modelBox, dragEdge, withMargins, measurePage, sideGroups, trimCommand, shouldAutoAlign, marginsRecord } from '../web/pdf/trim.js';
 
 const require = createRequire(import.meta.url);
 let canvas = null;
@@ -31,8 +31,10 @@ async function load(name) {
     lines.push(items);
   }
   const res = analyse(recs);
-  const boxes = recs.map((r, i) => pageBox({ model: res.model, page: i + 1, body: res.bodies[i], full: res.full[i], size: { w: r.W, h: r.H } }));
-  return { recs, res, boxes, lines, n: doc.numPages };
+  const group = (i) => (res.groups ? res.groups[i] : 0);
+  // The automatic model trims the sides to the body (Auto Trim All Sides).
+  const boxes = recs.map((r, i) => pageBox({ model: res.model, group: group(i), body: res.bodies[i], full: res.full[i], size: { w: r.W, h: r.H } }));
+  return { recs, res, boxes, lines, n: doc.numPages, group };
 }
 const inside = (b, it) => it.x0 >= b.x - 0.5 && it.x1 <= b.x + b.w + 0.5 && it.y0 >= b.y - 0.5 && it.y1 <= b.y + b.h + 0.5;
 const outside = (b, it) => it.y1 <= b.y + 0.5 || it.y0 >= b.y + b.h - 0.5 || it.x1 <= b.x + 0.5 || it.x0 >= b.x + b.w - 0.5;
@@ -69,9 +71,10 @@ test('a running head with a rule, and a repeated running foot (fancyhdr)', { ski
   for (const r of d.recs) assert.ok(r.top && r.top.cut > 100, JSON.stringify(r.top));
 });
 
-test('twoside book: odd and even boxes of the same size, mirrored; heads and chapter-opening page numbers go', { skip }, async () => {
+test('twoside book: the two groups\' boxes have the same size, mirrored; heads and chapter-opening page numbers go', { skip }, async () => {
   const d = await load('book');
   assert.equal(d.res.model.twoside, true);
+  assert.deepEqual(d.res.groups, [0, 1, 0, 1, 0, 1, 0]);
   const [odd, even] = [d.boxes[0], d.boxes[1]];
   assert.equal(odd.w, even.w);
   assert.equal(odd.h, even.h);
@@ -116,39 +119,41 @@ test('a scanned page (no text): only its white margins go', { skip }, async () =
   for (const run of r.runs) assert.ok(inside(b, { x0: run.x0, x1: run.x1, y0: run.y0, y1: run.y1 }), `ink ${JSON.stringify(run)} is inside`);
 });
 
-test('dragging an edge: oneside moves it on every page; twoside mirrors it on the other parity; snapping', () => {
+test('dragging an edge: oneside moves it on every page; a side edge is set for its group and mirrored on the other; snapping', () => {
   const one = { W: 600, H: 800, twoside: false, t: 100, b: 100, l: 100, r: 120 };
-  const a = dragEdge(one, 2, 'left', 80);
+  const a = dragEdge(one, 0, 'left', 80);
   assert.equal(a.l, 80);
-  assert.deepEqual(modelBox(a, 1), modelBox(a, 2));
+  assert.deepEqual(modelBox(a, 0), modelBox(a, 1), 'one-sided: no group is mirrored');
   const two = { ...one, twoside: true };
-  // An even page's left edge is the odd pages' right (outer) margin.
-  const b = dragEdge(two, 2, 'left', 90);
+  // A group 1 page's left edge is group 0's right (outer) margin.
+  const b = dragEdge(two, 1, 'left', 90);
   assert.equal(b.r, 90);
   assert.equal(b.l, 100);
-  assert.equal(modelBox(b, 1).w, modelBox(b, 2).w);
-  assert.equal(modelBox(b, 1).x + modelBox(b, 1).w, 600 - 90);
-  assert.equal(modelBox(b, 2).x, 90);
+  assert.equal(modelBox(b, 0).w, modelBox(b, 1).w);
+  assert.equal(modelBox(b, 0).x + modelBox(b, 0).w, 600 - 90);
+  assert.equal(modelBox(b, 1).x, 90);
   // Top and bottom are the same on both.
-  const c = dragEdge(two, 3, 'bottom', 720);
+  const c = dragEdge(two, 0, 'bottom', 720);
   assert.equal(c.b, 80);
-  assert.equal(modelBox(c, 2).h, modelBox(c, 3).h);
+  assert.equal(modelBox(c, 0).h, modelBox(c, 1).h);
   // The dragged edge is set by hand; back at the page's automatic edge it is automatic again.
   assert.deepEqual(a.fixed, ['l']);
   assert.deepEqual(b.fixed, ['r']);
-  assert.deepEqual(dragEdge(b, 1, 'top', 50).fixed, ['r', 't']);
-  const back = dragEdge(a, 2, 'left', 96, { snaps: [0], tol: 5, auto: one, autoAt: 100 });
+  assert.deepEqual(dragEdge(b, 0, 'top', 50).fixed, ['r', 't']);
+  const back = dragEdge(a, 0, 'left', 96, { snaps: [0], tol: 5, auto: one, autoAt: 100 });
   assert.equal(back.l, 100);
   assert.deepEqual(back.fixed, []);
-  assert.equal(withMargins(one, back), one, 'nothing set by hand: the automatic model');
+  assert.equal(marginsRecord(back, null), null, 'nothing set by hand, sides not decided: nothing saved');
   // Snapping to the page edge; never smaller than a fifth of the page.
-  assert.equal(dragEdge(one, 1, 'top', 3, { snaps: [0], tol: 5, auto: one, autoAt: 100 }).t, 0);
-  assert.ok(dragEdge(one, 1, 'top', 790).t <= 800 - 100 - 160);
+  assert.equal(dragEdge(one, 0, 'top', 3, { snaps: [0], tol: 5, auto: one, autoAt: 100 }).t, 0);
+  assert.ok(dragEdge(one, 0, 'top', 790).t <= 800 - 100 - 160);
   // Saved margins: the edges set by hand replace the automatic ones (a rebuild may move those).
   const rebuilt = { ...one, t: 90, r: 110 };
-  const m = withMargins(rebuilt, a);
+  const saved = marginsRecord(a, 'auto');
+  assert.deepEqual(saved, { sides: 'auto', fixed: ['l'], W: 600, H: 800, t: 100, b: 100, l: 80, r: 120 });
+  const m = withMargins(rebuilt, saved);
   assert.deepEqual([m.l, m.t, m.r], [80, 90, 110]);
-  assert.equal(withMargins({ ...rebuilt, W: 500 }, a).l, 100, 'another page size: the automatic model');
+  assert.equal(withMargins({ ...rebuilt, W: 500 }, saved).l, 110 - 10, 'another page size: the automatic sides');
 });
 
 test('an edge dragged inwards cuts into the body (line numbers, a watermark); automatic trimming never does', () => {
@@ -156,17 +161,18 @@ test('an edge dragged inwards cuts into the body (line numbers, a watermark); au
   const size = { w: 600, h: 800 };
   // Line numbers at x 60–70, left of the text at 100.
   const body = { x: 60, y: 100, w: 440, h: 600 };
-  assert.equal(pageBox({ model, page: 1, body, full: false, size }).x, 58, 'automatic: shown');
-  const cut = dragEdge(model, 1, 'left', 95);
-  const b = pageBox({ model: cut, page: 1, body, full: false, size });
+  assert.equal(pageBox({ model, body, full: false, size }).x, 58, 'automatic: shown');
+  const cut = dragEdge(model, 0, 'left', 95);
+  const b = pageBox({ model: cut, body, full: false, size });
   assert.equal(b.x, 95, 'by hand: cut where the edge was put');
   assert.equal(b.x + b.w, 502, 'the other edges still show the body');
   // Past the text, too.
-  assert.equal(pageBox({ model: dragEdge(model, 1, 'left', 150), page: 1, body, full: false, size }).x, 150);
-  // Twoside: an even page's left edge is the odd pages' right; set by hand on both.
-  const two = dragEdge({ ...model, twoside: true }, 2, 'left', 150);
-  assert.equal(pageBox({ model: two, page: 2, body, full: false, size }).x, 150);
-  assert.equal(pageBox({ model: two, page: 1, body: { x: 100, y: 100, w: 480, h: 600 }, full: false, size }).x + pageBox({ model: two, page: 1, body: { x: 100, y: 100, w: 480, h: 600 }, full: false, size }).w, 450);
+  assert.equal(pageBox({ model: dragEdge(model, 0, 'left', 150), body, full: false, size }).x, 150);
+  // Twoside: a group 1 page's left edge is group 0's right; set by hand on both.
+  const two = dragEdge({ ...model, twoside: true }, 1, 'left', 150);
+  assert.equal(pageBox({ model: two, group: 1, body, full: false, size }).x, 150);
+  const other = pageBox({ model: two, group: 0, body: { x: 100, y: 100, w: 480, h: 600 }, full: false, size });
+  assert.equal(other.x + other.w, 450);
 });
 
 test('arXiv: the identifier rotated in page 1\'s margin is not body; every page gets the same box', { skip }, async () => {
@@ -186,11 +192,100 @@ test('arXiv: the identifier rotated in page 1\'s margin is not body; every page 
 test('a page whose body goes further than the margins shows it; revealing shows an edge in full', () => {
   const model = { W: 600, H: 800, twoside: false, t: 100, b: 100, l: 100, r: 100 };
   const size = { w: 600, h: 800 };
-  const b = pageBox({ model, page: 1, body: { x: 50, y: 120, w: 400, h: 500 }, full: false, size });
+  const b = pageBox({ model, body: { x: 50, y: 120, w: 400, h: 500 }, full: false, size });
   assert.equal(b.x, 48);
   assert.equal(b.y, 100);
-  assert.equal(pageBox({ model, page: 1, body: null, full: false, size, reveal: { top: true } }).y, 0);
-  assert.equal(pageBox({ model, page: 1, body: null, full: true, size }).trimmed, false);
-  assert.equal(pageBox({ model, page: 1, body: null, full: false, size, reveal: { full: true } }).trimmed, false, 'a target in a hidden part');
-  assert.equal(pageBox({ model, page: 1, body: null, full: false, size: { w: 800, h: 600 } }).trimmed, false, 'another page size');
+  assert.equal(pageBox({ model, body: null, full: false, size, reveal: { top: true } }).y, 0);
+  assert.equal(pageBox({ model, body: null, full: true, size }).trimmed, false);
+  assert.equal(pageBox({ model, body: null, full: false, size, reveal: { full: true } }).trimmed, false, 'a target in a hidden part');
+  assert.equal(pageBox({ model, body: null, full: false, size: { w: 800, h: 600 } }).trimmed, false, 'another page size');
+});
+
+// ---------------------------------------------------------------------------
+// update18 §2: sides whole by default, two one-time commands, two-sided layout by page.
+
+const AUTO = { W: 600, H: 800, twoside: false, t: 100, b: 100, l: 100, r: 120, align: { l: 0, r: 20 } };
+const SIZE = { w: 600, h: 800 };
+
+test('sides: whole keeps the full width and trims the top and bottom; auto trims them to the body', () => {
+  const body = { x: 106, y: 106, w: 368, h: 588 };
+  const whole = pageBox({ model: withMargins(AUTO, null), body, full: false, size: SIZE });
+  assert.deepEqual([whole.x, whole.w, whole.y, whole.h, whole.trimmed], [0, 600, 100, 600, true]);
+  assert.deepEqual(pageBox({ model: withMargins(AUTO, { sides: 'whole', fixed: [] }), body, full: false, size: SIZE }), whole);
+  const auto = pageBox({ model: withMargins(AUTO, { sides: 'auto', fixed: [] }), body, full: false, size: SIZE });
+  assert.deepEqual([auto.x, auto.x + auto.w], [100, 480]);
+});
+
+test('each Auto Trim command sets the sides and clears the edges set by hand', () => {
+  assert.deepEqual(trimCommand('top-bottom'), { sides: 'whole', fixed: [] });
+  assert.deepEqual(trimCommand('all-sides'), { sides: 'auto', fixed: [] });
+  const dragged = marginsRecord(dragEdge(withMargins(AUTO, { sides: 'auto', fixed: [] }), 0, 'top', 60), 'auto');
+  assert.deepEqual(dragged.fixed, ['t']);
+  for (const k of ['top-bottom', 'all-sides']) assert.equal(withMargins(AUTO, trimCommand(k)).t, 100, `${k}: the automatic top again`);
+});
+
+test('a model saved in the earlier shape is ignored', () => {
+  const old = { t: 10, b: 10, l: 20, r: 20, twoside: false, W: 600, H: 800, fixed: ['l', 't'] };
+  const m = withMargins(AUTO, old);
+  assert.deepEqual([m.t, m.l, m.r, m.sides, m.fixed], [100, 0, 0, 'whole', []]);
+});
+
+test('two-sided by group, not by parity: a page inserted in the middle still mirrors every page; a blank page takes the opposite group of the one before', { skip }, async () => {
+  const d = await load('inserted');
+  assert.equal(d.res.model.twoside, true);
+  assert.equal(d.res.bodies[3], null, 'page 4 is blank');
+  assert.deepEqual(d.res.groups, [0, 1, 0, 1, 1, 0, 1], 'page 5 starts again with the inner margin on the right');
+  // Every page's text is inside its box (Auto Trim All Sides), mirrored by group.
+  // (Page 1's number, the only chapter opening, recurs nowhere: it stays.)
+  check(d, (it, p) => it.y0 < 115 || (p > 1 && /^\d+$/.test(it.text) && it.y0 > 680), 'inserted');
+  for (const i of [0, 1, 2, 4, 5, 6]) assert.equal(Math.round(d.boxes[i].w), Math.round(d.boxes[0].w), `page ${i + 1}: the same width`);
+  // By parity, pages 5–7 would be mirrored the wrong way: their text would be cut.
+  const byParity = d.recs.map((r, i) => pageBox({ model: d.res.model, group: i % 2, body: null, full: d.res.full[i], size: { w: r.W, h: r.H } }));
+  assert.ok(d.lines[4].some((it) => it.x0 < byParity[4].x - 1 || it.x1 > byParity[4].x + byParity[4].w + 1), 'parity would cut page 5');
+});
+
+test('a one-sided document, and one with fewer than 4 pages, give the same sides on every page', { skip }, async () => {
+  for (const name of ['article', 'mixed', 'fancyhdr']) {
+    const d = await load(name);
+    assert.equal(d.res.groups, null, name);
+    const xs = new Set(d.boxes.filter((b, i) => b.trimmed && d.res.bodies[i] && d.res.bodies[i].w < 360).map((b) => `${b.x},${b.w}`));
+    assert.equal(xs.size, 1, `${name}: ${[...xs]}`);
+  }
+  // Fewer than 4 pages: one-sided even when the positions alternate.
+  const b = (x) => ({ x, y: 100, w: 340, h: 600 });
+  assert.equal(sideGroups([b(100), b(150), b(100)]), null);
+  assert.deepEqual(sideGroups([b(100), b(150), b(100), b(150), b(100), b(150)]), [0, 1, 0, 1, 0, 1]);
+  assert.equal(sideGroups([b(100), b(105), b(100), b(105), b(100), b(105)]), null, 'positions 5 pt apart: one-sided');
+  assert.equal(sideGroups([b(100), b(150), b(100), b(100), b(100), b(100), b(100), b(100), b(100), b(100), b(100), b(100), b(100), b(100), b(100), b(100)]), null, 'one page apart: one-sided');
+  // A page with no body, at the start: the opposite of the page after it.
+  assert.deepEqual(sideGroups([null, b(150), b(100), b(150), b(100), b(150), b(100)]), [0, 1, 0, 1, 0, 1, 0]);
+});
+
+test('align: the same side margins on both groups (the bodies line up); a one-sided document is never aligned by itself', { skip }, async () => {
+  const d = await load('book');
+  const m = withMargins(d.res.model, { sides: 'align', fixed: [] });
+  const boxes = d.recs.map((r, i) => pageBox({ model: m, group: d.group(i), body: d.res.bodies[i], full: d.res.full[i], size: { w: r.W, h: r.H } }));
+  const left = (i) => d.res.bodies[i].x - boxes[i].x;
+  const right = (i) => boxes[i].x + boxes[i].w - (d.res.bodies[i].x + d.res.bodies[i].w);
+  assert.equal(Math.round(boxes[0].w), Math.round(boxes[1].w), 'the same width');
+  assert.ok(Math.abs(left(0) - left(1)) < 1.5, `the text columns line up: ${left(0)} ${left(1)}`);
+  assert.ok(Math.abs(left(0) - right(0)) < 20, `about centred: ${left(0)} ${right(0)}`);
+  assert.ok(boxes[0].w > 595 - 60, 'only the excess goes: the whitespace stays');
+  // A perfect mirror: equal side margins.
+  const mirror = { W: 600, H: 800, twoside: true, t: 100, b: 100, l: 94, r: 54, align: null };
+  const recs = [0, 1, 0, 1, 0, 1].map((g) => ({ body: g ? { x: 140, y: 100, w: 360, h: 600 } : { x: 100, y: 100, w: 360, h: 600 } }));
+  const res = analyse(recs.map((r) => ({ W: 600, H: 800, full: false, runs: [{ y0: r.body.y, y1: r.body.y + r.body.h, x0: r.body.x, x1: r.body.x + r.body.w }], top: null, bottom: null })));
+  assert.deepEqual(res.groups, [0, 1, 0, 1, 0, 1]);
+  assert.deepEqual(res.model.align, { l: 0, r: 40 });
+  const mm = withMargins({ ...mirror, align: res.model.align }, { sides: 'align', fixed: [] });
+  for (const g of [0, 1]) {
+    const bx = pageBox({ model: mm, group: g, body: recs[g].body, full: false, size: SIZE });
+    assert.equal(recs[g].body.x - bx.x, bx.x + bx.w - recs[g].body.x - recs[g].body.w, `group ${g}: equal side margins`);
+  }
+  // By itself: only a two-sided document whose sides were never set.
+  assert.equal(shouldAutoAlign(d.res, null), true);
+  assert.equal(shouldAutoAlign(d.res, { sides: null, fixed: ['t'] }), true, 'a top edge dragged: still not decided');
+  assert.equal(shouldAutoAlign(d.res, { sides: 'whole', fixed: [] }), false, 'Undo, or a command');
+  assert.equal(shouldAutoAlign(d.res, { sides: 'align', fixed: [] }), false, 'once');
+  assert.equal(shouldAutoAlign((await load('article')).res, null), false, 'one-sided');
 });

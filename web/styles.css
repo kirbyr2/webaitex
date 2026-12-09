@@ -690,7 +690,14 @@ code, pre { font-family: var(--mono); }
 
 /* PDF viewer */
 .pdf-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.pdf-viewer { position: relative; flex: 1; min-height: 0; display: flex; background: var(--c-pdf-viewer-bg); }
+.pdf-viewer { position: relative; flex: 1; min-height: 0; display: flex; background: var(--c-pdf-viewer-bg); overflow: hidden; } /* clips the native horizontal bar (HScrollBar.jsx) */
+/* The horizontal scroll bar of the PDF and DjVu views (HScrollBar.jsx): an overlay at the bottom. */
+.hscroll { position: absolute; left: 0; bottom: 0; height: 16px; z-index: 25; display: flex; align-items: flex-end; padding: 0 6px 3px; opacity: 0; pointer-events: none; transition: opacity .3s; }
+.hscroll.shown { opacity: 1; pointer-events: auto; transition: opacity .1s; }
+.hscroll-track { position: relative; flex: 1; height: 6px; border-radius: 4px; background: color-mix(in srgb, var(--bg-sunken) 70%, transparent); transition: height .12s; }
+.hscroll:hover .hscroll-track, .hscroll.dragging .hscroll-track { height: 10px; }
+.hscroll-thumb { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--border-strong); }
+.hscroll:hover .hscroll-thumb, .hscroll.dragging .hscroll-thumb { background: var(--c-activity-scroll-overflowing-bg); }
 .pdf-viewer.empty { display: grid; place-items: center; color: var(--muted); }
 .pdf-scroll { flex: 1; overflow: auto; outline: none; position: relative; }
 .pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 12px; padding-bottom: 40px; width: max-content; min-width: 100%; }
@@ -703,9 +710,19 @@ code, pre { font-family: var(--mono); }
 .pdf-clip { position: absolute; inset: 0; overflow: hidden; content-visibility: auto; }
 .pdf-break { position: absolute; left: 0; right: 0; top: 100%; height: 12px; z-index: 2; cursor: ns-resize; }
 .pdf-break::after { content: ''; position: absolute; left: 0; right: 0; top: 5.5px; height: 1px; background: var(--accent); }
+/* A break clicked open: a faint dashed line where it was, to close it again. */
+.pdf-break.open::after { height: 0; background: none; border-top: 1px dashed var(--accent); opacity: .45; }
 .pdf-edge { position: absolute; top: 0; bottom: 0; width: 10px; z-index: 2; cursor: ew-resize; }
 .pdf-edge.left { left: -6px; }
 .pdf-edge.right { right: -6px; }
+/* A trimmed side: a blue line like the page break's; an untrimmed one shows a faint line only when the pointer is near (or while the edge is dragged). */
+.pdf-edge::after { content: ''; position: absolute; top: 0; bottom: 0; width: 1px; background: var(--accent); opacity: 0; }
+.pdf-edge.left::after { left: 5.5px; }
+.pdf-edge.right::after { left: 3.5px; }
+.pdf-edge.cut::after { opacity: 1; }
+.pdf-edge.near:not(.cut)::after { opacity: .4; }
+/* A notice at the bottom of the PDF view (the automatic alignment of a two-sided document). */
+.pdf-notice { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100% - 32px)); background: var(--c-quote-tip-bg); color: var(--c-quote-tip-text); font-size: 13px; line-height: 1.4; padding: 8px 10px 8px 14px; border-radius: 8px; box-shadow: var(--shadow); }
 .pdf-scroll.edge-ns, .pdf-scroll.edge-ns * { cursor: ns-resize !important; }
 .pdf-scroll.edge-ew, .pdf-scroll.edge-ew * { cursor: ew-resize !important; }
 .pdf-scroll.edge-dragging { touch-action: none; user-select: none; }
@@ -732,7 +749,7 @@ code, pre { font-family: var(--mono); }
 .pdf-marker { position: absolute; width: 26px; height: 24px; border-radius: 6px; border: 1px solid var(--c-pdf-marker-line); font-weight: 700; font-size: 13px; color: var(--c-pdf-marker-text); cursor: pointer; pointer-events: auto; display: grid; place-items: center; padding: 0; box-shadow: 0 1px 2px var(--c-pdf-marker-shadow); }
 .pdf-marker.stale { opacity: .55; }
 .pdf-rubber { position: absolute; border: 1.5px dashed var(--accent); background: var(--c-pdf-rubber-bg); }
-.note-popup { position: absolute; pointer-events: auto; z-index: 20; }
+.note-popup { position: absolute; pointer-events: auto; z-index: 20; } /* above Note marks, page breaks and edges in every viewer */
 
 /* pdf.js text layer (subset of pdf_viewer.css) */
 .textLayer { position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; caret-color: CanvasText; z-index: 2; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
@@ -1182,7 +1199,7 @@ code, pre { font-family: var(--mono); }
 .md-note-caret { width: 2px; }
 .md-flash { left: -8px; right: -8px; background: var(--c-md-flash-bg); border-radius: 4px; animation: md-flash 1.6s ease-out forwards; }
 @keyframes md-flash { from { opacity: 1; } to { opacity: 0; } }
-.md-popup { left: 0; width: min(430px, 100%); z-index: 5; }
+.md-popup { left: 0; width: min(430px, 100%); z-index: 20; } /* above every Note mark of the overlay */
 ::highlight(md-note) { background-color: var(--c-base-bg); }
 .login-state { font-size: 13px; padding: 6px 9px; border-radius: 6px; }
 .login-state.ok { background: var(--c-login-state-ok-bg); color: var(--c-login-state-ok-text); }
@@ -1279,6 +1296,11 @@ code, pre { font-family: var(--mono); }
 .note-card.collapsed:hover { background-color: color-mix(in srgb, var(--text) 8%, var(--bg)); }
 /* Hover tooltip of a quotation word (rendered on <body>). */
 .quote-tip { position: fixed; z-index: 400; max-width: min(320px, calc(100vw - 16px)); background: var(--c-quote-tip-bg); color: var(--c-quote-tip-text); font-size: 12px; line-height: 1.4; padding: 5px 9px; border-radius: 6px; box-shadow: var(--shadow); pointer-events: none; }
+/* Quick hints for hidden actions (hint.js): the quote-tip look, one line per row, the label before the colon bold. */
+.hint-tip { max-width: min(360px, calc(100vw - 16px)); }
+.hint-tip[hidden] { display: none; }
+.hint-tip > div + div { margin-top: 2px; }
+.hint-tip b { font-weight: 650; }
 .note-quote { cursor: text; }
 .note-card.editing .inline-src-lines .code-editor { max-height: 320px; }
 .inline-src { width: 100%; }
@@ -1700,7 +1722,7 @@ code, pre { font-family: var(--mono); }
 .pdf-hl-find { background: var(--c-pdf-hl-find-bg); }
 .pdf-hl-find.current { background: var(--c-cm-search-current-bg); }
 .djvu-page .pdf-link, .djvu-page .pdf-marker, .djvu-page .note-popup, .djvu-page .pdf-note-anchor { z-index: 3; }
-.djvu-page .note-popup { z-index: 5; }
+.djvu-page .note-popup { z-index: 20; }
 
 /* Button tooltips (400 ms, see tooltip.js). */
 .app-tooltip { position: fixed; z-index: 10000; max-width: 360px; padding: 5px 8px; border-radius: 6px; background: var(--c-app-tooltip-bg); color: var(--c-app-tooltip-text); font-size: 12px; line-height: 1.4; white-space: pre-line; pointer-events: none; box-shadow: 0 4px 14px var(--c-pdf-page-shadow); }
@@ -2374,3 +2396,9 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .agent-entry .agent-parts { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .agent-entry .agent-parts .plus { color: var(--muted); font-weight: 400; }
 .agent-appearance-fields { display: grid; gap: 2px; margin: 6px 0 4px; }
+
+/* A checkbox with an ⓘ that shows its explanation below (New repository: .webaitex). */
+.check-row { display: flex; align-items: center; gap: 6px; }
+.info-toggle { border: 0; background: none; padding: 0 2px; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; }
+.info-toggle:hover, .info-toggle[aria-expanded="true"] { color: var(--accent); }
+.info-text { margin: -2px 0 0 22px; }

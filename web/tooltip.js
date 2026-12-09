@@ -16,11 +16,12 @@ function textOf(el) {
 
 function takeTitle(el) {
   const t0 = el.getAttribute('title');
-  if (t0 != null) { el.__tipTitle = t0; el.removeAttribute('title'); }
+  if (t0 != null) { el.__tipTitle = t0; el.removeAttribute('title'); el.setAttribute('data-title-taken', ''); }
 }
 
 function restoreTitle(el) {
   if (el.__tipTitle != null && !el.hasAttribute('title') && !el.hasAttribute('data-tip')) el.setAttribute('title', el.__tipTitle);
+  el.removeAttribute('data-title-taken');
   delete el.__tipTitle;
 }
 
@@ -83,7 +84,9 @@ function enter(el) {
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   document.addEventListener('pointerover', (e) => {
     const el = e.target && e.target.closest ? e.target.closest(SELECTOR) : null;
-    if (!el) { leaveTooltip(); return; }
+    // A quick hint (hint.js) on the element or nearer than el takes its place.
+    const hinted = e.target.closest('[data-hint]');
+    if (!el || (hinted && hinted.contains(el) === false)) { leaveTooltip(); return; }
     if (el.closest('[data-no-tip]')) return;
     enter(el);
   }, true);

@@ -9,7 +9,8 @@ import { textInBoxes } from './recttext.js';
 import { pdfjsLib, loadDocument, getTextContent, itemBox, lineAcrossColumn, pageString, rangeToItems, charsBox, escapeRegExp, textInRect, renderRegion, cachedPage, storePage } from './pdf.js';
 
 import { rectangleHandle, dragRectangle } from './rectangle.js';
-import { followTrim, pageBox, dragEdge, withMargins } from './trim.js';
+import { followTrim, pageBox, dragEdge, withMargins, marginsRecord, shouldAutoAlign } from './trim.js';
+import { hintAt, clearHint } from '../hint.js';
 import { t } from '../i18n.js';
 import { usePreviewGestures, usePopupDismissOnPress } from '../gestures.js';
 
@@ -26,6 +27,7 @@ export function rotationTransform(rot, w, h) {
   return undefined;
 }
 import { NotePopup } from '../components/NotePopup.jsx';
+import { HScrollBar } from '../components/HScrollBar.jsx';
 /** Page point (unrotated, y down) → display point in the rotated box. */
 export function toDisplay(rot, size, x, y) {
   if (rot === 90) return { x: size.h - y, y: x };
@@ -318,7 +320,7 @@ export function PdfViewer({
   url, version, zoom = 'fit-width', onZoom, initialPage = 1, onPage, tool = 'text', notes = [], popupNoteId,
   renderPopup, onCreateNote, onNoteClick, onReverse, onPopupDismiss, highlights = [], scrollRequest, apiRef, className = '', emptyMessage, onUserScroll,
   onLinkJump, onFileLink, onLinkNewTab, notesDraggable = false, pickedIds = [], rotation = 0, initialFrac = 0, onPosition, positionId = null,
-  trim = false, margins = null, onMargins = null, onLoadResult = null, renderError = null,
+  trim = false, margins = null, marginsReady = false, onMargins = null, onLoadResult = null, renderError = null,
 }) {
   const rot = normRotation(rotation);
   /** A page's displayed size (rotated by a quarter turn: width and height swap). */
@@ -408,10 +410,33 @@ export function PdfViewer({
     return followTrim(doc, url, setTrimRes); // the previous result stays until the new one (a rebuild)
   }, [trim, doc]);
   const autoModel = trim && trimRes && trimRes.model ? trimRes.model : null;
+  // The sides as set for this PDF ('whole' unless asked), then the edges set by hand.
   const model = autoModel ? (dragModel || withMargins(autoModel, margins)) : null;
+  /** Page i + 1's side group (0, or 1: mirrored in a two-sided layout). */
+  const groupOf = (i) => (trimRes && trimRes.groups ? trimRes.groups[i] || 0 : 0);
   const views = sizes.map((sz, i) => (model
-    ? pageBox({ model, page: i + 1, body: trimRes.bodies[i], full: trimRes.full[i], size: sz, reveal: reveal[i + 1] })
+    ? pageBox({ model, group: groupOf(i), body: trimRes.bodies[i], full: trimRes.full[i], size: sz, reveal: reveal[i + 1] })
     : { x: 0, y: 0, w: sz.w, h: sz.h, trimmed: false }));
+  // A two-sided document is aligned by itself, once (its sides never set):
+  // only the excess of the wider side margin goes, and a notice offers Undo.
+  const [alignNotice, setAlignNotice] = useState(null);
+  const aligned = useRef(null);
+  useEffect(() => {
+    if (!trim || !onMargins || !marginsReady || !trimRes || aligned.current === url) return;
+    if (!shouldAutoAlign(trimRes, margins)) return;
+    aligned.current = url;
+    onMargins(marginsRecord(withMargins(trimRes.model, margins), 'align'));
+    setAlignNotice(Date.now());
+  }, [trim, trimRes, margins, marginsReady, url]);
+  useEffect(() => {
+    if (!alignNotice) return undefined;
+    const h = setTimeout(() => setAlignNotice(null), 5000);
+    return () => clearTimeout(h);
+  }, [alignNotice]);
+  const undoAlign = () => {
+    setAlignNotice(null);
+    if (onMargins) onMargins(marginsRecord(model, 'whole'));
+  };
   /** The part of page p shown, in display coordinates (rotated): { x, y, w, h }. */
   const shown = (p) => rectToDisplay(rot, sizes[p - 1], views[p - 1]);
   const layoutKey = views.map((v) => `${v.x},${v.y},${v.w},${v.h}`).join('|');
@@ -554,21 +579,24 @@ export function PdfViewer({
   // Scroll requests from outside (SyncTeX, notes, search, page navigation).
   // A viewer that has just mounted (for example TeX → Split for a forward
   // search) settles its width and zoom over several renders; the request is
-  // applied again whenever the scale changes until the user scrolls.
+  // applied again whenever the scale or the layout (trimmed reading's boxes
+  // arriving) changes until the user scrolls.
   useLayoutEffect(() => {
     if (!scrollRequest || !sizes.length || !scrollRef.current) return;
     const el = scrollRef.current;
+    // Hidden (another tab in front, or opened in the background): applied once shown (its height changes).
+    if (!el.clientHeight) return;
     const st = applied.current;
     const fresh = st.at !== scrollRequest.at;
     const revealing = pendingReveal.current === scrollRequest.at;
     if (fresh && st.at == null && !revealing && (handledRequests.has(scrollRequest) || Date.now() - scrollRequest.at > 5000)) { applied.current = { at: scrollRequest.at, scale, userScrolled: false }; return; }
     handledRequests.add(scrollRequest);
-    if (!fresh && (st.userScrolled || st.scale === scale || Date.now() - scrollRequest.at > 3000)) return;
+    if (!fresh && (st.userScrolled || (st.scale === scale && st.layoutKey === layoutKey) || Date.now() - scrollRequest.at > 3000)) return;
     const p = Math.min(Math.max(1, scrollRequest.page), sizes.length);
     // A page's start (page navigation) is the start of the part shown.
     const pageStart = scrollRequest.top && !scrollRequest.y;
     if (!revealing && !pageStart && scrollRequest.y != null && revealFor(p, scrollRequest.x, scrollRequest.y)) { pendingReveal.current = scrollRequest.at; return; }
-    applied.current = { at: scrollRequest.at, scale, userScrolled: false };
+    applied.current = { at: scrollRequest.at, scale, layoutKey, userScrolled: false };
     anchorRef.current = null;
     let y = pageTops[p - 1];
     const rq = scrollRequest.y != null ? disp(p, scrollRequest.x ?? 0, scrollRequest.y) : null;
@@ -1003,9 +1031,44 @@ export function PdfViewer({
     const a = views[p - 1], b = views[p];
     return (a.trimmed && a.y + a.h < sizes[p - 1].h - 0.5) || (b.trimmed && b.y > 0.5);
   };
-  const edgeTip = (line) => (line
-    ? `${t('Margins and page headers are hidden here')}\n${t('Left-click: {a}', { a: t('show them for now') })}\n${t('Drag: {a}', { a: t('adjust the margins') })}`
-    : t('Drag: {a}', { a: t('adjust the margins') }));
+  /** Whether the break below page p was clicked open (it would hide something). */
+  const openBelow = (p) => {
+    if (!model || p >= sizes.length || !(reveal[p]?.bottom || reveal[p + 1]?.top)) return false;
+    const box = (i) => pageBox({ model, group: groupOf(i), body: trimRes.bodies[i], full: trimRes.full[i], size: sizes[i] });
+    const a = box(p - 1), b = box(p);
+    return (a.trimmed && a.y + a.h < sizes[p - 1].h - 0.5) || (b.trimmed && b.y > 0.5);
+  };
+  /** The quick hint (hint.js) of a page edge under the pointer: { key, text } or null. */
+  function edgeHint(hit) {
+    if (!hit) return null;
+    if (hit.side === 'left' || hit.side === 'right') {
+      return onMargins ? { key: `pdf-side:${hit.page}:${hit.side}`, text: t('Drag: {a}', { a: t('trim the side margins (mirrored on facing pages in a two-sided layout)') }) } : null;
+    }
+    const above = hit.side === 'top' ? hit.page - 1 : hit.page;
+    if (above < 1 || above >= sizes.length) return null;
+    if (breakBelow(above)) {
+      return { key: `pdf-break:${above}:hidden`, text: [t('Margins and page headers are hidden here'), t('Click: {a}', { a: t('show them here') }), ...(onMargins ? [t('Drag up or down: {a}', { a: t('adjust the top and bottom margins (every page)') })] : [])].join('\n') };
+    }
+    if (openBelow(above)) return { key: `pdf-break:${above}:open`, text: t('Click: {a}', { a: t('hide them again') }) };
+    return null;
+  }
+  const hintKey = useRef(null);
+  /** Show the hint of the edge under the pointer (the same hit test as the cursor), or hide it. */
+  function edgeHover(hit) {
+    const h = edgeHint(hit);
+    if (hintKey.current && (!h || h.key !== hintKey.current)) clearHint(hintKey.current);
+    hintKey.current = h ? h.key : null;
+    if (h) hintAt(h.key, h.text);
+  }
+  // The side line near the pointer (a faint one where nothing is trimmed).
+  const [nearSide, setNearSide] = useState(null);
+  /** While a side edge is dragged, the same edge on every page (mirrored on the other group) shows its line. */
+  const dragSide = (i, side) => {
+    const d = edgeDrag.current;
+    if (!dragModel || !d || !d.moved || (d.side !== 'left' && d.side !== 'right')) return false;
+    const key = (g, s) => ((s === 'left') !== (model.twoside && g === 1) ? 'l' : 'r');
+    return key(groupOf(d.page - 1), d.side) === key(groupOf(i), side);
+  };
   /** The page edge at a client point: { page, side, el } or null. */
   function edgeAt(clientX, clientY, touch = false) {
     if (!model || !scrollRef.current) return null;
@@ -1041,7 +1104,10 @@ export function PdfViewer({
     if (!hit) return false;
     const v = views[hit.page - 1];
     const v0 = hit.side === 'top' ? v.y : hit.side === 'bottom' ? v.y + v.h : hit.side === 'left' ? v.x : v.x + v.w;
-    const d = { ...hit, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, active: !touch, base: model, auto: autoModel, touch, scale, v0 };
+    // auto: the edges as set for the sides, without those set by hand (a drag back there snaps to it).
+    const sides = margins && 'sides' in margins ? margins.sides : null;
+    const d = { ...hit, pointer: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, active: !touch, base: model, auto: withMargins(autoModel, { sides, fixed: [] }), sides, touch, scale, v0 };
+    if (hintKey.current) { clearHint(hintKey.current); hintKey.current = null; }
     edgeDrag.current = d;
     if (touch) {
       // A long press starts the drag; moving first scrolls as usual.
@@ -1076,9 +1142,9 @@ export function PdfViewer({
     const sz = sizes[d.page - 1];
     const edge = d.side === 'top' || d.side === 'left' ? 0 : d.side === 'bottom' ? sz.h : sz.w;
     // Back at the page's automatic edge, the edge is automatic again.
-    const a = pageBox({ model: d.auto, page: d.page, body: trimRes.bodies[d.page - 1], full: trimRes.full[d.page - 1], size: sz });
+    const a = pageBox({ model: d.auto, group: groupOf(d.page - 1), body: trimRes.bodies[d.page - 1], full: trimRes.full[d.page - 1], size: sz });
     const autoAt = d.side === 'top' ? a.y : d.side === 'bottom' ? a.y + a.h : d.side === 'left' ? a.x : a.x + a.w;
-    const next = dragEdge(d.base, d.page, d.side, v, { snaps: [edge], tol: 8 / scale, auto: d.auto, autoAt });
+    const next = dragEdge(d.base, groupOf(d.page - 1), d.side, v, { snaps: [edge], tol: 8 / scale, auto: d.auto, autoAt });
     // The dragged page stays where it is on the screen (its edge follows the pointer).
     const box = scrollRef.current.getBoundingClientRect();
     const mid = { x: c.x + c.w / 2, y: c.y + c.h / 2 };
@@ -1102,8 +1168,9 @@ export function PdfViewer({
     // The scale fits again: what is at the top of the view stays there.
     anchorRef.current = captureAnchor();
     if (d.model && onMargins) {
-      const fixed = d.model.fixed || [];
-      onMargins(fixed.length ? { ...d.model, fixed } : null);
+      // A side dragged decides the sides (whole unless set before); a top or bottom edge doesn't.
+      const side = d.side === 'left' || d.side === 'right';
+      onMargins(marginsRecord(d.model, d.sides || (side ? 'whole' : null)));
     }
     setDragModel(null);
     return true;
@@ -1247,6 +1314,10 @@ export function PdfViewer({
       const hit = edgeAt(e.clientX, e.clientY);
       scrollRef.current?.classList.toggle('edge-ns', !!hit && (hit.side === 'top' || hit.side === 'bottom'));
       scrollRef.current?.classList.toggle('edge-ew', !!hit && (hit.side === 'left' || hit.side === 'right'));
+      // The hint and the faint side line follow the same hit test as the cursor.
+      edgeHover(hit);
+      const near = hit && (hit.side === 'left' || hit.side === 'right') ? `${hit.page}:${hit.side}` : null;
+      if (near !== nearSide) setNearSide(near);
     }
     const press = mouseRef.current && mouseRef.current.pointer === e.pointerId ? mouseRef.current : null;
     // Crossing the drag threshold turns a press on a link into a drag on the content: no preview.
@@ -1399,7 +1470,7 @@ export function PdfViewer({
   return (
     <div class={`pdf-viewer ${className} tool-${tool}`}>
       {error && (renderError ? renderError(error) : <div class="pdf-error">{error}</div>)}
-      <div class="pdf-scroll" ref={scrollRef} tabIndex={0} onScroll={onScroll} onPointerDown={handleMouseDown} onPointerUp={handleMouseUp} onPointerMove={handleMouseMove} onPointerCancel={(e) => { edgeRelease(e, true); mouseRef.current = null; setDrag(null); }} onPointerLeave={() => setHoverLink(null)} onKeyDown={handleKeyDown}
+      <div class="pdf-scroll" ref={scrollRef} tabIndex={0} onScroll={onScroll} onPointerDown={handleMouseDown} onPointerUp={handleMouseUp} onPointerMove={handleMouseMove} onPointerCancel={(e) => { edgeRelease(e, true); mouseRef.current = null; setDrag(null); }} onPointerLeave={() => { setHoverLink(null); edgeHover(null); if (nearSide) setNearSide(null); }} onKeyDown={handleKeyDown}
         onPointerDownCapture={(e) => {
           // A middle press on a link, seen before the preview gestures (which stop the
           // event for bound buttons and cancel its compatibility mouse events).
@@ -1413,8 +1484,12 @@ export function PdfViewer({
             return (
               <PdfPage key={p} doc={doc} num={p} size={sz} crop={shown(p)} box={views[i]} scale={scale} rotation={rot} visible={visible.has(p)} onScreen={onScreen.has(p)}
                 flat={<>
-                {breakBelow(p) && <div class="pdf-break" data-break={p} title={edgeTip(true)} />}
-                {views[i].trimmed && model && rot === 0 && onMargins && <><div class="pdf-edge left" title={edgeTip(false)} /><div class="pdf-edge right" title={edgeTip(false)} /></>}
+                {breakBelow(p) ? <div class="pdf-break" data-break={p} /> : openBelow(p) && <div class="pdf-break open" data-break={p} />}
+                {views[i].trimmed && model && rot === 0 && onMargins && ['left', 'right'].map((side) => {
+                  const v = views[i];
+                  const cut = side === 'left' ? v.x > 0.5 : v.x + v.w < sizes[i].w - 0.5;
+                  return <div key={side} class={`pdf-edge ${side}${cut ? ' cut' : ''}${nearSide === `${p}:${side}` || dragSide(i, side) ? ' near' : ''}`} data-side={side} />;
+                })}
                 {markerNotes(p).map((n) => {
                   const b0 = noteBounds(n);
                   if (!b0) return null;
@@ -1453,6 +1528,11 @@ export function PdfViewer({
           })}
         </div>
       </div>
+      <HScrollBar scrollRef={scrollRef} />
+      {alignNotice && <div class="pdf-notice" role="status" data-notice="align">
+        <span>{t('Two-sided layout detected: the sides are trimmed so the text lines up from page to page.')}</span>
+        <button class="btn small" data-action="undo-align" onClick={undoAlign}>{t('Undo')}</button>
+      </div>}
       {linkPreview && <div class="link-preview" style={{ left: `${linkPreview.left}px`, top: `${linkPreview.top}px`, width: `${linkPreview.width}px` }} aria-hidden="true">
         <img src={linkPreview.src} alt="" style={{ width: `${linkPreview.width}px`, height: `${linkPreview.height}px` }} />
         <span class="link-preview-page">{linkPreview.page}</span>

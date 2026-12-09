@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { loadConfig } from './config.js';
@@ -242,6 +243,70 @@ function synctexData(pdf, synctexDir) {
   const sx = synctexIndex(file);
   if (!sx) loadSynctexIndex(file);
   return sx;
+}
+
+/** The first `max` bytes of a file (uncompressed for a .gz), as text. */
+function readHead(file, gz, max = 16384) {
+  return new Promise((resolve) => {
+    const src = fs.createReadStream(file);
+    const s = gz ? src.pipe(zlib.createGunzip()) : src;
+    const chunks = [];
+    let n = 0;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      src.destroy();
+      if (s !== src) s.destroy();
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    };
+    s.on('data', (c) => { chunks.push(c); n += c.length; if (n >= max) finish(); });
+    s.on('end', finish);
+    s.on('error', finish);
+    src.on('error', finish);
+  });
+}
+
+/**
+ * The main file named by the SyncTeX file beside a PDF (`x.synctex.gz` or
+ * `x.synctex` next to `x.pdf`): its first `Input:` record, as written there
+ * (absolute, or relative to where TeX ran). Null without one.
+ */
+export async function synctexMainFile(pdfAbs) {
+  const base = pdfAbs.replace(/\.pdf$/i, '');
+  for (const ext of ['.synctex.gz', '.synctex']) {
+    if (!fs.existsSync(base + ext)) continue;
+    const m = /^Input:\d+:(.+)$/m.exec(await readHead(base + ext, ext.endsWith('.gz')));
+    return m ? m[1].trim() : null;
+  }
+  return null;
+}
+
+/**
+ * The paper whose build output a PDF is (0.3.4 §6): the SyncTeX file beside
+ * it names a .tex file of the repository, and that paper, once opened, builds
+ * to this PDF. Its root, or null (then it is a plain PDF). `getPaper(root)`
+ * opens the paper (the repository context's).
+ */
+export async function paperOfPdf(repo, rel, getPaper) {
+  if (!/\.pdf$/i.test(rel)) return null;
+  const abs = repoPath(repo, rel);
+  const main = await synctexMainFile(abs);
+  if (!main) return null;
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const candidates = [];
+  if (path.isAbsolute(main)) candidates.push(main);
+  else for (let d = path.dirname(abs); ; d = path.dirname(d)) { candidates.push(path.resolve(d, main)); if (d === repo || d === path.dirname(d) || !d.startsWith(repo)) break; }
+  const repoReal = real(repo);
+  for (const c of candidates) {
+    if (!/\.tex$/i.test(c) || !fs.existsSync(c)) continue;
+    let root = relPath(repo, path.resolve(c));
+    if (root.startsWith('..') || path.isAbsolute(root)) root = relPath(repoReal, real(c));
+    if (!root || root.startsWith('..') || path.isAbsolute(root)) return null;
+    const p = await getPaper(root);
+    return p && real(p.pdfPath) === real(abs) ? root : null;
+  }
+  return null;
 }
 
 // Forward and reverse searches answer from the parsed SyncTeX data

@@ -17,6 +17,7 @@ import { AgentIcon } from '../components/AgentIcon.jsx';
  */
 export function NewRepoScreen({ listing, onBack, onDone }) {
   const [name, setName] = useState('');
+  const [entryInfo, setEntryInfo] = useState(false); // the ⓘ text under the .webaitex checkbox
   const settings = useStore((s) => s.settings || {});
   const defs = useStore((s) => (s.serverInfo && s.serverInfo.templateDefaults) || {});
   const gitignoreTemplate = settings.gitignoreTemplate ?? defs.gitignore ?? '';
@@ -61,9 +62,13 @@ export function NewRepoScreen({ listing, onBack, onDone }) {
       {withRc && <label class="field"><span>{target.latexmkrc != null ? t('.latexmkrc (existing; kept unless you edit it)') : t('.latexmkrc (from Settings → LaTeX)')}</span>
         <textarea class="template-editor latexmkrc-editor" spellcheck={false} rows={10} value={rcValue} aria-label=".latexmkrc" onInput={(e) => { setRc(e.currentTarget.value); setRcEdited(true); }} />
       </label>}
-      <label class="check" title={t('An empty .webaitex file at the repository root opens the repository: double-click it on a desktop with a WebAiTeX app, or use Open in the repository browser. An existing one is kept.')}>
-        <input type="checkbox" class="create-entry" checked={withEntry} onChange={(e) => setWithEntry(e.currentTarget.checked)} /> {t('Create a project entry (.webaitex)')}
-      </label>
+      <div class="check-row">
+        <label class="check">
+          <input type="checkbox" class="create-entry" checked={withEntry} onChange={(e) => setWithEntry(e.currentTarget.checked)} /> {t('Create a project entry (.webaitex)')}
+        </label>
+        <button type="button" class="info-toggle" data-action="entry-info" aria-expanded={entryInfo} aria-controls="entry-info" aria-label={t('About the project entry')} title={t('About the project entry')} onClick={() => setEntryInfo(!entryInfo)}>ⓘ</button>
+      </div>
+      {entryInfo && <p id="entry-info" class="muted small info-text">{t('An empty .webaitex file at the repository root opens the repository: double-click it on a desktop with a WebAiTeX app, or use Open in the repository browser. An existing one is kept.')}</p>}
       <p class="muted small">{t('These edits apply to this repository only. Change the defaults under Settings → LaTeX.')}</p>
       <button class="btn primary small" onClick={create}>{name.trim() ? t('Create and initialize') : t('Initialize this folder')}</button>
       <div class="section-label">{t('Create with an agent')}</div>

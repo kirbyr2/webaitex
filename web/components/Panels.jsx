@@ -30,6 +30,8 @@ function diagnosticMenu(e, d, root) {
 }
 import { IconRefresh, IconPlus, IconMinus, IconChevronRight, IconChevronDown } from './icons.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
+import { hint } from '../hint.js';
+import { clickTip } from '../prefs.js';
 
 // ---------------------------------------------------------------------------
 
@@ -122,7 +124,7 @@ export function DiagnosticsPanel() {
       {status && <div class="muted small pad">{t('Output directory: {d}', { d: status.outDir })}{status.auxDir !== status.outDir ? ` · aux: ${status.auxDir}` : ''}</div>}
       <div class="panel-body">
         {[...errors, ...warnings].map((d, i) => (
-          <button key={i} class={`diag ${d.severity}`} title={t('Left-click: open the source line. Right-click: copy or send to an agent.')} onContextMenu={(e) => diagnosticMenu(e, d, root)} onClick={() => d.file && !d.file.startsWith('/') ? openPath(d.file, { line: d.line || 1 }) : (d.line ? openPath(root, { line: d.line }) : null)}>
+          <button key={i} class={`diag ${d.severity}`} {...hint(clickTip(t('open the source line'), t('copy or send to an agent')))} onContextMenu={(e) => diagnosticMenu(e, d, root)} onClick={() => d.file && !d.file.startsWith('/') ? openPath(d.file, { line: d.line || 1 }) : (d.line ? openPath(root, { line: d.line }) : null)}>
             <span class="diag-sev">{d.severity === 'error' ? '✖' : '⚠'}</span>
             <span class="diag-msg">{d.message}{d.context ? <span class="muted small"> {d.context}</span> : null}</span>
             {(d.file || d.line) && <span class="muted small diag-loc">{d.file || ''}{d.line ? `:${d.line}` : ''}</span>}

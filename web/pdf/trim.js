@@ -13,15 +13,25 @@
 // Text rotated 90° in the side margins (an arXiv identifier) is not body when
 // only one page or a few have it; on most pages it stays (a page design).
 //
+// Two-sided layout is recognized page by page (sideGroups): each page's body
+// sits in one of two positions, left-shifted (group 0) or right-shifted
+// (group 1, mirrored), so a cover, a blank or an inserted page doesn't flip
+// the pages after it.
+//
 // The document's margins are the lower median of its pages' (with padding).
 // The result is a margin model in points from the page edges for the
-// majority page size: { t, b, l, r, twoside, W, H }. l and r are the odd
-// pages' (PDF page index 1, 3, …) left and right; twoside documents mirror
-// them on even pages, so both boxes have the same size. A page whose body
-// goes further shows it (automatic trimming never cuts content; an edge
-// dragged by hand, listed in the model's `fixed`, may); landscape, rotated,
-// differently sized and full-bleed pages (slides, scans without margins)
-// stay whole. When nothing is recognized, only white margins go.
+// majority page size: { t, b, l, r, twoside, align, W, H }. l and r are
+// group 0's left and right; group 1 mirrors them, so both boxes have the same
+// size. align: the side margins that only line the bodies up (see analyse).
+// A page whose body goes further shows it (automatic trimming never cuts
+// content; an edge dragged by hand, listed in the model's `fixed`, may);
+// landscape, rotated, differently sized and full-bleed pages (slides, scans
+// without margins) stay whole. When nothing is recognized, only white
+// margins go.
+//
+// The sides are whole unless asked (withMargins): a document's `sides` is
+// 'whole' (top and bottom only), 'align' (only the excess of the wider side
+// margin, so the text columns line up) or 'auto' (trimmed to the body).
 
 export const PAD = 6; // points of white kept around the body
 const INK = 236; // a pixel darker than this (0–255, any channel) is ink
@@ -170,11 +180,60 @@ function runningLines(recs) {
   return out;
 }
 
+const SIDE_TOL = 2.5; // points: the same body position
+const SIDE_SPLIT = 8; // points between the two positions of a two-sided layout
+
+/**
+ * Two-sided layout, page by page: groups[i] is 0 when page i + 1's body is in
+ * the left-shifted position, 1 in the right-shifted one; null for a
+ * one-sided document. Two positions (the left edge of the body) more than 8 pt
+ * apart, each with at least 3 pages and 20 % of the pages, among at least 4;
+ * a page with no clear body (blank, whole, a centred title, not measured yet)
+ * takes the opposite group of the page before it.
+ */
+export function sideGroups(bodies, full = [], n = bodies.length) {
+  const pages = [];
+  for (let i = 0; i < n; i++) if (bodies[i] && !full[i]) pages.push(i);
+  if (pages.length < 4) return null;
+  // Clusters of left edges.
+  const xs = pages.map((i) => bodies[i].x).sort((a, b) => a - b);
+  const clusters = [];
+  for (const x of xs) {
+    const c = clusters[clusters.length - 1];
+    if (c && x - c.last <= SIDE_TOL) { c.xs.push(x); c.last = x; } else clusters.push({ xs: [x], last: x });
+  }
+  const top = clusters.sort((a, b) => b.xs.length - a.xs.length).slice(0, 2);
+  const need = Math.max(3, pages.length * 0.2);
+  if (top.length < 2 || top.some((c) => c.xs.length < need)) return null;
+  const mid = (c) => c.xs[Math.floor((c.xs.length - 1) / 2)];
+  const [a, b] = top.map(mid).sort((p, q) => p - q);
+  if (b - a <= SIDE_SPLIT) return null;
+  const right = (g) => {
+    const rs = pages.filter((i) => Math.abs(bodies[i].x - (g ? b : a)) <= SIDE_TOL).map((i) => bodies[i].x + bodies[i].w).sort((p, q) => p - q);
+    return rs[Math.floor((rs.length - 1) / 2)];
+  };
+  const ra = right(0), rb = right(1);
+  const groups = new Array(n).fill(null);
+  for (const i of pages) {
+    const x = bodies[i].x, x1 = x + bodies[i].w;
+    if (Math.abs(x - a) <= SIDE_TOL) groups[i] = 0;
+    else if (Math.abs(x - b) <= SIDE_TOL) groups[i] = 1;
+    else if (Math.abs(x1 - ra) <= SIDE_TOL && Math.abs(x1 - rb) > SIDE_TOL) groups[i] = 0;
+    else if (Math.abs(x1 - rb) <= SIDE_TOL && Math.abs(x1 - ra) > SIDE_TOL) groups[i] = 1;
+  }
+  // The rest: the opposite of the page before (before the first clear page: of the page after).
+  const first = groups.findIndex((g) => g != null);
+  for (let i = first - 1; i >= 0; i--) groups[i] = 1 - groups[i + 1];
+  for (let i = first + 1; i < n; i++) if (groups[i] == null) groups[i] = 1 - groups[i - 1];
+  return groups;
+}
+
 /**
  * The trim of a document from its page records (an array by page index − 1,
- * with holes for pages not measured yet): { model, bodies, full } where
- * bodies[i] is page i + 1's body box (null: blank or unknown) and full[i]
- * marks the pages that stay whole. model is null when nothing can be trimmed.
+ * with holes for pages not measured yet): { model, bodies, full, groups }
+ * where bodies[i] is page i + 1's body box (null: blank or unknown), full[i]
+ * marks the pages that stay whole and groups[i] is page i + 1's side group
+ * (sideGroups; null: one-sided). model is null when nothing can be trimmed.
  */
 export function analyse(recs) {
   const running = runningLines(recs);
@@ -195,52 +254,59 @@ export function analyse(recs) {
     if (!r.full) { const k = `${Math.round(r.W)}x${Math.round(r.H)}`; sizes.set(k, (sizes.get(k) || 0) + 1); }
   });
   const major = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0];
-  if (!major) return { model: null, bodies, full };
+  if (!major) return { model: null, bodies, full, groups: null };
   const [W, H] = major[0].split('x').map(Number);
   const same = (r) => Math.abs(r.W - W) < 1.5 && Math.abs(r.H - H) < 1.5;
   recs.forEach((r, i) => { if (r && !r.full && !same(r)) full[i] = true; });
-  // Each margin of a parity: the lower median of its pages, so that a wide
+  const groups = sideGroups(bodies, full, recs.length);
+  // Each margin of a group: the lower median of its pages, so that a wide
   // figure or a short last page does not set it (those pages extend their own box).
   const median = (vs) => vs.sort((a, b) => a - b)[Math.floor((vs.length - 1) / 2)];
-  const m = (parity) => {
-    const bs = bodies.map((b, i) => (b && !full[i] && (i % 2 === 0) === (parity === 'odd') ? b : null)).filter(Boolean);
+  const m = (g) => {
+    const bs = bodies.map((b, i) => (b && !full[i] && (groups ? groups[i] : 0) === g ? b : null)).filter(Boolean);
     if (!bs.length) return null;
-    return { l: median(bs.map((b) => b.x)), r: median(bs.map((b) => W - b.x - b.w)), t: median(bs.map((b) => b.y)), b: median(bs.map((b) => H - b.y - b.h)) };
+    return { l: median(bs.map((b) => b.x)), r: median(bs.map((b) => W - b.x - b.w)), t: median(bs.map((b) => b.y)), b: median(bs.map((b) => H - b.y - b.h)), c: median(bs.map((b) => b.x + b.w / 2)) };
   };
-  const odd = m('odd'), even = m('even');
-  if (!odd && !even) return { model: null, bodies, full };
+  const g0 = m(0), g1 = groups ? m(1) : null;
+  if (!g0 && !g1) return { model: null, bodies, full, groups };
+  const twoside = !!(g0 && g1);
   const one = (a, b) => (a == null ? b : b == null ? a : Math.min(a, b));
-  const twoside = !!(odd && even) && Math.abs((odd.l - odd.r) - (even.l - even.r)) / 2 > 4;
   const pad = (v) => Math.max(0, round(v - PAD));
+  const a = g0 || g1;
+  // Align: the bodies of both groups at the same place in a box of the same
+  // width (group 1 mirrors l and r), trimming only the difference; one-sided,
+  // the body centred. A two-sided layout's outer and inner margins become equal.
+  const shift = twoside ? g1.c - g0.c : W - 2 * a.c;
   const model = {
     W, H, twoside,
-    t: pad(one(odd?.t, even?.t)), b: pad(one(odd?.b, even?.b)),
-    // Twoside: odd pages' left is even pages' right (the inner margin).
-    l: pad(twoside ? Math.min(odd.l, even.r) : one(odd?.l, even?.l)),
-    r: pad(twoside ? Math.min(odd.r, even.l) : one(odd?.r, even?.r)),
+    t: pad(one(g0?.t, g1?.t)), b: pad(one(g0?.b, g1?.b)),
+    // Two-sided: group 0's left is group 1's right.
+    l: pad(twoside ? Math.min(g0.l, g1.r) : a.l),
+    r: pad(twoside ? Math.min(g0.r, g1.l) : a.r),
+    align: { l: round(Math.max(0, -shift)), r: round(Math.max(0, shift)) },
   };
-  return { model, bodies, full };
+  return { model, bodies, full, groups };
 }
 
-/** A margin model's box on page index (1-based): { x, y, w, h }. */
-export function modelBox(model, page) {
-  const swap = model.twoside && page % 2 === 0;
+/** A margin model's box on a page of side group g (0, or 1 mirrored): { x, y, w, h }. */
+export function modelBox(model, g = 0) {
+  const swap = model.twoside && g === 1;
   const l = swap ? model.r : model.l, r = swap ? model.l : model.r;
   return { x: l, y: model.t, w: model.W - l - r, h: model.H - model.t - model.b };
 }
 
 /**
  * The part of a page shown: the model's box, extended to the page's body,
- * or the whole page. reveal: { top, bottom } shows that edge in full,
- * { full } the whole page.
+ * or the whole page. group: the page's side group (0, or 1 mirrored).
+ * reveal: { top, bottom } shows that edge in full, { full } the whole page.
  */
-export function pageBox({ model, page, body, full, size, reveal = null }) {
+export function pageBox({ model, group = 0, body, full, size, reveal = null }) {
   const whole = { x: 0, y: 0, w: size.w, h: size.h };
   if (!model || full || reveal?.full || Math.abs(size.w - model.W) > 1.5 || Math.abs(size.h - model.H) > 1.5) return { ...whole, trimmed: false };
-  let { x, y, w, h } = modelBox(model, page);
+  let { x, y, w, h } = modelBox(model, group);
   let x1 = x + w, y1 = y + h;
   // The body extends the box, except at edges set by hand.
-  const swap = model.twoside && page % 2 === 0;
+  const swap = model.twoside && group === 1;
   const own = (key) => !(model.fixed || []).includes(key);
   if (body) {
     if (own(swap ? 'r' : 'l')) x = Math.min(x, body.x - 2);
@@ -257,15 +323,16 @@ export function pageBox({ model, page, body, full, size, reveal = null }) {
 
 /**
  * A margin model after dragging one edge of a page's box to page coordinate v.
- * side: 'top' | 'bottom' | 'left' | 'right'. Twoside: a left or right edge
- * of an even page is the odd pages' other side, so both stay the same size.
+ * g: the page's side group; side: 'top' | 'bottom' | 'left' | 'right'.
+ * Two-sided: a left or right edge of a group 1 page is group 0's other side,
+ * so both stay the same size (mirrored on facing pages).
  * The edge is then set by hand (listed in `fixed`): it is where it was put on
  * every page, also into the body. Back at the page's automatic edge (autoAt,
  * within tol points) it is automatic again, with auto's margin. snaps: other
  * page coordinates the edge snaps to (the page's edge).
  */
-export function dragEdge(model, page, side, v, { snaps = [], tol = 0, auto = null, autoAt = null } = {}) {
-  const swap = model.twoside && page % 2 === 0;
+export function dragEdge(model, g, side, v, { snaps = [], tol = 0, auto = null, autoAt = null } = {}) {
+  const swap = model.twoside && g === 1;
   const key = side === 'top' ? 't' : side === 'bottom' ? 'b' : (side === 'left') !== swap ? 'l' : 'r';
   const next = { ...model, fixed: (model.fixed || []).filter((k) => k !== key) };
   if (auto && autoAt != null && Math.abs(v - autoAt) <= tol) {
@@ -286,16 +353,52 @@ export function dragEdge(model, page, side, v, { snaps = [], tol = 0, auto = nul
   return next;
 }
 
+export const SIDES = ['whole', 'align', 'auto'];
+
 /**
- * The model shown: the automatic one, with the edges set by hand (margins
- * saved for the PDF, when they fit its page size) in place of its own.
+ * The model shown, from the automatic one and what is saved for the PDF
+ * (margins: { sides, fixed, W, H, t, b, l, r } or null): the sides as asked
+ * ('whole' by default: only the top and bottom are trimmed; 'align'; 'auto'),
+ * then the edges set by hand in place of those (when they fit the page size).
  */
 export function withMargins(auto, margins) {
-  if (!auto || !margins || !margins.fixed || !margins.fixed.length) return auto;
-  if (Math.abs(margins.W - auto.W) >= 1.5 || Math.abs(margins.H - auto.H) >= 1.5) return auto;
-  const m = { ...auto, twoside: margins.twoside, fixed: [...margins.fixed] };
-  for (const k of margins.fixed) m[k] = margins[k];
+  if (!auto) return auto;
+  if (margins && !('sides' in margins)) margins = null; // a model saved in the earlier shape is not read
+  const sides = margins && SIDES.includes(margins.sides) ? margins.sides : 'whole';
+  const m = { ...auto, sides, fixed: [] };
+  if (sides === 'whole') { m.l = 0; m.r = 0; }
+  else if (sides === 'align') { m.l = (auto.align || {}).l || 0; m.r = (auto.align || {}).r || 0; }
+  const fixed = margins && Array.isArray(margins.fixed) ? margins.fixed : [];
+  if (fixed.length && Math.abs(margins.W - auto.W) < 1.5 && Math.abs(margins.H - auto.H) < 1.5) {
+    m.fixed = [...fixed];
+    for (const k of fixed) m[k] = margins[k];
+  }
   return m;
+}
+
+/** What a one-time Auto Trim command saves: 'top-bottom' or 'all-sides'; the edges set by hand go. */
+export const trimCommand = (kind) => ({ sides: kind === 'all-sides' ? 'auto' : 'whole', fixed: [] });
+
+/**
+ * Whether a document is aligned by itself now (once): its layout is two-sided
+ * and its sides were never set (no command, no side dragged, no Undo).
+ */
+export function shouldAutoAlign(result, margins) {
+  if (!result || !result.model || !result.model.twoside || !result.groups) return false;
+  return !(margins && 'sides' in margins && margins.sides);
+}
+
+/**
+ * What is saved for a PDF after its model changed (a drag) or a command:
+ * { sides, fixed, W, H, t, b, l, r }, or null when nothing is set (the sides
+ * not decided and no edge set by hand). sides null: not decided yet.
+ */
+export function marginsRecord(model, sides) {
+  const fixed = (model && model.fixed) || [];
+  if (!fixed.length && !sides) return null;
+  const r = { sides: sides || null, fixed: [...fixed] };
+  if (fixed.length) Object.assign(r, { W: model.W, H: model.H, t: model.t, b: model.b, l: model.l, r: model.r });
+  return r;
 }
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -389,6 +492,8 @@ function same(a, b) {
   if (!a || !b) return a === b;
   if (!a.model !== !b.model) return false;
   if (a.model && ['t', 'b', 'l', 'r', 'W', 'H', 'twoside'].some((k) => a.model[k] !== b.model[k])) return false;
+  if (a.model && JSON.stringify(a.model.align) !== JSON.stringify(b.model.align)) return false;
+  if (JSON.stringify(a.groups) !== JSON.stringify(b.groups)) return false;
   return a.bodies.length === b.bodies.length && a.bodies.every((x, i) => JSON.stringify(x) === JSON.stringify(b.bodies[i]));
 }
 

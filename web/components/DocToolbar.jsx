@@ -12,6 +12,7 @@ import { t } from '../i18n.js';
 import { copyLink, linkable, outsideTip, sharingAvailable } from '../links.js';
 import { openShareDialog } from './ShareDialog.jsx';
 import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins } from '../actions.js';
+import { trimCommand } from '../pdf/trim.js';
 import { viewerApis } from '../panes.js';
 import {
   IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo,
@@ -23,6 +24,7 @@ import { flushPendingSaves } from './TextFilePane.jsx';
 import { useEditHistory, undoFile, redoFile } from '../edithistory.js';
 import { readerDefaults, editorDefaults, clickTip, pointerTooltip, editingTooltip, isMac, keyLabel, keyBinding } from '../prefs.js';
 import { pendingCount } from '../reviews.js';
+import { hint } from '../hint.js';
 
 export function Menu({ open, onClose, children }) {
   const ref = useRef();
@@ -163,9 +165,9 @@ function SourceTools({ tab, label }) {
   const writeTip = t('Write Note: drag over source text, or click to mark an insertion point');
   return (
     <div class="tool-group" role="group" aria-label={label} data-group="source">
-      <button class={`tb-btn ${!note ? 'on' : ''}`} aria-pressed={!note} title={tip} aria-label={t('Normal editing')} data-tool="edit"
+      <button class={`tb-btn ${!note ? 'on' : ''}`} aria-pressed={!note} {...hint(tip)} aria-label={t('Normal editing')} data-tool="edit"
         onClick={() => { updateTab(tab.id, { sourceTool: 'edit' }); noteToolClicked('source'); }}><IconEdit /></button>
-      <button class={`tb-btn ${note ? 'on' : ''}`} aria-pressed={note} title={writeTip} aria-label={t('Write Note')} data-tool="note" onClick={() => updateTab(tab.id, { sourceTool: 'note' })}><IconNoteSource /></button>
+      <button class={`tb-btn ${note ? 'on' : ''}`} aria-pressed={note} {...hint(writeTip)} aria-label={t('Write Note')} data-tool="note" onClick={() => updateTab(tab.id, { sourceTool: 'note' })}><IconNoteSource /></button>
     </div>
   );
 }
@@ -250,8 +252,8 @@ function BuildButton({ tab, status }) {
   };
   return (
     <div class="build-split" onContextMenu={menu}>
-      <button class="build-btn" title={clickTip(t('build this paper'), t('open the build menu'))} aria-label={t('Build')} onClick={() => buildPaper(tab.root)} disabled={building}><IconPlay size={18} /></button>
-      <button class="build-chevron" title={clickTip(t('open the build menu'), t('open the build menu'))} aria-label={t('Build options')} aria-haspopup="menu" onClick={menu}><IconChevronDown size={12} /></button>
+      <button class="build-btn" {...hint(clickTip(t('build this paper'), t('open the build menu')))} aria-label={t('Build')} onClick={() => buildPaper(tab.root)} disabled={building}><IconPlay size={18} /></button>
+      <button class="build-chevron" {...hint(clickTip(t('open the build menu'), t('open the build menu')))} aria-label={t('Build options')} aria-haspopup="menu" onClick={menu}><IconChevronDown size={12} /></button>
     </div>
   );
 }
@@ -280,14 +282,21 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const pending = count != null ? count : pendingCount(round);
   const goPage = (p) => updateTab(tab.id, { scrollRequest: { page: p, y: 0, top: true, at: Date.now() } });
   const pref = (k) => (tab[k] !== undefined && tab[k] !== null ? tab[k] : reader[k]);
-  // Trimmed reading (PDF only): the switch, and Reset Margins once they were adjusted by hand.
+  // Trimmed reading (PDF only): the switch, and two one-time commands that set
+  // the edges at once (top and bottom, or all sides), clear the edges set by
+  // hand and turn the switch on.
   const pdfRel = kind === 'pdf' ? tab.path : kind === 'paper' ? status && status.pdfRel : null;
-  const adjusted = useStore((s) => !!(pdfRel && s.pdfMargins && s.pdfMargins[pdfRel]));
   const trimOn = pref('trimMargins') !== false;
+  const autoTrim = (which) => {
+    setMenu(false);
+    if (pdfRel) savePdfMargins(pdfRel, trimCommand(which));
+    if (!trimOn) updateTab(tab.id, { trimMargins: true });
+  };
   const trimItems = (kind === 'pdf' || kind === 'paper') && showRendered && (
     <>
       <MenuItem checked={trimOn} data-action="trim-margins" onClick={() => updateTab(tab.id, { trimMargins: !trimOn })}>{t('Hide margins and page headers')}</MenuItem>
-      {trimOn && adjusted && <MenuItem role="menuitem" data-action="reset-margins" onClick={() => { setMenu(false); savePdfMargins(pdfRel, null); }}>{t('Reset Margins')}</MenuItem>}
+      {pdfRel && <MenuItem role="menuitem" data-action="trim-top-bottom" onClick={() => autoTrim('top-bottom')}>{t('Auto Trim Top and Bottom')}</MenuItem>}
+      {pdfRel && <MenuItem role="menuitem" data-action="trim-all-sides" onClick={() => autoTrim('all-sides')}>{t('Auto Trim All Sides')}</MenuItem>}
     </>
   );
   // Source files with an edit history: TeX, Markdown and HTML (disabled for standalone read-only documents; none for guests).
@@ -317,7 +326,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
     <div class="tool-group zoom-group" role="group" aria-label={t('Zoom')}>
       <button class="tb-btn zoom-step" title={zoomLabels[0]} aria-label={zoomLabels[0]} onClick={() => zoomBy(-1)}>−</button>
       <button class="tb-btn zoom-step" title={zoomLabels[1]} aria-label={zoomLabels[1]} onClick={() => zoomBy(1)}>+</button>
-      {rotatable && !mobile && <button class="tb-btn rotate-btn" data-action="rotate" title={`${t('Rotate clockwise')}\n${clickTip(t('rotate clockwise'), t('rotate counterclockwise'))}`} aria-label={t('Rotate clockwise')}
+      {rotatable && !mobile && <button class="tb-btn rotate-btn" data-action="rotate" {...hint(`${t('Rotate clockwise')}\n${clickTip(t('rotate clockwise'), t('rotate counterclockwise'))}`)} aria-label={t('Rotate clockwise')}
         onClick={() => rotate(1)} onContextMenu={(e) => { e.preventDefault(); rotate(-1); }}><IconRotate /></button>}
     </div>
   );
@@ -350,7 +359,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
     <div class="pager">
       <button class="tb-btn small" disabled={!pageInfo.num || pageInfo.page <= 1} onClick={() => goPage(pageInfo.page - 1)} title={t('Previous page')} aria-label={t('Previous page')}><IconChevronLeft size={16} /></button>
       <input class="page-input" aria-label={t('Page')} value={pageInfo.num ? pageInfo.page : '–'} size={3}
-        title={clickTip(t('type a page number and press Enter'), t('copy the page number or the page as an image'))}
+        {...hint(clickTip(t('type a page number and press Enter'), t('copy the page number or the page as an image')))}
         onContextMenu={pageMenu}
         onKeyDown={(e) => { if (e.key === 'Enter') { const n = parseInt(e.currentTarget.value, 10); if (n >= 1 && n <= pageInfo.num) goPage(n); } }} />
       <span class="page-total">/ {pageInfo.num || '–'}</span>
@@ -360,7 +369,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const findBtn = onFind && <button class="tb-btn" data-action="find" title={t('Find (Ctrl/Cmd+F)')} aria-label={t('Find')} onClick={onFind}><IconSearch /></button>;
   const openSourceFirst = (e) => { e.preventDefault(); updateTab(tab.id, { changesOpen: true, reviewFirst: 'source', view: tab.view === 'tex' ? 'pdf' : tab.view }); };
   const changesBtn = (isPaper || kind === 'markdown') && (
-    <button class={`tb-btn changes-btn ${tab.changesOpen ? 'active' : ''}`} title={`${t('Before/after comparison: latest round of edits and their review status')}\n${clickTip(tab.changesOpen ? t('close the comparison') : t('open the comparison'), t('open it with the source diff first'))}`} aria-label={tab.changesOpen ? t('Close the before/after comparison') : t('Open the before/after comparison')}
+    <button class={`tb-btn changes-btn ${tab.changesOpen ? 'active' : ''}`} {...hint(`${t('Before/after comparison: latest round of edits and their review status')}\n${clickTip(tab.changesOpen ? t('close the comparison') : t('open the comparison'), t('open it with the source diff first'))}`)} aria-label={tab.changesOpen ? t('Close the before/after comparison') : t('Open the before/after comparison')}
       onContextMenu={openSourceFirst}
       onClick={() => updateTab(tab.id, { changesOpen: !tab.changesOpen, view: isPaper && !tab.changesOpen && tab.view === 'tex' ? 'pdf' : tab.view })}>
       <IconChanges />{pending > 0 && <span class="badge" aria-label={t('{n} changes to review', { n: pending })}>{pending}</span>}
@@ -501,7 +510,7 @@ function ToolButton({ tab, id, label, title, onSelect, children }) {
   const pinned = (tab.pinnedTool || null) === id;
   return (
     <span class={`tool-wrap ${pinned ? 'is-pinned' : ''}`}>
-      <button class={`tb-btn ${tool === id ? 'on' : ''}`} aria-pressed={tool === id} data-pinned={pinned ? 'true' : undefined} title={`${title}\n${t('Right-click: select and pin this tool')}`} aria-label={label} data-tool={id}
+      <button class={`tb-btn ${tool === id ? 'on' : ''}`} aria-pressed={tool === id} data-pinned={pinned ? 'true' : undefined} {...hint(`${title}\n${t('Right-click: select and pin this tool')}`)} aria-label={label} data-tool={id}
         onClick={(e) => { if (isMac && e.ctrlKey) { e.preventDefault(); pinTool(tab.id, id); return; } onSelect(e); }}
         onContextMenu={(e) => { e.preventDefault(); pinTool(tab.id, id); }}>{children}</button>
       <button class={`tool-pin ${pinned ? 'on' : ''}`} data-action="pin-tool" data-pin-tool={id} aria-pressed={pinned}

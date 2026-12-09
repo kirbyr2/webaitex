@@ -20,6 +20,7 @@ import { noteQuote } from '../../shared/message.js';
 import { noteQuoteAs } from '../../shared/draftmodel.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
+import { hint as quickHint } from '../hint.js';
 
 const letters = (x) => String(x || '').replace(/[^\p{L}\p{N}]/gu, '');
 /**
@@ -167,7 +168,7 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
         )}
         {suggestion && suggestion.strip && !big && (
           <div class="suggestion-preview suggestion-hover" data-suggestion-preview>
-            <span class="suggestion-preview-text" role="button" tabIndex={0} title={t('Click to open in a new draft')}
+            <span class="suggestion-preview-text" role="button" tabIndex={0} {...quickHint(t('Click: {a}', { a: t('open in a new draft') }))}
               onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.preventDefault(); suggestion.accept(); }}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); suggestion.accept(); } }}>{suggestion.strip}</span>
             <button class="suggestion-dismiss" title={t('Dismiss suggestion')} aria-label={t('Dismiss suggestion')}
@@ -182,13 +183,13 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
           onClickCapture={(e) => { if (promptId) selectionClick(e, promptId); }}
           onContextMenu={(e) => { if (promptId && (selecting || e.target.closest('.prompt-handle'))) elementContextMenu(e, promptId); }}>
           {promptId && (text || '').length > 0 && (
-            <span class="prompt-handle" role="button" tabIndex={-1} aria-label={t('Drag the prompt text')} title={t('Drag to move the prompt text')}
+            <span class="prompt-handle" role="button" tabIndex={-1} aria-label={t('Drag the prompt text')} {...quickHint(t('Drag: {a}', { a: t('move the prompt text') }))}
               onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) pressElement(e, promptId, { source: e.currentTarget.closest('.general-wrap') }); }}>⋮</span>
           )}
           {suggestion && suggestion.inline && !big && (
             <div class="suggestion">
               <span class="suggestion-text" aria-hidden="true">{suggestion.inline}</span>
-              <button type="button" class="suggestion-key" tabIndex={-1} aria-label={t('Accept the suggestion')} title={phone ? t('Type a space or tap to accept') : t('Press Tab or click to accept')}
+              <button type="button" class="suggestion-key" tabIndex={-1} aria-label={t('Accept the suggestion')} {...quickHint(phone ? t('Type a space or tap to accept') : t('Tab or click: {a}', { a: t('accept the suggestion') }))}
                 onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); suggestion.accept(); }}>{phone ? t('Space') : t('Tab')}</button>
             </div>
           )}
