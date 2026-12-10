@@ -12,6 +12,8 @@ import { t } from '../i18n.js';
 import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
 import { storeOf, activeDraftId, draftView, elementsView } from '../actions.js';
 import { getState } from '../store.js';
+import { hint } from '../hint.js';
+import { clickTip } from '../prefs.js';
 import { tabTitle, selectDraft, stepDraftTab, newBlankDraft, closeDraft, reorderDrafts, MAX_DRAFTS } from '../drafts.js';
 import { IconClose, IconPlus } from './icons.jsx';
 
@@ -79,7 +81,7 @@ export function DraftStrip({ onTabMenu }) {
     if (entry.closing) return <div key={`x${key}`} {...a} role="presentation"><span class="draft-tab-title">{title}</span></div>;
     return (
       <div key={key} {...a} role="tab" aria-selected={sel} tabIndex={-1} data-draft-id={id} data-pos={i + 1}
-        title={`${i + 1} · ${title}`}
+        {...hint(`${i + 1} · ${title}\n${clickTip(t('show this draft'), t('open the draft menu'), t('close this tab'))}`)}
         draggable
         onDragStart={(e) => { draggingTab.current = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(TAB_MIME, id); e.dataTransfer.setData('text/plain', title); }}
         onDragEnd={() => { draggingTab.current = null; setGap(null); }}

@@ -2,10 +2,10 @@
 // document area, resizable side by side or vertically; global shortcuts.
 import { lastZone } from '../focuszone.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { visibleActivities, visibleAgents, activityIds } from '../../shared/activity.js';
+import { visibleActivities, visibleAgents, activityIds, activityLayout } from '../../shared/activity.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath, openDirectoryWorkspace, saveSettings } from '../actions.js';
+import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath, openDirectoryWorkspace, saveActivityLayout } from '../actions.js';
 import { IconFiles, IconSearch, IconWarning, IconGpt, IconClaude, IconGit, IconSettings, IconTerminal, IconTrash, IconRecent } from './icons.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { RecentPanel } from '../repository-browser/RecentPanel.jsx';
@@ -60,7 +60,7 @@ function SidebarEdgeStrip({ onMoveStart }) {
 }
 
 function ActivityBar({ onMoveStart }) {
-  const visible = useStore((s) => visibleActivities(s.settings?.activityIcons));
+  const visible = useStore((s) => visibleActivities(activityLayout(s)));
   const [drag, setDrag] = useState(null); // { id, at: insertion index | null, trash: bool }
   const scrollRef = useRef();
   const [overflow, setOverflow] = useState(false);
@@ -151,9 +151,9 @@ function ActivityBar({ onMoveStart }) {
     const next = visible.filter((x) => x !== id);
     const after = shown.slice(at).map((it) => it.id).find((x) => x !== id);
     next.splice(after ? next.indexOf(after) : (() => { const last = shown.slice(0, at).map((it) => it.id).filter((x) => x !== id).pop(); return last ? next.indexOf(last) + 1 : 0; })(), 0, id);
-    if (next.join(',') !== visible.join(',')) saveSettings({ activityIcons: next });
+    if (next.join(',') !== visible.join(',')) saveActivityLayout(next);
   };
-  const hide = (id) => { setDrag(null); saveSettings({ activityIcons: visible.filter((x) => x !== id) }); };
+  const hide = (id) => { setDrag(null); saveActivityLayout(visible.filter((x) => x !== id)); };
   const markerLeft = (() => {
     if (!drag || drag.at == null || !scrollRef.current) return null;
     const icons = [...scrollRef.current.querySelectorAll('[data-activity]')];
@@ -234,7 +234,7 @@ function HomeTools() {
   const repo = useStore((s) => s.repo);
   const dir = useStore((s) => (s.repo && s.repo.directoryOnly ? s.repo.path : s.browserPath) || '');
   // The agents' buttons in the sidebar's order, without a hidden agent.
-  const agents = useStore((s) => visibleAgents(s.settings?.activityIcons).join(',')).split(',').filter(Boolean);
+  const agents = useStore((s) => visibleAgents(activityLayout(s)).join(',')).split(',').filter(Boolean);
   return (
     <div class="panel home-tools">
       <div class="panel-title">{t('Repositories')}</div>

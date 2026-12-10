@@ -8,7 +8,7 @@ import { api } from '../api.js';
 import { docVersion } from '../doccache.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { updateTab, sendDraft, targetAgent, openNoteAgent, getDraft, activeDraftId, noteOnDoc } from '../actions.js';
+import { updateTab, sendDraft, targetAgent, openNoteAgent, getDraft, activeDraftId, noteOnDoc, closePageOutline } from '../actions.js';
 import { viewerApis } from '../panes.js';
 import { handledRequests } from '../readpos.js';
 import { loadDjvu } from './engine.js';
@@ -23,10 +23,8 @@ import { lastZone } from '../focuszone.js';
 import { usePreviewGestures } from '../gestures.js';
 import { keyBinding, keyLabel, matchesKey, isMac } from '../prefs.js';
 import { toggleElementSelection } from '../drafts.js';
-import { pressElement } from '../draftdrag.js';
 import { IconReturn, IconChevronLeft, IconChevronRight, IconClose } from '../components/icons.jsx';
 import { NotePopup } from '../components/NotePopup.jsx';
-import { HScrollBar } from '../components/HScrollBar.jsx';
 
 const GUTTER = 44;
 const GAP = 12;
@@ -133,7 +131,8 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
   const [visible, setVisible] = useState(new Set([0]));
   const [drag, setDrag] = useState(null);
   const [ret, setRet] = useState(null); // the one return position: scrollTop
-  const [nav, setNav] = useState(false);
+  // The navigation panel, opened from the document's ⋯ menu (Page outline); not saved.
+  const nav = useStore((s) => !!s[`pageOutline:${tab.id}`]);
   const mouse = useRef(null);
   const pageRef = useRef(tab.page || 1);
   const tool = tab.tool || 'normal';
@@ -412,16 +411,14 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
 
   return (
     <div class={`pdf-viewer djvu-viewer tool-${tool}`}>
-      {doc && (
-        <button type="button" class="tb-btn pdf-nav-toggle" title={t('DjVu navigation')} aria-label={t('DjVu navigation')} aria-expanded={nav} onClick={() => setNav(!nav)}>
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M10 4v16M5 8h3M5 11h3" /></svg>
-        </button>
-      )}
       {nav && doc && (
-        <aside class="pdf-nav djvu-nav">
+        <aside class="pdf-nav pdf-nav-menu djvu-nav">
+          <div class="pdf-nav-head">
+            <span class="menu-sublabel">{t('Document outline')}</span>
+            <button type="button" class="tb-btn pdf-nav-close" data-action="close-outline" title={t('Close')} aria-label={t('Close')} onClick={() => closePageOutline(tab.id)}><IconClose size={14} /></button>
+          </div>
           <div class="pdf-nav-list">
             {outline.length ? <>
-              <div class="menu-sublabel">{t('Document outline')}</div>
               {outline.map((row, i) => <button key={i} class="outline-item" data-outline-page={row.page || ''} style={{ paddingLeft: `${8 + 12 * row.depth}px` }} disabled={!row.page} onClick={() => jump(row.page)}>{row.title}</button>)}
             </> : <p class="muted small">{t('This file has no outline.')}</p>}
             <div class="menu-sublabel">{t('Pages')}</div>
@@ -449,13 +446,13 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
                   const b = rectToDisplay(rot, sz, b0);
                   return (
                     <button key={`m${n.id}`} data-note-id={n.id} class={`pdf-marker${pickedIds.includes(n.id) ? ' picked' : ''}`} style={{ top: `${b.y * scale}px`, left: `-${GUTTER - 6}px`, background: noteColor(n.num) }}
-                      onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) { e.stopPropagation(); pressElement(e, n.id); } }}
+                      onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) e.stopPropagation(); }}
                       onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { e.preventDefault(); toggleElementSelection(n.id, { enter: true }); return; } setState({ popupNoteId: n.id, activeNoteId: n.id }); }}>{n.num}</button>
                   );
                 })}
                 {visibleNotes.filter((n) => n.id === popupNoteId && n.page === p).map((n) => {
                   const b = rectToDisplay(rot, sz, noteBounds(n) || { x: 40, y: 40, w: 10, h: 10 });
-                  return <NotePopup key={`p${n.id}`} sel={{ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+                  return <NotePopup key={`p${n.id}`} noteId={n.id} sel={{ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
                     <NoteEditor note={n} mode="popup" total={total} onSend={onSend} onLocate={(note, o) => locateNote(note, o)} screenshotFn={screenshotNote} />
                   </NotePopup>;
                 })}
@@ -479,7 +476,6 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
           })}
         </div>
       </div>
-      <HScrollBar scrollRef={scrollRef} />
     </div>
   );
 }

@@ -1,8 +1,9 @@
 // A Note popup is shown whole (update18 §1) and quick hints (§4): web/notepopup.js, web/hint.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { placeNotePopup, fitNotePopup } from '../web/notepopup.js';
+import { placeNotePopup, fitNotePopup, adjustNotePopup, MIN_WIDTH, MIN_HEIGHT } from '../web/notepopup.js';
 import { hintLines } from '../web/hint.js';
+import { clickTip } from '../web/prefs.js';
 
 const area = { left: 0, right: 1000, top: 0, bottom: 800 };
 const sel = (top, bottom, left = 100, right = 300) => ({ left, right, top, bottom });
@@ -67,4 +68,29 @@ test('hint text: one line per \\n, the part up to the first colon is the label',
   assert.deepEqual(hintLines('Clic gauche : compiler'), [{ label: 'Clic gauche :', text: ' compiler' }]);
   assert.deepEqual(hintLines('Ends with a colon:'), [{ label: '', text: 'Ends with a colon:' }]);
   assert.deepEqual(hintLines(''), []);
+});
+
+// update19 §3: one Note's popup moved by its header or resized by its edges.
+test('a popup moves inside the visible area, 8 px from its edges', () => {
+  const r = { left: 100, top: 100, right: 500, bottom: 400 };
+  assert.deepEqual(adjustNotePopup(r, 50, -20, 'move', area), { left: 150, top: 80, width: 400, height: 300 });
+  assert.deepEqual(adjustNotePopup(r, -500, 2000, 'move', area), { left: 8, top: 492, width: 400, height: 300 });
+});
+
+test('a popup resizes by an edge or a corner, at least 280 × 160 and inside the area', () => {
+  const r = { left: 100, top: 100, right: 500, bottom: 400 };
+  assert.deepEqual(adjustNotePopup(r, 80, 60, 'se', area), { left: 100, top: 100, width: 480, height: 360 });
+  assert.deepEqual(adjustNotePopup(r, -1000, -1000, 'se', area), { left: 100, top: 100, width: MIN_WIDTH, height: MIN_HEIGHT });
+  assert.deepEqual(adjustNotePopup(r, 2000, 2000, 'se', area), { left: 100, top: 100, width: 892, height: 692 }, 'up to the area');
+  assert.deepEqual(adjustNotePopup(r, -50, 0, 'w', area), { left: 50, top: 100, width: 450, height: 300 });
+  assert.deepEqual(adjustNotePopup(r, 0, 500, 'n', area), { left: 100, top: 400 - MIN_HEIGHT, width: 400, height: MIN_HEIGHT });
+  assert.equal(MIN_WIDTH, 280);
+  assert.equal(MIN_HEIGHT, 160);
+});
+
+// update19 §4: hints name the middle click.
+test('clickTip adds a Middle-click line only when given a third action', () => {
+  assert.equal(clickTip('show this tab', 'open the menu'), 'Left-click: show this tab\nRight-click: open the menu');
+  assert.equal(clickTip('show this tab', 'open the menu', 'close this tab'), 'Left-click: show this tab\nRight-click: open the menu\nMiddle-click: close this tab');
+  assert.deepEqual(hintLines(clickTip('a', 'b', 'c')).map((l) => l.label), ['Left-click:', 'Right-click:', 'Middle-click:']);
 });

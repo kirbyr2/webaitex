@@ -21,9 +21,26 @@
 //
 // The side does not change while the popup is open (switching Code/PDF,
 // content growing, dragging a handle); scrolling carries it with its Note.
+//
+// One Note's popup can be resized (its edges and corners, a grip at the
+// bottom right) and moved (its header), inside the visible area and at least
+// 280 × 160 px. From then on that Note's popup keeps that size and position
+// relative to its Note (closed and opened again too) and is no longer placed
+// automatically; other Notes are unaffected. Kept in memory for this page
+// only: a reload brings back automatic placement. Not on phones.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { placeNotePopup, fitNotePopup, GAP } from '../notepopup.js';
+import { placeNotePopup, fitNotePopup, adjustNotePopup, GAP } from '../notepopup.js';
+import { useStore } from '../store.js';
+import { t } from '../i18n.js';
+import { hint } from '../hint.js';
+
+/** Note id → { x, y, w, h }: the popup's offset from its selection and its size, in the parent's px. */
+const adjusted = new Map();
+const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
+// Header parts with their own click (a header press on anything else moves the popup).
+const OWN_CLICK = 'button, input, textarea, select, a, [role=button], [role=radio], .quote-as';
+const MOVE_THRESHOLD = 4;
 
 export { placeNotePopup, fitNotePopup };
 
@@ -32,8 +49,12 @@ export { placeNotePopup, fitNotePopup };
  * coordinates of the element the popup is positioned in; areaRef: the
  * scrolling document area.
  */
-export function NotePopup({ sel, areaRef, maxWidth = 440, class: cls = '', children, ...rest }) {
+export function NotePopup({ sel, areaRef, maxWidth = 440, noteId = null, class: cls = '', children, onPointerDown, ...rest }) {
   const ref = useRef(null);
+  const bodyRef = useRef(null);
+  const mobile = useStore((s) => !!s.mobile);
+  const adjustable = !mobile && noteId != null;
+  const [adj, setAdj] = useState(() => (adjustable && adjusted.get(noteId)) || null);
   const [place, setPlace] = useState(null);
   const [fit, setFit] = useState(null);
   const selRef = useRef(sel);
@@ -62,14 +83,14 @@ export function NotePopup({ sel, areaRef, maxWidth = 440, class: cls = '', child
       const s = selClient(el);
       const anchor = place.side === 'below' ? s.bottom + GAP : place.side === 'above' ? s.top - GAP
         : place.side === 'inside' ? s.bottom + place.shiftY : s.top + place.shiftY;
-      const next = fitNotePopup({ ...place, anchor }, area.getBoundingClientRect(), el.scrollHeight);
+      const next = fitNotePopup({ ...place, anchor }, area.getBoundingClientRect(), (bodyRef.current || el).scrollHeight);
       setFit((f) => (f && f.dy === next.dy && f.maxHeight === next.maxHeight ? f : next));
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    for (const c of el.children) ro.observe(c);
+    for (const c of (bodyRef.current || el).children) ro.observe(c);
     return () => ro.disconnect();
   }, [place]);
   const p = place || { side: 'below', alignRight: false, width: maxWidth, maxHeight: null, shiftX: 0, shiftY: 0 };
@@ -84,15 +105,70 @@ export function NotePopup({ sel, areaRef, maxWidth = 440, class: cls = '', child
     left = (p.side === 'right' ? sel.x + sel.w + GAP : sel.x - GAP - p.width) + p.shiftX;
     top = sel.y + p.shiftY;
   }
-  const style = {
+  /**
+   * A press that moves (dir 'move') or resizes the popup. A move starts after
+   * a few pixels, and its release then does not click the header.
+   */
+  const press = (e, dir) => {
+    const el = ref.current;
+    const area = areaRef && areaRef.current;
+    if (!el || !area || e.button !== 0) return;
+    e.stopPropagation();
+    if (dir !== 'move') e.preventDefault();
+    const r0 = el.getBoundingClientRect();
+    const x0 = e.clientX, y0 = e.clientY, id = e.pointerId;
+    let live = dir !== 'move';
+    const move = (ev) => {
+      if (ev.pointerId !== id) return;
+      if (!live) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < MOVE_THRESHOLD) return;
+        live = true;
+        el.classList.add('adjusting');
+      }
+      ev.preventDefault();
+      const n = adjustNotePopup(r0, ev.clientX - x0, ev.clientY - y0, dir, area.getBoundingClientRect());
+      const pr = (el.offsetParent || el.parentElement).getBoundingClientRect();
+      const s0 = selRef.current;
+      const next = { x: n.left - pr.left - s0.x, y: n.top - pr.top - s0.y, w: n.width, h: n.height };
+      adjusted.set(noteId, next);
+      setAdj(next);
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== id) return;
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      el.classList.remove('adjusting');
+      if (live && dir === 'move') {
+        const stop = (c) => { c.stopPropagation(); c.preventDefault(); };
+        window.addEventListener('click', stop, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', stop, true), 0);
+      }
+    };
+    if (dir !== 'move') el.classList.add('adjusting');
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+  };
+  const down = (e) => {
+    if (onPointerDown) onPointerDown(e);
+    if (!adjustable || !e.target.closest) return;
+    const head = e.target.closest('.note-head');
+    if (head && ref.current && ref.current.contains(head) && !e.target.closest(OWN_CLICK)) press(e, 'move');
+  };
+  const style = adj ? {
+    left: `${sel.x + adj.x}px`, top: `${sel.y + adj.y}px`, width: `${adj.w}px`, height: `${adj.h}px`,
+  } : {
     left: `${left}px`, top: `${top}px`, width: `${p.width}px`,
     ...(p.side === 'above' || p.side === 'inside' ? { transform: 'translateY(-100%)' } : {}),
-    ...(maxHeight != null ? { maxHeight: `${maxHeight}px`, overflowY: 'auto' } : {}),
     ...(place && fit ? {} : { visibility: 'hidden' }),
   };
+  const bodyStyle = adj ? { height: '100%', overflowY: 'auto' } : maxHeight != null ? { maxHeight: `${maxHeight}px`, overflowY: 'auto' } : {};
   return (
-    <div ref={ref} class={`note-popup ${cls}`.trim()} data-side={p.side} data-align={p.alignRight ? 'right' : 'left'} style={style} {...rest}>
-      {children}
+    <div ref={ref} class={`note-popup ${adj ? 'adjusted' : ''} ${cls}`.trim()} data-side={adj ? 'adjusted' : p.side} data-align={p.alignRight ? 'right' : 'left'} data-note-popup={noteId ?? undefined} style={style} onPointerDown={down} {...rest}>
+      <div ref={bodyRef} class="note-popup-body" style={bodyStyle}>{children}</div>
+      {adjustable && EDGES.map((d) => <div key={d} class={`np-resize np-${d}`} data-resize={d} aria-hidden="true" onPointerDown={(e) => press(e, d)} />)}
+      {adjustable && <div class="np-grip" data-resize="se" {...hint(t('Drag: {a}', { a: t('resize this popup') }))} onPointerDown={(e) => press(e, 'se')} />}
     </div>
   );
 }

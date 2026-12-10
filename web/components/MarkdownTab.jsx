@@ -28,7 +28,6 @@ import { Toolbar, SplitBody } from './DocToolbar.jsx';
 import { DocFind } from './DocFind.jsx';
 import { lastZone } from '../focuszone.js';
 import { toggleElementSelection } from '../drafts.js';
-import { pressElement } from '../draftdrag.js';
 import { isMac, keyLabel, keyBinding } from '../prefs.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
 import { agentName } from '../agentnames.js';
@@ -591,11 +590,11 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
             {shown && active.preview?.rect && <div class="md-note-rect" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, width: `${geom.w * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num), background: `${noteColor(active.num)}22` }} />}
             {shown && active.preview?.caret && <div class="md-note-caret" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, background: noteColor(active.num) }} />}
             {shown && <button class="md-marker" data-note-id={active.id} style={{ top: `${geom.y * zoom}px`, background: noteColor(active.num) }}
-              onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) { e.stopPropagation(); pressElement(e, active.id); } }}
+              onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) e.stopPropagation(); }}
               onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { toggleElementSelection(active.id, { enter: true }); return; } setState({ popupNoteId: active.id }); }}>{active.num}</button>}
             {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}
             {shown && popupId === active.id && (active.pane === 'preview' || tab.view === 'preview') && (
-              <NotePopup key={active.id} class="md-popup" maxWidth={430} sel={{ x: geom.x * zoom, y: geom.y * zoom, w: geom.w * zoom, h: geom.h * zoom }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+              <NotePopup key={active.id} noteId={active.id} class="md-popup" maxWidth={430} sel={{ x: geom.x * zoom, y: geom.y * zoom, w: geom.w * zoom, h: geom.h * zoom }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
                 <NoteEditor note={active} mode="popup" total={numbered.length} onSend={onSend}
                   onDelete={() => restoreNoteSelection(active, { root: docRef.current, resolve: domRange })}
                   onLocate={(n, o) => locateNote(n, o)} />

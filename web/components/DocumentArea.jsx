@@ -10,7 +10,7 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import {
   activateTab, closeTab, moveTab, updateTab, toolActionDone, getDraft, activeDraftId, noteOnDoc, errorToast, toast, sendDraft, targetAgent, openNoteAgent, validSplit, splitTab, focusSplitPane, setSplitRatio, copyText, scheduleWorkspaceSave, stepDocumentTab, openIndependentPreview,
-  savePdfMargins, tabFiles, deletePaperPdf,
+  savePdfMargins, tabFiles, deletePaperPdf, closePageOutline,
 } from '../actions.js';
 import { DeletedBar } from './DeletedBar.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
@@ -120,7 +120,7 @@ export function TabBar() {
               onDragOver={(e) => { if (draggingTab) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
               onDrop={(e) => { e.preventDefault(); if (draggingTab && draggingTab !== tab.id) moveTab(draggingTab, tab.id); draggingTab = null; }}
               onClick={() => activateTab(tab.id)} onAuxClick={(e) => { if (e.button === 1) closeTab(tab.id); }} onContextMenu={(e) => tabMenu(e, tab)}
-              {...hint(`${tab.root || tab.path}\n${clickTip(t('show this tab'), t('move, reveal, copy the path or close other tabs'))}`)}>
+              {...hint(`${tab.root || tab.path}\n${clickTip(t('show this tab'), t('move, reveal, copy the path or close other tabs'), t('close this tab'))}`)}>
               {side && <span class="tab-side" aria-label={side === 'left' ? t('Left pane') : t('Right pane')}>{side === 'left' ? '◧' : '◨'}</span>}
               <span class={`tab-title${tabFiles(tab).some((p) => deleted[p]) ? ' deleted' : ''}`}>{tab.title}</span>
               <button class="tab-close" title={t('Close {name}', { name: tab.title })} aria-label={t('Close {name}', { name: tab.title })} onClick={(e) => { e.stopPropagation(); closeTab(tab.id); }}><IconClose size={14} /></button>
@@ -231,7 +231,8 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
   }, [tab.syncHighlight && tab.syncHighlight.at, tab.flashNote && tab.flashNote.at]);
 
   const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
-  const showNav = useStore((s) => viewPref(tab, 'showPdfNav', s) !== false);
+  // The navigation panel, opened from the document's ⋯ menu (Page outline); not saved.
+  const navShown = useStore((s) => s[`pageOutline:${tab.id}`] || null);
   // Trimmed reading: on per view; margins adjusted by hand belong to the PDF (every device).
   const trim = useStore((s) => viewPref(tab, 'trimMargins', s) !== false);
   const margins = useStore((s) => (pdfPath && s.pdfMargins ? s.pdfMargins[pdfPath] || null : null));
@@ -268,7 +269,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
   return (
     <div class="pdf-pane" ref={paneRef}>
       <div class="pdf-reading-area">
-      {showNav && <PdfNavigation url={url} page={pageInfo.page} onGo={(page) => updateTab(tab.id, { scrollRequest: { page, y: 0, top: true, at: Date.now() } })} />}
+      <PdfNavigation url={url} page={pageInfo.page} shown={navShown} onClose={() => closePageOutline(tab.id)} onGo={(page) => updateTab(tab.id, { scrollRequest: { page, y: 0, top: true, at: Date.now() } })} />
       {topAt && !(saved && btnAt) && <div class="pdf-corner pdf-corner-bottom"><ReturnControl key={topAt} kind="top" onReturn={toTop} onExpire={() => setTopAt(null)} /></div>}
       {saved && btnAt && <div class="pdf-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}
       <PdfViewer

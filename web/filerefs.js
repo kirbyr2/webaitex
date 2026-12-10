@@ -15,6 +15,7 @@ import { openPath, activateTab, updateTab, toast, openPaperOfPdf } from './actio
 import { isMac, matchesKey, keyBinding } from './prefs.js';
 import { hasReturn } from './returnpos.js';
 import { renderMarkdownDocument } from './mdrender.js';
+import { docVersion } from './doccache.js';
 
 /** "dir/a.tex:12", "/abs/b.md#L5-L9", "c.html#intro", "x.pdf#page=11" → { path, line, anchor, page }. */
 export function parseFileRef(target) {
@@ -66,6 +67,7 @@ const kindOf = (rel) => {
   if (l.endsWith('.tex')) return 'tex';
   if (/\.(md|markdown)$/.test(l)) return 'md';
   if (/\.html?$/.test(l)) return 'html';
+  if (l.endsWith('.pdf')) return 'pdf';
   return 'file';
 };
 
@@ -216,6 +218,20 @@ async function excerptHtml(rel, ref) {
     }
     return r.source ? `<pre>${escHtml(r.source.text)}</pre>` : null;
   }
+  // A PDF is never read as text: its page (#page=N, else 1) rendered as an image.
+  if (kind === 'pdf') {
+    const { loadDocument, renderRegion } = await import('./pdf/pdf.js');
+    try {
+      const doc = await loadDocument(api.rawUrl({ repo: s.repo.path, path: rel, v: docVersion(s.repo.path, rel) }));
+      const n = Math.min(Math.max(1, ref.page || 1), doc.numPages);
+      const vp = (await doc.getPage(n)).getViewport({ scale: 1 });
+      const w = Math.min(540, vp.width);
+      const src = await renderRegion(doc, n, { x: 0, y: 0, w: vp.width, h: vp.height }, (w / vp.width) * Math.min(2, window.devicePixelRatio || 1));
+      return `<img alt="" src="${src}" style="width:${w}px">`;
+    } catch {
+      return `<div class="muted small">${escHtml(t('Preview unavailable'))}</div>`;
+    }
+  }
   const f = await api.get('/api/repo/file', { repo: s.repo.path, path: rel });
   const lines = String(f.text || '').split('\n');
   let a = 0;
@@ -243,7 +259,7 @@ function showExcerpt(a) {
   const el = document.createElement('div');
   el.className = 'file-ref-preview';
   el.setAttribute('role', 'tooltip');
-  el.innerHTML = `<div class="frp-head">${escHtml(rel)}${ref.line ? `:${ref.line}` : ref.anchor ? `#${escHtml(ref.anchor)}` : ''}</div><div class="muted small">${escHtml(t('Loading…'))}</div>`;
+  el.innerHTML = `<div class="frp-head">${escHtml(rel)}${ref.line ? `:${ref.line}` : ref.page ? `#page=${ref.page}` : ref.anchor ? `#${escHtml(ref.anchor)}` : ''}</div><div class="muted small">${escHtml(t('Loading…'))}</div>`;
   document.body.appendChild(el);
   const place = () => {
     const r = a.getBoundingClientRect();

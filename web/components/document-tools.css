@@ -2,7 +2,9 @@
 .pdf-reading-area > .pdf-viewer { min-width: 0; }
 .pdf-nav-toggle { position: absolute; z-index: 3; top: 4px; left: 4px; }
 .pdf-nav { width: min(180px, 35%); min-width: 0; padding: 4px; display: flex; flex-direction: column; gap: 6px; border-right: 1px solid var(--border); background: var(--bg); }
-.pdf-nav select { margin-left: 34px; min-height: 30px; max-width: calc(100% - 34px); }
+.pdf-nav-head { display: flex; align-items: center; gap: 4px; flex: none; }
+.pdf-nav select { margin-left: 34px; min-height: 30px; min-width: 0; flex: 1; }
+.pdf-nav-menu select { margin-left: 0; } /* no corner toggle beside it */
 .pdf-nav-list { overflow: auto; min-height: 0; }
 .pdf-thumb { display: grid; justify-items: center; width: 100%; padding: 6px; gap: 3px; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 4px; }
 .pdf-thumb.selected { border-color: var(--accent); background: var(--bg-soft); }

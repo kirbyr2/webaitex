@@ -3,7 +3,7 @@
 // a Codex / Claude Code conversation there to create it with help.
 import { useEffect, useState } from 'preact/hooks';
 import { api } from '../api.js';
-import { visibleAgents } from '../../shared/activity.js';
+import { visibleAgents, activityLayout } from '../../shared/activity.js';
 import { useStore, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { openDirectoryWorkspace, repoCreationPrompt, errorToast, toast } from '../actions.js';
@@ -74,7 +74,7 @@ export function NewRepoScreen({ listing, onBack, onDone }) {
       <div class="section-label">{t('Create with an agent')}</div>
       <p class="muted small">{t('Starts a conversation in {p} with an editable request to create the repository with these templates. Nothing is sent or initialized until you press Send.', { p: listing.path })}</p>
       <div class="browser-actions">
-        {visibleAgents(getState().settings?.activityIcons).map((a) => (
+        {visibleAgents(activityLayout(getState())).map((a) => (
           <button key={a} class="btn small" data-agent={a} onClick={() => {
             // The form as it is at the click: blank name = this folder; .latexmkrc only when checked.
             const prompt = repoCreationPrompt({ folder: listing.path, name, gitignore: giValue, latexmkrc: withRc ? rcValue : null });

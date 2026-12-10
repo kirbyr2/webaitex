@@ -1,6 +1,6 @@
 {
   "name": "webaitex",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "description": "PDF-first LaTeX workbench for mathematics researchers, with native Codex and Claude Code agents",
   "license": "MIT",

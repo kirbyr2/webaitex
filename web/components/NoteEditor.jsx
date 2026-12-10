@@ -12,7 +12,7 @@ import { noteUsesCapture, noteQuoteChoices, noteQuoteAs } from '../../shared/dra
 import { captureNote, refreshNoteSource } from '../notes.js';
 import { SourceQuote } from './SourceQuote.jsx';
 import { sentText, sentLines, sentRange, rangeAdjusted } from '../../shared/texquote.js';
-import { visibleAgents } from '../../shared/activity.js';
+import { visibleAgents, activityLayout } from '../../shared/activity.js';
 import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { api } from '../api.js';
 import { wordAtOffset } from '../../shared/texlocate.js';
@@ -236,7 +236,7 @@ const QUOTE_TIP_DELAY = 350;
  * the selected sidebar panel): { controls: [{ agent, primary }], enter }.
  */
 export function noteSendControls(s) {
-  const agents = visibleAgents(s.settings?.activityIcons);
+  const agents = visibleAgents(activityLayout(s));
   if (!agents.length) return { controls: [], enter: null };
   if (agents.length === 1) return { controls: [{ agent: agents[0], primary: true }], enter: agents[0] };
   // The open agent panel, else the leftmost visible agent (agents are in sidebar order), has the full Send button and takes Enter.
@@ -261,7 +261,8 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   // its menu; it is dragged by its header or number (onto a tab, +, or between cards).
   const el = elementProps(note.id, 'note', { drag: false });
   const bodyGestures = { 'data-el-id': el['data-el-id'], 'data-el-type': 'note', onClickCapture: el.onClickCapture, onContextMenu: el.onContextMenu };
-  const dragProps = { onPointerDown: (e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) pressElement(e, note.id, { source: rootRef.current || e.currentTarget.closest('.note-card') }); } };
+  // Only cards in the prompt box drag onto tabs; in a document the popup's header moves the popup (NotePopup.jsx).
+  const dragProps = mode === 'popup' ? {} : { onPointerDown: (e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) pressElement(e, note.id, { source: rootRef.current || e.currentTarget.closest('.note-card') }); } };
   const sendKey = useStore((s) => JSON.stringify(noteSendControls(s)));
   const sendCtl = JSON.parse(sendKey);
   // Each agent's Send, Queue or Send at, as its panel shows it (live: a reply ending turns Queue back into Send).
@@ -520,7 +521,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
       // Image files (local or from the repository) attach to this Note.
       {...imageDropProps(owner)}
     >
-      <div class="note-head" {...dragProps} {...hint(mode === 'popup' ? `${t('Click: {a}', { a: t('hide this Note') })}\n${t('Drag: {a}', { a: t('move it to another draft') })}` : `${t('Click: {a}', { a: t('collapse this Note') })}\n${t('Drag: {a}', { a: t('move or reorder it') })}`)} onClick={(e) => {
+      <div class="note-head" {...dragProps} {...hint(mode === 'popup' ? `${t('Click: {a}', { a: t('hide this Note') })}${mobile ? '' : `\n${t('Drag: {a}', { a: t('move this popup') })}`}` : `${t('Click: {a}', { a: t('collapse this Note') })}\n${t('Drag: {a}', { a: t('move or reorder it') })}`)} onClick={(e) => {
         if (e.target.closest('button, .note-num, .note-head-loc, .note-head-actions')) return;
         // The card re-renders collapsed before the click bubbles on; its
         // "expand" handler must not see this click.

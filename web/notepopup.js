@@ -71,3 +71,30 @@ export function fitNotePopup(place, area, height) {
   const bottom = Math.min(hi, Math.max(place.anchor, lo + h));
   return { dy: bottom - place.anchor, maxHeight };
 }
+
+/** The smallest size a popup can be resized to (update19 §3). */
+export const MIN_WIDTH = 280;
+export const MIN_HEIGHT = 160;
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
+/**
+ * A popup moved (dir 'move') or resized (dir: the edges dragged, e.g. 'se',
+ * 'w') by dx, dy from its client rectangle r at the press: its new client
+ * { left, top, width, height }. It stays inside the visible area (8 px from
+ * its edges) and at least MIN_WIDTH × MIN_HEIGHT.
+ */
+export function adjustNotePopup(r, dx, dy, dir, area) {
+  const L = area.left + MARGIN, R = area.right - MARGIN, T = area.top + MARGIN, B = area.bottom - MARGIN;
+  let { left, top, right, bottom } = r;
+  if (dir === 'move') {
+    const w = right - left, h = bottom - top;
+    left = clamp(left + dx, L, Math.max(L, R - w));
+    top = clamp(top + dy, T, Math.max(T, B - h));
+    return { left, top, width: w, height: h };
+  }
+  if (dir.includes('e')) right = clamp(right + dx, left + MIN_WIDTH, Math.max(left + MIN_WIDTH, R));
+  if (dir.includes('w')) left = clamp(left + dx, Math.min(L, right - MIN_WIDTH), right - MIN_WIDTH);
+  if (dir.includes('s')) bottom = clamp(bottom + dy, top + MIN_HEIGHT, Math.max(top + MIN_HEIGHT, B));
+  if (dir.includes('n')) top = clamp(top + dy, Math.min(T, bottom - MIN_HEIGHT), bottom - MIN_HEIGHT);
+  return { left, top, width: right - left, height: bottom - top };
+}

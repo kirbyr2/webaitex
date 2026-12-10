@@ -11,11 +11,11 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { copyLink, linkable, outsideTip, sharingAvailable } from '../links.js';
 import { openShareDialog } from './ShareDialog.jsx';
-import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins } from '../actions.js';
+import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins, openPageOutline } from '../actions.js';
 import { trimCommand } from '../pdf/trim.js';
 import { viewerApis } from '../panes.js';
 import {
-  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo,
+  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconOutline,
 } from './icons.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { placeMenu, visibleView } from '../menuplace.js';
@@ -287,17 +287,26 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   // hand and turn the switch on.
   const pdfRel = kind === 'pdf' ? tab.path : kind === 'paper' ? status && status.pdfRel : null;
   const trimOn = pref('trimMargins') !== false;
+  // Buttons, not toggles: the menu stays open so the result shows at once.
   const autoTrim = (which) => {
-    setMenu(false);
     if (pdfRel) savePdfMargins(pdfRel, trimCommand(which));
     if (!trimOn) updateTab(tab.id, { trimMargins: true });
   };
   const trimItems = (kind === 'pdf' || kind === 'paper') && showRendered && (
     <>
       <MenuItem checked={trimOn} data-action="trim-margins" onClick={() => updateTab(tab.id, { trimMargins: !trimOn })}>{t('Hide margins and page headers')}</MenuItem>
-      {pdfRel && <MenuItem role="menuitem" data-action="trim-top-bottom" onClick={() => autoTrim('top-bottom')}>{t('Auto Trim Top and Bottom')}</MenuItem>}
-      {pdfRel && <MenuItem role="menuitem" data-action="trim-all-sides" onClick={() => autoTrim('all-sides')}>{t('Auto Trim All Sides')}</MenuItem>}
+      {pdfRel && (
+        <div class="menu-row zoom-row trim-row">
+          <span>{t('Auto trim')}</span>
+          <button class="btn small" data-action="trim-top-bottom" aria-label={t('Auto trim top and bottom')} {...hint(t('Auto trim top and bottom'))} onClick={() => autoTrim('top-bottom')}><IconTrimTopBottom size={16} /></button>
+          <button class="btn small" data-action="trim-all-sides" aria-label={t('Auto trim all sides')} {...hint(t('Auto trim all sides'))} onClick={() => autoTrim('all-sides')}><IconTrimAllSides size={16} /></button>
+        </div>
+      )}
     </>
+  );
+  // The page outline (PDF and DjVu): closes the menu and opens the navigation panel on the outline.
+  const outlineItem = showRendered && (kind === 'pdf' || kind === 'paper' || kind === 'djvu') && (
+    <MenuItem role="menuitem" data-action="page-outline" onClick={() => { setMenu(false); openPageOutline(tab.id); }}><IconOutline size={14} /> {t('Page outline')}</MenuItem>
   );
   // Source files with an edit history: TeX, Markdown and HTML (disabled for standalone read-only documents; none for guests).
   const editable = (isPaper || md) && !tab.guest;
@@ -408,7 +417,9 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
             {/* Phones: rotating is in this menu, which keeps the toolbar within the screen width. */}
             {rotatable && <><MenuItem role="menuitem" data-action="rotate" onClick={() => { setMenu(false); rotate(1); }}><IconRotate size={14} /> {t('Rotate clockwise')}</MenuItem><div class="menu-sep" /></>}
             {editable && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
-            {trimItems && <>{trimItems}<div class="menu-sep" /></>}
+            {outlineItem}
+            {trimItems}
+            {(outlineItem || trimItems) && <div class="menu-sep" />}
             <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
           </Menu>
         </div>
@@ -481,7 +492,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
                 <button class={`btn small ${tab.zoom === 'fit-width' ? 'on' : ''}`} onClick={() => updateTab(tab.id, { zoom: 'fit-width' })}>{t('Fit width')}</button>
                 <button class={`btn small ${tab.zoom === 'fit-page' ? 'on' : ''}`} onClick={() => updateTab(tab.id, { zoom: 'fit-page' })}>{t('Fit page')}</button>
               </div>
-              {kind !== 'djvu' && <MenuItem checked={pref('showPdfNav') !== false} onClick={() => updateTab(tab.id, { showPdfNav: pref('showPdfNav') === false })}>{t('Show PDF navigation icon')}</MenuItem>}
+              {outlineItem}
               {trimItems}
               <div class="menu-sep" />
             </>

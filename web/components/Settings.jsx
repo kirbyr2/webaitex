@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { clearDirectoryCache } from '../repository-browser/core.js';
 import { useStore, setState, getState } from '../store.js';
-import { allAgentsOrdered } from '../../shared/activity.js';
+import { allAgentsOrdered, activityLayout } from '../../shared/activity.js';
 import { t } from '../i18n.js';
 import { LanguageSelect } from './Chrome.jsx';
 import { shareUrl } from './ShareDialog.jsx';
@@ -156,7 +156,7 @@ function CategoryList() {
       {cats.map((c) => (
         <button key={c.id} role="listitem" class="settings-cat" data-page={c.id} onClick={() => go(c.id)} title={t('Open {x} settings', { x: c.label })}>
           <span class="settings-cat-text"><b>{c.label}</b><span class="muted small">{c.help}</span></span>
-          {c.id === 'agents' && agentAuth && <span class="settings-cat-badges">{allAgentsOrdered(getState().settings?.activityIcons).map((a) => <span key={a} class={`dot ${agentAuth[a] && agentAuth[a].signedIn ? 'ok' : 'bad'}`} title={`${AGENT_NAME[a]}: ${agentAuth[a] && agentAuth[a].signedIn ? t('Signed in') : t('Not signed in')}`} />)}</span>}
+          {c.id === 'agents' && agentAuth && <span class="settings-cat-badges">{allAgentsOrdered(activityLayout(getState())).map((a) => <span key={a} class={`dot ${agentAuth[a] && agentAuth[a].signedIn ? 'ok' : 'bad'}`} title={`${AGENT_NAME[a]}: ${agentAuth[a] && agentAuth[a].signedIn ? t('Signed in') : t('Not signed in')}`} />)}</span>}
           <IconChevronRight size={14} />
         </button>
       ))}
@@ -191,7 +191,6 @@ function ReaderDefaults({ settings }) {
       <Check checked={r.wordWrap} onChange={(v) => save({ wordWrap: v })}>{t('Word wrap')}</Check>
       <Check checked={r.syncScroll} onChange={(v) => save({ syncScroll: v })}>{t('Sync scroll')}</Check>
       <Check checked={r.showStatusBar} onChange={(v) => save({ showStatusBar: v })}>{t('Show editor status bar')}</Check>
-      <Check checked={r.showPdfNav} onChange={(v) => save({ showPdfNav: v })}>{t('Show PDF navigation icon')}</Check>
       <Check checked={r.trimMargins} onChange={(v) => save({ trimMargins: v })}>{t('Hide margins and page headers')}</Check>
       <label class="field"><span>{t('Papers open in')}</span>
         <select data-setting="paperView" value={r.paperView} onChange={(e) => save({ paperView: e.currentTarget.value })}>
@@ -446,7 +445,7 @@ function UiPage() {
         <div id="root-setting"><RootSetting settings={settings} info={info} /></div>
         <AvatarSetting />
       </section>
-      <PanelLayout settings={settings} />
+      <PanelLayout />
       <section id="layout-settings">
         <h4>{t('Layout defaults')}</h4>
         <label class="field"><span>{t('Default sidebar side')}</span>
@@ -480,7 +479,7 @@ function AgentList() {
   return (
     <section>
       {/* Both agents, also a hidden one (it can still be signed in and configured), in the sidebar's order. */}
-      {allAgentsOrdered(getState().settings?.activityIcons).map((a) => {
+      {allAgentsOrdered(activityLayout(getState())).map((a) => {
         const st = agentAuth && agentAuth[a];
         const Harness = a === 'codex' ? IconCodex : IconClaudeCode;
         const parts = agentListParts(a, { settings });

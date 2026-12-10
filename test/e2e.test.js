@@ -389,7 +389,13 @@ test('a file link in Send preview opens the file and closes the preview', { skip
 });
 
 test('Send to and the folder buttons follow the sidebar order; a hidden agent is left out there but stays in Settings', { skip }, async () => {
-  const put = (icons) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ activityIcons: icons }) }).then((r) => { assert.ok(r.ok, `settings ${r.status}`); });
+  // The global layout (the home page's) and the test repository's own (update19 §7).
+  const put = async (icons) => {
+    for (const [url, body] of [['/api/settings', { activityIcons: icons }], ['/api/repo/settings', { repo, activityIcons: icons }]]) {
+      const r = await fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+      assert.ok(r.ok, `${url} ${r.status}`);
+    }
+  };
   const sendTo = async (page) => {
     await page.eval(`(() => { const row = document.querySelector('.panel-body.tree .tree-row[data-path="other.md"]'); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 200, clientY: 200 })); })()`);
     const items = await page.waitFor(`(() => { const l = [...document.querySelectorAll('[data-action^="send-to-"]')].map((b) => b.dataset.action); return l.length ? l : null; })()`);
@@ -738,7 +744,8 @@ test('dragging edges: oneside moves every page, twoside mirrors facing pages; ke
   await new Promise((res) => setTimeout(res, 300));
   assert.deepEqual(savedMargins()['book.pdf'], { sides: 'whole', fixed: [] });
   await pdfToolbar(page);
-  await page.click('[data-pdf-toolbar] .menu-toggle');
+  // (The Auto Trim buttons leave the menu open, update19 §2.)
+  if (!(await page.eval('!!document.querySelector("[data-action=trim-margins]")'))) await page.click('[data-pdf-toolbar] .menu-toggle');
   await page.waitFor('!!document.querySelector("[data-action=trim-margins]")');
   assert.deepEqual(await page.eval('[...document.querySelectorAll("[data-action=trim-margins], [data-action=trim-top-bottom], [data-action=trim-all-sides], [data-action=reset-margins]")].map((e) => [e.dataset.action, e.getAttribute("aria-checked")])'),
     [['trim-margins', 'true'], ['trim-top-bottom', null], ['trim-all-sides', null]], 'one switch and two commands without check marks');
@@ -3364,7 +3371,8 @@ test('a Note popup that grows ("Edit code here") stays whole inside the PDF view
   const save = await page.eval(`(() => { const b = [...document.querySelectorAll('.note-popup .inline-src button')].find((x) => x.textContent === 'Save'); const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`);
   const prompt = await rectOf(page, '.note-popup .note-input');
   assert.ok(inside(open, area), `the popup is whole inside the view: ${JSON.stringify({ open, area })}`);
-  assert.ok(open.scrollH <= open.clientH + 1, `no scrolling inside: ${open.scrollH} > ${open.clientH}`);
+  const body = await rectOf(page, '.note-popup .note-popup-body'); // what scrolls when it must (update19 §3)
+  assert.ok(body.scrollH <= body.clientH + 1, `no scrolling inside: ${body.scrollH} > ${body.clientH}`);
   assert.ok(inside(save, open) && inside(prompt, open), 'Save and the prompt are visible');
   assert.ok(overlaps(open, n.sel), `it covers part of the selection: ${JSON.stringify({ open, sel: n.sel })}`);
   // Closed again: back next to the selection.
@@ -3519,61 +3527,6 @@ test('page break: a quick hint on hover (the same zone as the ns-resize cursor);
   assert.deepEqual(page.errors, []);
 });
 
-// 0.3.4 §5: a horizontal scroll bar at the bottom of the PDF view.
-test('horizontal scroll bar: at twice fit width it shows at the bottom of the view and goes after the pointer leaves; the wheel over it and Shift+wheel anywhere move sideways; its thumb drags; never at fit width', { skip }, async (t) => {
-  await resetMargins('article.pdf');
-  t.after(() => resetMargins('article.pdf'));
-  const page = await openPdf('article.pdf');
-  const geo = () => page.eval(`(() => { const sc = document.querySelector('.pdf-scroll'); const v = sc.closest('.pdf-viewer').getBoundingClientRect(); return { left: sc.scrollLeft, top: sc.scrollTop, over: sc.scrollWidth > sc.clientWidth + 1, x: v.left + v.width / 2, bottom: v.bottom, mid: v.top + v.height / 2, shown: !!document.querySelector('.hscroll.shown'), bar: !!document.querySelector('[data-hscroll]'), hidden: v.bottom - sc.getBoundingClientRect().top - sc.clientHeight }; })()`);
-  let g = await geo();
-  assert.equal(g.over, false);
-  await page.mouseTo(g.x, g.bottom - 5);
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal((await geo()).bar, false, 'at fit width: no bar');
-  // Ctrl+wheel: twice fit width.
-  await page.wheel(g.x, g.mid, 0, -280, 2);
-  await page.waitFor(`(() => { const sc = document.querySelector('.pdf-scroll'); return sc.scrollWidth > sc.clientWidth * 1.8; })()`);
-  await new Promise((r) => setTimeout(r, 500));
-  g = await geo();
-  assert.ok(Math.abs(g.hidden) <= 1, `the native horizontal bar takes no room (it is below the view): ${g.hidden}`);
-  // The pointer at the bottom: the bar; away: gone a little later.
-  await page.mouseTo(g.x, g.mid);
-  await page.mouseTo(g.x, g.bottom - 5);
-  await page.waitFor(`!!document.querySelector('.hscroll.shown')`, 2000);
-  const tip = await page.waitFor(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden && h.innerText; })()`, 2000);
-  assert.equal(tip, 'Drag: move sideways\nWheel here: move sideways\nShift+wheel: move sideways anywhere');
-  // The wheel over the bar: sideways.
-  g = await geo();
-  await page.wheel(g.x, g.bottom - 5, 0, 120);
-  await page.waitFor(`document.querySelector('.pdf-scroll').scrollLeft > ${g.left + 50}`);
-  assert.equal((await geo()).top, g.top, 'not up or down');
-  // In the middle of the page: up and down.
-  g = await geo();
-  await page.mouseTo(g.x, g.mid);
-  await page.wheel(g.x, g.mid, 0, 120);
-  await page.waitFor(`document.querySelector('.pdf-scroll').scrollTop > ${g.top + 50}`);
-  assert.equal((await geo()).left, g.left);
-  await new Promise((r) => setTimeout(r, 1500));
-  assert.equal((await geo()).shown, false, 'gone after the pointer left');
-  // Shift+wheel in the middle: sideways (and no Note).
-  g = await geo();
-  await page.keyDown('Shift', 'ShiftLeft', 16, { modifiers: 8 });
-  await page.wheel(g.x, g.mid, 0, -120, 8);
-  await page.keyUp('Shift', 'ShiftLeft', 16);
-  await page.waitFor(`document.querySelector('.pdf-scroll').scrollLeft < ${g.left - 50}`);
-  assert.equal((await geo()).top, g.top);
-  assert.equal(await page.eval(`!!document.querySelector('.note-popup')`), false, 'Shift (a Note gesture key) did not take it');
-  // Dragging the thumb.
-  await page.mouseTo(g.x, g.bottom - 5);
-  await page.waitFor(`!!document.querySelector('.hscroll.shown')`, 2000);
-  g = await geo();
-  const th = await page.eval(`(() => { const r = document.querySelector('.hscroll-thumb').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-  await page.drag(th.x, th.y, th.x + 120, th.y, 8);
-  await page.waitFor(`document.querySelector('.pdf-scroll').scrollLeft > ${g.left + 100}`);
-  assert.equal((await geo()).top, g.top);
-  assert.deepEqual(page.errors, []);
-});
-
 // 0.3.4 §4: quick hints for hidden actions.
 test('quick hints: the Build button\'s within half a second, labels bold, no title; straight to Send at once; a press hides it; touch shows nothing; a plain button keeps its title', { skip: paperSkip }, async () => {
   const page = await openNotePaper('normal');
@@ -3628,7 +3581,8 @@ test('a reply link to a paper\'s built PDF activates that paper\'s tab in Previe
   await page.click('[data-view=tex]');
   await page.waitFor(`document.querySelector('[data-view=tex]').getAttribute('aria-selected') === 'true'`);
   await sendToClaude(page, `See [the PDF](<${repo}/notepaper/paper.pdf#page=1>), [page 3](article.pdf#page=3) and [line 5](notepaper/paper.pdf:5).`);
-  await page.waitFor('document.querySelectorAll(".msg.user .user-md a.file-ref").length === 3');
+  // (Its own three links: other tests' messages may be in the same conversation.)
+  await page.waitFor(`['article.pdf#page=3', 'notepaper/paper.pdf:5', ${q(`${repo}/notepaper/paper.pdf#page=1`)}].every((r) => document.querySelector('.msg.user .user-md a.file-ref[data-file-ref="' + r + '"]'))`);
   await idle(page);
   // A plain PDF at its page.
   await page.click('.msg.user .user-md a.file-ref[data-file-ref="article.pdf#page=3"]');
@@ -3661,4 +3615,263 @@ test('a reply link to a paper\'s built PDF activates that paper\'s tab in Previe
   assert.ok(!(await tabs()).some((x) => /paper\.pdf/.test(x)), 'not a plain PDF tab');
   assert.equal(await view(), 'pdf');
   assert.deepEqual(page.errors, []);
+});
+
+// update19 §1: a PDF link's hover preview renders the page.
+test('hovering a reply link to the paper\'s PDF shows the page as an image, never the file\'s bytes', { skip: paperSkip }, async () => {
+  const page = await openNotePaper('normal');
+  await sendToClaude(page, 'Preview [the PDF](notepaper/paper.pdf#page=1) please.');
+  await page.waitFor('!!document.querySelector(".msg.user .user-md a.file-ref[data-file-ref=\\"notepaper/paper.pdf#page=1\\"]")');
+  await idle(page);
+  // (The chat may render again once the reply is in: hover the link as it is then.)
+  const link = '.msg.user .user-md a.file-ref[data-file-ref="notepaper/paper.pdf#page=1"]';
+  await page.waitFor(`(() => { const a = document.querySelector(${q(link)}); return !!a && a.getBoundingClientRect().width > 0; })()`);
+  await new Promise((r) => setTimeout(r, 300));
+  await page.hover(link);
+  await page.waitFor('!!document.querySelector(".file-ref-preview .frp-body img")', 20000);
+  const text = await page.eval('document.querySelector(".file-ref-preview").innerText');
+  assert.doesNotMatch(text, /%PDF|endobj|stream/);
+  assert.match(text, /notepaper\/paper\.pdf#page=1/);
+  assert.ok(await page.waitFor('(() => { const i = document.querySelector(".file-ref-preview img"); return i.complete && i.naturalWidth > 100; })()'));
+  assert.deepEqual(page.errors, []);
+});
+
+// update19 §2: Auto Trim as a row of two icon buttons under the switch.
+test('Auto Trim: one indented row of two icon buttons right under the switch, no check state; All sides trims the sides, turns the switch on and leaves the menu open', { skip }, async (t) => {
+  await resetMargins('article.pdf');
+  t.after(() => resetMargins('article.pdf'));
+  const page = await openPdf('article.pdf');
+  await menuItem(page, 'trim-margins'); // off (the menu stays open)
+  await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
+  const row = await page.eval(`(() => {
+    const sw = document.querySelector('[data-action=trim-margins]');
+    const r = sw.nextElementSibling;
+    return { cls: r.className, label: r.querySelector('span').textContent,
+      buttons: [...r.querySelectorAll('button')].map((b) => ({ action: b.dataset.action, cls: b.className, aria: b.getAttribute('aria-label'), hint: b.dataset.hint, checked: b.getAttribute('aria-checked'), pressed: b.getAttribute('aria-pressed'), svg: !!b.querySelector('svg'), text: b.textContent.trim() })),
+      indent: r.getBoundingClientRect().left + parseFloat(getComputedStyle(r).paddingLeft) - sw.getBoundingClientRect().left };
+  })()`);
+  assert.match(row.cls, /menu-row zoom-row/);
+  assert.equal(row.label, 'Auto trim');
+  assert.deepEqual(row.buttons.map((b) => [b.action, b.aria, b.hint]), [
+    ['trim-top-bottom', 'Auto trim top and bottom', 'Auto trim top and bottom'],
+    ['trim-all-sides', 'Auto trim all sides', 'Auto trim all sides']]);
+  assert.ok(row.buttons.every((b) => /btn small/.test(b.cls) && b.svg && !b.text && b.checked === null && b.pressed === null), JSON.stringify(row.buttons));
+  assert.ok(row.indent > 20, `indented: ${row.indent}`);
+  await page.click('[data-action=trim-all-sides]');
+  await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[0] > 50`);
+  assert.equal(await page.eval(`document.querySelector('[data-action=trim-margins]').getAttribute('aria-checked')`), 'true', 'the switch is on');
+  assert.ok(await page.eval(`!!document.querySelector('.trim-row [data-action=trim-all-sides]')`), 'the menu stays open');
+  assert.deepEqual(page.errors, []);
+});
+
+// update19 §3: one Note's popup resized and moved, for that Note only.
+test('a Note popup resized by its grip and moved by its header keeps that size and place when reopened; another Note\'s is placed automatically; header and marker drags never start a move to another prompt tab', { skip: paperSkip }, async () => {
+  await buildPaper('popuppaper/paper.tex', POPUP_PAPER);
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`);
+  await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Pivotword'))`, 20000);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+  await wordAt(page, 'Pivotword', 0.3);
+  const n = await wordNote(page, 'Pivotword');
+  const id = await page.eval(`document.querySelector('.note-popup').dataset.notePopup`);
+  assert.ok(id);
+  // Resize by the grip: wider and taller (from its size at the press: the content may have settled since).
+  await new Promise((r) => setTimeout(r, 500));
+  const r0 = await rectOf(page, '.note-popup');
+  const g = await rectOf(page, '.note-popup .np-grip');
+  await page.drag((g.left + g.right) / 2, (g.top + g.bottom) / 2, (g.left + g.right) / 2 + 60, (g.top + g.bottom) / 2 + 50, 10);
+  let p = await rectOf(page, '.note-popup');
+  assert.ok(near(p.right - p.left, r0.right - r0.left + 60, 2), `width: ${JSON.stringify({ p, r0 })}`);
+  assert.ok(near(p.bottom - p.top, r0.bottom - r0.top + 50, 2), `height: ${JSON.stringify({ p, r0 })}`);
+  assert.equal(p.side, 'adjusted');
+  // Tiny: at least 280 × 160.
+  const g2 = await rectOf(page, '.note-popup .np-grip');
+  await page.drag(g2.left + 4, g2.top + 4, g2.left - 600, g2.top - 600, 10);
+  p = await rectOf(page, '.note-popup');
+  assert.ok(near(p.right - p.left, 280, 1) && near(p.bottom - p.top, 160, 1), `minimum: ${JSON.stringify(p)}`);
+  const g3 = await rectOf(page, '.note-popup .np-grip');
+  await page.drag(g3.left + 4, g3.top + 4, g3.left + 104, g3.top + 84, 10);
+  // Move by the header (a press on its empty part), watching that no element drag begins.
+  const head = await rectOf(page, '.note-popup .note-head .spacer');
+  const hx = (head.left + head.right) / 2, hy = (head.top + head.bottom) / 2;
+  const before = await rectOf(page, '.note-popup');
+  await page.mouseDown(hx, hy);
+  for (let i = 1; i <= 8; i++) await page.mouseMove(hx - 5 * i, hy + 3 * i);
+  assert.equal(await page.eval(`!!document.querySelector('.note-card.lifted, .el-ghost, .drag-ghost')`), false, 'no element drag');
+  await page.mouseUp(hx - 40, hy + 24);
+  p = await rectOf(page, '.note-popup');
+  assert.ok(near(p.left, before.left - 40, 2) && near(p.top, before.top + 24, 2), `moved: ${JSON.stringify({ p, before })}`);
+  assert.ok(inside(p, n.area), 'inside the document area');
+  assert.ok(await page.eval(`!!document.querySelector('.note-popup')`), 'the header click after a move did not hide it');
+  const anchor = () => rectOf(page, `.pdf-note-anchor:last-of-type`);
+  const a0 = await anchor();
+  const rel = { x: p.left - a0.left, y: p.top - a0.top, w: p.right - p.left, h: p.bottom - p.top };
+  // Closed and opened again (its marker): the same size and place, relative to the Note.
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup')`);
+  await clickInPlace(page, `.pdf-marker[data-note-id=${q(id)}]`);
+  await page.waitFor(`!!document.querySelector('.note-popup.adjusted')`);
+  p = await rectOf(page, '.note-popup');
+  const a1 = await rectOf(page, `.pdf-note-anchor`);
+  assert.ok(near(p.right - p.left, rel.w) && near(p.bottom - p.top, rel.h), 'the same size');
+  assert.ok(near(p.left - a1.left, rel.x) && near(p.top - a1.top, rel.y), `the same place: ${JSON.stringify({ p, a1, rel })}`);
+  // Scrolling carries it with its Note.
+  await page.eval(`document.querySelector('.pdf-scroll').scrollTop += 40`);
+  await new Promise((r) => setTimeout(r, 200));
+  const p2 = await rectOf(page, '.note-popup');
+  assert.ok(near(p2.top, p.top - 40), 'scrolls with its Note');
+  // A marker drag toward the prompt box: nothing is lifted, the Note stays in its draft.
+  const m = await rectOf(page, `.pdf-marker[data-note-id=${q(id)}]`);
+  const box = await rectOf(page, '.agent-panel .draft');
+  await page.mouseDown((m.left + m.right) / 2, (m.top + m.bottom) / 2);
+  for (let i = 1; i <= 10; i++) await page.mouseMove((m.left + m.right) / 2 + ((box.left + 20 - (m.left + m.right) / 2) * i) / 10, (m.top + m.bottom) / 2 + ((box.top + 10 - (m.top + m.bottom) / 2) * i) / 10);
+  assert.equal(await page.eval(`!!document.querySelector('.note-card.lifted')`), false, 'a marker does not drag the Note');
+  await page.mouseUp(box.left + 20, box.top + 10);
+  assert.equal((await savedNotes()).length >= 1, true);
+  // Another Note: placed automatically.
+  await page.key('Escape', 'Escape', 27);
+  await wordAt(page, 'Secondword', 0.3);
+  await wordNote(page, 'Secondword');
+  assert.notEqual(await page.eval(`document.querySelector('.note-popup').dataset.side`), 'adjusted');
+  assert.equal(await page.eval(`document.querySelector('.note-popup').classList.contains('adjusted')`), false);
+  assert.deepEqual(page.errors, []);
+});
+
+// update19 §4: hints name the middle click.
+test('a document tab\'s hint has Left-click, Right-click and Middle-click lines; a prompt tab\'s too, as a quick hint', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  await page.mouseTo(5, 400);
+  await new Promise((r) => setTimeout(r, 500));
+  const tab = await rectOf(page, '[role=tab][data-tab-id][aria-selected=true] .tab-title');
+  await page.mouseTo((tab.left + tab.right) / 2, (tab.top + tab.bottom) / 2);
+  const tip = await page.waitFor(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden ? h.innerText : null; })()`, 3000);
+  const lines = tip.split('\n');
+  assert.deepEqual(lines.slice(-3).map((l) => l.split(':')[0]), ['Left-click', 'Right-click', 'Middle-click'], tip);
+  assert.equal(lines[lines.length - 1], 'Middle-click: close this tab');
+  const draft = await page.eval(`(() => { const d = document.querySelector('.draft-tab[role=tab]'); return d ? { hint: d.dataset.hint, title: d.getAttribute('title') } : null; })()`);
+  if (draft) {
+    assert.match(draft.hint, /\nMiddle-click: close this tab$/);
+    assert.equal(draft.title, null, 'no native title');
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+// update19 §5: the browser's own scroll bars again.
+test('zoomed beyond the pane: no .hscroll, no scroll-bar styling on .pdf-scroll, the viewer does not clip; Shift+wheel moves sideways', { skip }, async (t) => {
+  await resetMargins('article.pdf');
+  t.after(() => resetMargins('article.pdf'));
+  const page = await openPdf('article.pdf');
+  const v = await rectOf(page, '.pdf-viewer');
+  const x = (v.left + v.right) / 2, y = (v.top + v.bottom) / 2;
+  await page.wheel(x, y, 0, -280, 2); // Ctrl+wheel: zoom in
+  await page.waitFor(`(() => { const sc = document.querySelector('.pdf-scroll'); return sc.scrollWidth > sc.clientWidth * 1.5; })()`);
+  await page.mouseTo(x, v.bottom - 5);
+  await new Promise((r) => setTimeout(r, 400));
+  const st = await page.eval(`(() => {
+    const sc = document.querySelector('.pdf-scroll');
+    const cs = getComputedStyle(sc);
+    const rules = [];
+    for (const sh of document.styleSheets) { let rs; try { rs = sh.cssRules; } catch { continue; } for (const r of rs) if (r.selectorText && /pdf-scroll/.test(r.selectorText) && (/scrollbar/.test(r.selectorText) || /scrollbar/.test(r.cssText))) rules.push(r.cssText); }
+    return { hscroll: !!document.querySelector('.hscroll, [data-hscroll]'), width: cs.scrollbarWidth, color: cs.scrollbarColor, rules, overflow: getComputedStyle(sc.closest('.pdf-viewer')).overflow };
+  })()`);
+  assert.deepEqual(st, { hscroll: false, width: 'auto', color: 'auto', rules: [], overflow: 'visible' });
+  const left0 = await page.eval(`document.querySelector('.pdf-scroll').scrollLeft`);
+  await page.wheel(x, y, 0, 200, 8); // Shift+wheel
+  await page.waitFor(`document.querySelector('.pdf-scroll').scrollLeft !== ${left0}`, 3000);
+  assert.deepEqual(page.errors, []);
+});
+
+// update19 §6: the page outline from the ⋯ menu; no corner icon.
+const OUTLINE_PAPER = String.raw`\documentclass{article}
+\usepackage{hyperref}
+\begin{document}
+\section{Alpha chapter}
+First page.
+\newpage
+\section{Bravo chapter}
+Second page.
+\newpage
+\section{Charlie chapter}
+Third page.
+\end{document}
+`;
+test('Document ⋯ → Page outline: the menu closes, the chapters show at once and jump; thumbnails as the other view; closed, the reading area is whole; no corner icon or Reader default', { skip: paperSkip }, async () => {
+  await buildPaper('outlinepaper/paper.tex', OUTLINE_PAPER);
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('outlinepaper/paper.tex')}`);
+  await page.waitFor(`document.querySelectorAll('.pdf-page').length === 3`, 20000);
+  await pdfToolbar(page);
+  const whole = () => page.eval(`(() => { const a = document.querySelector('.pdf-reading-area').getBoundingClientRect(); const v = document.querySelector('.pdf-reading-area > .pdf-viewer').getBoundingClientRect(); return Math.abs(a.left - v.left) < 1 && Math.abs(a.width - v.width) < 1; })()`);
+  assert.equal(await page.eval(`!!document.querySelector('.pdf-reading-area .pdf-nav-toggle, .pdf-reading-area .pdf-nav')`), false, 'no corner icon');
+  assert.ok(await whole(), 'no reserved space');
+  await menuItem(page, 'page-outline');
+  await page.waitFor(`!document.querySelector('[data-action=page-outline]')`);
+  await page.waitFor(`document.querySelectorAll('.pdf-nav .outline-item').length === 3`, 10000);
+  assert.equal(await page.eval(`document.querySelector('.pdf-nav select').value`), 'outline');
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.pdf-nav .outline-item')].map((b) => b.textContent.replace(/^\\d+\\s*/, ''))`), ['Alpha chapter', 'Bravo chapter', 'Charlie chapter']);
+  await page.eval(`[...document.querySelectorAll('.pdf-nav .outline-item')][2].click()`);
+  await page.waitFor(`document.querySelector('.page-input') && document.querySelector('.page-input').value === '3'`, 10000);
+  // Thumbnails.
+  await page.eval(`(() => { const s = document.querySelector('.pdf-nav select'); s.value = 'pages'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await page.waitFor(`document.querySelectorAll('.pdf-nav .pdf-thumb').length === 3`, 10000);
+  // Closed: the whole reading area.
+  await page.click('.pdf-nav [data-action=close-outline]');
+  await page.waitFor(`!document.querySelector('.pdf-nav')`);
+  assert.ok(await whole());
+  // The Reader defaults switch is gone.
+  assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'web', 'components', 'Settings.jsx'), 'utf8'), /showPdfNav/);
+  assert.deepEqual(page.errors, []);
+});
+
+// update19 §7: the panel icon layout per repository.
+test('hiding Codex in repository A leaves it in repository B; it is still hidden on returning to A; Settings there says This repository and restores the default layout', { skip }, async () => {
+  const other = path.join(tmp, 'layout-b');
+  fs.mkdirSync(other, { recursive: true });
+  if (!fs.existsSync(path.join(other, '.git'))) execFileSync('git', ['init', '-q', other]);
+  fs.writeFileSync(path.join(other, 'b.md'), '# B\n');
+  const all = ['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git'];
+  const api = (url, body) => fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  await api('/api/settings', { activityIcons: all });
+  await api('/api/repo/settings', { repo, activityIcons: all });
+  const icons = (p) => p.eval(`[...document.querySelectorAll('[data-activity]')].map((e) => e.dataset.activity).filter((a) => a !== 'settings')`);
+  try {
+    let page = await openPage([]);
+    assert.ok((await icons(page)).includes('codex'));
+    // Hide Codex in A: Settings → Panel icon layout, dragged to Hidden.
+    await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
+    await page.click('.settings-cat[data-page="ui"]');
+    await page.waitFor(`!!document.querySelector('#activity-layout [data-activity-id=codex]')`);
+    assert.match(await page.eval(`document.querySelector('#activity-layout h4').textContent`), /This repository/);
+    await page.eval(`(() => {
+      const dt = new DataTransfer();
+      const chip = document.querySelector('#activity-layout [data-activity-id=codex]');
+      chip.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+      const hidden = document.querySelector('#activity-layout [data-area=hidden]');
+      hidden.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      hidden.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await page.waitFor(`!document.querySelector('[data-activity=codex]')`);
+    const saved = JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8'));
+    assert.deepEqual(saved.activityIcons, all.filter((a) => a !== 'codex'));
+    assert.deepEqual((await (await fetch(`${base}/api/settings`)).json()).settings.activityIcons, all, 'the global layout is unchanged');
+    // Repository B (first opened now: the global layout).
+    const b = await newPage(`${base}/?repo=${encodeURIComponent(other)}`);
+    await b.waitFor('!!document.querySelector("[data-activity=files]")');
+    assert.ok((await icons(b)).includes('codex'), 'B still has Codex');
+    // Back in A: still hidden.
+    page = await openPage([]);
+    assert.ok(!(await icons(page)).includes('codex'), 'A: still hidden');
+    // Restore the default layout: the global one again.
+    await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
+    await page.click('.settings-cat[data-page="ui"]');
+    await page.waitFor(`!!document.querySelector('#activity-layout [data-action=restore-layout]')`);
+    await page.click('#activity-layout [data-action=restore-layout]');
+    await page.waitFor(`!!document.querySelector('[data-activity=codex]')`);
+    assert.deepEqual(page.errors, []);
+    assert.deepEqual(b.errors, []);
+  } finally {
+    await api('/api/settings', { activityIcons: all });
+    await api('/api/repo/settings', { repo, activityIcons: all });
+  }
 });

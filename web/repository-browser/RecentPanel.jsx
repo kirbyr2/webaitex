@@ -12,6 +12,8 @@ import { openGesture, directLink, crumbs } from './core.js';
 import { rootCheck, linkItems } from '../links.js';
 import { dropTargetProps } from './dragmove.js';
 import { IconRepo, IconFolder, IconChevronRight, IconChevronDown } from '../components/icons.jsx';
+import { hint } from '../hint.js';
+import { clickTip } from '../prefs.js';
 import { nativeProjects, openEntryDialog } from '../components/Projects.jsx';
 
 const browse = (p) => setState({ browserPath: p });
@@ -38,7 +40,7 @@ export function RecentPanel() {
       <div class="recent-list" aria-label={t('Recently opened Git repositories')}>
         {!recent.length && <p class="muted small pad">{t('No repositories opened yet.')}</p>}
         {recent.map((r) => (
-          <button key={r} class="hb-recent-row tree-row" data-repo={r} title={r} onContextMenu={(ev) => recentMenu(ev, r)} {...openGesture(r)}>
+          <button key={r} class="hb-recent-row tree-row" data-repo={r} {...hint(`${r}\n${clickTip(t('open the workbench'), t('open the repository menu'), t('open it in a new window'))}`)} onContextMenu={(ev) => recentMenu(ev, r)} {...openGesture(r)}>
             <IconRepo size={16} /><span class="tree-name">{r.split('/').pop()}</span><span class="muted small ellipsis">{r}</span>
           </button>
         ))}

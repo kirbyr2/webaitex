@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { loadDocument } from '../pdf/pdf.js';
+import { IconClose } from './icons.jsx';
 
 function Thumbnail({ doc, number, selected, onGo }) {
   const button = useRef(null);
@@ -43,9 +44,19 @@ async function flattenOutline(doc, nodes, depth = 0) {
   return items;
 }
 
-export function PdfNavigation({ url, page, onGo }) {
-  const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState('pages');
+/**
+ * The navigation panel: page thumbnails or the document outline.
+ * Uncontrolled (shared links, the repository browser's preview): its own
+ * toggle in the corner. Controlled (document tabs, `shown` a timestamp or
+ * null): opened from the document's ⋯ menu (Page outline), on the outline
+ * each time, with a close button and no corner icon.
+ */
+export function PdfNavigation({ url, page, onGo, shown, onClose }) {
+  const controlled = shown !== undefined;
+  const [own, setOwn] = useState(false);
+  const open = controlled ? !!shown : own;
+  const [mode, setMode] = useState(controlled ? 'outline' : 'pages');
+  useEffect(() => { if (controlled && shown) setMode('outline'); }, [shown]);
   const [doc, setDoc] = useState(null);
   const [outline, setOutline] = useState(null);
   const [error, setError] = useState('');
@@ -66,17 +77,20 @@ export function PdfNavigation({ url, page, onGo }) {
   }, [open, url, mode]);
   if (!url) return null;
   return <>
-    <button type="button" class="tb-btn pdf-nav-toggle" title={t('PDF navigation')} aria-label={t('PDF navigation')} aria-expanded={open} onClick={() => setOpen(!open)}>
+    {!controlled && <button type="button" class="tb-btn pdf-nav-toggle" title={t('PDF navigation')} aria-label={t('PDF navigation')} aria-expanded={open} onClick={() => setOwn(!own)}>
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16M5 8h3M5 11h3"/></svg>
-    </button>
-    {open && <aside class="pdf-nav">
-      <select aria-label={t('PDF navigation')} value={mode} onChange={(e) => setMode(e.currentTarget.value)}>
-        <option value="pages">{t('Pages')}</option><option value="outline">{t('Document outline')}</option>
-      </select>
+    </button>}
+    {open && <aside class={`pdf-nav ${controlled ? 'pdf-nav-menu' : ''}`}>
+      <div class="pdf-nav-head">
+        <select aria-label={t('PDF navigation')} value={mode} onChange={(e) => setMode(e.currentTarget.value)}>
+          <option value="outline">{t('Document outline')}</option><option value="pages">{t('Pages')}</option>
+        </select>
+        {controlled && onClose && <button type="button" class="tb-btn pdf-nav-close" data-action="close-outline" title={t('Close')} aria-label={t('Close')} onClick={onClose}><IconClose size={14} /></button>}
+      </div>
       <div class="pdf-nav-list">
         {error ? <p>{error}</p> : !doc || (mode === 'outline' && !outline) ? <p>{t('Loading…')}</p> :
           mode === 'pages' ? Array.from({ length: doc.numPages }, (_, i) => <Thumbnail key={i} doc={doc} number={i + 1} selected={i + 1 === page} onGo={onGo} />) :
-          outline.length ? outline.map((row, i) => <button key={i} class="outline-item" style={{ paddingLeft: 8 + 12 * row.depth }} disabled={!row.page} onClick={() => onGo(row.page)}>{row.title}</button>) : <p>{t('This PDF has no outline.')}</p>}
+          outline.length ? outline.map((row, i) => <button key={i} class="outline-item" data-outline-page={row.page || ''} style={{ paddingLeft: 8 + 12 * row.depth }} disabled={!row.page} onClick={() => onGo(row.page)}>{row.title}</button>) : <p>{t('This PDF has no outline.')}</p>}
       </div>
     </aside>}
   </>;

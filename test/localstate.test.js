@@ -79,10 +79,36 @@ test('unknown fields are ignored and dropped on the next save; missing fields ta
   const ctx = new RepoContext(repo);
   ctx.dispose();
   const saved = JSON.parse(fs.readFileSync(path.join(local(repo), 'settings.json'), 'utf8'));
-  assert.deepEqual(Object.keys(saved).sort(), ['autoBuild', 'reviewMode']);
+  assert.deepEqual(Object.keys(saved).sort(), ['activityIcons', 'autoBuild', 'reviewMode']);
   assert.equal(saved.reviewMode, 'direct');
   assert.deepEqual(discarded(repo), []);
   assert.equal(readStateFile(path.join(local(repo), 'missing.json')), null);
+});
+
+test('panel icon layout per repository (update19 §7): a new repository copies the global layout; changing one writes only its settings.json; null restores the global one', async () => {
+  const { saveConfig, loadConfig } = await import('../server/config.js');
+  saveConfig({ activityIcons: ['files', 'codex', 'git'] });
+  const a = newRepo('layout-a');
+  const b = newRepo('layout-b');
+  const ca = new RepoContext(a);
+  const cb = new RepoContext(b);
+  const read = (repo) => JSON.parse(fs.readFileSync(path.join(local(repo), 'settings.json'), 'utf8'));
+  assert.deepEqual(ca.settings.activityIcons, ['files', 'codex', 'git'], 'copied on first open');
+  assert.deepEqual(read(a).activityIcons, ['files', 'codex', 'git'], 'and written');
+  ca.updateSettings({ activityIcons: ['claude', 'files'] });
+  assert.deepEqual(read(a).activityIcons, ['claude', 'files']);
+  assert.deepEqual(read(b).activityIcons, ['files', 'codex', 'git'], 'the other repository is unchanged');
+  assert.deepEqual(loadConfig().activityIcons, ['files', 'codex', 'git'], 'the global layout is unchanged');
+  assert.throws(() => ca.updateSettings({ activityIcons: ['files', 'files'] }), /Invalid activity icon layout/);
+  // A changed global layout applies to repositories opened for the first time only.
+  saveConfig({ activityIcons: ['search'] });
+  ca.dispose();
+  const again = new RepoContext(a);
+  assert.deepEqual(again.settings.activityIcons, ['claude', 'files'], 'kept on reopening');
+  again.updateSettings({ activityIcons: null });
+  assert.deepEqual(read(a).activityIcons, ['search'], 'Restore the default layout: the global one');
+  again.dispose();
+  cb.dispose();
 });
 
 test('the server and the web app save the same workspace keys', () => {

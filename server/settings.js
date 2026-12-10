@@ -45,7 +45,7 @@ function checkPreferences(patch) {
       if (k === 'mdZoom') return typeof x === 'number' && x >= 0.5 && x <= 3;
       if (k === 'paperView') return ['pdf', 'tex', 'split'].includes(x);
       if (k === 'docView') return ['preview', 'source', 'split'].includes(x);
-      return ['showLineNumbers', 'wordWrap', 'showStatusBar', 'syncScroll', 'showPdfNav', 'trimMargins'].includes(k) && typeof x === 'boolean';
+      return ['showLineNumbers', 'wordWrap', 'showStatusBar', 'syncScroll', 'trimMargins'].includes(k) && typeof x === 'boolean';
     });
     if (!ok) throw bad('Invalid reader defaults');
     patch.readerDefaults = { ...cur.readerDefaults, ...v };

@@ -29,3 +29,13 @@ export function allAgentsOrdered(saved) {
   const vis = visibleAgents(saved);
   return [...vis, ...AGENT_IDS.filter((a) => !vis.includes(a))];
 }
+
+/**
+ * The panel icon layout in use: the open repository's (its
+ * .webaitex-local/settings.json), else the global one (the home page).
+ * s: the web app's state ({ repo, settings }).
+ */
+export function activityLayout(s) {
+  const own = s && s.repo && s.repo.settings ? s.repo.settings.activityIcons : undefined;
+  return Array.isArray(own) ? own : s && s.settings ? s.settings.activityIcons : undefined;
+}

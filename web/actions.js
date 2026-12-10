@@ -15,7 +15,7 @@ import { t, deviceLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { newViewPrefs, newTabView, KEY_SET } from './prefs.js';
-import { visibleActivities, visibleAgents } from '../shared/activity.js';
+import { visibleActivities, visibleAgents, activityLayout } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
 import { sendQueues, sendButtonState, holdLineState, btwAvailable } from './sendstate.js';
@@ -264,6 +264,18 @@ export async function saveRepoSettings(patch) {
   } catch (e) { errorToast(e); }
 }
 
+/**
+ * Save the panel icon layout: in a repository, that repository's (its
+ * settings.json; shown at once); on the home page, the global one that new
+ * repositories copy. null in a repository: back to the global layout.
+ */
+export function saveActivityLayout(next) {
+  const s = getState();
+  if (!s.repo) return saveSettings({ activityIcons: next });
+  if (next) updateIn('repo', 'settings', (st) => ({ ...st, activityIcons: next }));
+  return saveRepoSettings({ activityIcons: next });
+}
+
 export async function loadCapabilities() {
   try {
     const r = await api.get('/api/agents/capabilities');
@@ -364,6 +376,11 @@ export async function loadPdfMargins() {
     if (getState().repo?.path === repo.path) setState({ pdfMargins: r.margins || {} });
   } catch { /* signed out or gone */ }
 }
+/** Open a PDF or DjVu tab's navigation panel on its outline (document ⋯ → Page outline). Not saved. */
+export function openPageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: Date.now() }); }
+/** Close it. */
+export function closePageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: null }); }
+
 /** Save what is set for one PDF (trim.js marginsRecord; null: nothing), here and on every device. */
 export async function savePdfMargins(rel, margins) {
   const s = getState();
@@ -1908,7 +1925,7 @@ export function newConversation(agent, tab) {
 
 /** The leftmost agent shown in the sidebar icon row (Settings → UI → Panel icon layout), or null. */
 export function firstVisibleAgent(s = getState()) {
-  return visibleAgents(s.settings?.activityIcons)[0] || null;
+  return visibleAgents(activityLayout(s))[0] || null;
 }
 
 /**
@@ -1918,7 +1935,7 @@ export function firstVisibleAgent(s = getState()) {
  */
 export function openNoteAgent() {
   const s = getState();
-  const vis = visibleActivities(s.settings?.activityIcons);
+  const vis = visibleActivities(activityLayout(s));
   if ((s.activity === 'codex' || s.activity === 'claude') && vis.includes(s.activity)) return s.activity;
   const a = firstVisibleAgent(s);
   if (a) setState({ activity: a, lastAgent: a });

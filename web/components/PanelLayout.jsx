@@ -1,8 +1,10 @@
-// Settings → Panel icon layout and the global layout preferences.
+// Settings → Panel icon layout: the open repository's (its settings.json), or
+// on the home page the global one that new repositories copy.
 import { useState } from 'preact/hooks';
 import { t } from '../i18n.js';
-import { saveSettings } from '../actions.js';
-import { activityIds, visibleActivities } from '../../shared/activity.js';
+import { saveActivityLayout } from '../actions.js';
+import { useStore } from '../store.js';
+import { activityIds, visibleActivities, activityLayout } from '../../shared/activity.js';
 import { IconFiles, IconSearch, IconWarning, IconGpt, IconClaude, IconGit, IconTerminal } from './icons.jsx';
 import { agentName } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
@@ -15,8 +17,10 @@ export function activityLabel(id) {
 }
 
 /** Drag icons within Visible to reorder, to Hidden to hide, and back to restore. */
-export function PanelLayout({ settings }) {
-  const visible = visibleActivities(settings.activityIcons);
+export function PanelLayout() {
+  const inRepo = useStore((s) => !!s.repo);
+  const layout = useStore((s) => activityLayout(s));
+  const visible = visibleActivities(layout);
   const hidden = activityIds.filter((id) => !visible.includes(id));
   const [over, setOver] = useState(null);
   function drop(e, show) {
@@ -36,7 +40,7 @@ export function PanelLayout({ settings }) {
       }
       next.splice(at, 0, id);
     }
-    saveSettings({ activityIcons: next });
+    saveActivityLayout(next);
   }
   const area = (show) => (
     <div class={`activity-drop ${over === show ? 'over' : ''}`} data-area={show ? 'visible' : 'hidden'} aria-label={show ? t('Visible') : t('Hidden')}
@@ -54,11 +58,15 @@ export function PanelLayout({ settings }) {
     </div>
   );
   return <section id="activity-layout">
-    <h4>{t('Toolbar icons')}</h4>
+    <h4>{t('Toolbar icons')}{inRepo && <span class="muted small"> · {t('This repository')}</span>}</h4>
+    <p class="muted small" data-note="layout-scope">{inRepo
+      ? t('These apply to this repository only. Repositories opened for the first time copy the layout set on the home page.')
+      : t('The layout new repositories start with. Each repository then keeps its own.')}</p>
     <p class="muted small">{t('Drag to reorder the sidebar toolbar icons, or move them to Hidden. You can also drag icons in the toolbar itself, or onto its “Hide from toolbar” target. The Settings gear always stays at the end.')}</p>
     <span class="small muted">{t('Visible')}</span>
     {area(true)}
     <span class="small muted">{t('Hidden')}</span>
     {area(false)}
+    {inRepo && <div><button class="btn small" data-action="restore-layout" onClick={() => saveActivityLayout(null)}>{t('Restore the default layout')}</button></div>}
   </section>;
 }

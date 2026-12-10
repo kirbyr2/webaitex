@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace, firstVisibleAgent } from '../actions.js';
-import { visibleAgents, AGENT_IDS } from '../../shared/activity.js';
+import { visibleAgents, AGENT_IDS, activityLayout } from '../../shared/activity.js';
 import { isEntryName, openEntryFile } from '../components/Projects.jsx';
 import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf } from '../repository-browser/core.js';
 import { rootCheck, linkable, outsideTip, copyLink, sharingAvailable } from '../links.js';
@@ -82,7 +82,7 @@ async function entryMenu(ev, entry, listing) {
  * hidden, Codex (a folder workspace still needs a chat).
  */
 function fallbackAgent(s = getState()) {
-  const vis = visibleAgents(s.settings?.activityIcons);
+  const vis = visibleAgents(activityLayout(s));
   if (s.lastAgent && vis.includes(s.lastAgent)) return s.lastAgent;
   return firstVisibleAgent(s) || 'codex';
 }
@@ -151,7 +151,7 @@ function MobilePicker() {
           <section class="m-section m-folder-chat">
             <div class="muted small">{t('Ask an agent to work in this folder (no Git repository needed):')}</div>
             <div class="m-agent-buttons">
-              {visibleAgents(getState().settings?.activityIcons).map((a) => <button key={a} class="btn" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}><AgentIcon agent={a} size={15} /> {AGENT_NAME[a]}</button>)}
+              {visibleAgents(activityLayout(getState())).map((a) => <button key={a} class="btn" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}><AgentIcon agent={a} size={15} /> {AGENT_NAME[a]}</button>)}
             </div>
           </section>
         )}
@@ -225,7 +225,7 @@ function MobileDrawer({ repo, onClose }) {
   // The agents in the sidebar's order, without a hidden agent.
   const panes = [
     !repo.directoryOnly && ['files', t('Files')],
-    ...visibleAgents(getState().settings?.activityIcons).map((a) => [a, AGENT_NAME[a]]),
+    ...visibleAgents(activityLayout(getState())).map((a) => [a, AGENT_NAME[a]]),
   ].filter(Boolean);
   const current = pane === 'agent' ? agent : pane;
   const pick = (p) => {

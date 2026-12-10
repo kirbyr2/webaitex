@@ -1,7 +1,6 @@
 // PDF viewer built on pdf.js: lazy page rendering, text layer, selection and
 // rectangle tools, note anchors, highlights, zoom and position preservation.
 import { toggleElementSelection } from '../drafts.js';
-import { pressElement } from '../draftdrag.js';
 import { isMac } from '../prefs.js';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { handledRequests } from '../readpos.js';
@@ -27,7 +26,6 @@ export function rotationTransform(rot, w, h) {
   return undefined;
 }
 import { NotePopup } from '../components/NotePopup.jsx';
-import { HScrollBar } from '../components/HScrollBar.jsx';
 /** Page point (unrotated, y down) → display point in the rotated box. */
 export function toDisplay(rot, size, x, y) {
   if (rot === 90) return { x: size.h - y, y: x };
@@ -1497,13 +1495,13 @@ export function PdfViewer({
                   const stale = n.pdfVersion !== version;
                   return (
                     <button key={`m${n.id}`} data-note-id={n.id} class={`pdf-marker${stale ? ' stale' : ''}${pickedIds.includes(n.id) ? ' picked' : ''}`} title={stale ? 'The PDF has changed since this note was made' : ''} style={{ top: `${b.y * scale}px`, left: `-${GUTTER - 6}px`, background: noteColor(n.num) }}
-                      onPointerDown={(e) => { if (notesDraggable && !(isMac ? e.metaKey : e.ctrlKey)) { e.stopPropagation(); pressElement(e, n.id); } }}
+                      onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) e.stopPropagation(); }}
                       onClick={(e) => { if (notesDraggable && (isMac ? e.metaKey : e.ctrlKey)) { e.preventDefault(); toggleElementSelection(n.id, { enter: true }); return; } if (onNoteClick) onNoteClick(n.id); }}>{n.num}</button>
                   );
                 })}
                 {notes.filter((n) => n.id === popupNoteId && n.page === p).map((n) => {
                   const b = rectView(p, noteBounds(n) || { x: 40, y: 40, w: 10, h: 10 });
-                  return <NotePopup key={`p${n.id}`} sel={{ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale }} areaRef={scrollRef} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</NotePopup>;
+                  return <NotePopup key={`p${n.id}`} noteId={n.id} sel={{ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale }} areaRef={scrollRef} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</NotePopup>;
                 })}
                 </>}
                 onTextReady={() => setTextTick((x) => x + 1)}
@@ -1528,7 +1526,6 @@ export function PdfViewer({
           })}
         </div>
       </div>
-      <HScrollBar scrollRef={scrollRef} />
       {alignNotice && <div class="pdf-notice" role="status" data-notice="align">
         <span>{t('Two-sided layout detected: the sides are trimmed so the text lines up from page to page.')}</span>
         <button class="btn small" data-action="undo-align" onClick={undoAlign}>{t('Undo')}</button>

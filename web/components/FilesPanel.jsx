@@ -9,7 +9,7 @@ import { openShareDialog } from './ShareDialog.jsx';
 import { rootCheck, linkItems, rootState, outsideTip } from '../links.js';
 import { openEntryDialog, isEntryName, openEntryFile, moveIntoRoot } from './Projects.jsx';
 import { useStore, setState, getState } from '../store.js';
-import { visibleAgents } from '../../shared/activity.js';
+import { visibleAgents, activityLayout } from '../../shared/activity.js';
 import { sendToAgent } from '../sendtoagent.js';
 import { t, fmtAgo } from '../i18n.js';
 import { isMac } from '../prefs.js';
@@ -148,7 +148,7 @@ function sendItems(items) {
   const label = { claude: named('claude') || t('Send to Claude'), codex: named('codex') || t('Send to Codex') };
   // The sidebar's logos (or uploaded icons), in its order, without a hidden agent.
   const icon = { claude: <AgentIcon agent="claude" size={15} />, codex: <AgentIcon agent="codex" size={15} /> };
-  return visibleAgents((getState().settings || {}).activityIcons)
+  return visibleAgents(activityLayout(getState()))
     .map((a) => ({ label: label[a], icon: icon[a], action: `send-to-${a}`, onClick: () => { setState({ treePicked: [] }); sendToAgent(a, items); } }));
 }
 
