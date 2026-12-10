@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { normalizeLine, isPageNumber, hasEdgeNumber, analyse, pageBox, modelBox, dragEdge, withMargins, measurePage, sideGroups, trimCommand, shouldAutoAlign, marginsRecord } from '../web/pdf/trim.js';
+import { normalizeLine, isPageNumber, hasEdgeNumber, analyse, pageBox, modelBox, dragEdge, withMargins, measurePage, sideGroups, trimCommand, trimKindOf, trimmed, shouldAutoAlign, marginsRecord } from '../web/pdf/trim.js';
 
 const require = createRequire(import.meta.url);
 let canvas = null;
@@ -216,9 +216,10 @@ test('sides: whole keeps the full width and trims the top and bottom; auto trims
   assert.deepEqual([auto.x, auto.x + auto.w], [100, 480]);
 });
 
-test('each Auto Trim command sets the sides and clears the edges set by hand', () => {
+test('each Trim button sets the sides and clears the edges set by hand', () => {
   assert.deepEqual(trimCommand('top-bottom'), { sides: 'whole', fixed: [] });
   assert.deepEqual(trimCommand('all-sides'), { sides: 'auto', fixed: [] });
+  assert.deepEqual(trimCommand('none'), { sides: 'none', fixed: [] });
   const dragged = marginsRecord(dragEdge(withMargins(AUTO, { sides: 'auto', fixed: [] }), 0, 'top', 60), 'auto');
   assert.deepEqual(dragged.fixed, ['t']);
   for (const k of ['top-bottom', 'all-sides']) assert.equal(withMargins(AUTO, trimCommand(k)).t, 100, `${k}: the automatic top again`);
@@ -288,4 +289,20 @@ test('align: the same side margins on both groups (the bodies line up); a one-si
   assert.equal(shouldAutoAlign(d.res, { sides: 'whole', fixed: [] }), false, 'Undo, or a command');
   assert.equal(shouldAutoAlign(d.res, { sides: 'align', fixed: [] }), false, 'once');
   assert.equal(shouldAutoAlign((await load('article')).res, null), false, 'one-sided');
+});
+
+// update21 §2: three Trim buttons, the one in use lit; No trim shows the whole page.
+test('the lit Trim button is computed from the margins: nothing saved is Trim top and bottom; an edge set by hand lights none', () => {
+  assert.equal(trimKindOf(null), 'top-bottom');
+  assert.equal(trimKindOf(trimCommand('top-bottom')), 'top-bottom');
+  assert.equal(trimKindOf(trimCommand('all-sides')), 'all-sides');
+  assert.equal(trimKindOf(trimCommand('none')), 'none');
+  assert.equal(trimKindOf({ sides: 'align', fixed: [] }), null, 'the automatic alignment is none of them');
+  const dragged = marginsRecord(dragEdge(withMargins(AUTO, trimCommand('all-sides')), 0, 'top', 60), 'auto');
+  assert.equal(trimKindOf(dragged), null);
+  assert.equal(trimmed(trimCommand('none')), false);
+  assert.equal(trimmed(null), true);
+  assert.equal(trimmed(trimCommand('all-sides')), true);
+  const m = withMargins(AUTO, trimCommand('none'));
+  assert.deepEqual([m.t, m.b, m.l, m.r], [0, 0, 0, 0], 'the whole page');
 });

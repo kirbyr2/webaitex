@@ -19,7 +19,6 @@ export const READER_DEFAULTS = {
   showStatusBar: true,
   syncScroll: false,
   mdZoom: 1,
-  trimMargins: true, // PDF: hide margins, running heads and page numbers
   paperView: 'pdf', // a paper opens in: 'pdf' | 'tex' | 'split'
   docView: 'preview', // Markdown and HTML open in: 'preview' | 'source' | 'split'
 };
@@ -37,6 +36,9 @@ export const LATEXMKRC_TEMPLATE = [
   '',
 ].join('\n');
 
+/** A repository's default trim for PDFs with nothing saved: Trim top and bottom, Trim all sides, No trim (web/pdf/trim.js sides). */
+export const TRIM_DEFAULTS = ['whole', 'auto', 'none'];
+
 export const DEFAULTS = {
   host: '127.0.0.1',
   port: 9328,
@@ -53,6 +55,7 @@ export const DEFAULTS = {
   recentRepositories: [],
   autoBuild: true,
   reviewMode: 'direct', // 'direct' | 'review'
+  trimDefault: 'whole', // TRIM_DEFAULTS: what a new repository's PDFs open with
   texmfHome: '', // optional TEXMFHOME override for builds (personal texmf tree)
   bibInputs: '', // optional extra BIBINPUTS directories (e.g. Zotero export)
   texBinDir: '', // optional TeX bin directory put first on PATH for latexmk, synctex and the engines (server/texenv.js)

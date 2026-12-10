@@ -479,10 +479,10 @@ export function PdfViewer({
    * down the whole page (not the part shown) it is, so that it survives
    * trimming, revealing and adjusting margins.
    */
-  function captureAnchor(L = layout) {
+  function captureAnchor(L = layout, at = null) {
     const el = scrollRef.current;
     if (!el || !sizes.length || !L.pageTops.length) return null;
-    const top = el.scrollTop;
+    const top = at != null ? at : el.scrollTop;
     let p = 0;
     while (p + 1 < L.pageTops.length && L.pageTops[p + 1] <= top + 1) p += 1;
     return { page: p + 1, frac: ((top - L.pageTops[p]) / L.scale + L.top[p]) / L.full[p] };
@@ -490,12 +490,14 @@ export function PdfViewer({
   /** The scroll offset of a page and fraction (captureAnchor). */
   const fracTop = (p, frac) => pageTops[p - 1] + (frac * dsize(sizes[p - 1]).h - shown(p).y) * scale;
 
-  // A change of the parts shown keeps the reading position.
-  const laidOut = useRef({ key: null, layout: null });
+  // A change of the parts shown keeps the reading position. The scroll offset
+  // is the last one seen with the previous layout: shorter pages may already
+  // have clamped the element's (a phone, untrimmed to trimmed).
+  const laidOut = useRef({ key: null, layout: null, top: null });
   useLayoutEffect(() => {
     const prev = laidOut.current;
-    if (prev.key != null && prev.key !== layoutKey && !anchorRef.current && prev.layout) anchorRef.current = captureAnchor(prev.layout);
-    laidOut.current = { key: layoutKey, layout };
+    if (prev.key != null && prev.key !== layoutKey && !anchorRef.current && prev.layout) anchorRef.current = captureAnchor(prev.layout, prev.top);
+    laidOut.current = { key: layoutKey, layout, top: prev.key === layoutKey ? prev.top : null };
   });
 
   // A rotation keeps the page and the relative position within it.
@@ -526,6 +528,7 @@ export function PdfViewer({
       ? pageTops[p - 1] + dp.y * scale - a.point.offsetY
       : fracTop(p, a.frac);
     setScrollTop(el, target);
+    laidOut.current.top = el.scrollTop;
     if (a.point) el.scrollLeft = Math.max(0, pageLeft(p) + dp.x * scale - a.point.offsetX);
     anchorRef.current = null;
     updateVisible();
@@ -625,6 +628,7 @@ export function PdfViewer({
     return () => window.removeEventListener('webaitex:flush-position', flush);
   });
   const onScroll = () => {
+    if (scrollRef.current) laidOut.current.top = scrollRef.current.scrollTop;
     updateVisible();
     lastPos.current = captureAnchor();
     clearTimeout(posTimer.current);

@@ -79,7 +79,7 @@ test('unknown fields are ignored and dropped on the next save; missing fields ta
   const ctx = new RepoContext(repo);
   ctx.dispose();
   const saved = JSON.parse(fs.readFileSync(path.join(local(repo), 'settings.json'), 'utf8'));
-  assert.deepEqual(Object.keys(saved).sort(), ['activityIcons', 'autoBuild', 'reviewMode']);
+  assert.deepEqual(Object.keys(saved).sort(), ['activityIcons', 'autoBuild', 'reviewMode', 'trimDefault']);
   assert.equal(saved.reviewMode, 'direct');
   assert.deepEqual(discarded(repo), []);
   assert.equal(readStateFile(path.join(local(repo), 'missing.json')), null);
@@ -109,6 +109,43 @@ test('panel icon layout per repository (update19 §7): a new repository copies t
   assert.deepEqual(read(a).activityIcons, ['search'], 'Restore the default layout: the global one');
   again.dispose();
   cb.dispose();
+});
+
+test('default trim per repository (update21 §3): a new repository copies the global trimDefault; only whole, auto and none are accepted, here and globally', async () => {
+  const { saveConfig, loadConfig } = await import('../server/config.js');
+  const { checkSettings } = await import('../server/settings.js');
+  const read = (repo) => JSON.parse(fs.readFileSync(path.join(local(repo), 'settings.json'), 'utf8'));
+  const before = loadConfig().trimDefault;
+  assert.equal(before, 'whole', 'Trim top and bottom unless chosen');
+  saveConfig({ trimDefault: 'none' });
+  try {
+    const a = newRepo('trim-default-a');
+    const ca = new RepoContext(a);
+    assert.equal(ca.settings.trimDefault, 'none', 'copied on first open');
+    assert.equal(read(a).trimDefault, 'none', 'and written');
+    ca.updateSettings({ trimDefault: 'auto' });
+    assert.equal(read(a).trimDefault, 'auto');
+    for (const bad of ['align', 'all', '', null, true]) assert.throws(() => ca.updateSettings({ trimDefault: bad }), /Invalid default trim/, String(bad));
+    assert.equal(read(a).trimDefault, 'auto', 'unchanged by a refused value');
+    // A changed global default applies to repositories opened for the first time only.
+    saveConfig({ trimDefault: 'whole' });
+    ca.dispose();
+    const again = new RepoContext(a);
+    assert.equal(again.settings.trimDefault, 'auto', 'kept on reopening');
+    again.dispose();
+    // A value not among the three in settings.json is not read: the global default.
+    const b = newRepo('trim-default-b');
+    fs.mkdirSync(local(b));
+    fs.writeFileSync(path.join(local(b), 'settings.json'), JSON.stringify({ autoBuild: true, reviewMode: 'direct', trimDefault: 'sideways' }));
+    const cb = new RepoContext(b);
+    assert.equal(cb.settings.trimDefault, 'whole');
+    cb.dispose();
+    // Settings → Defaults for new repositories: the same three values.
+    for (const v of ['whole', 'auto', 'none']) assert.deepEqual(await checkSettings({ trimDefault: v }, { local: true }), { trimDefault: v });
+    for (const bad of ['align', 'x', 1]) await assert.rejects(async () => checkSettings({ trimDefault: bad }, { local: true }), /trimDefault must be one of/);
+  } finally {
+    saveConfig({ trimDefault: before });
+  }
 });
 
 test('the server and the web app save the same workspace keys', () => {

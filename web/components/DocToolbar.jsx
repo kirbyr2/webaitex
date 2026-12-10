@@ -11,11 +11,11 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { copyLink, linkable, outsideTip, sharingAvailable } from '../links.js';
 import { openShareDialog } from './ShareDialog.jsx';
-import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins, openPageOutline } from '../actions.js';
-import { trimCommand } from '../pdf/trim.js';
+import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins, openPageOutline, trimDefaultOf } from '../actions.js';
+import { trimCommand, trimKindOf, marginsWithDefault, TRIM_DEFAULT_OPTIONS } from '../pdf/trim.js';
 import { viewerApis } from '../panes.js';
 import {
-  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconOutline,
+  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconTrimNone, IconOutline,
 } from './icons.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { placeMenu, visibleView } from '../menuplace.js';
@@ -31,7 +31,20 @@ export function Menu({ open, onClose, children }) {
   useEffect(() => {
     if (!open) return undefined;
     const h = (e) => { if (ref.current && !ref.current.contains(e.target) && !e.target.closest?.('.menu-toggle')) onClose(); };
-    const k = (e) => { if (e.key === 'Escape') onClose(); };
+    // Esc closes; the arrow keys move between the rows (items, switches, buttons in a row).
+    const k = (e) => {
+      if (e.key === 'Escape') { onClose(); return; }
+      if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !ref.current) return;
+      const f = document.activeElement;
+      if (f && (f.isContentEditable || f.tagName === 'TEXTAREA' || f.tagName === 'SELECT' || (f.tagName === 'INPUT' && f.getAttribute('role') !== 'switch'))) return;
+      const items = [...ref.current.querySelectorAll('button:not(:disabled), input[role=switch]:not(:disabled), select:not(:disabled)')].filter((x) => x.offsetParent);
+      if (!items.length) return;
+      const at = items.indexOf(document.activeElement);
+      if (at < 0 && !ref.current.contains(document.activeElement) && document.activeElement !== document.body && !document.activeElement?.closest?.('.menu-wrap')) return;
+      e.preventDefault();
+      const next = at < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items[next].focus();
+    };
     document.addEventListener('mousedown', h);
     document.addEventListener('keydown', k);
     return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
@@ -53,6 +66,20 @@ export function Menu({ open, onClose, children }) {
 
 export const MenuItem = ({ checked, onClick, children, disabled, role = 'menuitemcheckbox', ...rest }) => (
   <button class="menu-item" role={role} aria-checked={checked == null ? undefined : !!checked} disabled={disabled} onClick={onClick} data-action={rest['data-action']} title={rest.title}><span class="menu-check">{checked ? <IconCheck size={14} /> : null}</span>{children}</button>
+);
+
+/**
+ * An on/off row (update21 §1): the label on the left, the app's switch on the
+ * right; the whole row toggles it (Space or Enter on the switch too) and the
+ * menu stays open. Pick-one rows keep MenuItem's check mark.
+ */
+export const MenuSwitch = ({ checked, onChange, children, disabled, ...rest }) => (
+  <label class={`menu-item menu-switch ${disabled ? 'disabled' : ''}`} data-action={rest['data-action']} title={rest.title}>
+    <span class="menu-switch-label">{children}</span>
+    <input type="checkbox" role="switch" checked={!!checked} aria-checked={!!checked} disabled={disabled}
+      onChange={() => onChange(!checked)}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onChange(!checked); } }} />
+  </label>
 );
 
 export function Splitter({ onDrag }) {
@@ -104,7 +131,12 @@ export function SplitBody({ tab, source, rendered, showSource, showRendered, kee
   );
 }
 
-const MAX_LEVEL = 4;
+/**
+ * When the toolbar is too narrow, groups go into the "…" menu one level at a
+ * time (update21 §5): 1 Find, 2 the Note selection tools (one row in the
+ * menu), 3 Zoom, 4 Changes and the build status, 5 Undo/Redo and the pager.
+ */
+const MAX_LEVEL = 5;
 
 /**
  * Undo and Redo for the file the tab edits (edithistory.js), in every view;
@@ -262,10 +294,6 @@ function BuildButton({ tab, status }) {
  * kind: 'paper' | 'pdf' | 'markdown'. Views: paper tex/pdf/split, markdown
  * source/preview/split.
  */
-/** The last Auto Trim click (update20 §1): what a second click within TRIM_UNDO_MS restores. */
-const TRIM_UNDO_MS = 5000;
-let trimUndo = null;
-
 export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, count = null }) {
   const settings = useStore((s) => s.repo?.settings || {});
   const swapped = useStore((s) => splitSwapped(tab, s));
@@ -286,55 +314,27 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const pending = count != null ? count : pendingCount(round);
   const goPage = (p) => updateTab(tab.id, { scrollRequest: { page: p, y: 0, top: true, at: Date.now() } });
   const pref = (k) => (tab[k] !== undefined && tab[k] !== null ? tab[k] : reader[k]);
-  // Trimmed reading (PDF only): the switch, and two one-time commands that set
-  // the edges at once (top and bottom, or all sides), clear the edges set by
-  // hand and turn the switch on.
+  // Trimmed reading (PDF only), always in effect: three buttons, Trim top and
+  // bottom, Trim all sides and No trim, each setting the sides and clearing the
+  // edges set by hand. The one the margins are exactly is lit (computed, not
+  // stored; none after an edge is dragged by hand); clicking it does nothing.
+  // The menu stays open so the result shows at once.
   const pdfRel = kind === 'pdf' ? tab.path : kind === 'paper' ? status && status.pdfRel : null;
-  const trimOn = pref('trimMargins') !== false;
-  // Buttons, not toggles: the menu stays open so the result shows at once.
-  // The same button clicked again within 5 s, with nothing changed in between
-  // (no edge dragged, no other button, the switch untouched), restores the
-  // edges and the switch as they were before the first click.
-  const [, setUndoTick] = useState(0);
-  const undoFor = (which) => {
-    const u = trimUndo;
-    if (!u || u.tabId !== tab.id || u.rel !== pdfRel || u.which !== which || Date.now() - u.at > TRIM_UNDO_MS) return null;
-    const now = (getState().pdfMargins || {})[pdfRel] || null;
-    return JSON.stringify(now) === JSON.stringify(u.result) && trimOn ? u : null;
-  };
-  const autoTrim = (which) => {
-    if (!pdfRel) return;
-    const u = undoFor(which);
-    trimUndo = null;
-    if (u) {
-      savePdfMargins(pdfRel, u.margins);
-      if (u.switched) updateTab(tab.id, { trimMargins: u.trimMargins });
-      setUndoTick((x) => x + 1);
-      return;
-    }
-    const result = trimCommand(which);
-    trimUndo = { tabId: tab.id, rel: pdfRel, which, at: Date.now(), result, margins: (getState().pdfMargins || {})[pdfRel] || null, switched: !trimOn, trimMargins: tab.trimMargins };
-    savePdfMargins(pdfRel, result);
-    if (!trimOn) updateTab(tab.id, { trimMargins: true });
-    setUndoTick((x) => x + 1);
-    setTimeout(() => setUndoTick((x) => x + 1), TRIM_UNDO_MS + 50);
-  };
+  const curMargins = useStore((s) => (pdfRel && s.pdfMargins ? s.pdfMargins[pdfRel] || null : null));
+  const trimDefault = useStore(trimDefaultOf);
+  const litTrim = trimKindOf(marginsWithDefault(curMargins, trimDefault));
   const trimButton = (which, label, Icon) => {
-    const undo = !!undoFor(which);
-    const text = undo ? t('Click again to restore') : label;
-    return <button class={`btn small ${undo ? 'on' : ''}`} data-action={`trim-${which}`} data-undo={undo ? 'true' : undefined} aria-label={text} {...hint(text)} onClick={() => autoTrim(which)}><Icon size={16} /></button>;
+    const lit = litTrim === which;
+    return <button class={`btn small trim-btn ${lit ? 'lit' : ''}`} data-action={`trim-${which}`} data-lit={lit ? 'true' : undefined} aria-current={lit ? 'true' : undefined} aria-label={label} {...hint(label)}
+      onClick={() => { if (pdfRel && !lit) savePdfMargins(pdfRel, trimCommand(which)); }}><Icon size={16} /></button>;
   };
-  const trimItems = (kind === 'pdf' || kind === 'paper') && showRendered && (
-    <>
-      <MenuItem checked={trimOn} data-action="trim-margins" onClick={() => { trimUndo = null; updateTab(tab.id, { trimMargins: !trimOn }); }}>{t('Hide margins and page headers')}</MenuItem>
-      {pdfRel && (
-        <div class="menu-row zoom-row trim-row">
-          <span>{t('Auto trim')}</span>
-          {trimButton('top-bottom', t('Auto trim top and bottom'), IconTrimTopBottom)}
-          {trimButton('all-sides', t('Auto trim all sides'), IconTrimAllSides)}
-        </div>
-      )}
-    </>
+  const trimItems = (kind === 'pdf' || kind === 'paper') && showRendered && pdfRel && (
+    <div class="menu-row zoom-row trim-row">
+      <span>{t('Trim')}</span>
+      {trimButton('top-bottom', t('Trim top and bottom'), IconTrimTopBottom)}
+      {trimButton('all-sides', t('Trim all sides'), IconTrimAllSides)}
+      {trimButton('none', t('No trim'), IconTrimNone)}
+    </div>
   );
   // Outline and pages (PDF and DjVu): closes the menu and opens the navigation panel (on the outline, or the pages without one).
   const outlineItem = showRendered && (kind === 'pdf' || kind === 'paper' || kind === 'djvu') && (
@@ -477,41 +477,50 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
           })}
         </div>
       )}
-      {editable && level < 1 && <UndoRedo tab={tab} />}
-      {level < 4 && <>{tools}{pager}</>}
+      {editable && level < 5 && <UndoRedo tab={tab} />}
+      {level < 2 && tools}
+      {level < 5 && pager}
       {level < 1 && findBtn}
-      {level < 2 && zoom}
+      {level < 3 && zoom}
       <span class="spacer" />
-      {level < 3 && changesBtn}
-      {level < 3 && buildState}
+      {level < 4 && changesBtn}
+      {level < 4 && buildState}
       {isPaper && <BuildButton tab={tab} status={status} />}
       <div class="menu-wrap">
         <button class="tb-btn menu-toggle" title={t('More options')} aria-label={t('More options')} aria-expanded={menu} onClick={() => setMenu(!menu)}><IconMore /></button>
         <Menu open={menu} onClose={() => setMenu(false)}>
-          {editable && level >= 1 && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
-          {level >= 4 && <div class="menu-row overflow-row">{tools}{pager}</div>}
+          {editable && level >= 5 && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
+          {level >= 5 && pager && <div class="menu-row overflow-row pager-overflow">{pager}</div>}
+          {level >= 2 && <div class="menu-row overflow-row tools-overflow">{tools}</div>}
           {level >= 1 && onFind && <MenuItem role="menuitem" data-action="find" onClick={() => { setMenu(false); onFind(); }}><IconSearch size={14} /> {t('Find')} <span class="muted small">{isMac ? '⌘F' : 'Ctrl+F'}</span></MenuItem>}
-          {level >= 2 && <div class="menu-row overflow-row zoom-overflow">{zoom}{level >= 3 && changesBtn}</div>}
-          {level >= 3 && isPaper && status && (status.pending || status.state === 'building') && <div class="menu-row">{buildState}</div>}
+          {level >= 3 && <div class="menu-row overflow-row zoom-overflow">{zoom}{level >= 4 && changesBtn}</div>}
+          {level >= 4 && isPaper && status && (status.pending || status.state === 'building') && <div class="menu-row">{buildState}</div>}
           {level >= 1 && <div class="menu-sep" />}
           {isPaper && (
             <>
               <div class="menu-label">{t('Current repository settings')}</div>
               {/* Two switches for this repository (update20 §2): checked = review each change / automatic builds. */}
-              <MenuItem checked={settings.reviewMode === 'review'} data-action="repo-review-mode" onClick={() => saveRepoSettings({ reviewMode: settings.reviewMode === 'review' ? 'direct' : 'review' })}>{t('Review each change')}</MenuItem>
-              <MenuItem checked={!!settings.autoBuild} data-action="repo-auto-build" onClick={() => saveRepoSettings({ autoBuild: !settings.autoBuild })}>{t('Automatic build')}</MenuItem>
+              <MenuSwitch checked={settings.reviewMode === 'review'} data-action="repo-review-mode" onChange={(on) => saveRepoSettings({ reviewMode: on ? 'review' : 'direct' })}>{t('Review each change')}</MenuSwitch>
+              <MenuSwitch checked={!!settings.autoBuild} data-action="repo-auto-build" onChange={(on) => saveRepoSettings({ autoBuild: on })}>{t('Automatic build')}</MenuSwitch>
+              {/* What this repository's PDFs with nothing saved open with (update21 §3). */}
+              <label class="menu-item menu-switch menu-select-row" data-action="repo-trim-default">
+                <span class="menu-switch-label">{t('Default trim for new PDFs')}</span>
+                <select value={settings.trimDefault || 'whole'} onChange={(e) => saveRepoSettings({ trimDefault: e.currentTarget.value })}>
+                  {TRIM_DEFAULT_OPTIONS.map(([v, label]) => <option value={v}>{t(label)}</option>)}
+                </select>
+              </label>
               <div class="menu-sep" />
             </>
           )}
           {showSource && (
             <>
               <div class="menu-label">{kind === 'markdown' ? t('Markdown source') : kind === 'html' ? t('HTML source') : t('TeX source')}</div>
-              <MenuItem checked={pref('showLineNumbers') !== false} onClick={() => updateTab(tab.id, { showLineNumbers: pref('showLineNumbers') === false })}>{t('Show line numbers')}</MenuItem>
-              <MenuItem checked={pref('showStatusBar') !== false} onClick={() => updateTab(tab.id, { showStatusBar: pref('showStatusBar') === false })}>{t('Show editor status bar')}</MenuItem>
-              <MenuItem checked={pref('wordWrap') !== false} onClick={() => updateTab(tab.id, { wordWrap: pref('wordWrap') === false })}>{t('Word wrap')}</MenuItem>
+              <MenuSwitch checked={pref('showLineNumbers') !== false} data-action="show-line-numbers" onChange={(on) => updateTab(tab.id, { showLineNumbers: on })}>{t('Show line numbers')}</MenuSwitch>
+              <MenuSwitch checked={pref('showStatusBar') !== false} data-action="show-status-bar" onChange={(on) => updateTab(tab.id, { showStatusBar: on })}>{t('Show editor status bar')}</MenuSwitch>
+              <MenuSwitch checked={pref('wordWrap') !== false} data-action="word-wrap" onChange={(on) => updateTab(tab.id, { wordWrap: on })}>{t('Word wrap')}</MenuSwitch>
             </>
           )}
-          {split && kind !== 'pdf' && <MenuItem checked={!!pref('syncScroll')} onClick={() => updateTab(tab.id, { syncScroll: !pref('syncScroll') })}>{t('Sync scrolling')}</MenuItem>}
+          {split && kind !== 'pdf' && <MenuSwitch checked={!!pref('syncScroll')} data-action="sync-scroll" onChange={(on) => updateTab(tab.id, { syncScroll: on })}>{t('Sync scrolling')}</MenuSwitch>}
           {(showSource || split) && <div class="menu-sep" />}
           {showRendered && !md && (
             <>

@@ -10,12 +10,13 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import {
   activateTab, closeTab, moveTab, updateTab, toolActionDone, getDraft, activeDraftId, noteOnDoc, errorToast, toast, sendDraft, targetAgent, openNoteAgent, validSplit, splitTab, focusSplitPane, setSplitRatio, copyText, scheduleWorkspaceSave, stepDocumentTab, openIndependentPreview,
-  savePdfMargins, tabFiles, deletePaperPdf, closePageOutline,
+  savePdfMargins, tabFiles, deletePaperPdf, closePageOutline, trimDefaultOf,
 } from '../actions.js';
 import { DeletedBar } from './DeletedBar.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { flushPendingSaves, prefetchFile } from './TextFilePane.jsx';
-import { clickTip, viewPref, keyLabel, keyBinding } from '../prefs.js';
+import { clickTip, keyLabel, keyBinding } from '../prefs.js';
+import { trimmed, marginsWithDefault } from '../pdf/trim.js';
 import { toggleDocFullscreen, toggleFocus, setDocHidden } from '../layoutmodes.js';
 import { IconReturn } from './icons.jsx';
 import { ReturnControl } from './ReturnControl.jsx';
@@ -233,9 +234,12 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
   const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
   // The navigation panel, opened from the document's ⋯ menu (Outline and pages); not saved.
   const navShown = useStore((s) => s[`pageOutline:${tab.id}`] || null);
-  // Trimmed reading: on per view; margins adjusted by hand belong to the PDF (every device).
-  const trim = useStore((s) => viewPref(tab, 'trimMargins', s) !== false);
-  const margins = useStore((s) => (pdfPath && s.pdfMargins ? s.pdfMargins[pdfPath] || null : null));
+  // Trimmed reading: always, unless No trim was chosen for this PDF; margins belong to the PDF (every device).
+  // With nothing saved for it, the repository's default trim (a folder: the global one).
+  const savedMargins = useStore((s) => (pdfPath && s.pdfMargins ? s.pdfMargins[pdfPath] || null : null));
+  const trimDefault = useStore(trimDefaultOf);
+  const margins = useMemo(() => marginsWithDefault(savedMargins, trimDefault), [savedMargins, trimDefault]);
+  const trim = trimmed(margins);
   // Until the repository's are loaded, a first opening is not decided (the automatic alignment waits).
   const marginsReady = useStore((s) => !!s.pdfMargins);
   // The return position (per tab, see returnpos.js) and the Return button's display.

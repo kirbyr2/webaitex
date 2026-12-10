@@ -23,7 +23,7 @@ const bridge = typeof window !== 'undefined' && window.webaitexDesktop && typeof
 export const KEY_SET = keySetOf({ desktopPlatform: bridge && typeof bridge.platform === 'string' ? bridge.platform : null, platform: nav.platform, userAgent: nav.userAgent });
 export const isMac = KEY_SET === 'mac';
 
-export const READER_DEFAULTS = { pdfZoom: 'fit-width', showLineNumbers: true, wordWrap: true, showStatusBar: true, syncScroll: false, mdZoom: 1, trimMargins: true, paperView: 'pdf', docView: 'preview' };
+export const READER_DEFAULTS = { pdfZoom: 'fit-width', showLineNumbers: true, wordWrap: true, showStatusBar: true, syncScroll: false, mdZoom: 1, paperView: 'pdf', docView: 'preview' };
 export const PAPER_VIEWS = ['pdf', 'tex', 'split'];
 export const DOC_VIEWS = ['preview', 'source', 'split'];
 export const EDITOR_DEFAULTS = { fontSize: 14, tabWidth: 4, indentWithTabs: false };
@@ -36,7 +36,7 @@ export function newViewPrefs(kind, s = getState()) {
   const r = readerDefaults(s);
   const e = editorDefaults(s);
   const p = { showLineNumbers: r.showLineNumbers, wordWrap: r.wordWrap, showStatusBar: r.showStatusBar, texFontSize: e.fontSize };
-  if (kind === 'paper' || kind === 'pdf') Object.assign(p, { zoom: r.pdfZoom, trimMargins: r.trimMargins });
+  if (kind === 'paper' || kind === 'pdf') Object.assign(p, { zoom: r.pdfZoom });
   if (kind === 'paper' || kind === 'markdown') p.syncScroll = r.syncScroll;
   if (kind === 'markdown') p.mdZoom = r.mdZoom;
   return p;

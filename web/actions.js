@@ -381,6 +381,9 @@ export function openPageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: Da
 /** Close it. */
 export function closePageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: null }); }
 
+/** The trim a PDF with nothing saved opens with: the repository's (update21 §3), in a folder the global default. */
+export const trimDefaultOf = (s) => (s.repo && !s.repo.directoryOnly && s.repo.settings && s.repo.settings.trimDefault) || (s.settings && s.settings.trimDefault) || 'whole';
+
 /** Save what is set for one PDF (trim.js marginsRecord; null: nothing), here and on every device. */
 export async function savePdfMargins(rel, margins) {
   const s = getState();

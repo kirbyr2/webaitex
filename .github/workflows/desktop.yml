@@ -13,6 +13,12 @@
 # with an "Install the desktop app" section in the release notes: one block
 # per platform, the same lines as the app's Copy Update Commands (added once).
 # The names and lines come from electron/src/shared/releasefiles.js.
+#
+# Every v tag gets a GitHub Release, "WebAiTeX <version>", whose notes are the
+# commit message (the release-page job, before any build). A version that
+# doesn't build the desktop app ends them with "The desktop app is unchanged:
+# this version needs desktop app X" (X: electron/package.json's version,
+# linked to its Release); one that does gets the install section from publish.
 # It only builds: the test suite runs before the release, not here (only the
 # desktop app's smoke test, that its main process loads).
 #
@@ -48,6 +54,7 @@ jobs:
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
       ref: ${{ steps.ref.outputs.ref }}
+      tag: ${{ steps.ref.outputs.tag }}
       version: ${{ steps.mode.outputs.version }}
     steps:
       - name: Tag or branch
@@ -79,6 +86,34 @@ jobs:
           if [ "$KIND" = trial ]; then echo "mode=trial" >> "$GITHUB_OUTPUT"; echo "Trial build of desktop app $d"; exit 0; fi
           if [ "$d" = "${TAG#v}" ]; then echo "mode=release" >> "$GITHUB_OUTPUT"
           else echo "Desktop app $d, tag $TAG: no desktop release"; echo "mode=skip" >> "$GITHUB_OUTPUT"; fi
+
+  # The Release page of every v tag, created once (a run again leaves it as it
+  # is). It builds nothing and runs no tests. publish needs it, so the two
+  # never both create the Release.
+  release-page:
+    needs: plan
+    if: needs.plan.outputs.mode != 'trial'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      MODE: ${{ needs.plan.outputs.mode }}
+      DESKTOP: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG already has a Release"; exit 0; fi
+          git log -1 --format=%B HEAD > notes.md
+          if [ "$MODE" = skip ]; then
+            page=$(node -p "require('./electron/src/shared/releasefiles.js').releasePage(process.env.DESKTOP)")
+            { echo; echo "The desktop app is unchanged: this version needs desktop app [$DESKTOP]($page)."; } >> notes.md
+          fi
+          gh release create "$TAG" --verify-tag --title "WebAiTeX ${TAG#v}" --notes-file notes.md
 
   build:
     needs: plan
@@ -194,7 +229,7 @@ jobs:
           retention-days: 3
 
   publish:
-    needs: [plan, build]
+    needs: [plan, release-page, build]
     if: needs.plan.outputs.mode == 'release'
     runs-on: ubuntu-latest
     env:
@@ -224,7 +259,7 @@ jobs:
           # The install section (releasefiles.js: the same lines as Copy Update Commands).
           node -e "process.stdout.write(require('./electron/src/shared/releasefiles.js').releaseNotesSection(process.env.VERSION))" > section.md
           heading=$(node -p "require('./electron/src/shared/releasefiles.js').NOTES_HEADING")
-          if ! gh release view "$tag" >/dev/null 2>&1; then
+          if ! gh release view "$tag" >/dev/null 2>&1; then # (release-page made it; kept for safety)
             { git log -1 --format=%B HEAD; echo; cat section.md; } > notes.md
             gh release create "$tag" --verify-tag --title "WebAiTeX $VERSION" --notes-file notes.md
           else

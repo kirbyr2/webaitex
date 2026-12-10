@@ -524,6 +524,13 @@ const pdfToolbar = (page) => page.waitFor(`(() => {
   for (const x of document.querySelectorAll('[data-pdf-toolbar]')) x.removeAttribute('data-pdf-toolbar');
   const t = [...document.querySelectorAll('.toolbar')].find((tb) => { let p = tb.parentElement; while (p && !p.querySelector('.pdf-scroll')) p = p.parentElement; return p && p.querySelectorAll('.toolbar').length === 1; });
   if (t) t.setAttribute('data-pdf-toolbar', ''); return !!t; })()`);
+/** menuItem without scrolling anything into view (clicked where the item is). */
+async function menuInPlace(page, action) {
+  await pdfToolbar(page);
+  if (!(await page.eval(`!!document.querySelector('[data-action=${action}]')`))) await clickInPlace(page, '[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('[data-action=${action}]')`);
+  await clickInPlace(page, `[data-action=${action}]`);
+}
 async function menuItem(page, action) {
   await pdfToolbar(page);
   // A checkbox item leaves the menu open.
@@ -554,21 +561,22 @@ test('trimmed reading is on by default: running heads, page numbers and margins 
 });
 
 for (const phone of [false, true]) {
-  test(`switching trimmed reading off and on keeps the reading position${phone ? ' (phone)' : ''}`, { skip }, async () => {
+  test(`No trim and back to Trim top and bottom keeps the reading position${phone ? ' (phone)' : ''}`, { skip }, async () => {
     const page = await openPdf('book.pdf', { phone });
     let off = false;
     try {
       await scrollToPage(page, 4);
       const before = await topLine(page);
       assert.ok(before && before.page === '4', `a line of page 4 at the top: ${JSON.stringify(before)}`);
-      await menuItem(page, 'trim-margins');
+      // (Clicked where they are: page.click scrolls a button into view, which on a phone scrolls the PDF.)
+      await menuInPlace(page, 'trim-none');
       off = true;
       await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
       await new Promise((r) => setTimeout(r, 400));
       const untrimmed = await lineAt(page, before);
       // The scale changes (fit width): the line stays within a line of the top.
       assert.ok(Math.abs(untrimmed.d - before.d) < 30, `the same line stays at the top: ${before.d} → ${untrimmed.d}`);
-      await menuItem(page, 'trim-margins');
+      await menuInPlace(page, 'trim-top-bottom');
       off = false;
       await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
       await new Promise((r) => setTimeout(r, 400));
@@ -576,8 +584,8 @@ for (const phone of [false, true]) {
       assert.ok(Math.abs(trimmed.d - before.d) < 30, `and back: ${before.d} → ${trimmed.d}`);
       assert.deepEqual(page.errors, []);
     } finally {
-      if (off) await menuItem(page, 'trim-margins');
       await page.key('Escape', 'Escape', 27);
+      await resetMargins('book.pdf');
     }
   });
 }
@@ -744,11 +752,11 @@ test('dragging edges: oneside moves every page, twoside mirrors facing pages; ke
   await new Promise((res) => setTimeout(res, 300));
   assert.deepEqual(savedMargins()['book.pdf'], { sides: 'whole', fixed: [] });
   await pdfToolbar(page);
-  // (The Auto Trim buttons leave the menu open, update19 §2.)
-  if (!(await page.eval('!!document.querySelector("[data-action=trim-margins]")'))) await page.click('[data-pdf-toolbar] .menu-toggle');
-  await page.waitFor('!!document.querySelector("[data-action=trim-margins]")');
-  assert.deepEqual(await page.eval('[...document.querySelectorAll("[data-action=trim-margins], [data-action=trim-top-bottom], [data-action=trim-all-sides], [data-action=reset-margins]")].map((e) => [e.dataset.action, e.getAttribute("aria-checked")])'),
-    [['trim-margins', 'true'], ['trim-top-bottom', null], ['trim-all-sides', null]], 'one switch and two commands without check marks');
+  // (The Trim buttons leave the menu open.)
+  if (!(await page.eval('!!document.querySelector("[data-action=trim-none]")'))) await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor('!!document.querySelector("[data-action=trim-none]")');
+  assert.deepEqual(await page.eval('[...document.querySelectorAll("[data-action=trim-margins], [data-action^=trim-], [data-action=reset-margins]")].map((e) => [e.dataset.action, e.dataset.lit || null])'),
+    [['trim-top-bottom', 'true'], ['trim-all-sides', null], ['trim-none', null]], 'no switch; three buttons, Top and bottom lit');
   await page.key('Escape', 'Escape', 27);
   await other.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box.split(',')[2] >= 594.5`);
 
@@ -3411,18 +3419,18 @@ test('a Note popup that grows ("Edit code here") stays whole inside the PDF view
 // 0.3.4 §2: one switch and two one-time Auto Trim commands; two-sided layouts aligned once by themselves.
 const hintText = (page) => page.eval(`(() => { const h = document.querySelector('.hint-tip'); return h && !h.hidden ? h.innerText : null; })()`);
 const putMargins = (file, margins) => fetch(`${base}/api/pdf/margins`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, path: file, margins }) });
-test('margins: sides whole at first; Auto Trim All Sides narrows the pages, Auto Trim Top and Bottom restores the width, either turns the switch on; blue lines on trimmed sides; a two-sided document aligned once, with Undo', { skip }, async (t) => {
+test('margins: sides whole at first; Trim all sides narrows the pages, Trim top and bottom restores the width, No trim shows the whole page; blue lines on trimmed sides; a two-sided document aligned once, with Undo', { skip }, async (t) => {
   await resetMargins('article.pdf', 'book.pdf');
   t.after(() => resetMargins('article.pdf', 'book.pdf'));
-  // One-sided, first time on: the page on screen is as wide as with the switch off.
+  // One-sided, first opening (Trim top and bottom): the page on screen is as wide as with No trim.
   const page = await openPdf('article.pdf');
   const w = () => page.eval(`document.querySelector('.pdf-page[data-page="2"]').getBoundingClientRect().width`);
   const wOn = await w();
-  await menuItem(page, 'trim-margins');
+  await menuItem(page, 'trim-none');
   await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
   await new Promise((r) => setTimeout(r, 300));
   assert.ok(Math.abs((await w()) - wOn) < 1, `the same width: ${wOn} ${await w()}`);
-  // A command with the switch off turns it on (and trims at once).
+  // Trim all sides after No trim: trimmed at once.
   await page.key('Escape', 'Escape', 27);
   await menuItem(page, 'trim-all-sides');
   await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
@@ -3633,35 +3641,6 @@ test('hovering a reply link to the paper\'s PDF shows the page as an image, neve
   assert.doesNotMatch(text, /%PDF|endobj|stream/);
   assert.match(text, /notepaper\/paper\.pdf#page=1/);
   assert.ok(await page.waitFor('(() => { const i = document.querySelector(".file-ref-preview img"); return i.complete && i.naturalWidth > 100; })()'));
-  assert.deepEqual(page.errors, []);
-});
-
-// update19 §2: Auto Trim as a row of two icon buttons under the switch.
-test('Auto Trim: one indented row of two icon buttons right under the switch, no check state; All sides trims the sides, turns the switch on and leaves the menu open', { skip }, async (t) => {
-  await resetMargins('article.pdf');
-  t.after(() => resetMargins('article.pdf'));
-  const page = await openPdf('article.pdf');
-  await menuItem(page, 'trim-margins'); // off (the menu stays open)
-  await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
-  const row = await page.eval(`(() => {
-    const sw = document.querySelector('[data-action=trim-margins]');
-    const r = sw.nextElementSibling;
-    return { cls: r.className, label: r.querySelector('span').textContent,
-      buttons: [...r.querySelectorAll('button')].map((b) => ({ action: b.dataset.action, cls: b.className, aria: b.getAttribute('aria-label'), hint: b.dataset.hint, checked: b.getAttribute('aria-checked'), pressed: b.getAttribute('aria-pressed'), svg: !!b.querySelector('svg'), text: b.textContent.trim() })),
-      indent: r.getBoundingClientRect().left + parseFloat(getComputedStyle(r).paddingLeft) - sw.getBoundingClientRect().left };
-  })()`);
-  assert.match(row.cls, /menu-row zoom-row/);
-  assert.equal(row.label, 'Auto trim');
-  assert.deepEqual(row.buttons.map((b) => [b.action, b.aria, b.hint]), [
-    ['trim-top-bottom', 'Auto trim top and bottom', 'Auto trim top and bottom'],
-    ['trim-all-sides', 'Auto trim all sides', 'Auto trim all sides']]);
-  assert.ok(row.buttons.every((b) => /btn small/.test(b.cls) && b.svg && !b.text && b.checked === null && b.pressed === null), JSON.stringify(row.buttons));
-  assert.ok(row.indent > 20, `indented: ${row.indent}`);
-  await page.click('[data-action=trim-all-sides]');
-  await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
-  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[0] > 50`);
-  assert.equal(await page.eval(`document.querySelector('[data-action=trim-margins]').getAttribute('aria-checked')`), 'true', 'the switch is on');
-  assert.ok(await page.eval(`!!document.querySelector('.trim-row [data-action=trim-all-sides]')`), 'the menu stays open');
   assert.deepEqual(page.errors, []);
 });
 
@@ -3876,89 +3855,6 @@ test('hiding Codex in repository A leaves it in repository B; it is still hidden
   }
 });
 
-// update20 §1: the same Auto Trim button again within 5 s restores.
-test('Auto Trim: clicking the same button again within 5 s restores the edges and the switch; after 5 s, after an edge drag or after the other button it trims', { skip }, async (t) => {
-  await resetMargins('article.pdf');
-  t.after(() => resetMargins('article.pdf'));
-  const page = await openPdf('article.pdf');
-  const sw = () => page.eval(`document.querySelector('[data-action=trim-margins]').getAttribute('aria-checked')`);
-  const btn = (w) => page.eval(`(() => { const b = document.querySelector('[data-action=trim-${w}]'); return { on: b.classList.contains('on'), hint: b.dataset.hint, aria: b.getAttribute('aria-label'), pressed: b.getAttribute('aria-pressed') }; })()`);
-  const saved = async () => { await new Promise((r) => setTimeout(r, 400)); return savedMargins()['article.pdf'] || null; };
-  await menuItem(page, 'trim-margins'); // off
-  await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
-  assert.equal(await sw(), 'false');
-  // A click: trims and turns the switch on; the button looks pressed and says how to undo it.
-  await page.click('[data-action=trim-top-bottom]');
-  await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
-  assert.equal(await sw(), 'true');
-  assert.deepEqual(await saved(), { sides: 'whole', fixed: [] });
-  assert.deepEqual(await btn('top-bottom'), { on: true, hint: 'Click again to restore', aria: 'Click again to restore', pressed: null });
-  assert.equal((await btn('all-sides')).hint, 'Auto trim all sides');
-  // Again within 5 s: the edges and the switch as before.
-  await page.click('[data-action=trim-top-bottom]');
-  await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
-  assert.equal(await sw(), 'false');
-  assert.equal(await saved(), null);
-  assert.deepEqual(await btn('top-bottom'), { on: false, hint: 'Auto trim top and bottom', aria: 'Auto trim top and bottom', pressed: null });
-  // After a restore a click is a new trim; after 5 s, another click trims again (not a restore).
-  await page.click('[data-action=trim-top-bottom]');
-  await page.waitFor(`document.querySelector('[data-action=trim-margins]').getAttribute('aria-checked') === 'true'`);
-  await new Promise((r) => setTimeout(r, 5300));
-  assert.equal((await btn('top-bottom')).on, false, 'back to normal after 5 s');
-  await page.click('[data-action=trim-top-bottom]');
-  await new Promise((r) => setTimeout(r, 300));
-  assert.equal(await sw(), 'true', 'trimmed, not restored');
-  assert.deepEqual(await saved(), { sides: 'whole', fixed: [] });
-  // Top and bottom, then All sides: all sides are trimmed (no restore).
-  await page.click('[data-action=trim-all-sides]');
-  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[0] > 50`);
-  assert.deepEqual(await saved(), { sides: 'auto', fixed: [] });
-  // All sides, an edge dragged by hand, All sides again: trimmed again (the dragged edge goes).
-  await page.key('Escape', 'Escape', 27);
-  await page.waitFor('!document.querySelector("[data-action=trim-all-sides]")');
-  await scrollToPage(page, 2, 0.2);
-  const r = await pageRect(page, 2);
-  await page.drag(r.right - 2, r.top + r.height / 2, r.right - 42, r.top + r.height / 2, 12);
-  for (let i = 0; i < 30 && !((savedMargins()['article.pdf'] || {}).fixed || []).length; i++) await new Promise((res) => setTimeout(res, 100));
-  assert.ok(savedMargins()['article.pdf'].fixed.length, 'an edge set by hand');
-  await menuItem(page, 'trim-all-sides');
-  assert.deepEqual(await saved(), { sides: 'auto', fixed: [] }, 'trimmed again, not restored');
-  assert.equal(await sw(), 'true');
-  assert.deepEqual(page.errors, []);
-});
-
-// update20 §2: the repository settings in the ⋯ menu as two switches.
-test('Current repository settings in the paper\'s ⋯ menu: just two switches, Review each change and Automatic build, each toggling this repository\'s setting', { skip: paperSkip }, async (t) => {
-  const repoSettings = () => JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8'));
-  const start = repoSettings();
-  t.after(() => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, reviewMode: start.reviewMode, autoBuild: start.autoBuild }) }));
-  await fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, reviewMode: 'direct', autoBuild: true }) });
-  const page = await openNotePaper('normal');
-  await pdfToolbar(page);
-  await page.click('[data-pdf-toolbar] .menu-toggle');
-  await page.waitFor(`!!document.querySelector('[data-action=repo-review-mode]')`);
-  const section = () => page.eval(`(() => {
-    const label = [...document.querySelectorAll('.menu .menu-label')].find((e) => e.textContent === 'Current repository settings');
-    const out = [];
-    for (let e = label.nextElementSibling; e && !e.classList.contains('menu-sep'); e = e.nextElementSibling) out.push([e.className, e.textContent, e.getAttribute('aria-checked')]);
-    return out;
-  })()`);
-  assert.deepEqual(await section(), [['menu-item', 'Review each change', 'false'], ['menu-item', 'Automatic build', 'true']]);
-  await page.click('[data-action=repo-review-mode]');
-  await page.waitFor(`document.querySelector('[data-action=repo-review-mode]').getAttribute('aria-checked') === 'true'`);
-  assert.equal(repoSettings().reviewMode, 'review');
-  await page.click('[data-action=repo-review-mode]');
-  await page.waitFor(`document.querySelector('[data-action=repo-review-mode]').getAttribute('aria-checked') === 'false'`);
-  assert.equal(repoSettings().reviewMode, 'direct');
-  await page.click('[data-action=repo-auto-build]');
-  await page.waitFor(`document.querySelector('[data-action=repo-auto-build]').getAttribute('aria-checked') === 'false'`);
-  assert.equal(repoSettings().autoBuild, false);
-  await page.click('[data-action=repo-auto-build]');
-  await page.waitFor(`document.querySelector('[data-action=repo-auto-build]').getAttribute('aria-checked') === 'true'`);
-  assert.equal(repoSettings().autoBuild, true);
-  assert.deepEqual(page.errors, []);
-});
-
 // update20 §3: Outline and pages; a PDF without an outline opens on the thumbnails.
 test('Outline and pages: the menu item\'s name; a PDF without an outline opens on the page thumbnails', { skip }, async () => {
   const page = await openPdf('article.pdf');
@@ -3972,5 +3868,191 @@ test('Outline and pages: the menu item\'s name; a PDF without an outline opens o
   // The drop-down still switches to the outline (none here).
   await page.eval(`(() => { const s = document.querySelector('.pdf-nav select'); s.value = 'outline'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await page.waitFor(`/no outline/.test(document.querySelector('.pdf-nav-list').textContent)`);
+  assert.deepEqual(page.errors, []);
+});
+
+// update21 §1: on/off rows of the document's ⋯ menu are switches.
+test('the paper\'s ⋯ menu: Review each change and Automatic build are rows with a switch on the right; a click on the row toggles it and the menu stays open; arrow keys and Enter work too', { skip: paperSkip }, async (t) => {
+  const repoSettings = () => JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8'));
+  const put = (body) => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, ...body }) });
+  const start = (await (await put({})).json()).settings;
+  t.after(() => put({ reviewMode: start.reviewMode, autoBuild: start.autoBuild }));
+  await put({ reviewMode: 'direct', autoBuild: false });
+  const page = await openNotePaper('normal');
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('[data-action=repo-auto-build]')`);
+  const rows = () => page.eval(`(() => {
+    const label = [...document.querySelectorAll('.menu .menu-label')].find((e) => e.textContent === 'Current repository settings');
+    const out = [];
+    for (let e = label.nextElementSibling; e && !e.classList.contains('menu-sep'); e = e.nextElementSibling) {
+      const sw = e.querySelector('input[type=checkbox][role=switch]');
+      const l = e.querySelector('.menu-switch-label');
+      out.push({ text: e.textContent, on: sw ? sw.checked : null, aria: sw ? sw.getAttribute('aria-checked') : null, right: !!(sw && l && sw.getBoundingClientRect().left > l.getBoundingClientRect().right) });
+    }
+    return out;
+  })()`);
+  assert.deepEqual((await rows()).slice(0, 2), [
+    { text: 'Review each change', on: false, aria: 'false', right: true },
+    { text: 'Automatic build', on: false, aria: 'false', right: true }]);
+  assert.equal((await rows()).length, 3, 'then Default trim for new PDFs (update21 §3)');
+  // A click on the row's text: on, saved, the menu still open.
+  await page.click('[data-action=repo-auto-build] .menu-switch-label');
+  // (The switch moves at once; aria-checked follows the saved setting.)
+  await page.waitFor(`document.querySelector('[data-action=repo-auto-build] input').getAttribute('aria-checked') === 'true'`);
+  assert.equal(repoSettings().autoBuild, true);
+  assert.equal((await rows())[1].on, true);
+  await page.click('[data-action=repo-auto-build] input');
+  await page.waitFor(`document.querySelector('[data-action=repo-auto-build] input').getAttribute('aria-checked') === 'false'`);
+  assert.equal(repoSettings().autoBuild, false);
+  // Keyboard: the arrow keys reach the switch, Enter toggles it.
+  await page.eval(`document.querySelector('[data-action=repo-review-mode] input').focus()`);
+  await page.key('ArrowDown', 'ArrowDown', 40);
+  assert.equal(await page.eval(`document.activeElement === document.querySelector('[data-action=repo-auto-build] input')`), true);
+  await page.key('ArrowUp', 'ArrowUp', 38);
+  await page.key('Enter', 'Enter', 13);
+  await page.waitFor(`document.querySelector('[data-action=repo-review-mode] input').getAttribute('aria-checked') === 'true'`);
+  assert.equal(repoSettings().reviewMode, 'review');
+  assert.ok(await page.eval(`!!document.querySelector('[data-action=repo-review-mode]')`), 'the menu stays open');
+  assert.deepEqual(page.errors, []);
+});
+
+// update21 §2: no switch; three Trim buttons, the one in use lit.
+test('Trim: no Hide margins switch; three buttons with the one in use lit (top and bottom by default); No trim shows the whole page; a dragged edge lights none; the lit button again changes nothing', { skip }, async (t) => {
+  await resetMargins('article.pdf');
+  t.after(() => resetMargins('article.pdf'));
+  const page = await openPdf('article.pdf');
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('.trim-row')`);
+  assert.equal(await page.eval(`!!document.querySelector('[data-action=trim-margins]') || /Hide margins/.test(document.querySelector('.menu').textContent)`), false, 'no switch');
+  const row = () => page.eval(`(() => { const r = document.querySelector('.trim-row'); return { label: r.querySelector('span').textContent, buttons: [...r.querySelectorAll('button')].map((b) => [b.dataset.action, b.getAttribute('aria-label'), b.dataset.hint, !!b.querySelector('svg'), b.dataset.lit === 'true']) }; })()`);
+  const lit = async () => (await row()).buttons.filter((b) => b[4]).map((b) => b[0]);
+  assert.deepEqual(await row(), { label: 'Trim', buttons: [
+    ['trim-top-bottom', 'Trim top and bottom', 'Trim top and bottom', true, true],
+    ['trim-all-sides', 'Trim all sides', 'Trim all sides', true, false],
+    ['trim-none', 'No trim', 'No trim', true, false]] });
+  const border = (a) => page.eval(`getComputedStyle(document.querySelector('[data-action=${a}]')).borderTopColor`);
+  assert.notEqual(await border('trim-top-bottom'), await border('trim-none'), 'the lit one has a blue border');
+  const saved = async () => { await new Promise((r) => setTimeout(r, 400)); return savedMargins()['article.pdf'] || null; };
+  // No trim: the whole page; lit; the menu stays open.
+  await page.click('[data-action=trim-none]');
+  await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
+  assert.deepEqual(await saved(), { sides: 'none', fixed: [] });
+  assert.deepEqual(await lit(), ['trim-none']);
+  // Trim top and bottom: only it.
+  await page.click('[data-action=trim-top-bottom]');
+  await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
+  assert.deepEqual(await lit(), ['trim-top-bottom']);
+  assert.deepEqual(await saved(), { sides: 'whole', fixed: [] });
+  // The lit button again: nothing changes.
+  await page.click('[data-action=trim-top-bottom]');
+  assert.deepEqual(await saved(), { sides: 'whole', fixed: [] });
+  assert.deepEqual(await lit(), ['trim-top-bottom']);
+  // An edge dragged by hand: none lit.
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor('!document.querySelector(".trim-row")');
+  await scrollToPage(page, 2, 0.2);
+  const r = await pageRect(page, 2);
+  await page.drag(r.right - 2, r.top + r.height / 2, r.right - 42, r.top + r.height / 2, 12);
+  for (let i = 0; i < 30 && !((savedMargins()['article.pdf'] || {}).fixed || []).length; i++) await new Promise((res) => setTimeout(res, 100));
+  assert.ok(savedMargins()['article.pdf'].fixed.length, 'an edge set by hand');
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('.trim-row')`);
+  assert.deepEqual(await lit(), []);
+  // Trim all sides: the edges set by hand go; lit.
+  await page.click('[data-action=trim-all-sides]');
+  assert.deepEqual(await saved(), { sides: 'auto', fixed: [] });
+  await page.waitFor(`document.querySelector('[data-action=trim-all-sides]').dataset.lit === 'true'`);
+  assert.deepEqual(page.errors, []);
+});
+
+// update21 §3: the default trim for new PDFs, per repository.
+test('Default trim for new PDFs: with the repository set to No trim, a PDF with nothing saved opens whole with No trim lit; a PDF with margins saved keeps them; the drop-down in the paper\'s ⋯ menu changes it', { skip }, async (t) => {
+  const repoSettings = () => JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8'));
+  const put = (body) => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, ...body }) });
+  const start = (await (await put({})).json()).settings.trimDefault;
+  await resetMargins('article.pdf', 'book.pdf');
+  t.after(async () => { await put({ trimDefault: start }); await resetMargins('article.pdf', 'book.pdf'); });
+  assert.equal((await put({ trimDefault: 'none' })).status, 200);
+  assert.equal((await put({ trimDefault: 'align' })).status, 400, 'only the three values');
+  await putMargins('book.pdf', { sides: 'auto', fixed: [] });
+  const lit = (page) => page.eval(`[...document.querySelectorAll('.trim-row button')].filter((b) => b.dataset.lit === 'true').map((b) => b.dataset.action)`);
+  const openMenu = async (page) => { await pdfToolbar(page); await page.click('[data-pdf-toolbar] .menu-toggle'); await page.waitFor(`!!document.querySelector('.trim-row')`); };
+  // Nothing saved: the whole page, No trim lit; and nothing saved by opening it (not even the two-sided alignment).
+  const art = await newPage(`${workbench()}&file=${encodeURIComponent('article.pdf')}`);
+  await art.waitFor('document.querySelectorAll(".pdf-page").length > 2', 20000);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await art.eval('document.querySelectorAll(".pdf-page.trimmed").length'), 0, 'the whole page');
+  await openMenu(art);
+  assert.deepEqual(await lit(art), ['trim-none']);
+  assert.equal(savedMargins()['article.pdf'], undefined, 'nothing saved');
+  assert.deepEqual(art.errors, []);
+  const book = await openPdf('book.pdf');
+  await book.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
+  await book.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box.split(',')[0] > 20`);
+  await openMenu(book);
+  assert.deepEqual(await lit(book), ['trim-all-sides'], 'its own margins');
+  assert.equal(savedMargins()['book.pdf'].sides, 'auto');
+  // Back to Trim top and bottom from the paper's ⋯ menu: an untouched PDF follows at once.
+  await put({ trimDefault: 'whole' });
+  const page = await openNotePaper('normal');
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('[data-action=repo-trim-default] select')`);
+  assert.deepEqual(await page.eval(`(() => { const s = document.querySelector('[data-action=repo-trim-default] select'); return [document.querySelector('[data-action=repo-trim-default]').textContent.startsWith('Default trim for new PDFs'), s.value, [...s.options].map((o) => [o.value, o.textContent])]; })()`),
+    [true, 'whole', [['whole', 'Trim top and bottom'], ['auto', 'Trim all sides'], ['none', 'No trim']]]);
+  await page.eval(`(() => { const s = document.querySelector('[data-action=repo-trim-default] select'); s.value = 'none'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  for (let i = 0; i < 30 && repoSettings().trimDefault !== 'none'; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(repoSettings().trimDefault, 'none');
+  assert.ok(await page.eval(`!!document.querySelector('[data-action=repo-trim-default]')`), 'the menu stays open');
+  assert.deepEqual(page.errors, []);
+});
+
+// update21 §5: the toolbar collapses Find, the selection tools, Zoom, Changes and the build status, then Undo/Redo and the pager.
+test('a narrowing document toolbar puts Find, then the Note selection tools, Zoom, Changes, and last Undo/Redo and the pager into ⋯; widening brings them back in reverse order', { skip: paperSkip }, async () => {
+  const page = await openNotePaper('normal');
+  await pdfToolbar(page);
+  const shown = () => page.eval(`(() => {
+    const tb = document.querySelector('[data-pdf-toolbar]');
+    const has = (sel) => [...tb.querySelectorAll(sel)].some((e) => !e.closest('.menu'));
+    return { level: Number(tb.dataset.level), find: has('[data-action=find]'), tools: has('.tool-group[data-group]'), zoom: has('.zoom-group'), changes: has('.changes-btn'), undo: has('.undo-group'), pager: has('.pager') };
+  })()`);
+  const full = await shown();
+  assert.deepEqual(full, { level: 0, find: true, tools: true, zoom: true, changes: true, undo: true, pager: true });
+  const width0 = await page.eval(`document.querySelector('[data-pdf-toolbar]').getBoundingClientRect().width`);
+  const groups = ['find', 'tools', 'zoom', 'changes', 'undo', 'pager'];
+  const order = (seen, to) => { // the groups in the order they reached `to` (shown or not), those at one width joined
+    const out = [];
+    for (const s of seen) for (const g of groups) if (s[g] === to && !out.some((o) => o.includes(g))) {
+      const same = out.find((o) => o.at === s.w);
+      if (same) same.push(g); else out.push(Object.assign([g], { at: s.w }));
+    }
+    return out.map((o) => [...o].sort().join('+'));
+  };
+  // Narrower, 8 px at a time.
+  const narrowing = [];
+  for (let w = Math.floor(width0); w >= 120; w -= 8) {
+    await page.eval(`document.querySelector('[data-pdf-toolbar]').style.width = '${w}px'`);
+    await new Promise((r) => setTimeout(r, 60));
+    narrowing.push({ w, ...(await shown()) });
+  }
+  const last = narrowing.at(-1);
+  assert.equal(last.level, 5, JSON.stringify(last));
+  assert.deepEqual(order(narrowing, false), ['find', 'tools', 'zoom', 'changes', 'pager+undo']);
+  // In ⋯ at level 5: Undo/Redo, the pager, the selection tools on one row, Find, Zoom.
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('.menu [data-action=undo-edit]')`);
+  assert.deepEqual(await page.eval(`(() => { const m = document.querySelector('.menu'); return [!!m.querySelector('.pager-overflow .pager'), m.querySelectorAll('.tools-overflow .tool-group[data-group]').length >= 1, !!m.querySelector('[data-action=find]'), !!m.querySelector('.zoom-overflow .zoom-group'), !!m.querySelector('.zoom-overflow .changes-btn')]; })()`), [true, true, true, true, true]);
+  await page.key('Escape', 'Escape', 27);
+  // Wider again: the reverse order.
+  const widening = [];
+  for (let w = 120; w <= Math.ceil(width0); w += 8) {
+    await page.eval(`document.querySelector('[data-pdf-toolbar]').style.width = '${w}px'`);
+    await new Promise((r) => setTimeout(r, 60));
+    widening.push({ w, ...(await shown()) });
+  }
+  assert.deepEqual(order(widening, true), ['pager+undo', 'changes', 'zoom', 'tools', 'find']);
+  await page.eval(`document.querySelector('[data-pdf-toolbar]').style.width = ''`);
   assert.deepEqual(page.errors, []);
 });

@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { Paper } from './papers.js';
 import { ReviewManager } from './review.js';
 import { LOCAL_DIR, ensureLocalDir, relPath, writeText, HttpError } from './files.js';
-import { loadConfig, writeJsonAtomic } from './config.js';
+import { loadConfig, writeJsonAtomic, TRIM_DEFAULTS } from './config.js';
 import { indexChanged } from './fileindex.js';
 import { readStateFile, isObject } from './localstate.js';
 import { readWorkspace, writeWorkspace } from './draftstore.js';
@@ -14,9 +14,10 @@ import { HOLD_LIMIT_MS } from './agentbuild.js';
 import { validActivityLayout, visibleActivities } from '../shared/activity.js';
 
 // activityIcons: the panel icon layout (order and visibility), per repository since 0.3.5.
-const SETTING_KEYS = ['autoBuild', 'reviewMode', 'activityIcons'];
+// trimDefault: what its PDFs with nothing saved open with (TRIM_DEFAULTS), since 0.3.7.
+const SETTING_KEYS = ['autoBuild', 'reviewMode', 'activityIcons', 'trimDefault'];
 const validSettings = (v) => isObject(v) && (!('autoBuild' in v) || typeof v.autoBuild === 'boolean') && (!('reviewMode' in v) || ['direct', 'review'].includes(v.reviewMode))
-  && (!('activityIcons' in v) || validActivityLayout(v.activityIcons));
+  && (!('activityIcons' in v) || validActivityLayout(v.activityIcons)) && (!('trimDefault' in v) || TRIM_DEFAULTS.includes(v.trimDefault));
 /** The global panel icon layout (Settings on the home page): a new repository's. */
 const globalLayout = () => visibleActivities(loadConfig().activityIcons);
 
@@ -35,7 +36,7 @@ export class RepoContext extends EventEmitter {
     // The repository's settings: the global defaults when first opened, then its own.
     const defaults = loadConfig();
     const saved = readStateFile(this.settingsFile, { validate: validSettings, fields: SETTING_KEYS, localDir }) || {};
-    this.settings = { autoBuild: defaults.autoBuild, reviewMode: defaults.reviewMode, activityIcons: globalLayout(), ...saved };
+    this.settings = { autoBuild: defaults.autoBuild, reviewMode: defaults.reviewMode, activityIcons: globalLayout(), trimDefault: TRIM_DEFAULTS.includes(defaults.trimDefault) ? defaults.trimDefault : 'whole', ...saved };
     if (SETTING_KEYS.some((k) => !Object.hasOwn(saved, k))) writeJsonAtomic(this.settingsFile, this.settings);
     this.review = new ReviewManager(this);
     this.review.on('round', (ev) => this.emit('broadcast', { type: 'review', ...ev }));
@@ -162,6 +163,7 @@ export class RepoContext extends EventEmitter {
     if ('autoBuild' in patch && typeof patch.autoBuild !== 'boolean') throw new HttpError(400, 'Invalid build mode');
     if ('reviewMode' in patch && !['direct', 'review'].includes(patch.reviewMode)) throw new HttpError(400, 'Invalid review mode');
     if ('activityIcons' in patch && patch.activityIcons !== null && !validActivityLayout(patch.activityIcons)) throw new HttpError(400, 'Invalid activity icon layout');
+    if ('trimDefault' in patch && !TRIM_DEFAULTS.includes(patch.trimDefault)) throw new HttpError(400, 'Invalid default trim');
     const next = { ...this.settings };
     for (const key of SETTING_KEYS) if (key in patch) next[key] = patch[key];
     // null: back to the global layout (Restore the default layout).

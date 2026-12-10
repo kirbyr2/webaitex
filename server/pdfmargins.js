@@ -1,7 +1,7 @@
 // Trimmed reading, per PDF path (.webaitex-local/pdf-margins.json):
 // { "<path>": { sides, fixed, W, H, t, b, l, r } } (web/pdf/trim.js
-// marginsRecord). sides: 'whole', 'align' or 'auto' as chosen (an Auto Trim
-// command, a side dragged, the automatic alignment of a two-sided document
+// marginsRecord). sides: 'whole', 'align', 'auto' or 'none' as chosen (a Trim
+// button, a side dragged, the automatic alignment of a two-sided document
 // or its Undo), null while not decided; fixed: the edges set by hand, whose
 // positions in points from the page edges W × H follow. They belong to the
 // document, so every device reads them, and they outlast rebuilds. A file in
@@ -14,7 +14,7 @@ import { writeJsonAtomic } from './config.js';
 const file = (repo) => path.join(repo, LOCAL_DIR, 'pdf-margins.json');
 const num = (v, max) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max;
 
-const SIDES = ['whole', 'align', 'auto'];
+const SIDES = ['whole', 'align', 'auto', 'none']; // 'none': No trim, the whole page
 const KEYS = ['t', 'b', 'l', 'r'];
 
 /** A valid record, or null. */

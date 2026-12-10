@@ -554,7 +554,7 @@ route('PUT', '/api/settings', async ({ body }) => {
  * the file-browser root, notification channels, recent repositories, and all
  * data (repositories, documents, conversations, drafts, shares).
  */
-const PREFERENCE_KEYS = ['theme', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'agentDefaults', 'predictNext',
+const PREFERENCE_KEYS = ['theme', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'trimDefault', 'agentDefaults', 'predictNext',
   'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings', 'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar'];
 route('POST', '/api/settings/restore-defaults', async () => {
   const patch = {};

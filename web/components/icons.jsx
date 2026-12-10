@@ -115,8 +115,10 @@ export const IconHome = (p) => <S {...p}><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" 
 export const IconRotate = ({ size = 16, ...p }) => (
   <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" {...p}><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg>
 );
-// Auto Trim (document ⋯ menu): chevrons push in from outside toward the page in the middle, like sliding doors.
+// Trim (document ⋯ menu): chevrons push in from outside toward the page in the middle, like sliding doors.
 export const IconTrimTopBottom = (p) => <S {...p}><rect x="6.5" y="9" width="11" height="6" rx="1" /><path d="M8.5 2.5 12 5.5l3.5-3" /><path d="M8.5 21.5 12 18.5l3.5 3" /></S>;
 export const IconTrimAllSides = (p) => <S {...p}><rect x="8.5" y="9" width="7" height="6" rx="1" /><path d="M8.5 2.5 12 5.5l3.5-3" /><path d="M8.5 21.5 12 18.5l3.5 3" /><path d="M2.5 8.5 5.5 12l-3 3.5" /><path d="M21.5 8.5 18.5 12l3 3.5" /></S>;
 /** The page outline (document ⋯ menu). */
 export const IconOutline = (p) => <S {...p}><path d="M4 6h.01M8 6h12M7 12h.01M11 12h9M7 18h.01M11 18h9" /></S>;
+// No trim (document ⋯ menu): four chevrons pushing outward from the page, the whole page shown.
+export const IconTrimNone = (p) => <S {...p}><rect x="7.5" y="8.5" width="9" height="7" rx="1" /><path d="M8.5 5.5 12 2.5l3.5 3" /><path d="M8.5 18.5 12 21.5l3.5-3" /><path d="M5.5 8.5 2.5 12l3 3.5" /><path d="M18.5 8.5 21.5 12l-3 3.5" /></S>;

@@ -1,6 +1,7 @@
 // Settings: a category list (UI / Shortcuts and gestures / Agents / LaTeX / Login) and one page per
 // category, with a way back. Opening Settings or the agent list never asks the
 // CLIs for their models; only opening an agent's default-model picker does.
+import { TRIM_DEFAULT_OPTIONS } from '../pdf/trim.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { clearDirectoryCache } from '../repository-browser/core.js';
@@ -191,7 +192,6 @@ function ReaderDefaults({ settings }) {
       <Check checked={r.wordWrap} onChange={(v) => save({ wordWrap: v })}>{t('Word wrap')}</Check>
       <Check checked={r.syncScroll} onChange={(v) => save({ syncScroll: v })}>{t('Sync scroll')}</Check>
       <Check checked={r.showStatusBar} onChange={(v) => save({ showStatusBar: v })}>{t('Show editor status bar')}</Check>
-      <Check checked={r.trimMargins} onChange={(v) => save({ trimMargins: v })}>{t('Hide margins and page headers')}</Check>
       <label class="field"><span>{t('Papers open in')}</span>
         <select data-setting="paperView" value={r.paperView} onChange={(e) => save({ paperView: e.currentTarget.value })}>
           <option value="pdf">{t('PDF')}</option>
@@ -748,6 +748,11 @@ function LatexPage() {
           <select value={settings.reviewMode} onChange={(e) => saveSettings({ reviewMode: e.currentTarget.value })}>
             <option value="direct">{t('Direct edits')}</option>
             <option value="review">{t('Review each change')}</option>
+          </select>
+        </label>
+        <label class="field"><span>{t('Default trim for new PDFs')}</span>
+          <select data-setting="trimDefault" value={settings.trimDefault || 'whole'} onChange={(e) => saveSettings({ trimDefault: e.currentTarget.value })}>
+            {TRIM_DEFAULT_OPTIONS.map(([v, label]) => <option value={v}>{t(label)}</option>)}
           </select>
         </label>
       </section>

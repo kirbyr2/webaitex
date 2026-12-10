@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import { validActivityLayout } from '../shared/activity.js';
 import { isIconName } from './icons.js';
-import { loadConfig, saveConfig, DEFAULTS } from './config.js';
+import { loadConfig, saveConfig, DEFAULTS, TRIM_DEFAULTS } from './config.js';
 import { THEMES } from '../shared/themes.js';
 import { HttpError } from './files.js';
 import { normalizeEncoding } from './encoding.js';
@@ -12,7 +12,7 @@ import { checkTexBinDir } from './texenv.js';
 import { isLoopbackHost } from './localmode.js';
 
 /** Settings that web Settings may change. */
-export const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSplit', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
+export const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSplit', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'trimDefault', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
   'predictNext', 'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings',
   'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar', 'agentAppearance']);
 
@@ -45,7 +45,7 @@ function checkPreferences(patch) {
       if (k === 'mdZoom') return typeof x === 'number' && x >= 0.5 && x <= 3;
       if (k === 'paperView') return ['pdf', 'tex', 'split'].includes(x);
       if (k === 'docView') return ['preview', 'source', 'split'].includes(x);
-      return ['showLineNumbers', 'wordWrap', 'showStatusBar', 'syncScroll', 'trimMargins'].includes(k) && typeof x === 'boolean';
+      return ['showLineNumbers', 'wordWrap', 'showStatusBar', 'syncScroll'].includes(k) && typeof x === 'boolean';
     });
     if (!ok) throw bad('Invalid reader defaults');
     patch.readerDefaults = { ...cur.readerDefaults, ...v };
@@ -171,6 +171,7 @@ export async function checkSettings(body, { local = false, cli = false } = {}) {
   }
   for (const k of ['texmfHome', 'bibInputs']) if (k in patch && typeof patch[k] !== 'string') throw bad(`${k} must be a path, or empty`);
   if (patch.reviewMode && !['direct', 'review'].includes(patch.reviewMode)) throw bad('Invalid review mode');
+  if ('trimDefault' in patch && !TRIM_DEFAULTS.includes(patch.trimDefault)) throw bad(`trimDefault must be one of: ${TRIM_DEFAULTS.join(', ')}`);
   if ('agentDefaults' in patch) {
     if (!validAgentDefaults(patch.agentDefaults)) throw bad('Invalid agent defaults');
     const cur = loadConfig().agentDefaults || DEFAULTS.agentDefaults;

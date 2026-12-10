@@ -353,12 +353,13 @@ export function dragEdge(model, g, side, v, { snaps = [], tol = 0, auto = null, 
   return next;
 }
 
-export const SIDES = ['whole', 'align', 'auto'];
+export const SIDES = ['whole', 'align', 'auto', 'none'];
 
 /**
  * The model shown, from the automatic one and what is saved for the PDF
  * (margins: { sides, fixed, W, H, t, b, l, r } or null): the sides as asked
- * ('whole' by default: only the top and bottom are trimmed; 'align'; 'auto'),
+ * ('whole' by default: only the top and bottom are trimmed; 'align'; 'auto';
+ * 'none': nothing, the whole page),
  * then the edges set by hand in place of those (when they fit the page size).
  */
 export function withMargins(auto, margins) {
@@ -366,6 +367,7 @@ export function withMargins(auto, margins) {
   if (margins && !('sides' in margins)) margins = null; // a model saved in the earlier shape is not read
   const sides = margins && SIDES.includes(margins.sides) ? margins.sides : 'whole';
   const m = { ...auto, sides, fixed: [] };
+  if (sides === 'none') return { ...m, t: 0, b: 0, l: 0, r: 0 };
   if (sides === 'whole') { m.l = 0; m.r = 0; }
   else if (sides === 'align') { m.l = (auto.align || {}).l || 0; m.r = (auto.align || {}).r || 0; }
   const fixed = margins && Array.isArray(margins.fixed) ? margins.fixed : [];
@@ -376,8 +378,33 @@ export function withMargins(auto, margins) {
   return m;
 }
 
-/** What a one-time Auto Trim command saves: 'top-bottom' or 'all-sides'; the edges set by hand go. */
-export const trimCommand = (kind) => ({ sides: kind === 'all-sides' ? 'auto' : 'whole', fixed: [] });
+/**
+ * What a PDF is trimmed by: its own sides when saved, else the repository's
+ * default trim (update21 §3: 'whole', 'auto' or 'none'). 'whole' adds nothing,
+ * so a two-sided PDF is still aligned once by itself (shouldAutoAlign); the
+ * edges set by hand before any sides were saved stay.
+ */
+export function marginsWithDefault(margins, trimDefault) {
+  if (margins && 'sides' in margins && margins.sides) return margins;
+  if (!SIDES.includes(trimDefault) || trimDefault === 'whole' || trimDefault === 'align') return margins;
+  return { ...(margins || {}), sides: trimDefault, fixed: (margins && margins.fixed) || [] };
+}
+
+/** The choices of a repository's default trim (update21 §3), with their labels (translated where shown). */
+export const TRIM_DEFAULT_OPTIONS = [['whole', 'Trim top and bottom'], ['auto', 'Trim all sides'], ['none', 'No trim']];
+
+/** The three Trim buttons and the sides each sets ('none': the whole page). */
+export const TRIM_KINDS = { 'top-bottom': 'whole', 'all-sides': 'auto', none: 'none' };
+/** What a Trim button saves: 'top-bottom', 'all-sides' or 'none'; the edges set by hand go. */
+export const trimCommand = (kind) => ({ sides: TRIM_KINDS[kind] || 'whole', fixed: [] });
+/** The Trim button the margins are exactly (its sides, no edge set by hand; nothing saved: top and bottom), or null. */
+export function trimKindOf(margins) {
+  if (margins && Array.isArray(margins.fixed) && margins.fixed.length) return null;
+  const sides = margins && margins.sides ? margins.sides : 'whole';
+  return Object.keys(TRIM_KINDS).find((k) => TRIM_KINDS[k] === sides) || null;
+}
+/** Whether a PDF is trimmed at all (No trim: the whole page). */
+export const trimmed = (margins) => !(margins && margins.sides === 'none');
 
 /**
  * Whether a document is aligned by itself now (once): its layout is two-sided

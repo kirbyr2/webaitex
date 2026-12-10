@@ -622,7 +622,15 @@ code, pre { font-family: var(--mono); }
 .menu-sep { height: 1px; background: var(--border); margin: 5px 4px; }
 .menu-row { display: flex; align-items: center; gap: 4px; padding: 4px 8px; flex-wrap: wrap; }
 .zoom-row span { margin-right: auto; }
-.trim-row { padding-left: 32px; } /* under the Hide Margins switch, past its check mark */
+.trim-row .trim-btn { display: inline-flex; align-items: center; }
+/* The Trim button the margins are exactly (computed): a blue border, unlike the focus outline. */
+.trim-row .trim-btn.lit { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); cursor: default; }
+/* An on/off row: label left, the switch right; the whole row toggles (DocToolbar MenuSwitch). */
+.menu-item.menu-switch { justify-content: space-between; gap: 16px; cursor: pointer; user-select: none; }
+.menu-item.menu-switch.disabled { opacity: .45; cursor: default; }
+.menu-switch .menu-switch-label { min-width: 0; }
+.menu-item.menu-select-row { cursor: default; }
+.menu-select-row select { font: inherit; font-size: 12px; max-width: 11em; }
 .popover.up { bottom: calc(100% + 6px); left: 0; }
 .popover.down { top: calc(100% + 4px); left: 0; right: 0; }
 .pop-title { font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 8px; display: flex; align-items: center; justify-content: space-between; }
