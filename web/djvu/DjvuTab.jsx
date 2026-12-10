@@ -131,7 +131,7 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
   const [visible, setVisible] = useState(new Set([0]));
   const [drag, setDrag] = useState(null);
   const [ret, setRet] = useState(null); // the one return position: scrollTop
-  // The navigation panel, opened from the document's ⋯ menu (Page outline); not saved.
+  // The navigation panel, opened from the document's ⋯ menu (Outline and pages); not saved.
   const nav = useStore((s) => !!s[`pageOutline:${tab.id}`]);
   const mouse = useRef(null);
   const pageRef = useRef(tab.page || 1);

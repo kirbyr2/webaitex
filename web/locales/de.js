@@ -1793,7 +1793,6 @@ export default {
   "Auto trim": "Automatisch zuschneiden",
   "Auto trim top and bottom": "Oben und unten automatisch zuschneiden",
   "Auto trim all sides": "Alle Seiten automatisch zuschneiden",
-  "Page outline": "Seitengliederung",
   "close this tab": "diesen Tab schließen",
   "show this draft": "diesen Entwurf anzeigen",
   "open the draft menu": "das Entwurfsmenü öffnen",
@@ -1805,4 +1804,7 @@ export default {
   "Preview unavailable": "Keine Vorschau verfügbar",
   "Middle-click: {a}": "Mittelklick: {a}",
   "open the repository menu": "das Repository-Menü öffnen",
+  "Click again to restore": "Erneut klicken zum Wiederherstellen",
+  "Outline and pages": "Gliederung und Seiten",
+  "Automatic build": "Automatisch kompilieren",
 };

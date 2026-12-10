@@ -3797,7 +3797,7 @@ Second page.
 Third page.
 \end{document}
 `;
-test('Document ⋯ → Page outline: the menu closes, the chapters show at once and jump; thumbnails as the other view; closed, the reading area is whole; no corner icon or Reader default', { skip: paperSkip }, async () => {
+test('Document ⋯ → Outline and pages: the menu closes, the chapters show at once and jump; thumbnails as the other view; closed, the reading area is whole; no corner icon or Reader default', { skip: paperSkip }, async () => {
   await buildPaper('outlinepaper/paper.tex', OUTLINE_PAPER);
   const page = await newPage(`${workbench()}&file=${encodeURIComponent('outlinepaper/paper.tex')}`);
   await page.waitFor(`document.querySelectorAll('.pdf-page').length === 3`, 20000);
@@ -3874,4 +3874,103 @@ test('hiding Codex in repository A leaves it in repository B; it is still hidden
     await api('/api/settings', { activityIcons: all });
     await api('/api/repo/settings', { repo, activityIcons: all });
   }
+});
+
+// update20 §1: the same Auto Trim button again within 5 s restores.
+test('Auto Trim: clicking the same button again within 5 s restores the edges and the switch; after 5 s, after an edge drag or after the other button it trims', { skip }, async (t) => {
+  await resetMargins('article.pdf');
+  t.after(() => resetMargins('article.pdf'));
+  const page = await openPdf('article.pdf');
+  const sw = () => page.eval(`document.querySelector('[data-action=trim-margins]').getAttribute('aria-checked')`);
+  const btn = (w) => page.eval(`(() => { const b = document.querySelector('[data-action=trim-${w}]'); return { on: b.classList.contains('on'), hint: b.dataset.hint, aria: b.getAttribute('aria-label'), pressed: b.getAttribute('aria-pressed') }; })()`);
+  const saved = async () => { await new Promise((r) => setTimeout(r, 400)); return savedMargins()['article.pdf'] || null; };
+  await menuItem(page, 'trim-margins'); // off
+  await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
+  assert.equal(await sw(), 'false');
+  // A click: trims and turns the switch on; the button looks pressed and says how to undo it.
+  await page.click('[data-action=trim-top-bottom]');
+  await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
+  assert.equal(await sw(), 'true');
+  assert.deepEqual(await saved(), { sides: 'whole', fixed: [] });
+  assert.deepEqual(await btn('top-bottom'), { on: true, hint: 'Click again to restore', aria: 'Click again to restore', pressed: null });
+  assert.equal((await btn('all-sides')).hint, 'Auto trim all sides');
+  // Again within 5 s: the edges and the switch as before.
+  await page.click('[data-action=trim-top-bottom]');
+  await page.waitFor('!document.querySelector(".pdf-page.trimmed")');
+  assert.equal(await sw(), 'false');
+  assert.equal(await saved(), null);
+  assert.deepEqual(await btn('top-bottom'), { on: false, hint: 'Auto trim top and bottom', aria: 'Auto trim top and bottom', pressed: null });
+  // After a restore a click is a new trim; after 5 s, another click trims again (not a restore).
+  await page.click('[data-action=trim-top-bottom]');
+  await page.waitFor(`document.querySelector('[data-action=trim-margins]').getAttribute('aria-checked') === 'true'`);
+  await new Promise((r) => setTimeout(r, 5300));
+  assert.equal((await btn('top-bottom')).on, false, 'back to normal after 5 s');
+  await page.click('[data-action=trim-top-bottom]');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await sw(), 'true', 'trimmed, not restored');
+  assert.deepEqual(await saved(), { sides: 'whole', fixed: [] });
+  // Top and bottom, then All sides: all sides are trimmed (no restore).
+  await page.click('[data-action=trim-all-sides]');
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[0] > 50`);
+  assert.deepEqual(await saved(), { sides: 'auto', fixed: [] });
+  // All sides, an edge dragged by hand, All sides again: trimmed again (the dragged edge goes).
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor('!document.querySelector("[data-action=trim-all-sides]")');
+  await scrollToPage(page, 2, 0.2);
+  const r = await pageRect(page, 2);
+  await page.drag(r.right - 2, r.top + r.height / 2, r.right - 42, r.top + r.height / 2, 12);
+  for (let i = 0; i < 30 && !((savedMargins()['article.pdf'] || {}).fixed || []).length; i++) await new Promise((res) => setTimeout(res, 100));
+  assert.ok(savedMargins()['article.pdf'].fixed.length, 'an edge set by hand');
+  await menuItem(page, 'trim-all-sides');
+  assert.deepEqual(await saved(), { sides: 'auto', fixed: [] }, 'trimmed again, not restored');
+  assert.equal(await sw(), 'true');
+  assert.deepEqual(page.errors, []);
+});
+
+// update20 §2: the repository settings in the ⋯ menu as two switches.
+test('Current repository settings in the paper\'s ⋯ menu: just two switches, Review each change and Automatic build, each toggling this repository\'s setting', { skip: paperSkip }, async (t) => {
+  const repoSettings = () => JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8'));
+  const start = repoSettings();
+  t.after(() => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, reviewMode: start.reviewMode, autoBuild: start.autoBuild }) }));
+  await fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, reviewMode: 'direct', autoBuild: true }) });
+  const page = await openNotePaper('normal');
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('[data-action=repo-review-mode]')`);
+  const section = () => page.eval(`(() => {
+    const label = [...document.querySelectorAll('.menu .menu-label')].find((e) => e.textContent === 'Current repository settings');
+    const out = [];
+    for (let e = label.nextElementSibling; e && !e.classList.contains('menu-sep'); e = e.nextElementSibling) out.push([e.className, e.textContent, e.getAttribute('aria-checked')]);
+    return out;
+  })()`);
+  assert.deepEqual(await section(), [['menu-item', 'Review each change', 'false'], ['menu-item', 'Automatic build', 'true']]);
+  await page.click('[data-action=repo-review-mode]');
+  await page.waitFor(`document.querySelector('[data-action=repo-review-mode]').getAttribute('aria-checked') === 'true'`);
+  assert.equal(repoSettings().reviewMode, 'review');
+  await page.click('[data-action=repo-review-mode]');
+  await page.waitFor(`document.querySelector('[data-action=repo-review-mode]').getAttribute('aria-checked') === 'false'`);
+  assert.equal(repoSettings().reviewMode, 'direct');
+  await page.click('[data-action=repo-auto-build]');
+  await page.waitFor(`document.querySelector('[data-action=repo-auto-build]').getAttribute('aria-checked') === 'false'`);
+  assert.equal(repoSettings().autoBuild, false);
+  await page.click('[data-action=repo-auto-build]');
+  await page.waitFor(`document.querySelector('[data-action=repo-auto-build]').getAttribute('aria-checked') === 'true'`);
+  assert.equal(repoSettings().autoBuild, true);
+  assert.deepEqual(page.errors, []);
+});
+
+// update20 §3: Outline and pages; a PDF without an outline opens on the thumbnails.
+test('Outline and pages: the menu item\'s name; a PDF without an outline opens on the page thumbnails', { skip }, async () => {
+  const page = await openPdf('article.pdf');
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('[data-action=page-outline]')`);
+  assert.equal(await page.eval(`document.querySelector('[data-action=page-outline]').textContent.trim()`), 'Outline and pages');
+  await page.click('[data-action=page-outline]');
+  await page.waitFor(`document.querySelectorAll('.pdf-nav .pdf-thumb').length > 1`, 10000);
+  assert.equal(await page.eval(`document.querySelector('.pdf-nav select').value`), 'pages');
+  // The drop-down still switches to the outline (none here).
+  await page.eval(`(() => { const s = document.querySelector('.pdf-nav select'); s.value = 'outline'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await page.waitFor(`/no outline/.test(document.querySelector('.pdf-nav-list').textContent)`);
+  assert.deepEqual(page.errors, []);
 });

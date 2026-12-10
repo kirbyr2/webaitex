@@ -1793,7 +1793,6 @@ export default {
   "Auto trim": "自動裁剪",
   "Auto trim top and bottom": "自動裁剪上下",
   "Auto trim all sides": "自動裁剪上下左右",
-  "Page outline": "頁面大綱",
   "close this tab": "關閉這個分頁",
   "show this draft": "顯示這個草稿",
   "open the draft menu": "開啟草稿選單",
@@ -1805,4 +1804,7 @@ export default {
   "Preview unavailable": "無法預覽",
   "Middle-click: {a}": "中鍵按一下：{a}",
   "open the repository menu": "開啟儲存庫選單",
+  "Click again to restore": "再按一下復原",
+  "Outline and pages": "大綱和頁面",
+  "Automatic build": "自動編譯",
 };

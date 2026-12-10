@@ -1793,7 +1793,6 @@ export default {
   "Auto trim": "自動トリミング",
   "Auto trim top and bottom": "上下を自動トリミング",
   "Auto trim all sides": "上下左右を自動トリミング",
-  "Page outline": "ページのアウトライン",
   "close this tab": "このタブを閉じる",
   "show this draft": "この下書きを表示",
   "open the draft menu": "下書きのメニューを開く",
@@ -1805,4 +1804,7 @@ export default {
   "Preview unavailable": "プレビューできません",
   "Middle-click: {a}": "中クリック：{a}",
   "open the repository menu": "リポジトリのメニューを開く",
+  "Click again to restore": "もう一度クリックで元に戻す",
+  "Outline and pages": "アウトラインとページ",
+  "Automatic build": "自動ビルド",
 };

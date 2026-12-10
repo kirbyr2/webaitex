@@ -231,7 +231,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
   }, [tab.syncHighlight && tab.syncHighlight.at, tab.flashNote && tab.flashNote.at]);
 
   const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
-  // The navigation panel, opened from the document's ⋯ menu (Page outline); not saved.
+  // The navigation panel, opened from the document's ⋯ menu (Outline and pages); not saved.
   const navShown = useStore((s) => s[`pageOutline:${tab.id}`] || null);
   // Trimmed reading: on per view; margins adjusted by hand belong to the PDF (every device).
   const trim = useStore((s) => viewPref(tab, 'trimMargins', s) !== false);

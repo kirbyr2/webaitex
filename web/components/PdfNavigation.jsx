@@ -48,15 +48,18 @@ async function flattenOutline(doc, nodes, depth = 0) {
  * The navigation panel: page thumbnails or the document outline.
  * Uncontrolled (shared links, the repository browser's preview): its own
  * toggle in the corner. Controlled (document tabs, `shown` a timestamp or
- * null): opened from the document's ⋯ menu (Page outline), on the outline
- * each time, with a close button and no corner icon.
+ * null): opened from the document's ⋯ menu (Outline and pages), on the
+ * outline each time (on the pages when the PDF has none), with a close
+ * button and no corner icon.
  */
 export function PdfNavigation({ url, page, onGo, shown, onClose }) {
   const controlled = shown !== undefined;
   const [own, setOwn] = useState(false);
   const open = controlled ? !!shown : own;
   const [mode, setMode] = useState(controlled ? 'outline' : 'pages');
-  useEffect(() => { if (controlled && shown) setMode('outline'); }, [shown]);
+  // Each opening starts on the outline; without one it moves on to the pages (not after a choice in the drop-down).
+  const auto = useRef(false);
+  useEffect(() => { if (controlled && shown) { setMode('outline'); auto.current = true; } }, [shown]);
   const [doc, setDoc] = useState(null);
   const [outline, setOutline] = useState(null);
   const [error, setError] = useState('');
@@ -69,7 +72,10 @@ export function PdfNavigation({ url, page, onGo, shown, onClose }) {
         setDoc(pdf);
         if (mode === 'outline') {
           const rows = await flattenOutline(pdf, await pdf.getOutline());
-          if (live) setOutline(rows);
+          if (!live) return;
+          if (!rows.length && auto.current) { auto.current = false; setMode('pages'); return; }
+          auto.current = false;
+          setOutline(rows);
         }
       }).catch((e) => { if (live) setError(e.message); });
     }
@@ -82,7 +88,7 @@ export function PdfNavigation({ url, page, onGo, shown, onClose }) {
     </button>}
     {open && <aside class={`pdf-nav ${controlled ? 'pdf-nav-menu' : ''}`}>
       <div class="pdf-nav-head">
-        <select aria-label={t('PDF navigation')} value={mode} onChange={(e) => setMode(e.currentTarget.value)}>
+        <select aria-label={t('PDF navigation')} value={mode} onChange={(e) => { auto.current = false; setMode(e.currentTarget.value); }}>
           <option value="outline">{t('Document outline')}</option><option value="pages">{t('Pages')}</option>
         </select>
         {controlled && onClose && <button type="button" class="tb-btn pdf-nav-close" data-action="close-outline" title={t('Close')} aria-label={t('Close')} onClick={onClose}><IconClose size={14} /></button>}

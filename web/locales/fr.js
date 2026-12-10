@@ -1793,7 +1793,6 @@ export default {
   "Auto trim": "Rognage auto",
   "Auto trim top and bottom": "Rogner automatiquement le haut et le bas",
   "Auto trim all sides": "Rogner automatiquement les quatre côtés",
-  "Page outline": "Plan des pages",
   "close this tab": "fermer cet onglet",
   "show this draft": "afficher ce brouillon",
   "open the draft menu": "ouvrir le menu du brouillon",
@@ -1805,4 +1804,7 @@ export default {
   "Preview unavailable": "Aperçu indisponible",
   "Middle-click: {a}": "Clic milieu : {a}",
   "open the repository menu": "ouvrir le menu du dépôt",
+  "Click again to restore": "Cliquer à nouveau pour rétablir",
+  "Outline and pages": "Plan et pages",
+  "Automatic build": "Compilation automatique",
 };

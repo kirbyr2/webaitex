@@ -262,6 +262,10 @@ function BuildButton({ tab, status }) {
  * kind: 'paper' | 'pdf' | 'markdown'. Views: paper tex/pdf/split, markdown
  * source/preview/split.
  */
+/** The last Auto Trim click (update20 §1): what a second click within TRIM_UNDO_MS restores. */
+const TRIM_UNDO_MS = 5000;
+let trimUndo = null;
+
 export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, count = null }) {
   const settings = useStore((s) => s.repo?.settings || {});
   const swapped = useStore((s) => splitSwapped(tab, s));
@@ -288,25 +292,53 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const pdfRel = kind === 'pdf' ? tab.path : kind === 'paper' ? status && status.pdfRel : null;
   const trimOn = pref('trimMargins') !== false;
   // Buttons, not toggles: the menu stays open so the result shows at once.
+  // The same button clicked again within 5 s, with nothing changed in between
+  // (no edge dragged, no other button, the switch untouched), restores the
+  // edges and the switch as they were before the first click.
+  const [, setUndoTick] = useState(0);
+  const undoFor = (which) => {
+    const u = trimUndo;
+    if (!u || u.tabId !== tab.id || u.rel !== pdfRel || u.which !== which || Date.now() - u.at > TRIM_UNDO_MS) return null;
+    const now = (getState().pdfMargins || {})[pdfRel] || null;
+    return JSON.stringify(now) === JSON.stringify(u.result) && trimOn ? u : null;
+  };
   const autoTrim = (which) => {
-    if (pdfRel) savePdfMargins(pdfRel, trimCommand(which));
+    if (!pdfRel) return;
+    const u = undoFor(which);
+    trimUndo = null;
+    if (u) {
+      savePdfMargins(pdfRel, u.margins);
+      if (u.switched) updateTab(tab.id, { trimMargins: u.trimMargins });
+      setUndoTick((x) => x + 1);
+      return;
+    }
+    const result = trimCommand(which);
+    trimUndo = { tabId: tab.id, rel: pdfRel, which, at: Date.now(), result, margins: (getState().pdfMargins || {})[pdfRel] || null, switched: !trimOn, trimMargins: tab.trimMargins };
+    savePdfMargins(pdfRel, result);
     if (!trimOn) updateTab(tab.id, { trimMargins: true });
+    setUndoTick((x) => x + 1);
+    setTimeout(() => setUndoTick((x) => x + 1), TRIM_UNDO_MS + 50);
+  };
+  const trimButton = (which, label, Icon) => {
+    const undo = !!undoFor(which);
+    const text = undo ? t('Click again to restore') : label;
+    return <button class={`btn small ${undo ? 'on' : ''}`} data-action={`trim-${which}`} data-undo={undo ? 'true' : undefined} aria-label={text} {...hint(text)} onClick={() => autoTrim(which)}><Icon size={16} /></button>;
   };
   const trimItems = (kind === 'pdf' || kind === 'paper') && showRendered && (
     <>
-      <MenuItem checked={trimOn} data-action="trim-margins" onClick={() => updateTab(tab.id, { trimMargins: !trimOn })}>{t('Hide margins and page headers')}</MenuItem>
+      <MenuItem checked={trimOn} data-action="trim-margins" onClick={() => { trimUndo = null; updateTab(tab.id, { trimMargins: !trimOn }); }}>{t('Hide margins and page headers')}</MenuItem>
       {pdfRel && (
         <div class="menu-row zoom-row trim-row">
           <span>{t('Auto trim')}</span>
-          <button class="btn small" data-action="trim-top-bottom" aria-label={t('Auto trim top and bottom')} {...hint(t('Auto trim top and bottom'))} onClick={() => autoTrim('top-bottom')}><IconTrimTopBottom size={16} /></button>
-          <button class="btn small" data-action="trim-all-sides" aria-label={t('Auto trim all sides')} {...hint(t('Auto trim all sides'))} onClick={() => autoTrim('all-sides')}><IconTrimAllSides size={16} /></button>
+          {trimButton('top-bottom', t('Auto trim top and bottom'), IconTrimTopBottom)}
+          {trimButton('all-sides', t('Auto trim all sides'), IconTrimAllSides)}
         </div>
       )}
     </>
   );
-  // The page outline (PDF and DjVu): closes the menu and opens the navigation panel on the outline.
+  // Outline and pages (PDF and DjVu): closes the menu and opens the navigation panel (on the outline, or the pages without one).
   const outlineItem = showRendered && (kind === 'pdf' || kind === 'paper' || kind === 'djvu') && (
-    <MenuItem role="menuitem" data-action="page-outline" onClick={() => { setMenu(false); openPageOutline(tab.id); }}><IconOutline size={14} /> {t('Page outline')}</MenuItem>
+    <MenuItem role="menuitem" data-action="page-outline" onClick={() => { setMenu(false); openPageOutline(tab.id); }}><IconOutline size={14} /> {t('Outline and pages')}</MenuItem>
   );
   // Source files with an edit history: TeX, Markdown and HTML (disabled for standalone read-only documents; none for guests).
   const editable = (isPaper || md) && !tab.guest;
@@ -465,12 +497,9 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
           {isPaper && (
             <>
               <div class="menu-label">{t('Current repository settings')}</div>
-              <div class="menu-sublabel">{t('Review mode')}</div>
-              <MenuItem checked={settings.reviewMode !== 'review'} onClick={() => saveRepoSettings({ reviewMode: 'direct' })}>{t('Direct edits')}</MenuItem>
-              <MenuItem checked={settings.reviewMode === 'review'} onClick={() => saveRepoSettings({ reviewMode: 'review' })}>{t('Review each change')}</MenuItem>
-              <div class="menu-sublabel">{t('Build mode')}</div>
-              <MenuItem checked={!!settings.autoBuild} onClick={() => saveRepoSettings({ autoBuild: true })}>{t('Automatic')}</MenuItem>
-              <MenuItem checked={!settings.autoBuild} onClick={() => saveRepoSettings({ autoBuild: false })}>{t('Manual')}</MenuItem>
+              {/* Two switches for this repository (update20 §2): checked = review each change / automatic builds. */}
+              <MenuItem checked={settings.reviewMode === 'review'} data-action="repo-review-mode" onClick={() => saveRepoSettings({ reviewMode: settings.reviewMode === 'review' ? 'direct' : 'review' })}>{t('Review each change')}</MenuItem>
+              <MenuItem checked={!!settings.autoBuild} data-action="repo-auto-build" onClick={() => saveRepoSettings({ autoBuild: !settings.autoBuild })}>{t('Automatic build')}</MenuItem>
               <div class="menu-sep" />
             </>
           )}

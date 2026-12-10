@@ -1793,7 +1793,6 @@ export default {
   "Auto trim": "自动裁剪",
   "Auto trim top and bottom": "自动裁剪上下",
   "Auto trim all sides": "自动裁剪上下左右",
-  "Page outline": "页面大纲",
   "close this tab": "关闭这个标签",
   "show this draft": "显示这个草稿",
   "open the draft menu": "打开草稿菜单",
@@ -1805,4 +1804,7 @@ export default {
   "Preview unavailable": "无法预览",
   "Middle-click: {a}": "中键单击：{a}",
   "open the repository menu": "打开仓库菜单",
+  "Click again to restore": "再点一下复原",
+  "Outline and pages": "大纲和页面",
+  "Automatic build": "自动编译",
 };

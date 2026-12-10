@@ -376,7 +376,7 @@ export async function loadPdfMargins() {
     if (getState().repo?.path === repo.path) setState({ pdfMargins: r.margins || {} });
   } catch { /* signed out or gone */ }
 }
-/** Open a PDF or DjVu tab's navigation panel on its outline (document ⋯ → Page outline). Not saved. */
+/** Open a PDF or DjVu tab's navigation panel on its outline (document ⋯ → Outline and pages). Not saved. */
 export function openPageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: Date.now() }); }
 /** Close it. */
 export function closePageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: null }); }
