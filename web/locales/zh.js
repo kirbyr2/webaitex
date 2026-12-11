@@ -1865,4 +1865,12 @@ export default {
   "This could not be deleted. Try again.": "无法删除，请重试。",
   "The quoted text was deleted": "引用的文字已被删除",
   "Locate in document": "在文档中定位",
+  "Every agent is hidden in the toolbar": "工具栏中的所有智能体都已隐藏",
+  "Open the document’s preview to capture the box": "请打开文档的预览以截取此框",
+  "Send the Markdown source of the box": "发送此框的 Markdown 源码",
+  "The source of this box could not be located exactly, so Code is off. Preview and Screenshot still work.": "无法准确定位此框的源码，因此“代码”不可用。“预览”和“截图”仍然可用。",
+  "Send the text inside the box as the preview shows it": "按预览中的显示发送框内的文字",
+  "No text in the box": "框内没有文字",
+  "Send a screenshot of the box as rendered": "发送此框渲染后的截图",
+  "Copy the text": "复制文字",
 };

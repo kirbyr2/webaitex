@@ -176,18 +176,30 @@ export function draftHasImage(store, draftId) {
  *     found in the source, at exactly one place (texPoint);
  *   pdf: the text around the click (note.quote, "before ▏ after"), when there is some;
  *   screenshot: the text line at the click across its column, marked, always.
+ * A rectangle on a Markdown preview (update25):
+ *   code: the Markdown source between the handles, once the box is found in
+ *     the source exactly (texSource);
+ *   pdf (shown as Preview): the visible text inside the box, when there is some;
+ *   screenshot: the rendered region, always.
  * null for Notes with no choice: points elsewhere (a standalone PDF or DjVu),
- * Notes made in the source editor, agent-reply quotes, Notes on a Markdown or
- * HTML preview.
+ * Notes made in the source editor, agent-reply quotes, text and point Notes
+ * on a Markdown preview, Notes on an HTML preview.
  */
 export function noteQuoteChoices(n) {
-  if (!n || n.reply || n.origin === 'source' || !n.pdfUrl) return null;
+  if (!n || n.reply) return null;
+  if (isMarkdownRect(n)) return { code: !!n.texSource, pdf: !!(n.quote && n.quote.trim()), screenshot: true };
+  if (n.origin === 'source' || !n.pdfUrl) return null;
   const paper = typeof n.doc === 'string' ? n.doc.startsWith('paper:') : !!(n.mapping || n.texSource || n.texPoint || n.source || n.sourceError);
   // Rebuilt after its code was edited (0.4.0 §7): the old PDF's text and region are gone; Code only.
   if (n.pdfRebuilt) return { code: !!(n.kind === 'point' ? n.texPoint : n.texSource), pdf: false, screenshot: false };
   if (n.kind === 'point') return paper ? { code: !!n.texPoint, pdf: !!(n.quote || '').replace('▏', '').trim(), screenshot: true } : null;
   if (n.kind !== 'text' && n.kind !== 'rect') return null;
   return { ...(paper ? { code: !!n.texSource } : {}), pdf: !!(n.quote && n.quote.trim()), screenshot: true };
+}
+
+/** A rectangle Note drawn on a Markdown preview (update25). */
+export function isMarkdownRect(n) {
+  return !!n && n.kind === 'rect' && !n.reply && typeof n.doc === 'string' && n.doc.startsWith('md:') && !!(n.preview && n.preview.rect);
 }
 
 /**

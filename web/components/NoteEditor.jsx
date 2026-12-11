@@ -7,17 +7,18 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
 import { useStore, setState, getState } from '../store.js';
-import { updateNote, errorToast, attachmentUrl, addImages, droppedImages, unreadableImageToast } from '../actions.js';
-import { noteUsesCapture, noteQuoteChoices, noteQuoteAs } from '../../shared/draftmodel.js';
-import { captureNote } from '../notes.js';
+import { updateNote, errorToast, attachmentUrl, addImages, droppedImages, unreadableImageToast, noteRecipient, chatKey, CONV_KEY, copyText } from '../actions.js';
+import { sendButtonState } from '../sendstate.js';
+import { noteUsesCapture, noteQuoteChoices, noteQuoteAs, isMarkdownRect } from '../../shared/draftmodel.js';
+import { captureNote, refreshCapture } from '../notes.js';
 import { SourceQuote } from './SourceQuote.jsx';
 import { sentText, sentLines, sentRange, rangeAdjusted } from '../../shared/texquote.js';
 import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
-import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconFile, IconEdit, IconLocate, IconWarning } from './icons.jsx';
+import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconFile, IconEdit, IconLocate, IconWarning, IconSend, IconCopy } from './icons.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { openLightbox } from './Chrome.jsx';
-import { AGENT_NAMES } from '../agentnames.js';
+import { AGENT_NAMES, agentName } from '../agentnames.js';
 import { hint } from '../hint.js';
 import { sendFromPromptBox } from '../promptsend.js';
 
@@ -189,6 +190,34 @@ function cardInputMax(el) {
 /** A Note on a Markdown document (its preview). */
 const isMarkdownNote = (note) => typeof note.doc === 'string' && note.doc.startsWith('md:');
 
+/**
+ * A document Note's send icon (update25), in the lower-right corner of its
+ * question field: it does what Enter there does, submitting the whole draft
+ * to the recipient (the focused agent, else the leftmost one shown in the
+ * toolbar), queued while that conversation works. Its colour, tooltip and
+ * label follow the recipient at once; with every agent hidden it is off.
+ */
+/** A popup's question field with its send icon in the corner; a card's field alone. */
+function InputBox({ popup, children }) {
+  return popup ? <div class="note-input-box">{children}<NoteSendIcon /></div> : children;
+}
+
+export function NoteSendIcon() {
+  const agent = useStore((s) => noteRecipient(s));
+  const sessionId = useStore((s) => (agent ? ((s.conversations || {})[CONV_KEY] || {})[agent] || null : null));
+  const chat = useStore((s) => (agent ? (s.chats || {})[chatKey(agent, sessionId)] || null : null));
+  useStore((s) => (agent ? agentName(agent, s) : '')); // a new display name shows at once
+  const state = agent ? sendButtonState(chat, { agent, sessionId, draftEmpty: false }) : null;
+  const label = state ? state.iconTip : t('Every agent is hidden in the toolbar');
+  return (
+    <button type="button" class={`note-send${agent ? ` send-${agent}` : ''}`} data-action="note-send" data-agent={agent || undefined} data-send-state={state ? state.kind : undefined}
+      disabled={!agent} title={label} aria-label={label}
+      // The question field keeps the focus (and its caret).
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+      onClick={(e) => { e.stopPropagation(); sendFromPromptBox(); }}><IconSend size={14} /></button>
+  );
+}
+
 export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, onToggle, gapBefore = false }) {
   const focusNoteId = useStore((s) => s.focusNoteId);
   // Phones: no source editing.
@@ -208,6 +237,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
   // What the Note sends (Code / PDF / Screenshot); the source quotation with its handles only for Code.
   const choices = noteQuoteChoices(note);
   const quoteAs = noteQuoteAs(note);
+  const markdown = isMarkdownRect(note);
   // Code: a text or rectangle Note's source between handles; a point Note's source line with ▏.
   const sourceQuote = quoteAs === 'code' && note.kind !== 'point';
   const pointCode = quoteAs === 'code' && note.kind === 'point';
@@ -243,9 +273,29 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
 
   useEffect(() => {
     const el = inputRef.current;
+    if (!el) return;
     // A card's question grows to two lines, then scrolls (update24); a popup's to 220 px.
-    if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(mode === 'card' ? cardInputMax(el) : 220, el.scrollHeight)}px`; }
+    // Measuring resets its scroll: kept, and at the end while the caret is there (update25).
+    const top = el.scrollTop;
+    const atEnd = el.selectionStart === el.value.length;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(mode === 'card' ? cardInputMax(el) : 220, el.scrollHeight)}px`;
+    el.scrollTop = atEnd && document.activeElement === el ? el.scrollHeight : top;
+    // A popup sized by hand scrolls its body: the field (its last line, its send icon) stays in sight while typing.
+    if (mode === 'popup' && document.activeElement === el) {
+      const box = el.closest('.note-input-box') || el;
+      const body = el.closest('.note-popup-body');
+      if (body && body.scrollHeight > body.clientHeight) {
+        const b = box.getBoundingClientRect();
+        const r = body.getBoundingClientRect();
+        if (b.bottom > r.bottom) body.scrollTop += b.bottom - r.bottom + 4;
+        else if (b.top < r.top) body.scrollTop -= r.top - b.top + 4;
+      }
+    }
   }, [note.comment, collapsed]);
+
+  // A Markdown box sending its screenshot without one (made, or the preview changed under it): taken again.
+  useEffect(() => { if (markdown && quoteAs === 'screenshot' && !(note.capture && note.capture.uuid)) refreshCapture(note.id, note.preview.rect); }, [markdown, quoteAs, note.capture && note.capture.uuid, note.preview && note.preview.rect]);
 
   const hidePopup = () => { if (getState().popupNoteId === note.id) setState({ popupNoteId: null }); };
   const collapse = () => { if (mode === 'popup') hidePopup(); else if (onToggle) onToggle(true); };
@@ -261,7 +311,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
     if (as === 'screenshot' && !(note.capture && note.capture.uuid)) {
       try {
         const cap = await captureNote(note);
-        if (!cap) throw new Error(t('Open the PDF to capture the selected area'));
+        if (!cap) throw new Error(markdown ? t('Open the document’s preview to capture the box') : t('Open the PDF to capture the selected area'));
         updateNote(note.id, { quoteAs: as, capture: cap });
       } catch (err) { errorToast(err); }
       return;
@@ -269,6 +319,12 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
     updateNote(note.id, { quoteAs: as });
   };
   const choiceTitle = (as) => {
+    // A Markdown preview's box (update25).
+    if (markdown) {
+      if (as === 'code') return choices.code ? t('Send the Markdown source of the box') : note.quoteDeleted ? t('The quoted text was deleted') : (note.sourceError || t('The source of this box could not be located exactly, so Code is off. Preview and Screenshot still work.'));
+      if (as === 'pdf') return choices.pdf ? t('Send the text inside the box as the preview shows it') : t('No text in the box');
+      return t('Send a screenshot of the box as rendered');
+    }
     // Rebuilt after its code was edited: the old PDF's text and screenshot are gone.
     if (note.pdfRebuilt && as !== 'code') return t('The PDF was rebuilt');
     if (note.kind === 'point') {
@@ -447,11 +503,17 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         ? <SourceQuote note={note} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip} onPress={(on) => setPressedReset(on ? rangeAdjusted(note) : null)}
             words={(text, base) => <QuoteWords text={text} base={base} active={wordFocus != null ? wordFocus : firstWordOffset} onFocusWord={setWordFocus} />}
             boxProps={{ onContextMenu: onQuoteEdit, onKeyDown: onQuoteKey, onPointerMove: onQuoteMove, onPointerLeave: hideTip }} />
-        : <div class="note-quote" ref={quoteRef} data-source={note.source ? 'yes' : 'no'} onContextMenu={onQuoteEdit} onKeyDown={onQuoteKey} onPointerMove={onQuoteMove} onPointerLeave={hideTip}>{quoteView()}</div>}
+        : <div class={`note-quote${markdown && quoteAs === 'pdf' ? ' with-copy' : ''}`} ref={quoteRef} data-source={note.source ? 'yes' : 'no'} onContextMenu={onQuoteEdit} onKeyDown={onQuoteKey} onPointerMove={onQuoteMove} onPointerLeave={hideTip}>
+            {quoteView()}
+            {/* Preview (update25): the box's text, copied with one click. */}
+            {markdown && quoteAs === 'pdf' && <button type="button" class="dot-btn plain quote-copy" data-action="copy-preview-text" title={t('Copy the text')} aria-label={t('Copy the text')}
+              onClick={(e) => { e.stopPropagation(); copyText(note.quote || ''); }}><IconCopy size={13} /></button>}
+          </div>}
       {mode !== 'card' && quoteTip && !handleTip && <QuoteTip rect={quoteTip.rect} text={t('Right-click or press {k} to edit the code at this word.', { k: keyLabel(keyBinding('sync')) })} />}
       {handleTip && <QuoteTip rect={handleTip.rect} text={handleTip.text} />}
       {mode !== 'card' && quoteMsg && <div class="note-warn">{quoteMsg}</div>}
       {mode !== 'card' && note.sourceError && !quoteMsg && <div class="note-warn">{note.sourceError}</div>}
+      <InputBox popup={mode === 'popup'}>
       <textarea
         ref={inputRef}
         class="note-input"
@@ -462,13 +524,15 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         onFocus={() => { if (mode !== 'popup') onLocate(note, { keepFocus: true }); }}
         onInput={(e) => updateNote(note.id, { comment: e.currentTarget.value })}
         onKeyDown={(e) => {
-          // A popup: Enter submits the whole draft of the prompt box on the left, as Enter there does
-          // (Shift+Enter: a new line; an input method composing: only the composition); Esc hides it (update24).
+          // A popup: Enter submits the whole draft of the prompt box on the left, as Enter there does and
+          // as its send icon does (Shift+Enter: a new line; an input method composing: only the composition);
+          // Esc hides it (update24, update25).
           if (mode === 'popup') { sendKeyHandler(() => sendFromPromptBox(), { onEscape: hidePopup })(e); return; }
           if (onSend) sendKeyHandler(() => onSend())(e);
         }}
         onPaste={(e) => pasteImagesInto(e, owner())}
       />
+      </InputBox>
       <AttachmentChips images={note.images} />
     </div>
   );

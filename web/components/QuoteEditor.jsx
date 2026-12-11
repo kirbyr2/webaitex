@@ -21,6 +21,7 @@ import { sentRange, refreshSourceQuote } from '../../shared/texquote.js';
 import { getState, setState } from '../store.js';
 import { findNote, updateNote, errorToast } from '../actions.js';
 import { snapshotStart } from '../../shared/notefollow.js';
+import { quoteSpans } from '../../shared/mdquote.js';
 import { t } from '../i18n.js';
 
 const mirror = Annotation.define();
@@ -100,7 +101,7 @@ export function QuoteEditor({ note, caret = null, onClose }) {
       let at = snapshotStart(doc, n.texSource);
       if (at == null) {
         // The file changed while nothing followed it: the quote is found again on its lines.
-        const texSource = refreshSourceQuote(n.texSource, doc.toString().split('\n'));
+        const texSource = refreshSourceQuote(n.texSource, doc.toString().split('\n'), (text) => quoteSpans(n.texSource, text));
         updateNote(n.id, { texSource, texRange: null });
         n = findNote(note.id);
         at = snapshotStart(doc, texSource);

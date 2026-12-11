@@ -354,7 +354,7 @@ export function rangeAdjusted(note) {
  * lines, the quotation's first and last words found again on its lines (else
  * its lines whole), and the range reset. fileLines: the whole file (line 1 first).
  */
-export function refreshSourceQuote(texSource, fileLines) {
+export function refreshSourceQuote(texSource, fileLines, spansOf = protectedSpans) {
   const { line, text, qs, qe } = texSource;
   const count = text.split('\n').length;
   const block = fileLines.slice(line - 1, line - 1 + count);
@@ -380,6 +380,6 @@ export function refreshSourceQuote(texSource, fileLines) {
     a = offsetOf(block, line, from, block[from - line].length - block[from - line].trimStart().length);
     b = offsetOf(block, line, to, block[to - line].replace(/\s+$/, '').length);
   }
-  const [ns, ne] = safeRange(nt, a, Math.max(a, b));
+  const [ns, ne] = safeRange(nt, a, Math.max(a, b), spansOf(nt));
   return { ...texSource, text: nt, qs: ns, qe: ne };
 }

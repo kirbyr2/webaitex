@@ -16,6 +16,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { t } from '../i18n.js';
 import { updateNote } from '../actions.js';
 import { quoteUnits, moveHandle, sentRange, SHOWN_CONTEXT } from '../../shared/texquote.js';
+import { quoteSpans } from '../../shared/mdquote.js';
 
 const HANDLE_TIP_DELAY = 500;
 
@@ -85,7 +86,8 @@ const LAYER_PROPS = ['position', 'left', 'right', 'top', 'height', 'max-height',
 export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, onTip, onPress }) {
   const src = note.texSource;
   const text = src.text;
-  const units = useMemo(() => quoteUnits(text), [text]);
+  // A Markdown quotation's handles step over its emphasis, links, code and formulas whole (update25).
+  const units = useMemo(() => quoteUnits(text, quoteSpans(note.texSource, text)), [text, note.texSource.lang]);
   const range = sentRange(note);
   const [a, b] = range;
   const { qs, qe } = src;
@@ -239,10 +241,20 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
   };
   const moveRef = useRef(onHandleMove);
   moveRef.current = onHandleMove;
+  // A handle moved by the keyboard into another row block is a new element: the focus (and the press) stays on it.
+  const keyMoved = useRef(null);
+  useLayoutEffect(() => {
+    const which = keyMoved.current;
+    if (!which) return;
+    keyMoved.current = null;
+    const h = quoteRef.current && quoteRef.current.querySelector(`.quote-handle.${which}`);
+    if (h && document.activeElement !== h) h.focus({ preventScroll: true });
+  });
   const onHandleKey = (which) => (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     e.stopPropagation();
+    keyMoved.current = which;
     const next = moveHandle(text, [a, b], which, { step: e.key === 'ArrowLeft' ? -1 : 1 }, units);
     if (next[0] < win[0] || next[1] > win[1]) setExtent((x) => { const cur = x || initialExtent(); return [Math.min(cur[0], lineStart(text, next[0], 0)), Math.max(cur[1], lineEnd(text, next[1], 0))]; });
     setRange(next);
@@ -262,7 +274,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
       aria-valuemin={0} aria-valuemax={text.length} aria-valuenow={which === 'start' ? a : b}
       onPointerDown={onHandleDown(which)}
       onPointerEnter={tipOn} onPointerLeave={tipOff}
-      onFocus={(e) => { press(which); tipOn(e); }} onBlur={() => { tipOff(); if (!drag.current) release(); }}
+      onFocus={(e) => { press(which); tipOn(e); }} onBlur={() => { tipOff(); if (!drag.current && !keyMoved.current) release(); }}
       onKeyDown={onHandleKey(which)} onClick={(e) => e.stopPropagation()}
     ><span class="bar"><span class="knob" /></span></span>
   );

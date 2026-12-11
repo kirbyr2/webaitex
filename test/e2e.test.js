@@ -30,6 +30,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findChrome, launchBrowser } from './fixtures/browser.mjs';
+import { PNG } from 'pngjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE = path.join(ROOT, 'test', 'fixtures', 'fake-claude.mjs');
@@ -1607,18 +1608,22 @@ test('a code Note\'s quote is edited in place (0.4.0 §7): the pencil; the TeX t
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
 });
 
-test('a Note popup has no send buttons; Shift+Enter is a new line, Enter submits the whole draft of the prompt box once, the last words included; Esc hides it (update24)', { skip: paperSkip }, async () => {
+test('a Note popup\'s only send control is its send icon (update25); Shift+Enter is a new line, Enter submits the whole draft of the prompt box once, the last words included; Esc hides it (update24)', { skip: paperSkip }, async () => {
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
   fs.writeFileSync(scripts, JSON.stringify([{ blocks: [{ type: 'text', text: 'Answered.' }] }]));
   const page = await openNotePaper('text');
   await textNote(page, 'charlie', 'charlie', 'echo');
-  assert.equal(await page.eval(`!!document.querySelector('.note-popup .note-send, .note-popup .note-actions, .note-popup [data-action=btw], .note-popup .send-btn')`), false);
+  assert.equal(await page.eval(`!!document.querySelector('.note-popup .note-actions, .note-popup [data-action=btw], .note-popup .send-btn')`), false);
+  assert.equal(await page.eval(`document.querySelectorAll('.note-popup .note-input-box [data-action=note-send]').length`), 1);
   // Esc hides the popup; the Note stays.
   await page.click('.note-popup .note-input');
   await page.key('Escape', 'Escape', 27);
   await page.waitFor(`!document.querySelector('.note-popup')`, 3000);
   await page.eval(`document.querySelector('.pdf-marker').click()`);
   await page.waitFor(`!!document.querySelector('.note-popup .note-input')`, 5000);
+  // The recipient: the focused agent (update25), the fake Claude Code.
+  await page.click('[data-activity=claude]');
+  await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).dataset?.agent === 'claude'`, 5000);
   await page.click('.note-popup .note-input');
   await page.type('first');
   await page.keyDown('Enter', 'Enter', 13, { text: '\r', modifiers: 8 });
@@ -4282,4 +4287,389 @@ test('a narrowing document toolbar puts Find, then the Note selection tools, Zoo
   assert.deepEqual(order(widening, true), ['pager+undo', 'changes', 'zoom', 'tools', 'find']);
   await page.eval(`document.querySelector('[data-pdf-toolbar]').style.width = ''`);
   assert.deepEqual(page.errors, []);
+});
+
+// update25: rectangle Notes on a Markdown preview have Code, Preview and Screenshot.
+const BOX_MD = ['# Box notes', '', 'We need **immediate** action, see the [setup page](docs/setup.md) first.', '', 'A formula $x^2 + y$ and more words.', '', 'Last paragraph of the file.', ''].join('\n');
+const BOX_SENT = 'We need **immediate** action, see the [setup page](docs/setup.md) first';
+/** The Markdown tab's own toolbar, marked for the clicks below. */
+const markMdToolbar = (page) => page.eval(`(() => { for (const x of document.querySelectorAll('[data-md-toolbar]')) x.removeAttribute('data-md-toolbar'); const tb = [...document.querySelectorAll('.md-tab .toolbar')].find((t) => t.querySelector('[data-tool=rect]')); tb.setAttribute('data-md-toolbar', ''); })()`);
+/** Draw a box around the preview paragraph holding `text`; its popup opens with the three modes. */
+async function mdBox(page, text) {
+  await markMdToolbar(page);
+  await page.click('[data-md-toolbar] [data-tool=rect]');
+  const r = await page.eval(`(() => { const p = [...document.querySelectorAll('.md-tab .md-doc p')].find((x) => x.textContent.includes(${q(text)})); p.scrollIntoView({ block: 'center' }); const b = p.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; })()`);
+  const before = (await savedNotes()).length;
+  await page.drag(r.l - 6, r.t - 4, r.r + 6, r.b + 4, 10);
+  await page.waitFor(`!!document.querySelector('.note-popup .quote-as [data-quote-as]')`, 10000);
+  const deadline = Date.now() + 5000;
+  while ((await savedNotes()).length <= before && Date.now() < deadline) await new Promise((res) => setTimeout(res, 150));
+}
+const modeState = (sel) => `(() => { const g = document.querySelector(${q(sel)}); if (!g) return null; const o = {}; for (const b of g.querySelectorAll('[data-quote-as]')) o[b.dataset.quoteAs] = (b.getAttribute('aria-checked') === 'true' ? 'on' : b.disabled ? 'off' : 'ok'); return o; })()`;
+/** What the server sends for the active draft (the agent's message), once it satisfies `ok`. */
+async function draftMessageNow(ok = () => true) {
+  let m = null;
+  for (let i = 0; i < 40; i++) {
+    const ws = (await (await fetch(`${base}/api/repo/workspace?repo=${encodeURIComponent(repo)}`)).json()).workspace;
+    const id = ws.draftStore && ws.draftStore.active;
+    if (id) m = await (await fetch(`${base}/api/drafts/message?repo=${encodeURIComponent(repo)}&draftId=${id}`)).json();
+    if (m && ok(m)) return m;
+    await new Promise((res) => setTimeout(res, 250));
+  }
+  return m;
+}
+
+test('a Markdown box has Code, Preview and Screenshot, one choice in popup and card, the question kept; each sends what it shows (update25)', { skip }, async () => {
+  fs.writeFileSync(path.join(repo, 'box.md'), BOX_MD);
+  const page = await openPage(['box.md']);
+  await page.waitFor(`!!document.querySelector('.md-tab .md-doc .katex')`, 10000);
+  await mdBox(page, 'immediate');
+  // Code by default: the Markdown source, emphasis and link markup included.
+  assert.deepEqual(await page.eval(modeState('.note-popup .quote-as')), { code: 'on', pdf: 'ok', screenshot: 'ok' });
+  assert.equal(await sentPart(page), BOX_SENT);
+  assert.equal(await popupLoc(page), '• Line 3');
+  await page.click('.note-popup .note-input');
+  await page.type('Why this?');
+  let m = await draftMessageNow((x) => /Why this\?/.test(x.text || ''));
+  assert.equal(m.text, `box.md:3\n> ${BOX_SENT}\n\nWhy this?`);
+  // The card shows the same choice.
+  if (!(await page.eval('!!document.querySelector(".agent-panel")'))) await page.click('[data-activity=claude]');
+  await page.waitFor(`!!document.querySelector('.agent-panel .note-card.card .card-quote-as')`, 5000);
+  assert.deepEqual(await page.eval(modeState('.agent-panel .note-card.card .card-quote-as')), { code: 'on', pdf: 'ok', screenshot: 'ok' });
+  assert.equal(await page.eval(`document.querySelector('.agent-panel .note-card.card .note-preview-text').textContent`), BOX_SENT);
+
+  // Preview: the visible text; a word rendered from **immediate** copies as "immediate"; one-click copy.
+  await page.click('.note-popup [data-quote-as=pdf]');
+  await page.waitFor(`(document.querySelector('.note-popup [data-quote-as=pdf]') || {}).ariaChecked === 'true'`);
+  assert.equal(await page.eval(`document.querySelector('.note-popup .note-quote').textContent`), '“We need immediate action, see the setup page first.”');
+  assert.equal(await page.eval(`document.querySelector('.note-popup .note-input').value`), 'Why this?', 'the question is kept');
+  await page.waitFor(`(document.querySelector('.agent-panel .note-card.card [data-quote-as=pdf]') || {}).ariaChecked === 'true'`, 3000);
+  assert.equal(await page.eval(`(() => { const w = [...document.querySelectorAll('.note-popup .quote-word')].find((e) => e.textContent === 'immediate'); const r = document.createRange(); r.selectNodeContents(w); getSelection().removeAllRanges(); getSelection().addRange(r); const s = getSelection().toString(); getSelection().removeAllRanges(); return s; })()`), 'immediate');
+  await page.eval(`window.__copied = null; navigator.clipboard.writeText = (x) => { window.__copied = x; return Promise.resolve(); }`);
+  await page.click('.note-popup [data-action=copy-preview-text]');
+  await page.waitFor('window.__copied !== null', 3000);
+  assert.equal(await page.eval('window.__copied'), 'We need immediate action, see the setup page first.');
+  m = await draftMessageNow((x) => !/\*\*/.test(x.text || ''));
+  assert.equal(m.text, 'box.md:3\n> We need immediate action, see the setup page first.\n\nWhy this?');
+
+  // Screenshot: the rendered box, at twice its size on screen.
+  await page.click('.note-popup [data-quote-as=screenshot]');
+  await page.waitFor(`(() => { const i = document.querySelector('.note-popup .note-shot'); return !!i && i.complete && i.naturalWidth > 0; })()`, 15000);
+  const note = await savedNote((n) => n.quoteAs === 'screenshot' && n.capture && n.capture.uuid);
+  assert.ok(note, 'the capture is saved with the Note');
+  const shot = await page.eval(`(() => { const i = document.querySelector('.note-popup .note-shot'); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; let dark = 0; let light = 0; for (let k = 0; k < d.length; k += 4) { const v = (d[k] + d[k + 1] + d[k + 2]) / 3; if (v < 110) dark++; else if (v > 200) light++; } return { w: i.naturalWidth, h: i.naturalHeight, dark, light, px: c.width * c.height }; })()`);
+  const rect = note.preview.rect;
+  assert.ok(Math.abs(shot.w - Math.ceil(rect.w) * 2) <= 2 && Math.abs(shot.h - Math.ceil(rect.h) * 2) <= 2, `the box's size × 2: ${JSON.stringify({ shot, rect })}`);
+  assert.ok(shot.dark > 200 && shot.light > shot.px / 2, `the text is drawn on the page's background: ${JSON.stringify(shot)}`);
+  await page.waitFor(`!!document.querySelector('.agent-panel .note-card.card .note-shot')`, 5000);
+  m = await draftMessageNow((x) => x.imageCount === 1);
+  assert.deepEqual([m.text, m.imageCount], ['box.md:3\n\nWhy this?', 1]);
+  assert.equal(await page.eval(`document.querySelector('.note-popup .note-input').value`), 'Why this?');
+
+  // Back to Code: the same Note, the same question.
+  await page.click('.note-popup [data-quote-as=code]');
+  m = await draftMessageNow((x) => x.imageCount === 0);
+  assert.equal(m.text, `box.md:3\n> ${BOX_SENT}\n\nWhy this?`);
+  assert.equal((await savedNotes()).length, 1);
+
+  // A box with a formula: the source with the formula; the screenshot shows it typeset.
+  await page.key('Escape', 'Escape', 27);
+  await mdBox(page, 'A formula');
+  assert.equal(await sentPart(page), 'A formula $x^2 + y$ and more words');
+  await page.click('.note-popup [data-quote-as=screenshot]');
+  await page.waitFor(`(() => { const i = document.querySelector('.note-popup .note-shot'); return !!i && i.complete && i.naturalWidth > 0; })()`, 15000);
+  // Its bounds: the text sits where it sits on screen inside the box (the page's own screenshot).
+  const capUrl = await page.eval(`(() => { const i = document.querySelector('.note-popup .note-shot'); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d').drawImage(i, 0, 0); return c.toDataURL(); })()`);
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup')`, 3000);
+  const box = await rectOf(page, '.md-note-rect');
+  const screen = PNG.sync.read(await page.screenshot());
+  const cap = PNG.sync.read(Buffer.from(capUrl.split(',')[1], 'base64'));
+  /** The extent of dark (text) pixels in `png` within [x0, x1) × [y0, y1), divided by `k`. */
+  const ink = (png, x0, y0, x1, y1, k) => {
+    const e = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+    for (let y = Math.round(y0); y < Math.round(y1); y++) for (let x = Math.round(x0); x < Math.round(x1); x++) {
+      const i = (y * png.width + x) * 4;
+      if ((png.data[i] + png.data[i + 1] + png.data[i + 2]) / 3 < 90) { e.left = Math.min(e.left, x / k); e.top = Math.min(e.top, y / k); e.right = Math.max(e.right, x / k); e.bottom = Math.max(e.bottom, y / k); }
+    }
+    return e;
+  };
+  const inset = 4;
+  const onScreen = ink(screen, box.left + inset, box.top + inset, box.right - inset, box.bottom - inset, 1);
+  const inShot = ink(cap, inset * 2, inset * 2, cap.width - inset * 2, cap.height - inset * 2, 2);
+  // The near edges to 2 px; the far ones also allow 3 % of the text's extent (glyph advances round to whole pixels on a 1× screen, not at 2×).
+  const slack = { left: 2, top: 2, right: 2 + 0.03 * (onScreen.right - onScreen.left), bottom: 2 + 0.03 * (onScreen.bottom - onScreen.top) };
+  for (const k of ['left', 'top', 'right', 'bottom']) assert.ok(Math.abs((onScreen[k] - (k === 'left' || k === 'right' ? box.left : box.top)) - inShot[k]) <= slack[k], `the screenshot matches the screen (${k}): ${JSON.stringify({ onScreen, inShot, box })}`);
+  assert.deepEqual(page.errors, []);
+  fs.rmSync(path.join(repo, 'box.md'), { force: true });
+});
+
+test('a Markdown box\'s Code: edited in place and undone in the source tab; both handles, struck-through parts, Reset on another Note; saved boxes reopen with their modes; sent (update25)', { skip }, async () => {
+  fs.writeFileSync(path.join(repo, 'box.md'), BOX_MD);
+  fs.writeFileSync(scripts, JSON.stringify([{ blocks: [{ type: 'text', text: 'Answered.' }] }]));
+  const page = await openPage(['box.md']);
+  await page.waitFor(`!!document.querySelector('.md-tab .md-doc p')`, 10000);
+  // Source and preview side by side.
+  await page.eval(`[...document.querySelectorAll('.md-tab button')].find((b) => b.textContent.trim() === 'Split').click()`);
+  await page.waitFor(`!!document.querySelector('.md-tab .md-source .cm-content') && !!document.querySelector('.md-tab .md-doc p')`, 10000);
+  await mdBox(page, 'immediate');
+  assert.equal(await sentPart(page), BOX_SENT);
+  const preview = `document.querySelector('.md-tab .md-doc').textContent`;
+  const source = `document.querySelector('.md-tab .md-source .cm-content').textContent`;
+
+  // A right-click on a word: editing there; the preview and the source tab change at once.
+  const w = await quoteCharPoint(page, 'action');
+  await page.clickAt(w.x, w.y, { button: 'right' });
+  await page.waitFor(`document.activeElement === document.querySelector('.note-popup .quote-editor .cm-content')`, 5000);
+  await page.type('urgent ');
+  await page.waitFor(`${preview}.includes('immediate urgent action') && ${source}.includes('**immediate** urgent action')`, 5000);
+  // Esc: read-only, sending the edited source.
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup .quote-editor') && !!document.querySelector('.note-popup .source-quote')`, 5000);
+  assert.equal(await sentPart(page), BOX_SENT.replace('action', 'urgent action'));
+  // The pencil turns editing on and off.
+  await page.click('.note-popup [data-action=edit-code]');
+  await page.waitFor(`!!document.querySelector('.note-popup .quote-editor')`, 5000);
+  await page.click('.note-popup [data-action=edit-code]');
+  await page.waitFor(`!document.querySelector('.note-popup .quote-editor')`, 5000);
+  // Undo in the source tab: the source, the preview and the quote all go back.
+  await page.click('.md-tab .md-source .cm-content');
+  await page.key('z', 'KeyZ', 90, MOD);
+  await page.waitFor(`!${preview}.includes('urgent') && !${source}.includes('urgent')`, 5000);
+  if (!(await page.eval(`!!document.querySelector('.note-popup')`))) await page.eval(`document.querySelector('.md-tab .md-marker').click()`);
+  await page.waitFor(`!!document.querySelector('.note-popup .source-quote')`, 5000);
+  assert.equal(await sentPart(page), BOX_SENT);
+
+  // The handles: both outward (into the context), then the start inward; the rest struck through in grey.
+  await page.eval(`document.querySelector('.note-popup .quote-handle.end').focus()`);
+  await page.key('ArrowRight', 'ArrowRight', 39);
+  await page.key('ArrowRight', 'ArrowRight', 39);
+  await page.eval(`document.querySelector('.note-popup .quote-handle.start').focus()`);
+  await page.key('ArrowLeft', 'ArrowLeft', 37);
+  assert.equal(await sentPart(page), `notes\n\n${BOX_SENT}.\n\nA`);
+  await page.key('ArrowRight', 'ArrowRight', 39);
+  await page.key('ArrowRight', 'ArrowRight', 39);
+  const adjusted = `${BOX_SENT.replace('We ', '')}.\n\nA`;
+  assert.equal(await sentPart(page), adjusted);
+  await page.eval(`document.activeElement.blur()`);
+  await page.waitFor(`!document.querySelector('.note-popup .source-quote.pressed')`);
+  const struck = await page.eval(`(() => { const e = [...document.querySelectorAll('.note-popup .quote-part.excluded')]; return { text: e.map((x) => x.textContent).join('|'), line: e.every((x) => getComputedStyle(x).textDecorationLine.includes('line-through')), grey: e.every((x) => getComputedStyle(x).color !== getComputedStyle(document.querySelector('.note-popup .quote-part.sent')).color) }; })()`);
+  assert.ok(struck.text.includes('We ') && struck.line && struck.grey, JSON.stringify(struck));
+  assert.ok(await page.eval(`!!document.querySelector('.note-popup .reset-range')`), '⟲ Reset shows');
+  assert.equal(await popupLoc(page), '• Lines 3–5');
+  // The start of what is sent is in sight.
+  assert.ok(await page.eval(`(() => { const b = document.querySelector('.note-popup .source-quote').getBoundingClientRect(); const s = document.querySelector('.note-popup .quote-part.sent').getBoundingClientRect(); return s.top >= b.top - 1 && s.top < b.bottom; })()`));
+  await savedNote((n) => Array.isArray(n.texRange));
+
+  // Reset on another Note: only that one goes back.
+  await page.key('Escape', 'Escape', 27);
+  await mdBox(page, 'Last paragraph');
+  assert.equal(await sentPart(page), 'Last paragraph of the file');
+  await page.eval(`document.querySelector('.note-popup .quote-handle.start').focus()`);
+  await page.key('ArrowLeft', 'ArrowLeft', 37);
+  await page.eval(`document.activeElement.blur()`);
+  await page.waitFor(`!document.querySelector('.note-popup .source-quote.pressed')`);
+  assert.equal(await sentPart(page), '.\n\nLast paragraph of the file');
+  await page.click('.note-popup .reset-range');
+  await page.waitFor(`!document.querySelector('.note-popup .reset-range')`);
+  assert.equal(await sentPart(page), 'Last paragraph of the file');
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal((await savedNotes()).filter((n) => Array.isArray(n.texRange)).length, 1, 'the first Note keeps its range');
+
+  // A box with no text: Screenshot only.
+  await page.key('Escape', 'Escape', 27);
+  await markMdToolbar(page);
+  await page.click('[data-md-toolbar] [data-tool=rect]');
+  // Beside the heading's text (clear of the other boxes).
+  const last = await page.eval(`(() => { const p = document.querySelector('.md-tab .md-doc h1'); p.scrollIntoView({ block: 'center' }); const r = document.createRange(); r.selectNodeContents(p); const t = r.getBoundingClientRect(); const b = p.getBoundingClientRect(); return { x: t.right + 30, y: b.top + 2, r: b.right - 4, b: b.bottom - 2 }; })()`);
+  await page.drag(last.x, last.y, last.r, last.b, 8);
+  await page.waitFor(`!!document.querySelector('.note-popup .quote-as [data-quote-as]')`, 10000);
+  assert.deepEqual(await page.eval(modeState('.note-popup .quote-as')), { code: 'off', pdf: 'off', screenshot: 'on' });
+  await page.waitFor(`(() => { const i = document.querySelector('.note-popup .note-shot'); return !!i && i.complete && i.naturalWidth > 0; })()`, 15000);
+  await savedNote((n) => !n.quote && n.capture && n.capture.uuid);
+
+  // Saved: after a reload each box opens with the modes that apply, and the same choice and range.
+  await page.goto(workbench());
+  await page.waitFor(`!!document.querySelector('.md-tab .md-doc p')`, 15000);
+  if (!(await page.eval('!!document.querySelector(".agent-panel")'))) await page.click('[data-activity=claude]');
+  await page.waitFor(`document.querySelectorAll('.agent-panel .note-card').length === 3`, 10000);
+  const open = async (i) => {
+    await page.eval(`document.querySelectorAll('.agent-panel .note-card .note-num')[${i}].click()`);
+    await page.waitFor(`(document.querySelector('.note-popup .note-num') || {}).textContent === '${i + 1}'`, 10000);
+  };
+  await open(0);
+  await page.waitFor(`!!document.querySelector('.note-popup .source-quote')`, 5000);
+  assert.deepEqual(await page.eval(modeState('.note-popup .quote-as')), { code: 'on', pdf: 'ok', screenshot: 'ok' });
+  assert.equal(await sentPart(page), adjusted);
+  await open(2);
+  assert.deepEqual(await page.eval(modeState('.note-popup .quote-as')), { code: 'off', pdf: 'off', screenshot: 'on' });
+  await page.waitFor(`(() => { const i = document.querySelector('.note-popup .note-shot'); return !!i && i.complete && i.naturalWidth > 0; })()`, 15000);
+
+  // Sent: what is between the handles.
+  const m = await draftMessageNow();
+  assert.equal(m.text, `box.md:3–5\n> ${adjusted.replace(/\n\n/g, '\n>\n> ')}\n\n---\n\nbox.md:7\n> Last paragraph of the file\n\n---\n\nbox.md:1\n\nSee the image.`);
+  assert.equal(m.imageCount, 1);
+  await page.click('.note-popup .note-input');
+  await page.keyDown('Enter', 'Enter', 13, { text: '\r' });
+  await page.keyUp('Enter', 'Enter', 13);
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel .msg.user')].some((x) => x.textContent.includes('urgent') === false && x.textContent.includes('setup page') && x.textContent.includes('Last paragraph'))`, 15000);
+  await idle(page);
+  assert.deepEqual(page.errors, []);
+  fs.rmSync(path.join(repo, 'box.md'), { force: true });
+});
+
+// update25: a document Note's send icon.
+const AGENT_LAYOUT = ['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git'];
+const putJson = (url, body) => fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) }).then(async (r) => { const text = await r.text(); assert.ok(r.ok, `${url}: ${r.status} ${text}`); return JSON.parse(text); });
+const sendIcon = (page) => page.eval(`(() => { const b = document.querySelector('.note-popup [data-action=note-send]'); if (!b) return null; return { agent: b.dataset.agent || null, state: b.dataset.sendState || null, title: b.title, label: b.getAttribute('aria-label'), disabled: b.disabled, bg: getComputedStyle(b).backgroundColor }; })()`);
+/** The colour a CSS variable gives as a background. */
+const cssColor = (page, v) => page.eval(`(() => { const d = document.createElement('div'); d.style.background = 'var(${v})'; document.body.appendChild(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; })()`);
+/** Paste a small PNG into the prompt box's general input (a standalone attachment). */
+const pasteImage = (page) => page.eval(`(async () => {
+  const c = document.createElement('canvas'); c.width = 8; c.height = 8; c.getContext('2d').fillRect(0, 0, 8, 8);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+  const dt = new DataTransfer(); dt.items.add(new File([blob], 'dot.png', { type: 'image/png' }));
+  const ta = document.querySelector('.agent-panel textarea.general-input');
+  ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+})()`);
+
+test('a document Note\'s send icon: the recipient\'s colour, name and state at once; the focused agent, else the leftmost shown; like Enter, the whole draft once; one queue entry while busy; usable in a narrow popup (update25)', { skip }, async () => {
+  await putJson('/api/settings', { activityIcons: AGENT_LAYOUT, agentAppearance: { claude: { enabled: false }, codex: { enabled: false } } });
+  const page = await openPage(['notes.md']);
+  await putJson('/api/repo/settings', { repo, unset: ['activityIcons'] });
+  const codexFill = await cssColor(page, '--codex-fill');
+  const claudeFill = await cssColor(page, '--claude-fill');
+  assert.notEqual(codexFill, claudeFill);
+  await writeNote(page, 'Second paragraph');
+  // A Note started with no agent focused shows the leftmost one: Codex (GPT).
+  let icon = await sendIcon(page);
+  assert.deepEqual([icon.agent, icon.title, icon.label, icon.bg, icon.disabled], ['codex', 'Send to GPT', 'Send to GPT', codexFill, false]);
+  // The focused agent is the recipient, at once; typing in the Note keeps it focused.
+  await page.click('[data-activity=claude]');
+  await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).dataset?.agent === 'claude'`, 3000);
+  icon = await sendIcon(page);
+  assert.deepEqual([icon.title, icon.bg], ['Send to Claude', claudeFill]);
+  await page.click('.note-popup .note-input');
+  await page.type('Note one.');
+  assert.ok(await page.eval(`!!document.querySelector('.agent-panel[data-agent=claude]')`), 'Claude stays selected');
+  await page.click('[data-activity=codex]');
+  await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).dataset?.agent === 'codex'`, 3000);
+  await page.click('.note-popup .note-input');
+  await page.type(' ');
+  assert.ok(await page.eval(`!!document.querySelector('.agent-panel[data-agent=codex]')`), 'Codex stays selected');
+  // No agent focused: the leftmost shown in the toolbar, following its order at once; a custom display name.
+  await page.click('[data-activity=files]');
+  await page.waitFor('!!document.querySelector(".panel-body.tree")');
+  assert.equal((await sendIcon(page)).agent, 'codex');
+  await putJson('/api/settings', { activityIcons: ['files', 'search', 'diagnostics', 'claude', 'codex', 'terminal', 'git'] });
+  await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).dataset?.agent === 'claude'`, 5000);
+  await putJson('/api/settings', { agentAppearance: { claude: { enabled: true, name: 'Helper Bot' } } });
+  await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).title === 'Send to Helper Bot'`, 5000);
+  assert.equal((await sendIcon(page)).label, 'Send to Helper Bot');
+  await putJson('/api/settings', { agentAppearance: { claude: { enabled: false } } });
+  // Every agent hidden: off.
+  await putJson('/api/settings', { activityIcons: ['files', 'search', 'diagnostics', 'terminal', 'git'] });
+  await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).disabled === true`, 5000);
+  await putJson('/api/settings', { activityIcons: ['files', 'search', 'diagnostics', 'claude', 'codex', 'terminal', 'git'] });
+  await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).dataset?.agent === 'claude'`, 5000);
+
+  /** A draft of two Notes, a general prompt and an attachment; the Files panel shown at the end. */
+  const compose = async (first) => {
+    if (!first) {
+      await writeNote(page, 'Second paragraph');
+      await page.click('.note-popup .note-input');
+      await page.type('Note one.');
+    }
+    await page.key('Escape', 'Escape', 27);
+    await writeNote(page, 'Fourth paragraph');
+    await page.click('.note-popup .note-input');
+    await page.type('Note two.');
+    await page.click('[data-activity=claude]');
+    await page.waitFor('!!document.querySelector(".agent-panel[data-agent=claude] textarea.general-input")');
+    await page.eval('document.querySelector(".agent-panel[data-agent=claude] textarea.general-input").focus()');
+    await page.type('General words.');
+    await pasteImage(page);
+    const m = await draftMessageNow((x) => x.imageCount === 1 && /General words\./.test(x.text || '') && /Note two\./.test(x.text || ''));
+    await page.click('[data-activity=files]');
+    await page.waitFor('!!document.querySelector(".panel-body.tree")');
+    if (!(await page.eval(`!!document.querySelector('.note-popup')`))) await page.eval(`document.querySelector('.md-tab .md-marker').click()`);
+    await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).dataset?.agent === 'claude'`, 5000);
+    return m;
+  };
+  const sentCount = () => page.eval(`[...document.querySelectorAll('.agent-panel[data-agent=claude] .msg.user')].filter((m) => m.textContent.includes('General words.')).length`);
+  fs.writeFileSync(scripts, JSON.stringify([{ blocks: [{ type: 'text', text: 'One.' }] }, { blocks: [{ type: 'text', text: 'Two.' }] }]));
+  // The icon, with Files shown: the draft goes to Claude (leftmost), whose panel opens.
+  const viaIcon = await compose(true);
+  assert.match(viaIcon.text, /Second paragraph[\s\S]*Note one\.[\s\S]*Fourth paragraph[\s\S]*Note two\.[\s\S]*General words\./);
+  await page.click('.note-popup [data-action=note-send]');
+  await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=claude]')`, 5000);
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel .msg.user')].some((m) => m.textContent.includes('General words.') && m.querySelector('img'))`, 15000);
+  await idle(page);
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] .msg.user')].filter((m) => m.textContent.includes('General words.')).length === 1`, 10000);
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(await sentCount(), 1, 'submitted once');
+  // Enter: the same draft, the same message, once.
+  const viaEnter = await compose(false);
+  assert.deepEqual([viaEnter.text, viaEnter.imageCount], [viaIcon.text, viaIcon.imageCount]);
+  await page.click('.note-popup .note-input');
+  await page.keyDown('Enter', 'Enter', 13, { text: '\r' });
+  await page.keyUp('Enter', 'Enter', 13);
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] .msg.user')].filter((m) => m.textContent.includes('General words.')).length === 2`, 15000);
+  await idle(page);
+  await new Promise((r) => setTimeout(r, 1000));
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] .msg.user')].filter((m) => m.textContent.includes('General words.')).length === 2`, 10000);
+  assert.equal(await sentCount(), 2, 'submitted once');
+
+  // A busy recipient: the icon says Queue; a click queues the draft once.
+  fs.writeFileSync(scripts, JSON.stringify([{ pause: 20000, blocks: [{ type: 'text', text: 'Still working.' }] }, { blocks: [{ type: 'text', text: 'Done.' }] }]));
+  await sendToClaude(page, 'Busy one.');
+  await page.waitFor(`!!document.querySelector('.agent-panel .running-line')`, 10000);
+  await writeNote(page, 'Third paragraph');
+  await page.click('.note-popup .note-input');
+  await page.type('Queued note.');
+  await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).dataset?.sendState === 'queue'`, 5000);
+  icon = await sendIcon(page);
+  assert.deepEqual([icon.agent, icon.title], ['claude', 'Queue for Claude']);
+  assert.ok(await page.eval(`!!document.querySelector('.agent-panel .running-line')`), 'still working');
+  await page.click('.note-popup [data-action=note-send]');
+  await page.click('.note-popup [data-action=note-send]').catch(() => {}); // a second click: nothing more to send
+  await page.waitFor(`document.querySelectorAll('.agent-panel[data-agent=claude] [data-queue-id]').length === 1`, 5000);
+  const queues = (await (await fetch(`${base}/api/agents/queues?repo=${encodeURIComponent(repo)}`)).json()).queues;
+  assert.equal(Object.values(queues).flat().length, 1, JSON.stringify(queues));
+  await page.waitFor('!document.querySelector(".agent-panel .running-line")', 30000);
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel .msg.user')].filter((m) => m.textContent.includes('Queued note.')).length === 1`, 20000);
+  await idle(page);
+  assert.equal(await page.eval(`[...document.querySelectorAll('.agent-panel .msg.user')].filter((m) => m.textContent.includes('Queued note.')).length`), 1);
+  assert.deepEqual(page.errors, []);
+
+  // A narrow popup: the icon, the text's last line and the resize grip stay clear of each other and usable.
+  const narrow = page;
+  await writeNote(narrow, 'Fourth paragraph');
+  const grip0 = await rectOf(narrow, '.note-popup .np-grip');
+  const p0 = await rectOf(narrow, '.note-popup');
+  await narrow.drag((grip0.left + grip0.right) / 2, (grip0.top + grip0.bottom) / 2, (grip0.left + grip0.right) / 2 - (p0.right - p0.left - 300), (grip0.top + grip0.bottom) / 2, 10);
+  await narrow.click('.note-popup .note-input');
+  for (let i = 1; i <= 12; i++) {
+    await narrow.type(`Line ${i} of a long question that wraps in a narrow popup`);
+    if (i < 12) { await narrow.keyDown('Enter', 'Enter', 13, { text: '\r', modifiers: 8 }); await narrow.keyUp('Enter', 'Enter', 13, { modifiers: 8 }); }
+  }
+  const g = await narrow.eval(`(() => {
+    const r = (s) => { const e = document.querySelector(s); const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
+    const ta = document.querySelector('.note-popup .note-input');
+    const icon = r('.note-popup [data-action=note-send]'); const grip = document.querySelector('.note-popup .np-grip');
+    const hit = (b, s) => { const e = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); return !!e && !!e.closest(s); };
+    return { popup: r('.note-popup'), box: r('.note-popup .note-input-box'), input: r('.note-popup .note-input'), icon, grip: grip ? r('.note-popup .np-grip') : null,
+      iconHit: hit(icon, '[data-action=note-send]'), gripHit: grip ? hit(r('.note-popup .np-grip'), '.np-grip') : null,
+      scrolls: ta.scrollHeight > ta.clientHeight, atEnd: ta.scrollTop + ta.clientHeight >= ta.scrollHeight - 2, caretEnd: ta.selectionStart === ta.value.length };
+  })()`);
+  const apart = (p, q) => p.right <= q.left || q.right <= p.left || p.bottom <= q.top || q.bottom <= p.top;
+  assert.ok(g.popup.right - g.popup.left < 420, `a narrow popup: ${JSON.stringify(g.popup)}`);
+  assert.ok(g.icon.left >= g.box.left && g.icon.right <= g.box.right && g.icon.bottom <= g.box.bottom && g.icon.top >= g.box.top, `inside the field: ${JSON.stringify(g)}`);
+  assert.ok(g.icon.right > g.box.right - 12 && g.icon.bottom > g.box.bottom - 12, 'in its lower-right corner');
+  assert.ok(g.input.right <= g.icon.left + 0.5, 'the text and its scroll bar end left of the icon');
+  assert.ok(g.scrolls && g.atEnd && g.caretEnd, `the last line is in view: ${JSON.stringify(g)}`);
+  assert.ok(g.iconHit, 'the icon takes clicks');
+  if (g.grip) assert.ok(apart(g.icon, g.grip) && g.gripHit, `the grip stays clear: ${JSON.stringify(g)}`);
+  assert.deepEqual(narrow.errors, []);
+  await putJson('/api/settings', { activityIcons: AGENT_LAYOUT });
 });

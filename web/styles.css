@@ -766,7 +766,7 @@ code, pre { font-family: var(--mono); }
 .note-popup.adjusted .quote-editor .cm-editor { max-height: none; flex: 1 1 0; min-height: 0; }
 .note-popup.adjusted .note-card > .note-quote:has(> .note-shot) { display: flex; align-items: flex-start; justify-content: center; overflow: hidden; }
 .note-popup.adjusted .note-quote > .note-shot { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
-.note-popup.adjusted .note-card > :is(.note-head, .note-input, .note-warn, .attach-chips) { flex: none; }
+.note-popup.adjusted .note-card > :is(.note-head, .note-input, .note-input-box, .note-warn, .attach-chips) { flex: none; }
 .note-popup.adjusting, .note-popup.adjusting * { user-select: none; }
 .note-popup .note-head { cursor: move; }
 .note-popup .note-head :is(button, [role=button], [role=radio], .quote-as) { cursor: pointer; }
@@ -2458,3 +2458,19 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .note-popup .note-head { min-width: 0; }
 .note-popup .note-head > .note-head-loc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .note-popup .note-head > :not(.note-head-loc):not(.spacer) { flex: none; }
+
+/* update25: a document Note's question field with its send icon in the lower-right corner, inside
+   the field: the text and its scroll bar stay to the left of the icon, clear of the popup's resize grip. */
+.note-input-box { display: flex; align-items: flex-end; border: 1.5px solid var(--c-note-input-line); border-radius: 8px; background: var(--bg, transparent); min-width: 0; }
+.note-input-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--c-note-input-shadow); }
+.note-input-box > .note-input { flex: 1 1 auto; min-width: 0; border: 0; border-radius: 8px 0 0 8px; padding-right: 4px; background: transparent; }
+.note-input-box > .note-input:focus { border: 0; box-shadow: none; }
+.note-send { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin: 0 5px 5px 2px; padding: 0; border: 0; border-radius: 6px; cursor: pointer; color: var(--c-button-on-text); background: var(--accent); }
+.note-send.send-codex { background: var(--codex-fill); }
+.note-send.send-codex:hover:not(:disabled) { background: var(--codex-dark); }
+.note-send.send-claude { background: var(--claude-fill); }
+.note-send.send-claude:hover:not(:disabled) { background: var(--claude-dark); }
+.note-send:disabled { background: var(--muted); opacity: .45; cursor: default; }
+/* Preview (update25): a Markdown box's text with a copy button in its corner. */
+.note-quote.with-copy { position: relative; padding-right: 30px; }
+.note-quote .quote-copy { position: absolute; top: 4px; right: 4px; }

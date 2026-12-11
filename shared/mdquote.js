@@ -1,0 +1,205 @@
+// The Markdown source quotation of a rectangle Note on a Markdown preview
+// (update25). The box's rendered characters (web/rectquote.js) are found in
+// the source of the blocks they come from: the visible letters and digits of
+// the source (markup, link targets, HTML tags, list markers, fence lines and
+// math left out) must contain the box's letters exactly once. The quotation
+// runs from the first to the last of them, widened so that no emphasis, link,
+// code span, image or formula is cut; a formula or image at either edge of
+// the box joins it. Stored like a TeX quotation (shared/texquote.js), with
+// lang 'markdown': { file, line, text, qs, qe, lang }, so the handles, the
+// in-place editor and following edits work the same. Shared by the browser
+// and the tests.
+import { safeRange, protectedSpans, STORED_CONTEXT } from './texquote.js';
+
+const LETTER = /[\p{L}\p{N}]/u;
+
+/** The span starting at `i` closed by `close` on the same line (or across lines when `multi`), or -1. */
+function closing(s, i, close, multi = false) {
+  for (let j = i; j < s.length; j += 1) {
+    if (s[j] === '\\') { j += 1; continue; }
+    if (!multi && s[j] === '\n') return -1;
+    if (s.startsWith(close, j)) return j;
+  }
+  return -1;
+}
+
+/**
+ * The inline constructs of Markdown source that a quotation never cuts, and
+ * the parts of it that render no letters: { spans, hidden, opaque }.
+ *   spans: [{ start, end, kind }] (math, image, link, code, em, strike, html);
+ *   hidden: [{ start, end }] source that shows nothing of itself;
+ *   opaque: math and images (rendered, but not as their source letters).
+ */
+export function markdownSyntax(text) {
+  const s = String(text || '');
+  const spans = [];
+  const hidden = [];
+  let fence = null;
+  let lineStart = 0;
+  for (const line of s.split('\n')) {
+    const at = lineStart;
+    lineStart += line.length + 1;
+    const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (fm && fm[1][0] === fence[0] && fm[1].length >= fence.length && !line.slice(fm[0].length).trim()) { fence = null; hidden.push({ start: at, end: at + line.length }); }
+      continue;
+    }
+    if (fm) { fence = fm[1]; hidden.push({ start: at, end: at + line.length }); continue; }
+    // Whole lines that render no text of their own: rules, setext underlines, table separators, link definitions, HTML comments.
+    if (/^\s*(?:[-*_]\s*){3,}$/.test(line) || /^\s*=+\s*$/.test(line) || /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/.test(line) || /^\s{0,3}\[[^\]]+\]:\s*\S/.test(line)) {
+      hidden.push({ start: at, end: at + line.length });
+      continue;
+    }
+    // A line's block prefix: quote markers, a heading's #s, a list marker and its task box.
+    const pm = /^(\s*(?:>\s?)*)(#{1,6}\s+|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?/.exec(line);
+    if (pm && pm[0].length) hidden.push({ start: at, end: at + pm[0].length });
+    const from = at + (pm ? pm[0].length : 0);
+    const end = at + line.length;
+    for (let i = from; i < end; i += 1) {
+      const c = s[i];
+      if (c === '\\') {
+        const two = s.slice(i, i + 2);
+        if (two === '\\(' || two === '\\[') {
+          const j = closing(s, i + 2, two === '\\(' ? '\\)' : '\\]', true);
+          if (j >= 0) { spans.push({ start: i, end: j + 2, kind: 'math' }); hidden.push({ start: i, end: j + 2 }); i = j + 1; continue; }
+        }
+        hidden.push({ start: i, end: i + 1 });
+        i += 1;
+        continue;
+      }
+      if (c === '$') {
+        const dbl = s[i + 1] === '$';
+        const j = closing(s, i + (dbl ? 2 : 1), dbl ? '$$' : '$', dbl);
+        if (j >= 0 && (dbl || (s[i + 1] !== ' ' && s[j - 1] !== ' '))) {
+          const e = j + (dbl ? 2 : 1);
+          spans.push({ start: i, end: e, kind: 'math' });
+          hidden.push({ start: i, end: e });
+          i = e - 1;
+          continue;
+        }
+      }
+      if (c === '`') {
+        let n = 1;
+        while (s[i + n] === '`') n += 1;
+        const tick = '`'.repeat(n);
+        let j = s.indexOf(tick, i + n);
+        while (j >= 0 && s[j + n] === '`') j = s.indexOf(tick, j + n + 1);
+        if (j >= 0 && j <= end) { spans.push({ start: i, end: j + n, kind: 'code' }); hidden.push({ start: i, end: i + n }, { start: j, end: j + n }); i = j + n - 1; continue; }
+        i += n - 1;
+        continue;
+      }
+      if (c === '!' && s[i + 1] === '[') {
+        const m = /^!\[[^\]\n]*\]\([^)\n]*\)/.exec(s.slice(i, end));
+        if (m) { spans.push({ start: i, end: i + m[0].length, kind: 'image' }); hidden.push({ start: i, end: i + m[0].length }); i += m[0].length - 1; continue; }
+      }
+      if (c === '[') {
+        // [label](target) or [label][ref]: the label shows, the target does not.
+        const m = /^\[((?:\\.|[^\]\n])+)\](\([^)\n]*\)|\[[^\]\n]*\])/.exec(s.slice(i, end));
+        if (m) {
+          const close = i + 1 + m[1].length;
+          spans.push({ start: i, end: i + m[0].length, kind: 'link' });
+          hidden.push({ start: i, end: i + 1 }, { start: close, end: i + m[0].length });
+          continue; // the label is scanned on
+        }
+      }
+      if (c === '<') {
+        const com = s.startsWith('<!--', i) ? s.indexOf('-->', i + 4) : -1;
+        if (com >= 0) { hidden.push({ start: i, end: com + 3 }); i = com + 2; continue; }
+        const auto = /^<((?:https?|mailto):[^>\s]+)>/i.exec(s.slice(i, end));
+        if (auto) { spans.push({ start: i, end: i + auto[0].length, kind: 'link' }); hidden.push({ start: i, end: i + 1 }, { start: i + auto[0].length - 1, end: i + auto[0].length }); i += auto[0].length - 1; continue; }
+        const tag = /^<\/?[a-zA-Z][\w-]*(?:\s[^<>]*)?\/?>/.exec(s.slice(i, end));
+        if (tag) { spans.push({ start: i, end: i + tag[0].length, kind: 'html' }); hidden.push({ start: i, end: i + tag[0].length }); i += tag[0].length - 1; continue; }
+      }
+    }
+    // Emphasis and strikethrough on the line, outside code and math.
+    const busy = spans.filter((x) => x.end > from && x.start < end && (x.kind === 'code' || x.kind === 'math' || x.kind === 'image' || x.kind === 'html'));
+    const free = (a, b) => !busy.some((x) => x.start < b && a < x.end && !(x.start >= a && x.end <= b));
+    const body = s.slice(from, end);
+    for (const re of [/(\*\*|__)(?=\S)([^\n]*?\S)\1/g, /(~~)(?=\S)([^\n]*?\S)\1/g, /(?<![*\w])(\*|_)(?=[^\s*_])([^\n]*?[^\s*_])\1(?![*\w])/g]) {
+      for (const m of body.matchAll(re)) {
+        const a = from + m.index;
+        const b = a + m[0].length;
+        if (!free(a, b)) continue;
+        spans.push({ start: a, end: b, kind: m[1] === '~~' ? 'strike' : 'em' });
+        hidden.push({ start: a, end: a + m[1].length }, { start: b - m[1].length, end: b });
+      }
+    }
+  }
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+  return { spans, hidden, opaque: spans.filter((x) => x.kind === 'math' || x.kind === 'image') };
+}
+
+/** The spans a quotation's handles never cut: Markdown's for a Markdown quotation, TeX's otherwise. */
+export function quoteSpans(src, text = src && src.text) {
+  return src && src.lang === 'markdown' ? markdownSyntax(text).spans : protectedSpans(text);
+}
+
+/** The visible letters of Markdown source: [{ ch, off }]. */
+function visibleLetters(text, hidden) {
+  const out = [];
+  const marks = new Uint8Array(text.length);
+  for (const h of hidden) marks.fill(1, Math.max(0, h.start), Math.min(text.length, h.end));
+  for (let i = 0; i < text.length; i += 1) {
+    if (marks[i]) continue;
+    const ch = text[i];
+    if (LETTER.test(ch)) out.push({ ch, off: i });
+  }
+  return out;
+}
+
+const lettersOf = (q) => (String(q || '').normalize('NFC').match(/[\p{L}\p{N}]/gu) || []).join('');
+const offsetOfLine = (lines, n) => { let off = 0; for (let k = 1; k < n; k += 1) off += lines[k - 1].length + 1; return off; };
+
+/**
+ * Build a Markdown rectangle Note's source quotation.
+ *   lines: the whole file's lines (line 1 first);
+ *   from, to: the lines of the blocks holding the box's first and last characters;
+ *   quote: the box's text without formulas (their rendering is not their source);
+ *   opaqueAtStart / opaqueAtEnd: the box starts / ends on a formula or image.
+ * Returns { texSource, startLine, endLine }, or { error } when the box can't be
+ * found in the source exactly (the source quote is then not offered).
+ */
+export function buildMarkdownQuote({ file, lines, from, to, quote, opaqueAtStart = false, opaqueAtEnd = false }) {
+  if (!lines || !lines.length || !(from >= 1) || from > lines.length) return { error: 'nolines' };
+  to = Math.min(lines.length, Math.max(from, to || from));
+  const text = lines.join('\n');
+  const { hidden, opaque, spans } = markdownSyntax(text);
+  const lo = offsetOfLine(lines, from);
+  const hi = offsetOfLine(lines, to) + lines[to - 1].length;
+  const want = lettersOf(quote);
+  let a;
+  let b;
+  if (!want) {
+    // Only a formula or an image in the box: exactly one in these lines.
+    const inside = opaque.filter((x) => x.start >= lo && x.end <= hi);
+    if (inside.length !== 1) return { error: 'notext' };
+    [a, b] = [inside[0].start, inside[0].end];
+  } else {
+    const letters = visibleLetters(text, hidden).filter((x) => x.off >= lo && x.off < hi);
+    const hay = letters.map((x) => x.ch).join('');
+    const at = hay.indexOf(want);
+    if (at < 0) return { error: 'notfound' };
+    if (hay.indexOf(want, at + 1) >= 0) return { error: 'ambiguous' };
+    a = letters[at].off;
+    b = letters[at + want.length - 1].off + 1;
+    // A formula or image at an edge of the box joins the quotation (only markup and spaces between).
+    const quiet = (x, y) => !visibleLetters(text.slice(x, y), markdownSyntax(text.slice(x, y)).hidden).length;
+    if (opaqueAtStart) {
+      const before = opaque.filter((x) => x.end <= a && x.start >= lo).pop();
+      if (before && quiet(before.end, a)) a = before.start;
+    }
+    if (opaqueAtEnd) {
+      const after = opaque.find((x) => x.start >= b && x.end <= hi);
+      if (after && quiet(b, after.start)) b = after.end;
+    }
+  }
+  [a, b] = safeRange(text, a, b, spans);
+  const lineAt = (off) => (text.slice(0, off).match(/\n/g) || []).length + 1;
+  const startLine = lineAt(a);
+  const endLine = lineAt(Math.max(a, b - 1));
+  const blockFrom = Math.max(1, startLine - STORED_CONTEXT);
+  const blockTo = Math.min(lines.length, endLine + STORED_CONTEXT);
+  const base = offsetOfLine(lines, blockFrom);
+  const block = lines.slice(blockFrom - 1, blockTo).join('\n');
+  return { texSource: { file, line: blockFrom, text: block, qs: a - base, qe: b - base, lang: 'markdown' }, startLine, endLine };
+}

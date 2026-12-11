@@ -1865,4 +1865,12 @@ export default {
   "This could not be deleted. Try again.": "Konnte nicht gelöscht werden. Versuchen Sie es erneut.",
   "The quoted text was deleted": "Der zitierte Text wurde gelöscht",
   "Locate in document": "Im Dokument zeigen",
+  "Every agent is hidden in the toolbar": "Alle Agenten sind in der Symbolleiste ausgeblendet",
+  "Open the document’s preview to capture the box": "Öffnen Sie die Vorschau des Dokuments, um den Rahmen aufzunehmen",
+  "Send the Markdown source of the box": "Den Markdown-Quelltext des Rahmens senden",
+  "The source of this box could not be located exactly, so Code is off. Preview and Screenshot still work.": "Der Quelltext dieses Rahmens ließ sich nicht genau finden, daher ist Code aus. Vorschau und Bildschirmfoto funktionieren weiterhin.",
+  "Send the text inside the box as the preview shows it": "Den Text im Rahmen so senden, wie die Vorschau ihn zeigt",
+  "No text in the box": "Kein Text im Rahmen",
+  "Send a screenshot of the box as rendered": "Ein Bildschirmfoto des Rahmens senden, wie er dargestellt wird",
+  "Copy the text": "Text kopieren",
 };

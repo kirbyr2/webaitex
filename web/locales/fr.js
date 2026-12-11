@@ -1865,4 +1865,12 @@ export default {
   "This could not be deleted. Try again.": "Impossible de supprimer. Réessayez.",
   "The quoted text was deleted": "Le texte cité a été supprimé",
   "Locate in document": "Situer dans le document",
+  "Every agent is hidden in the toolbar": "Tous les agents sont masqués dans la barre d’outils",
+  "Open the document’s preview to capture the box": "Ouvrez l’aperçu du document pour capturer le cadre",
+  "Send the Markdown source of the box": "Envoyer la source Markdown du cadre",
+  "The source of this box could not be located exactly, so Code is off. Preview and Screenshot still work.": "La source de ce cadre n’a pas pu être localisée exactement : Code est désactivé. Aperçu et Capture d’écran fonctionnent toujours.",
+  "Send the text inside the box as the preview shows it": "Envoyer le texte du cadre tel que l’aperçu l’affiche",
+  "No text in the box": "Aucun texte dans le cadre",
+  "Send a screenshot of the box as rendered": "Envoyer une capture du cadre tel qu’il est rendu",
+  "Copy the text": "Copier le texte",
 };

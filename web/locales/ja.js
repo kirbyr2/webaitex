@@ -1865,4 +1865,12 @@ export default {
   "This could not be deleted. Try again.": "削除できませんでした。もう一度お試しください。",
   "The quoted text was deleted": "引用したテキストは削除されました",
   "Locate in document": "ドキュメント内で表示",
+  "Every agent is hidden in the toolbar": "ツールバーのエージェントがすべて非表示です",
+  "Open the document’s preview to capture the box": "枠をキャプチャするにはドキュメントのプレビューを開いてください",
+  "Send the Markdown source of the box": "枠の Markdown ソースを送信",
+  "The source of this box could not be located exactly, so Code is off. Preview and Screenshot still work.": "この枠のソースを正確に特定できないため、「コード」は使えません。「プレビュー」と「スクリーンショット」は使えます。",
+  "Send the text inside the box as the preview shows it": "プレビューに表示されているとおりに枠内のテキストを送信",
+  "No text in the box": "枠内にテキストがありません",
+  "Send a screenshot of the box as rendered": "表示されたとおりの枠のスクリーンショットを送信",
+  "Copy the text": "テキストをコピー",
 };

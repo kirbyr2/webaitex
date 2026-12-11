@@ -2009,11 +2009,20 @@ export function firstVisibleAgent(s = getState()) {
  */
 export function openNoteAgent() {
   const s = getState();
+  const a = noteRecipient(s);
+  if (a && a !== s.activity) setState({ activity: a, lastAgent: a });
+  return a;
+}
+
+/**
+ * Where a document Note's Enter and send icon submit the draft (update25):
+ * the focused agent (its panel open in the sidebar, its icon shown), else the
+ * leftmost agent shown in the toolbar; null when every agent is hidden.
+ */
+export function noteRecipient(s = getState()) {
   const vis = visibleActivities(activityLayout(s));
   if ((s.activity === 'codex' || s.activity === 'claude') && vis.includes(s.activity)) return s.activity;
-  const a = firstVisibleAgent(s);
-  if (a) setState({ activity: a, lastAgent: a });
-  return a;
+  return firstVisibleAgent(s);
 }
 
 /** The agent a PDF Note's Send goes to: the open agent panel, else the last one used. */

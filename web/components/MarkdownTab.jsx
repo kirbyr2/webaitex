@@ -17,9 +17,12 @@ import { editorApis, previewApis } from '../panes.js';
 import { renderMarkdownDocument, resolveRelative, toggleTaskAt } from '../mdrender.js';
 import { rectangleHandle, dragRectangle } from '../pdf/rectangle.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
-import { createSourceNote, locateNote, restoreNoteSelection } from '../notes.js';
+import { createSourceNote, locateNote, restoreNoteSelection, refreshCapture } from '../notes.js';
+import { buildMarkdownQuote } from '../../shared/mdquote.js';
+import { isMarkdownRect } from '../../shared/draftmodel.js';
+import { captureRegion } from '../domshot.js';
 import { TextFilePane, flushPendingSaves } from './TextFilePane.jsx';
-import { useEditHistory, editFile } from '../edithistory.js';
+import { useEditHistory, editFile, onFileEdit } from '../edithistory.js';
 import { usePreviewGestures, usePopupDismissOnPress, selectFromLink } from '../gestures.js';
 import { quoteInRect } from '../rectquote.js';
 import { copyMathSource } from '../math.js';
@@ -113,6 +116,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   // guest's view); a click writes the tick into that item's source line.
   const history = useEditHistory(tab);
   const canTick = !tab.readOnly && !tab.guest && !tab.source && !!history.writable;
+  // A Note's quote can be edited in place only in a file this page may write (update25).
+  const writable = canTick;
   useLayoutEffect(() => {
     const d = docRef.current;
     if (!d) return;
@@ -264,6 +269,11 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   }, [tab.previewReveal && tab.previewReveal.at, geom]);
 
   const api0 = {
+    /** A PNG data URL of a content-space rectangle, as rendered (a Markdown box's Screenshot, update25). */
+    capture(rect) {
+      if (!docRef.current) return null;
+      return captureRegion(docRef.current, rect, { zoom, scale: 2, skip: (el) => !!el.closest('.md-marker, .note-popup, .md-overlay, .code-corner, .code-copy, .md-anchor-preview') });
+    },
     centerLine() {
       const el = scrollRef.current;
       if (!el || !docRef.current) return null;
@@ -307,15 +317,24 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const create = (info, existingId) => {
     if (tab.readOnly) return null;
     const lines = String(text || '').split('\n');
-    const source = { file: tab.path, startLine: info.startLine, endLine: info.endLine };
+    let source = { file: tab.path, startLine: info.startLine, endLine: info.endLine };
     const fragment = lines.slice(info.startLine - 1, info.endLine).join('\n');
+    // A box's Code (update25): its Markdown source, when the box is found there exactly; else Code is off, with why.
+    const md = info.kind === 'rect' ? (info.md || { error: 'notfound' }) : null;
+    if (md && md.texSource) source = { file: tab.path, startLine: md.startLine, endLine: md.endLine };
+    const code = md
+      ? { texSource: md.texSource || null, texRange: null, quoteDeleted: false, capture: null, sourceError: md.texSource ? null : t('The source of this box could not be located exactly, so Code is off. Preview and Screenshot still work.') }
+      : {};
+    let id = existingId;
     if (existingId) {
-      updateNote(existingId, { kind: info.kind, quote: info.quote, source, preview: info.preview, texFragment: info.kind === 'rect' ? fragment : '' });
+      updateNote(existingId, { kind: info.kind, quote: info.quote, source, preview: info.preview, texFragment: info.kind === 'rect' ? fragment : '', ...code });
       setState({ activeNoteId: existingId, popupNoteId: existingId });
-      return;
+    } else {
+      id = createSourceNote(tab, tab.path, { kind: info.kind, quote: info.quote, startLine: source.startLine, endLine: source.endLine }, writable);
+      updateNote(id, { pane: 'preview', preview: info.preview, texFragment: info.kind === 'rect' ? fragment : '', ...code });
     }
-    const id = createSourceNote(tab, tab.path, { kind: info.kind, quote: info.quote, startLine: info.startLine, endLine: info.endLine }, true);
-    updateNote(id, { pane: 'preview', preview: info.preview, texFragment: info.kind === 'rect' ? fragment : '' });
+    // A box with no text sends its screenshot: taken now.
+    if (md) refreshCapture(id, info.preview.rect);
   };
 
   const pointNote = (clientX, clientY) => {
@@ -348,7 +367,11 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   };
 
   /** A rectangle Note for the blocks a content-space rectangle covers. */
-  const rectNote = (rect, hitId) => {
+  /**
+   * What a content-space box holds: { quote (its visible text, images named), startLine, endLine, md
+   * (its Markdown source quotation, or { error }) }, or null when it touches no block.
+   */
+  const boxContent = (rect) => {
     const o = docRef.current.getBoundingClientRect();
     const inside = leafBlocks(docRef.current).filter((el) => {
       const b = el.getBoundingClientRect();
@@ -356,12 +379,15 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       const x0 = (b.left - o.left) / zoom; const x1 = (b.right - o.left) / zoom;
       return y1 > rect.y && y0 < rect.y + rect.h && x1 > rect.x && x0 < rect.x + rect.w;
     });
-    if (!inside.length) return;
+    if (!inside.length) return null;
     // The characters inside the box, from their rendered positions (as in the HTML preview);
-    // the source lines are those of their blocks. Images, or text that cannot be located,
-    // quote the touched blocks whole; the quotation is never empty.
+    // the source lines are those of their blocks. A box with no text or image quotes nothing
+    // (it sends its screenshot, update25).
     const client = { x: o.left + rect.x * zoom, y: o.top + rect.y * zoom, w: rect.w * zoom, h: rect.h * zoom };
-    const chars = quoteInRect(docRef.current, client, (el) => !!el.closest('.md-marker, .note-popup, .md-overlay, .katex-mathml, .code-corner, .code-copy, .code-wrap, .md-anchor-preview'));
+    const skipped = '.md-marker, .note-popup, .md-overlay, .katex-mathml, .code-corner, .code-copy, .code-wrap, .md-anchor-preview';
+    const chars = quoteInRect(docRef.current, client, (el) => !!el.closest(skipped));
+    // Found in the source without formulas (their rendering isn't their source); a formula or image at an edge joins the quote.
+    const bare = quoteInRect(docRef.current, client, (el) => !!el.closest(`${skipped}, .katex`));
     const lineEl = (c) => c && (c.node.parentElement.closest('[data-line]'));
     const a = lineEl(chars.first); const b = lineEl(chars.last);
     let quote = chars.text;
@@ -369,11 +395,36 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     let endLine = b ? Math.max(range(b).end, startLine || 0) : null;
     const images = inside.flatMap((el) => [...(el.tagName === 'IMG' ? [el] : el.querySelectorAll('img'))]).filter((im) => { const bb = im.getBoundingClientRect(); return bb.right > client.x && bb.left < client.x + client.w && bb.bottom > client.y && bb.top < client.y + client.h; });
     if (images.length) quote = [quote, ...images.map((im) => `[image: ${im.alt || im.dataset.src || im.getAttribute('src') || ''}]`)].filter(Boolean).join('\n');
-    if (!quote) quote = inside.map((el) => (el.tagName === 'PRE' ? el.textContent : el.innerText.replace(/\s+/g, ' ').trim())).filter(Boolean).join('\n');
-    if (!quote) return;
     if (startLine == null) { startLine = Math.min(...inside.map((el) => range(el).start)); endLine = Math.max(...inside.map((el) => range(el).end)); }
-    create({ kind: 'rect', quote, startLine, endLine, preview: { rect } }, hitId);
+    const inMath = (c) => !!(c && c.node.parentElement.closest('.katex'));
+    const firstImg = images[0] && images[0].getBoundingClientRect();
+    const lastImg = images.length && images[images.length - 1].getBoundingClientRect();
+    const firstText = chars.first && (() => { const r0 = document.createRange(); r0.setStart(chars.first.node, chars.first.offset); r0.setEnd(chars.first.node, chars.first.offset + 1); return r0.getBoundingClientRect(); })();
+    const lastText = chars.last && (() => { const r0 = document.createRange(); r0.setStart(chars.last.node, chars.last.offset); r0.setEnd(chars.last.node, chars.last.offset + 1); return r0.getBoundingClientRect(); })();
+    const md = buildMarkdownQuote({
+      file: tab.path, lines: String(text || '').split('\n'), from: startLine, to: endLine, quote: bare.text,
+      opaqueAtStart: inMath(chars.first) || (!!firstImg && (!firstText || firstImg.top < firstText.top)),
+      opaqueAtEnd: inMath(chars.last) || (!!lastImg && (!lastText || lastImg.bottom > lastText.bottom)),
+    });
+    return { quote, startLine, endLine, md };
   };
+  const rectNote = (rect, hitId) => {
+    const box = boxContent(rect);
+    if (box) create({ kind: 'rect', quote: box.quote, startLine: box.startLine, endLine: box.endLine, preview: { rect }, md: box.md }, hitId);
+  };
+  // The preview changed under its boxes (an edit, update25): each box's Preview text is read again,
+  // and a screenshot no longer showing it is dropped (taken again when it is sent).
+  const shownHtml = useRef(html);
+  useLayoutEffect(() => {
+    if (shownHtml.current === html || !docRef.current) return;
+    shownHtml.current = html;
+    for (const n of numbered) {
+      if (!isMarkdownRect(n) || n.doc !== `md:${tab.path}`) continue;
+      const box = boxContent(n.preview.rect);
+      const quote = box ? box.quote : '';
+      if (quote !== (n.quote || '')) updateNote(n.id, { quote, capture: null });
+    }
+  }, [html]);
 
   /** A text Note for the current selection in the preview; false when there is none. */
   const textNote = () => {
@@ -649,6 +700,8 @@ export function MarkdownTab({ tab }) {
   useEffect(() => { load(); }, [tab.path]);
   // The editor reports its own text; without it, follow changes on disk.
   useEffect(() => { if (!showSource && fsChange && fsChange.paths.includes(tab.path)) load(); }, [fsChange]);
+  // Edits made elsewhere on the page (a Note's quote edited in place, update25) show at once.
+  useEffect(() => onFileEdit(({ repo: r, path, doc }) => { if (r === repo.path && path === tab.path) setText(doc.toString()); }), [tab.path, repo.path]);
 
   // Synchronised scrolling: the pane the user scrolls drives the other one.
   const frame = useRef(0);

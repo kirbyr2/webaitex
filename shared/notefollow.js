@@ -46,6 +46,8 @@ export function followEdit(n, path, changes, startDoc, doc, version = null) {
   const A = map(a, -1);
   const B = map(b, 1);
   if (B <= A) {
+    // A Markdown preview's box (update25): it stays, with its Preview text and screenshot; Code is gone.
+    if (n.preview && n.preview.rect) return { ...edited, texSource: null, texRange: null, quoteDeleted: true };
     // The whole quote deleted: a point Note at that place.
     const ln = doc.lineAt(A);
     const r = n.kind === 'rect' && n.rect ? n.rect : (n.rects || []).find((x) => x.page === n.page) || null;

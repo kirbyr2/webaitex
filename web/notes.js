@@ -8,8 +8,8 @@ import { loadDocument, renderRegion } from './pdf/pdf.js';
 import { noteBounds, noteColor } from './pdf/PdfViewer.jsx';
 import { buildSourceQuote, locatePoint } from '../shared/texquote.js';
 import { followEdit } from '../shared/notefollow.js';
-import { uuid, noteQuoteAs } from '../shared/draftmodel.js';
-import { viewerApis } from './panes.js';
+import { uuid, noteQuoteAs, isMarkdownRect } from '../shared/draftmodel.js';
+import { viewerApis, previewApis } from './panes.js';
 
 async function reverse(repo, root, pt) {
   if (!pt) return null;
@@ -194,14 +194,23 @@ export function followNoteSources() {
 
 /** Capture a Note's region and store it as an attachment original: { uuid, mime, ext } or null. */
 export async function captureNote(note) {
-  const dataUrl = await screenshotNote(note);
+  const md = isMarkdownRect(note);
+  const dataUrl = md ? await markdownScreenshot(note) : await screenshotNote(note);
   if (!dataUrl) return null;
   const r = getState().repo;
   if (!r) return null;
   const blob = await (await fetch(dataUrl)).blob();
   const id = uuid();
   await api.attachment({ repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id, mime: 'image/png' }, blob);
-  return { uuid: id, mime: 'image/png', ext: 'png', name: `page-${note.page}-selection.png` };
+  return { uuid: id, mime: 'image/png', ext: 'png', name: md ? 'preview-selection.png' : `page-${note.page}-selection.png` };
+}
+
+/** A Markdown preview's box as rendered (update25), from the open preview of its document; null when none is open. */
+async function markdownScreenshot(note) {
+  const s = getState();
+  const tab = s.tabs.find((x) => x.id === note.tabId && tabKey(x) === note.doc) || s.tabs.find((x) => tabKey(x) === note.doc);
+  const api = tab && previewApis.get(tab.id)?.current;
+  return api && api.capture ? api.capture(note.preview.rect) : null;
 }
 
 /**
@@ -212,12 +221,12 @@ export async function captureNote(note) {
  */
 export async function refreshCapture(id, rect) {
   const note = findNote(id);
-  if (!note || note.origin === 'source') return;
+  if (!note || (note.origin === 'source' && !isMarkdownRect(note))) return;
   if (noteQuoteAs(note) !== 'screenshot' || (note.capture && note.capture.uuid)) return;
   try {
     const cap = await captureNote(note);
     const now = findNote(id);
-    if (!now || (rect && now.rect !== rect) || !cap) return;
+    if (!now || (rect && (now.rect || (now.preview && now.preview.rect)) !== rect) || !cap) return;
     updateNote(id, { capture: cap });
   } catch { /* sent as text until captured */ }
 }

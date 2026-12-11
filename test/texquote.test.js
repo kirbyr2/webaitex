@@ -134,8 +134,10 @@ test('Code, PDF, Screenshot: which are offered and enabled, and the default for 
   assert.equal(noteQuoteAs({ ...standalone, kind: 'rect', quote: ' ' }), 'screenshot');
   // A point on the paper PDF has the three (test/pointnotes.test.js); Code only once its place is found in the source.
   assert.deepEqual(noteQuoteChoices(note(q, { kind: 'point' })), { code: false, pdf: true, screenshot: true });
-  // No choice: points elsewhere, Notes made in the source editor, agent-reply quotes, Markdown previews.
-  for (const n of [{ ...standalone, kind: 'point', quote: 'a ▏b' }, { kind: 'text', origin: 'source', quote: 'x', source: { file: 'a.tex', startLine: 1 } }, { kind: 'text', quote: 'x', reply: { quote: 'x' }, pdfUrl: '/x' }, { kind: 'rect', doc: 'md:README.md', quote: 'x', texFragment: '' }]) {
+  // A Markdown preview's box has the three (update25; test/mdquote.test.js).
+  assert.deepEqual(noteQuoteChoices({ kind: 'rect', origin: 'source', doc: 'md:README.md', quote: 'x', preview: { rect: { x: 0, y: 0, w: 9, h: 9 } } }), { code: false, pdf: true, screenshot: true });
+  // No choice: points elsewhere, Notes made in the source editor, agent-reply quotes, text and point Notes on a Markdown preview.
+  for (const n of [{ ...standalone, kind: 'point', quote: 'a ▏b' }, { kind: 'text', origin: 'source', quote: 'x', source: { file: 'a.tex', startLine: 1 } }, { kind: 'text', quote: 'x', reply: { quote: 'x' }, pdfUrl: '/x' }, { kind: 'text', origin: 'source', doc: 'md:README.md', quote: 'x', preview: { sel: {} } }, { kind: 'point', origin: 'source', doc: 'md:README.md', quote: 'a▏b', preview: { caret: {} } }]) {
     assert.equal(noteQuoteChoices(n), null);
     assert.equal(noteQuoteAs(n), null);
   }
