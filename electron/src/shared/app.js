@@ -186,7 +186,9 @@ function createApp() {
     const run = async () => {
       const s = server(id);
       // The machine's architecture: an x64 app on arm64 hardware moves to the arm64 build.
-      const d = appDialog(t, { platform: process.platform, arch: machineArch({ arch: process.arch, translated: !!app.runningUnderARM64Translation }), run: !!(s && s.run), kind: kindOf(s), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, exe: app.isPackaged ? process.execPath : null, ...state });
+      // The server's configuration directory, as a window on it reported it (signed in).
+      const configDir = (liveEntries().filter((e) => e.serverId === id).map((e) => reports.get(e.id)).find((r) => r && r.configDir) || {}).configDir || null;
+      const d = appDialog(t, { configDir, platform: process.platform, arch: machineArch({ arch: process.arch, translated: !!app.runningUnderARM64Translation }), run: !!(s && s.run), kind: kindOf(s), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, exe: app.isPackaged ? process.execPath : null, ...state });
       // The window: the focused one when it shows this server, else the last used one on it.
       const f = focusedEntry();
       const onServer = liveEntries().filter((e) => e.serverId === id).sort((a, b) => b.lastUsed - a.lastUsed);
@@ -514,6 +516,8 @@ function createApp() {
         setOpenInNewWindow: (on) => { store.set('openInNewWindow', !!on); rebuildMenu(); },
         setAppearance,
         setLanguage,
+        // Settings → UI, where the server fixes Language and Appearance.
+        openDisplaySettings: () => { const e = focusedEntry(); if (e && reports.has(e.id)) e.win.webContents.send('desktop:menu-action', 'openDisplaySettings'); },
         about,
         root: () => { const e = focusedEntry(); if (e && e.serverId) showRoot(e.serverId); },
         showServerLog: () => { const e = focusedEntry(); if (e && e.serverId) shell.openPath(logFile(e.serverId)); },
@@ -636,6 +640,7 @@ function createApp() {
     return openLink(url, { from: BrowserWindow.fromWebContents(ev.sender) });
   }));
   ipcMain.handle('desktop:local-root', guard((ev) => { const e = ownerOf(ev.sender); return { localRoot: e ? localRoot(e.serverId) : null, serverRoot: e ? serverRoot(e.serverId) : null }; }));
+  ipcMain.handle('desktop:show-about', guard(() => { about(); return true; }));
   ipcMain.handle('desktop:show-root-dialog', guard((ev) => { const e = ownerOf(ev.sender); if (e && e.serverId) showRoot(e.serverId); return true; }));
 
   // ---- passkey sign-in through the system browser (a server that offers the hand-off over HTTPS)

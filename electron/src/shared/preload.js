@@ -139,6 +139,8 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
     // The server's local root and the server form at its root (Root…).
     localRoot: () => ipcRenderer.invoke('desktop:local-root'),
     showRootDialog: () => ipcRenderer.invoke('desktop:show-root-dialog'),
+    // Settings → About in the app: the menu bar's About (the one About of the desktop app).
+    showAbout: () => ipcRenderer.invoke('desktop:show-about'),
     // Passkey sign-in through the system browser (offered when the server offers the hand-off).
     browserPasskeyStart: () => ipcRenderer.invoke('desktop:browser-passkey-start'),
     browserPasskeyCancel: () => ipcRenderer.invoke('desktop:browser-passkey-cancel'),

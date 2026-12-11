@@ -173,7 +173,10 @@ function ActivityBar({ onMoveStart }) {
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        openContextMenu(e, [{ label: t('Panel icon layout'), onClick: () => openSettingsAt('ui', 'activity-layout') }], { className: 'activity-context' });
+        // This repository's layout (Settings → This repository); with none open, the defaults for new repositories.
+        const s = getState();
+        const inRepo = !!(s.repo && s.repo.path && !s.repo.directoryOnly);
+        openContextMenu(e, [{ label: t('Panel icon layout'), onClick: () => openSettingsAt(inRepo ? 'repo' : 'repo-defaults', inRepo ? 'activity-layout' : 'default-activity-layout') }], { className: 'activity-context' });
       }}>
       <div class={`activity-scroll ${overflow ? 'overflowing' : ''}`} ref={scrollRef}
         onDragOver={(e) => { if (!e.dataTransfer.types.includes(ACTIVITY_MIME)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const at = insertionAt(e); setDrag((d) => (d && d.at === at && !d.trash ? d : { ...(d || {}), at, trash: false })); }}
@@ -264,7 +267,7 @@ async function syncShortcut() {
   const el = document.activeElement;
   if (tab && tab.type === 'markdown') { syncMarkdown(tab); return; }
   if (tab && tab.type === 'html') { syncHtml(tab); return; }
-  const inMainEditor = el && el.closest && el.closest('.tex-pane') && !el.closest('.inline-src');
+  const inMainEditor = el && el.closest && el.closest('.tex-pane') && !el.closest('.quote-editor');
   if (inMainEditor) {
     const ed = editorApis.get(tab.id);
     const cur = ed?.current?.editor()?.cursor();
@@ -272,7 +275,7 @@ async function syncShortcut() {
     return;
   }
   const inline = getState().focusedInlineEdit;
-  if (inline && el && el.closest && el.closest('.inline-src')) {
+  if (inline && el && el.closest && el.closest('.quote-editor')) {
     updateTab(tab.id, { texFile: inline.file, view: tab.view === 'pdf' ? 'split' : tab.view, reveal: { file: inline.file, line: inline.line, at: Date.now() } });
     return;
   }
@@ -370,7 +373,8 @@ export function Workbench() {
         e.preventDefault();
         syncShortcut();
       }
-      if (e.key === 'Escape' && getState().popupNoteId && !e.defaultPrevented) setState({ popupNoteId: null });
+      // Esc in a Note's quote editor ends the editing (QuoteEditor.jsx); the popup stays.
+      if (e.key === 'Escape' && getState().popupNoteId && !e.defaultPrevented && !(e.target && e.target.closest && e.target.closest('.quote-editor'))) setState({ popupNoteId: null });
       tabViewShortcut(e);
     };
     // Find (Mod+F, and Edit → Find in the desktop app): the last clicked document pane

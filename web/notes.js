@@ -1,11 +1,13 @@
 // Creating, locating and capturing PDF notes.
 import { api } from './api.js';
-import { getState, setState } from './store.js';
+import { getState, setState, subscribe } from './store.js';
 import { t } from './i18n.js';
-import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNoteAgent, openPath, toolActionDone } from './actions.js';
+import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNoteAgent, openPath, toolActionDone, writeStore } from './actions.js';
+import { onFileEdit, holdFile, releaseHold } from './edithistory.js';
 import { loadDocument, renderRegion } from './pdf/pdf.js';
 import { noteBounds, noteColor } from './pdf/PdfViewer.jsx';
-import { buildSourceQuote, refreshSourceQuote, locatePoint } from '../shared/texquote.js';
+import { buildSourceQuote, locatePoint } from '../shared/texquote.js';
+import { followEdit } from '../shared/notefollow.js';
 import { uuid, noteQuoteAs } from '../shared/draftmodel.js';
 import { viewerApis } from './panes.js';
 
@@ -128,22 +130,66 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
   return id;
 }
 
-/**
- * After "Edit code here" saved: the source quotation and its context again
- * from the saved file over the same lines, and the range reset.
- */
-export async function refreshNoteSource(id) {
-  const note = findNote(id);
-  const r = getState().repo;
-  if (!note || !note.texSource || !r) return;
-  try {
-    const sn = await api.post('/api/paper/snippet', { repo: r.path, file: note.texSource.file, from: 1, to: 1, context: 1e7 });
-    const lines = sn.from === 1 ? sn.lines : null;
-    if (!lines) return;
-    const texSource = refreshSourceQuote(note.texSource, lines);
-    const lineAt = (off) => texSource.line + (texSource.text.slice(0, off).match(/\n/g) || []).length;
-    updateNote(id, { texSource, texRange: null, source: { ...note.source, startLine: lineAt(texSource.qs), endLine: lineAt(Math.max(texSource.qs, texSource.qe - 1)) } });
-  } catch { /* keep the snapshot */ }
+// ---------------------------------------------------------------------------
+// Notes follow the code they quote (0.4.0 §7). A Note keeps where its quote
+// is, not a copy that goes stale: each change of a file's text the page makes
+// or learns of (the TeX editor, a Note's quote editor, an agent; see
+// edithistory.js onFileEdit) moves the quote, its lines and a point Note's
+// place. Text typed at either end of a quote belongs to it. A quote deleted
+// whole leaves a point Note there ("(The quoted text was deleted)"). A change
+// within the quote marks the Note edited; once its paper is rebuilt after that
+// (applyPaperStatus), its box is gone from the PDF and it sends Code only.
+
+const paperVersion = (n, s) => {
+  const root = typeof n.doc === 'string' && n.doc.startsWith('paper:') ? n.doc.slice(6) : null;
+  const st = root && (s.paperStatus || {})[root];
+  return st && st.version != null ? st.version : null;
+};
+
+/** Notes follow every edit of the files they quote; holds those files' documents while Notes quote them. Call once. */
+export function followNoteSources() {
+  onFileEdit(({ repo, path, changes, startDoc, doc }) => {
+    const s = getState();
+    if (!s.repo || s.repo.path !== repo) return;
+    const els = (s.draftStore && s.draftStore.elements) || {};
+    const patches = {};
+    for (const [id, el] of Object.entries(els)) {
+      if (el.type !== 'note') continue;
+      const p = followEdit(el, path, changes, startDoc, doc, paperVersion(el, s));
+      if (p) patches[id] = p;
+    }
+    if (!Object.keys(patches).length) return;
+    writeStore((st) => {
+      const elements = { ...st.elements };
+      for (const [id, p] of Object.entries(patches)) if (elements[id]) elements[id] = { ...elements[id], ...p };
+      return { ...st, elements };
+    });
+  });
+  // Agents' edits of a quoted file are followed while no tab shows it too.
+  let held = new Map(); // key → { repo, path }
+  const sync = () => {
+    const s = getState();
+    const repo = s.repo && !s.repo.directoryOnly ? s.repo.path : null;
+    const want = new Map();
+    for (const el of Object.values((s.draftStore && s.draftStore.elements) || {})) {
+      if (!repo || el.type !== 'note') continue;
+      const file = (el.texSource && el.texSource.file) || (el.kind === 'point' && el.texPoint && el.texPoint.file);
+      if (file) want.set(`${repo}\n${file}`, { repo, path: file });
+    }
+    for (const [k, f] of held) if (!want.has(k)) releaseHold(f.repo, f.path, 'notes');
+    for (const [k, f] of want) if (!held.has(k)) holdFile(f.repo, f.path, 'notes');
+    held = want;
+  };
+  let lastStore = null;
+  let lastRepo = null;
+  subscribe(() => {
+    const s = getState();
+    if (s.draftStore === lastStore && s.repo === lastRepo) return;
+    lastStore = s.draftStore;
+    lastRepo = s.repo;
+    sync();
+  });
+  sync();
 }
 
 /** Capture a Note's region and store it as an attachment original: { uuid, mime, ext } or null. */

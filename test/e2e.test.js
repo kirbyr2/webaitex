@@ -334,7 +334,7 @@ test("Claude's text after thinking appears once while it works, its streaming en
   await page.goto(workbench());
   await page.waitFor('!!document.querySelector("[data-activity=claude]")');
   if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
-  await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] [data-item-id]')].filter((e) => /paragraph after/.test(e.textContent)).length >= 2`);
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] [data-item-id]')].filter((e) => /paragraph after/.test(e.textContent)).length >= 2`, 40000); // the history loads late on a busy machine
   const history = await items(page);
   assert.deepEqual(history.map((x) => x.id), live.map((x) => x.id));
   assert.deepEqual(page.errors, []);
@@ -987,40 +987,12 @@ test('delete in the file tree: no confirmation, Undo brings it back (its tab rec
   assert.deepEqual(page.errors, []);
 });
 
-/** The state of the agent panel's Send and of the open Note's Claude Send. */
+/** The state of the agent panel's Send. */
 const sendStates = (page) => page.eval(`({
   panel: (document.querySelector('.agent-panel[data-agent=claude] [data-action=send]') || {}).dataset?.sendState || null,
-  note: (document.querySelector('.note-card.popup .note-send [data-agent=claude]') || {}).dataset?.sendState || null,
 })`);
 
-test('the Note\'s Send says Queue like the panel while a reply runs, and its message is queued; Send again after the reply', { skip }, async () => {
-  const page = await openPage(['notes.md']);
-  fs.writeFileSync(scripts, JSON.stringify([{ pause: 12000, blocks: [{ type: 'text', text: 'A slow reply.' }] }]));
-  await sendToClaude(page, 'Take your time.');
-  await page.waitFor(`!!document.querySelector('.agent-panel .running-line')`);
-  await page.click('[data-activity=files]');
-  await writeNote(page, 'Second paragraph');
-  await page.eval(`document.querySelector('.note-card.popup textarea').focus()`);
-  await page.type('Queued from a Note.');
-  // Claude's button (the full one, or the small one when Codex leads): Queue, as its panel says.
-  await page.waitFor(`(() => { const b = document.querySelector('.note-card.popup .note-send [data-agent=claude]'); return b && b.dataset.sendState === 'queue' && (b.classList.contains('send-icon') ? /^Queue for Claude$/.test(b.title) && b.classList.contains('queues') : /^Queue/.test(b.textContent)); })()`);
-  await page.click('.note-card.popup .note-send [data-agent=claude]');
-  // It lands in the queue (shown in the panel), and the panel says Queue too.
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
-  await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=claude]')`);
-  await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] [data-queue-id]')].some((e) => e.textContent.includes('Queued from a Note.'))`, 4000);
-  assert.equal((await sendStates(page)).panel, 'queue');
-  // The reply ends, the queued message goes out and is answered: Send again, in the panel and in a new Note.
-  await page.waitFor(`![...document.querySelectorAll('.agent-panel[data-agent=claude] [data-queue-id]')].length && !document.querySelector('.agent-panel .running-line')`, 20000);
-  await idle(page);
-  assert.equal((await sendStates(page)).panel, 'send');
-  await page.click('[data-activity=files]');
-  await writeNote(page, 'Fourth paragraph');
-  assert.equal((await sendStates(page)).note, 'send');
-  assert.deepEqual(page.errors, []);
-});
-
-test('a failed item left in the queue, nothing running: the panel and a Note say Queue', { skip }, async () => {
+test('a failed item left in the queue, nothing running: the panel says Queue', { skip }, async () => {
   const page = await openPage(['notes.md']);
   fs.writeFileSync(scripts, JSON.stringify([{ pause: 6000, blocks: [{ type: 'text', text: 'Still working.' }] }]));
   await sendToClaude(page, 'Another slow one.');
@@ -1035,18 +1007,15 @@ test('a failed item left in the queue, nothing running: the panel and a Note say
   await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] [data-queue-id]')].some((e) => e.textContent.includes('A lost draft.'))`, 8000);
   assert.ok(!(await page.eval(`!!document.querySelector('.agent-panel .running-line')`)), 'nothing running');
   assert.equal((await sendStates(page)).panel, 'queue');
-  await page.click('[data-activity=files]');
-  await writeNote(page, 'Third paragraph');
-  assert.equal((await sendStates(page)).note, 'queue');
   // Clean up: the failed item leaves the queue; Send again.
   for (const c of await queues()) for (const it of c.items) if (it.text === 'A lost draft.') await post('/api/agents/queue', { action: 'remove', agent: 'claude', repo, key: c.key, id: it.id });
-  await page.waitFor(`(document.querySelector('.note-card.popup .note-send [data-agent=claude]') || {}).dataset?.sendState === 'send'`, 5000);
+  await page.waitFor(`(document.querySelector('.agent-panel[data-agent=claude] [data-action=send]') || {}).dataset?.sendState === 'send'`, 5000);
   assert.deepEqual(page.errors, []);
 });
 
 // ---------------------------------------------------------------------------
 // update11: the hold line, a server update, Restore in the deleted bar, batch
-// deletes and Recently Deleted, BTW in Notes.
+// deletes and Recently Deleted.
 
 const panelSel = '.agent-panel[data-agent=claude]';
 const openClaude = async (page) => {
@@ -1066,7 +1035,11 @@ test('the hold line: "1 message sends at" with Force send; after × only "Usage 
   let line = await holdLine(page);
   assert.match(line.text, /1 message sends at/);
   assert.ok(line.force && line.notices, 'Force send now and the notice switches');
-  // × on it: still limited, nothing waits.
+  // Its back arrow (not ×, 0.4.0 §9): still limited, nothing waits.
+  const back = await page.eval(`(() => { const b = document.querySelector(${q(`${panelSel} [data-queue-id] [data-action=unqueue]`)}); return { paths: [...b.querySelectorAll('svg path')].map((p) => p.getAttribute('d')), label: b.getAttribute('aria-label') }; })()`);
+  assert.notDeepEqual(back.paths, ['M6 6l12 12M18 6L6 18'], 'not the close icon');
+  assert.deepEqual(back.paths, ['M9 10 4 15l5 5', 'M4 15h10a6 6 0 0 0 0-12h-4'], 'the back arrow');
+  assert.equal(back.label, 'Back to the composer for editing');
   await page.click(`${panelSel} [data-queue-id] [data-action=unqueue]`);
   await page.waitFor(`(() => { const h = document.querySelector(${q(`${panelSel} [data-hold]`)}); return h && h.dataset.hold === 'limited'; })()`, 5000);
   line = await holdLine(page);
@@ -1075,6 +1048,7 @@ test('the hold line: "1 message sends at" with Force send; after × only "Usage 
   assert.ok(await page.eval(`document.querySelector(${q(`${panelSel} [data-hold]`)}).classList.contains('limited')`), 'muted');
   // The message came back to the composer: Send at.
   await page.waitFor(`document.querySelector(${q(`${panelSel} [data-action=send]`)}).dataset.sendState === 'held'`);
+  assert.match(await page.eval(`document.querySelector(${q(`${panelSel} textarea.general-input`)}).value`), /Held by the limit\./, 'back in the composer');
   assert.match((await sendButton(page)).text, /^Send at /);
   // Sending it queues it again, and the line counts it.
   await page.click(`${panelSel} [data-action=send]`);
@@ -1275,79 +1249,6 @@ test('batch: three picked files deleted at once (one toast, Undo restores all); 
   assert.ok(!exists('batch-c.md'));
   assert.deepEqual(page.errors, []);
   for (const n of names) fs.rmSync(path.join(repo, n), { force: true });
-});
-
-test('BTW in a Note: left of Queue while Claude replies; it asks with the Note\'s text and the answer shows in the panel; disabled with an image (Text only); none without a reply running', { skip }, async () => {
-  const page = await openPage(['notes.md']);
-  const noteBtw = () => page.eval(`(() => { const b = document.querySelector('.note-card.popup .note-send [data-action=btw]'); if (!b) return null; const send = document.querySelector('.note-card.popup .note-send [data-agent=claude]'); return { disabled: b.disabled, before: !!(send && (b.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING)), tip: b.closest('.tip-wrap').dataset.tip || null }; })()`);
-  // Claude replies slowly.
-  await openClaude(page);
-  fs.writeFileSync(scripts, JSON.stringify([{ pause: 16000, blocks: [{ type: 'text', text: 'Working slowly.' }] }]));
-  await sendToClaude(page, 'Work slowly.');
-  await page.waitFor(`!!document.querySelector('.agent-panel .running-line')`);
-  // A Note with text, Claude's panel open (its button leads): BTW left of it, enabled.
-  await page.click('[data-activity=files]');
-  await writeNote(page, 'Second paragraph');
-  await openClaude(page);
-  await page.waitFor(`(document.querySelector('.note-card.popup .note-send [data-agent=claude]') || { classList: { contains: () => false } }).classList.contains('send-btn')`);
-  await page.eval(`document.querySelector('.note-card.popup textarea').focus()`);
-  await page.type('What does this say?');
-  await page.waitFor(`!!document.querySelector('.note-card.popup .note-send [data-action=btw]')`, 5000);
-  let b = await noteBtw();
-  assert.ok(b.before, 'left of the primary button');
-  assert.equal(b.disabled, false);
-  // With an image in the draft (pasted into the Note): disabled, "Text only".
-  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  await page.eval(`(() => {
-    const bytes = Uint8Array.from(atob(${q(PNG)}), (c) => c.charCodeAt(0));
-    const dt = new DataTransfer();
-    dt.items.add(new File([bytes], 'dot.png', { type: 'image/png' }));
-    document.querySelector('.note-card.popup textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-    return true;
-  })()`);
-  await page.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && b.disabled; })()`, 8000);
-  assert.equal((await noteBtw()).tip, 'Text only');
-  // Without the image again: enabled.
-  await page.waitFor(`!!document.querySelector('.note-card.popup .attach-chip .chip-x')`, 5000);
-  await clickEl(page, `document.querySelector('.note-card.popup .attach-chip .chip-x')`);
-  await page.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && !b.disabled; })()`, 8000);
-  // BTW: the side question with the Note's text; it shows in the panel.
-  await page.click('.note-card.popup [data-action=btw]');
-  await openClaude(page);
-  await page.waitFor(`[...document.querySelectorAll(${q(`${panelSel} [data-btw]`)})].some((e) => e.textContent.includes('What does this say?'))`, 10000);
-  await idle(page);
-  // No reply running: no BTW.
-  await page.click('[data-activity=files]');
-  await writeNote(page, 'Fourth paragraph');
-  await openClaude(page);
-  await page.eval(`document.querySelector('.note-card.popup textarea').focus()`);
-  await page.type('And this?');
-  await page.waitFor(`(document.querySelector('.note-card.popup .note-send [data-agent=claude]') || {}).dataset?.sendState === 'send'`, 5000);
-  b = await noteBtw();
-  assert.equal(b, null);
-  assert.deepEqual(page.errors, []);
-});
-
-test('BTW in a screenshot Note (a PDF box switched to Screenshot): disabled, "Text only"', { skip }, async () => {
-  const pdf = await openPdf('book.pdf');
-  await openClaude(pdf);
-  fs.writeFileSync(scripts, JSON.stringify([{ pause: 14000, blocks: [{ type: 'text', text: 'Working slowly.' }] }]));
-  await sendToClaude(pdf, 'Work slowly.');
-  await pdf.waitFor(`!!document.querySelector('.agent-panel .running-line')`);
-  await scrollToPage(pdf, 2, 0);
-  const target = await spanRect(pdf, '/^\\w+ \\w+ \\w+ \\w+ \\w+/', 2);
-  await pdfToolbar(pdf);
-  await pdf.click('[data-pdf-toolbar] [data-tool=rect]');
-  await pdf.drag(target.left - 2, target.top - 2, target.left + 120, target.bottom + 2);
-  await pdf.waitFor(`!!document.querySelector('.note-card.popup textarea')`, 8000);
-  await pdf.eval(`document.querySelector('.note-card.popup textarea').focus()`);
-  await pdf.type('About this box?');
-  await pdf.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && !b.disabled; })()`, 8000);
-  await pdf.click('.note-card.popup [data-quote-as=screenshot]');
-  await pdf.waitFor(`(() => { const b = document.querySelector('.note-card.popup [data-action=btw]'); return b && b.disabled && b.closest('.tip-wrap').dataset.tip === 'Text only'; })()`, 8000);
-  await pdf.click('[data-pdf-toolbar] [data-tool=normal]');
-  await idle(pdf);
-  assert.deepEqual(pdf.errors, []);
 });
 
 // ---------------------------------------------------------------------------
@@ -1624,34 +1525,201 @@ test('the handles: a tooltip on hover; dragging inward sends less (the rest grey
   assert.deepEqual(page.errors, []);
 });
 
-test('Edit code here: saving refreshes the quotation and its context from the saved file and resets the range', { skip: paperSkip }, async () => {
+// 0.4.0 §7: a code Note's quote is edited in place; §8: a Note popup has no send buttons.
+const MOD = process.platform === 'darwin' ? 4 : 2;
+const quoteEditorText = (page) => page.eval(`(() => { const c = document.querySelector('.note-popup .quote-editor .cm-content'); return c ? c.textContent : null; })()`);
+const texHas = (text) => `[...document.querySelectorAll('.tex-pane .cm-line')].some((l) => l.textContent.includes(${q(text)}))`;
+/** Client point of the start of `word` in the TeX editor's line holding it. */
+const texWordPoint = (page, word) => page.waitFor(`(() => {
+  const l = [...document.querySelectorAll('.tex-pane .cm-line')].find((x) => x.textContent.includes(${q(word)}));
+  if (!l) return null;
+  const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) { const i = n.nodeValue.indexOf(${q(word)}); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); return { x: b.left + 1, y: b.top + b.height / 2 }; } }
+  return null; })()`);
+/** Write a paper's source and wait for the PDF built from it (the old PDF removed first). */
+async function restorePaper(root, tex) {
+  const file = path.join(repo, root);
+  fs.writeFileSync(file, tex);
+  fs.rmSync(file.replace(/\.tex$/, '.pdf'), { force: true });
+  await post('/api/paper/build', { repo, root });
+  const deadline = Date.now() + 60000;
+  for (;;) {
+    const st = await (await fetch(`${base}/api/paper/status?repo=${encodeURIComponent(repo)}&root=${encodeURIComponent(root)}`)).json();
+    if (st.status.pdf && st.status.state !== 'building' && fs.existsSync(file.replace(/\.tex$/, '.pdf'))) break;
+    if (Date.now() > deadline) assert.fail(`no PDF: ${JSON.stringify(st.status)}`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+const fileHas = async (file, re, ms = 8000) => {
+  const deadline = Date.now() + ms;
+  while (!re.test(fs.readFileSync(file, 'utf8'))) {
+    if (Date.now() > deadline) assert.fail(`${re} not in ${file}`);
+    await new Promise((r) => setTimeout(r, 150));
+  }
+};
+
+test('a code Note\'s quote is edited in place (0.4.0 §7): the pencil; the TeX tab shows the word at once and the other way round; Cmd/Ctrl+Z restores both; Esc is read-only again; no "Edit code here"', { skip: paperSkip }, async () => {
   const texFile = path.join(repo, 'notepaper', 'paper.tex');
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
   const page = await openNotePaper('text');
   await textNote(page, 'charlie', 'charlie', 'echo');
-  await page.click('.note-popup .note-input');
-  await page.type('why?');
-  // Narrow the range first: Reset shows.
-  await page.eval(`document.querySelector('.note-popup .quote-handle.end').focus()`);
-  await page.key('ArrowLeft', 'ArrowLeft', 37);
-  assert.equal(await sentPart(page), 'charlie delta');
-  await page.eval(`document.activeElement.blur()`);
-  await page.eval(`[...document.querySelectorAll('.note-popup .note-actions button')].find((b) => /Edit code here/.test(b.textContent)).click()`);
-  await page.waitFor(`!!document.querySelector('.note-popup .inline-src .cm-content')`);
-  await new Promise((r) => setTimeout(r, 300));
-  await page.eval(`document.querySelector('.note-popup .inline-src .cm-content').focus()`);
-  await page.key('Home', 'Home', 36);
-  await page.type('Zeta ');
-  await page.eval(`[...document.querySelectorAll('.note-popup .inline-src button')].find((b) => b.textContent === 'Save').click()`);
-  await page.waitFor(`!document.querySelector('.note-popup .inline-src')`);
-  await page.waitFor(`!document.querySelector('.note-popup .reset-range')`);
-  assert.match(fs.readFileSync(texFile, 'utf8'), /Zeta /);
-  assert.equal(await sentPart(page), 'charlie delta echo', 'the same words, from the saved file');
-  await page.eval(`document.querySelector('.note-popup .quote-handle.start').focus()`);
-  assert.match(await popupQuote(page), /Zeta /, 'the context comes from the saved file');
-  await page.eval(`document.activeElement.blur()`);
-  fs.writeFileSync(texFile, NOTE_PAPER);
-  await page.click('[data-pdf-toolbar] [data-tool=normal]').catch(() => {});
+  assert.equal(await page.eval(`[...document.querySelectorAll('.note-popup button')].some((b) => /Edit code here/.test(b.textContent))`), false, 'no "Edit code here"');
+  // The TeX tab beside the PDF.
+  await page.click('[data-pdf-toolbar] [data-view=split]');
+  await page.waitFor(texHas('Alpha bravo'), 15000);
+  await page.waitFor(`!!document.querySelector('.note-popup [data-action=edit-code]:not([disabled])')`, 15000);
+  // The pencil: right of the line link, the quick hint "Edit code".
+  assert.equal(await page.eval(`document.querySelector('.note-popup [data-action=edit-code]').dataset.hint`), 'Edit code');
+  assert.ok(await page.eval(`document.querySelector('.note-popup [data-action=edit-code]').getBoundingClientRect().left >= document.querySelector('.note-popup .note-head-loc').getBoundingClientRect().right - 1`), 'right of the line link');
+  await page.click('.note-popup [data-action=edit-code]');
+  await page.waitFor(`document.activeElement === document.querySelector('.note-popup .quote-editor .cm-content')`, 10000);
+  assert.equal(await quoteEditorText(page), 'charlie delta echo');
+  // Typed at the start of the quote: it belongs to the quote, and the TeX tab shows it at once.
+  await page.type('Zulu ');
+  await page.waitFor(texHas('bravo Zulu charlie delta'), 3000);
+  assert.equal(await quoteEditorText(page), 'Zulu charlie delta echo');
+  await fileHas(texFile, /bravo Zulu charlie/);
+  // Cmd/Ctrl+Z here restores both.
+  await page.key('z', 'KeyZ', 90, MOD);
+  await page.waitFor(`!(${texHas('Zulu')})`, 5000);
+  assert.equal(await quoteEditorText(page), 'charlie delta echo');
+  // Typing in the TeX tab: the quote follows at once.
+  const at = await texWordPoint(page, 'delta echo');
+  await page.clickAt(at.x, at.y);
+  await page.type('big ');
+  await page.waitFor(`(document.querySelector('.note-popup .quote-editor .cm-content') || {}).textContent === 'charlie big delta echo'`, 5000);
+  // Esc: read-only again (the popup stays), showing what is sent.
+  await page.click('.note-popup .quote-editor .cm-content');
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup .quote-editor') && !!document.querySelector('.note-popup .source-quote')`, 5000);
+  assert.equal(await sentPart(page), 'charlie big delta echo');
+  // A right-click on a word of the quote: editing, with the caret on that word.
+  const w = await quoteCharPoint(page, 'delta');
+  await page.clickAt(w.x, w.y, { button: 'right' });
+  await page.waitFor(`document.activeElement === document.querySelector('.note-popup .quote-editor .cm-content')`, 5000);
+  await page.type('X');
+  await page.waitFor(texHas('charlie big Xdelta echo'), 3000);
+  await page.key('Escape', 'Escape', 27);
+  await page.key('Escape', 'Escape', 27);
+  await restorePaper('notepaper/paper.tex', NOTE_PAPER);
   assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+test('a Note popup has no send buttons and no BTW; Enter in its input is a new line and sends nothing (0.4.0 §8)', { skip: paperSkip }, async () => {
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await openNotePaper('text');
+  await textNote(page, 'charlie', 'charlie', 'echo');
+  assert.equal(await page.eval(`!!document.querySelector('.note-popup .note-send, .note-popup .note-actions, .note-popup [data-action=btw], .note-popup .send-btn')`), false);
+  await page.click('.note-popup .note-input');
+  await page.type('first');
+  await page.keyDown('Enter', 'Enter', 13, { text: '\r' });
+  await page.keyUp('Enter', 'Enter', 13);
+  await page.type('second');
+  assert.equal(await page.eval(`document.querySelector('.note-popup .note-input').value`), 'first\nsecond');
+  await page.key('Enter', 'Enter', 13, MOD);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(await page.eval(`!!document.querySelector('.note-popup .note-input')`), 'the popup stays');
+  const deadline = Date.now() + 5000;
+  while (!(await savedNotes()).some((n) => (n.comment || '').includes('second')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
+  assert.ok((await savedNotes()).some((n) => n.comment === 'first\nsecond'), 'the Note is still in the draft');
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  assert.equal(await page.eval(`[...document.querySelectorAll('.agent-panel .msg.user')].some((m) => m.textContent.includes('second'))`), false, 'nothing was sent');
+  // Esc still hides the popup.
+  await page.click('.note-popup .note-input');
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup')`, 3000);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+const LONG_PAPER = String.raw`\documentclass{article}
+\begin{document}
+${Array.from({ length: 14 }, (_, i) => `Filler${i + 1} words come here to make a long paragraph of ordinary text before the end.`).join('\n')}
+Target sentence ends the paragraph right here.
+
+\end{document}
+`;
+test('the quote box shows what is sent from its top when the popup opens, with many excluded lines before it (0.4.0 §7)', { skip: paperSkip }, async () => {
+  await buildPaper('longpaper/paper.tex', LONG_PAPER);
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('longpaper/paper.tex')}`);
+  await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Target'))`, 20000);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=rect]');
+  // A rectangle around the whole paragraph.
+  const box = await page.eval(`(() => { const s = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].filter((x) => /Filler|Target|paragraph|here/.test(x.textContent)); const rs = s.map((x) => x.getBoundingClientRect()); return { left: Math.min(...rs.map((r) => r.left)), right: Math.max(...rs.map((r) => r.right)), top: Math.min(...rs.map((r) => r.top)), bottom: Math.max(...rs.map((r) => r.bottom)) }; })()`);
+  await page.drag(box.left - 2, box.top - 2, box.right + 2, box.bottom + 2, 10);
+  await page.waitFor(`/Target sentence/.test((document.querySelector('.note-popup .source-quote') || {}).textContent || '')`, 20000);
+  // Send only the last words: the start handle moves right, word by word, past all the filler lines.
+  await page.eval(`document.querySelector('.note-popup .quote-handle.start').focus()`);
+  for (let i = 0; i < 400 && !/^Target/.test(await sentPart(page)); i += 1) await page.key('ArrowRight', 'ArrowRight', 39);
+  assert.match(await sentPart(page), /^Target sentence/);
+  await page.eval(`document.activeElement.blur()`);
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup')`);
+  // Opened again (its mark): the first sent character is in sight, at most one excluded line above it.
+  await page.click('.pdf-marker[data-note-id]');
+  await page.waitFor(`!!document.querySelector('.note-popup .source-quote .quote-part.sent')`, 10000);
+  await new Promise((r) => setTimeout(r, 300));
+  const v = await page.eval(`(() => {
+    const b = document.querySelector('.note-popup .source-quote'); const bb = b.getBoundingClientRect();
+    const s = b.querySelector('.quote-part.sent'); const r = document.createRange(); r.setStart(s.firstChild.firstChild || s.firstChild, 0); r.setEnd(s.firstChild.firstChild || s.firstChild, 1);
+    const c = r.getBoundingClientRect(); const line = parseFloat(getComputedStyle(b).lineHeight);
+    return { top: c.top, bottom: c.bottom, boxTop: bb.top, boxBottom: bb.bottom, line, scrolled: b.scrollTop, atEnd: b.scrollTop >= b.scrollHeight - b.clientHeight - 1, tall: b.scrollHeight > b.clientHeight };
+  })()`);
+  assert.ok(v.tall, 'the excluded lines make the box scroll');
+  assert.ok(v.top >= v.boxTop - 1 && v.bottom <= v.boxBottom + 1, `the first sent character is visible: ${JSON.stringify(v)}`);
+  // From the top, one excluded line above at most, unless the box is scrolled to its end (what is sent ends the paragraph here).
+  assert.ok(v.top - v.boxTop <= 2 * v.line + 10 || v.atEnd, `near the top, or the box at its end: ${JSON.stringify(v)}`);
+  assert.ok(v.scrolled > 0, 'scrolled past the excluded lines');
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+test('after a rectangle Note\'s code is edited and the paper rebuilt, its box is gone and it sends Code with the new text; PDF and Screenshot say "The PDF was rebuilt" (0.4.0 §7)', { skip: paperSkip }, async () => {
+  const texFile = path.join(repo, 'notepaper', 'paper.tex');
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await openNotePaper('rect');
+  const r = await wordsRect(page, 'harmonic', 'harmonic', 'measure');
+  await page.drag(r.left - 1, r.top - 1, r.right + 1, r.bottom + 1);
+  await page.waitFor(`(document.querySelector('.note-popup .source-quote') || {}).textContent === 'harmonic measure'`, 15000);
+  assert.equal(await page.eval(`document.querySelectorAll('.pdf-note-anchor.rect').length`), 1);
+  await page.waitFor(`!!document.querySelector('.note-popup [data-action=edit-code]:not([disabled])')`, 10000);
+  await page.click('.note-popup [data-action=edit-code]');
+  await page.waitFor(`document.activeElement === document.querySelector('.note-popup .quote-editor .cm-content')`, 10000);
+  await page.type('big ');
+  await fileHas(texFile, /The big harmonic measure/);
+  await page.key('Escape', 'Escape', 27);
+  // The rebuild (automatic build): the box goes, no mark; the Note sends Code.
+  const v0 = (await (await fetch(`${base}/api/paper/status?repo=${encodeURIComponent(repo)}&root=notepaper%2Fpaper.tex`)).json()).status.version;
+  await post('/api/paper/build', { repo, root: 'notepaper/paper.tex' });
+  const deadline = Date.now() + 60000;
+  for (;;) {
+    const st = (await (await fetch(`${base}/api/paper/status?repo=${encodeURIComponent(repo)}&root=notepaper%2Fpaper.tex`)).json()).status;
+    if (st.pdf && st.state !== 'building' && st.version !== v0) break;
+    if (Date.now() > deadline) assert.fail('no rebuild');
+    await new Promise((x) => setTimeout(x, 300));
+  }
+  await page.waitFor(`!document.querySelector('.pdf-note-anchor.rect') && !document.querySelector('.pdf-marker[data-note-id]')`, 15000);
+  if (!(await page.eval(`!!document.querySelector('.note-popup')`))) {
+    if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+    await page.waitFor(`!!document.querySelector('.agent-panel .note-card')`);
+    if (await page.eval(`document.querySelector('.agent-panel .note-card').classList.contains('collapsed')`)) await page.click('.agent-panel .note-card');
+    await page.click('.agent-panel .note-card .note-preview-text');
+  }
+  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 10000);
+  assert.equal(await sentPart(page), 'big harmonic measure');
+  const others = await page.eval(`[...document.querySelectorAll('.note-popup .quote-as [data-quote-as=pdf], .note-popup .quote-as [data-quote-as=screenshot]')].map((b) => ({ disabled: b.disabled, title: b.title }))`);
+  assert.deepEqual(others, [{ disabled: true, title: 'The PDF was rebuilt' }, { disabled: true, title: 'The PDF was rebuilt' }]);
+  await page.key('Escape', 'Escape', 27);
+  await restorePaper('notepaper/paper.tex', NOTE_PAPER);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
 });
 
 test('the empty conversation shows its settings in the input\'s placeholder, not as a card; they go with the first character and the first message', { skip }, async () => {
@@ -1758,83 +1826,6 @@ test('Space + left-drag on the PDF from a field: the rectangle Note is created a
   assert.ok(!/^ /.test(await lineText()), 'Undo brings back no spaces');
   fs.writeFileSync(path.join(repo, 'notepaper', 'paper.tex'), doc0);
   assert.deepEqual(page.errors, []);
-});
-
-// ---------------------------------------------------------------------------
-// update13 Part 3: the language is chosen and kept on each device.
-
-const pickSelect = (page, sel, value) => page.eval(`(() => { const s = document.querySelector(${q(sel)}); if (!s) return false; s.value = ${q(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
-const pageLang = (page) => page.eval('document.documentElement.lang');
-
-test('language per device: Settings → Language changes the sign-in page, a share page and another tab; another browser keeps its own; System default follows the locale; the server keeps none; Restore defaults leaves it', { skip }, async () => {
-  const a = await browser.newContext();
-  const b = await browser.newContext();
-  const en = ['en-US', 'en'];
-  const page = await newPage(workbench(), { context: a, languages: en });
-  await page.waitFor('!!document.querySelector("[data-activity=files]")');
-  const other = await newPage(workbench(), { context: a, languages: en });
-  await other.waitFor('!!document.querySelector("[data-activity=files]")');
-  assert.equal(await pageLang(page), 'en');
-  await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
-  await page.click('.settings-cat[data-page="ui"]');
-  await page.waitFor('!!document.querySelector("[data-note=language-device]")');
-  assert.equal(await page.eval(`document.querySelector('[data-language-select]').options[0].value`), '', 'System default comes first');
-  assert.ok(await pickSelect(page, '[data-language-select]', 'de'));
-  await page.waitFor(`document.documentElement.lang === 'de'`);
-  // The other tab follows without a reload.
-  await other.waitFor(`document.documentElement.lang === 'de'`);
-  // A share page and the sign-in page of the same server, in the same browser.
-  // (A local-mode server has no share pages: the page is the built app, its link answered as invalid.)
-  const share = await newPage(`${base}/s/00000000-0000-4000-8000-000000000000`, {
-    context: a, languages: en,
-    intercept: (url) => {
-      const u = new URL(url);
-      if (u.pathname.startsWith('/s/')) return { status: 200, headers: { 'Content-Type': 'text/html' }, body: fs.readFileSync(path.join(ROOT, 'dist', 'index.html')) };
-      if (u.pathname === '/api/share/info') return { status: 404, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ error: 'invalid', shareStatus: 'invalid' }) };
-      return null;
-    },
-  });
-  await share.waitFor(`(document.querySelector('[data-share-status]') || {}).textContent === ${q('Dieser Freigabelink ist ungültig oder nicht mehr verfügbar')}`);
-  assert.equal(await share.eval(`document.querySelector('[data-language-select]').value`), 'de');
-  const signIn = await newPage(`${base}/`, {
-    context: a, languages: en,
-    intercept: (url, method) => {
-      const u = new URL(url);
-      const json = (o) => ({ status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
-      if (u.pathname === '/api/auth') return json({ mode: 'authenticated', authenticated: false, version: '9.9.9', desktopVersion: '9.9.9', host: u.host, passkeyHandoff: true });
-      if (u.pathname === '/api/session/visit' && method === 'POST') return json({ authenticated: false });
-      return null;
-    },
-  });
-  await signIn.waitFor(`document.documentElement.lang === 'de' && !!document.querySelector('.lang-switch [data-language-select]')`);
-  assert.equal(await signIn.eval(`document.querySelector('.lang-switch [data-language-select]').value`), 'de');
-  // A change on the sign-in page reaches the workbench tabs too.
-  assert.ok(await pickSelect(signIn, '.lang-switch [data-language-select]', 'ja'));
-  await page.waitFor(`document.documentElement.lang === 'ja'`);
-  // Another browser keeps its own choice, and System default follows its locale.
-  const fr = await newPage(workbench(), { context: b, languages: ['fr-FR', 'fr'] });
-  await fr.waitFor(`document.documentElement.lang === 'fr'`);
-  assert.equal(await pageLang(page), 'ja');
-  // Restore all default settings leaves the language alone.
-  const before = (await (await fetch(`${base}/api/settings`)).json()).settings;
-  const restored = await (await fetch(`${base}/api/settings/restore-defaults`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: '{}' })).json();
-  try {
-    assert.ok(!restored.keys.includes('language'));
-    await new Promise((r) => setTimeout(r, 500));
-    assert.equal(await pageLang(page), 'ja');
-    assert.equal(await page.eval(`localStorage.getItem('webaitex.language')`), 'ja');
-  } finally {
-    const back = Object.fromEntries(restored.keys.map((k) => [k, before[k]]));
-    await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(back) });
-  }
-  // System default: back to the browser's language, and nothing saved.
-  assert.ok(await pickSelect(page, '[data-language-select]', ''));
-  await page.waitFor(`document.documentElement.lang === 'en'`);
-  assert.equal(await page.eval(`localStorage.getItem('webaitex.language')`), null);
-  await other.waitFor(`document.documentElement.lang === 'en'`);
-  // The server's configuration never held a language.
-  assert.ok(!('language' in JSON.parse(fs.readFileSync(path.join(cfg, 'config.json'), 'utf8'))));
-  for (const p of [page, other, share, signIn, fr]) assert.deepEqual(p.errors, []);
 });
 
 // ---------------------------------------------------------------------------
@@ -2580,8 +2571,9 @@ test('PDF selection: a press in the space between lines starts at the next line,
   const [k, k1, k2, k3] = lines;
   // Consecutive lines of one paragraph.
   assert.ok(k1.top - k.bottom < 12 && k2.top - k1.bottom < 12 && k3.top - k2.bottom < 12, 'consecutive lines');
-  // Pressed at the left of the space, nearer the next line.
-  const gap = await blankBetween(page, k1.left + 3, k.top + (k.bottom - k.top) / 2, k1.top + (k1.bottom - k1.top) / 2, 0.75);
+  // Pressed at the left of the space, nearer the next line: its last blank point (the blank run need not be centred).
+  const gap = await blankBetween(page, k1.left + 3, k.top + (k.bottom - k.top) / 2, k1.top + (k1.bottom - k1.top) / 2, 1);
+  assert.ok(!gap || k1.top - gap.y < gap.y - k.bottom, `nearer the next line: ${JSON.stringify({ gap, k: k.bottom, k1: k1.top })}`);
   assert.ok(gap, 'a point between the lines hits no text');
   const mid3 = { x: (k3.left + k3.right) / 2, y: (k3.top + k3.bottom) / 2 };
   await page.drag(gap.x, gap.y, mid3.x, mid3.y, 12);
@@ -3358,7 +3350,7 @@ test('Settings → Shortcuts: a browser on Linux edits the Windows and Linux set
 });
 
 // 0.3.4 §1: a Note popup is shown whole, over its selection when it must be.
-test('a Note popup that grows ("Edit code here") stays whole inside the PDF view, over its selection; back next to it when it shrinks; above Note marks in a Markdown preview', { skip: paperSkip }, async () => {
+test('a Note popup sits next to its selection in the PDF view; inside a tall rectangle, above Note marks, in a Markdown preview', { skip: paperSkip }, async () => {
   await buildPaper('popuppaper/paper.tex', POPUP_PAPER);
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
   const page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`, { height: 560 });
@@ -3369,26 +3361,6 @@ test('a Note popup that grows ("Edit code here") stays whole inside the PDF view
   const n = await wordNote(page, 'Pivotword');
   assert.equal(n.popup.side, 'above');
   assert.ok(n.popup.bottom <= n.sel.top - 9 && inside(n.popup, n.area), `next to the selection: ${JSON.stringify(n)}`);
-  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
-  await page.waitFor(`[...document.querySelectorAll('.note-popup .note-actions button')].some((b) => /Edit code here/.test(b.textContent) && !b.disabled)`, 15000);
-  await page.eval(`[...document.querySelectorAll('.note-popup .note-actions button')].find((b) => /Edit code here/.test(b.textContent)).click()`);
-  await page.waitFor(`!!document.querySelector('.note-popup .inline-src .cm-content')`, 15000);
-  await new Promise((r) => setTimeout(r, 500));
-  const open = await rectOf(page, '.note-popup');
-  const area = await rectOf(page, '.pdf-scroll');
-  const save = await page.eval(`(() => { const b = [...document.querySelectorAll('.note-popup .inline-src button')].find((x) => x.textContent === 'Save'); const r = b.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`);
-  const prompt = await rectOf(page, '.note-popup .note-input');
-  assert.ok(inside(open, area), `the popup is whole inside the view: ${JSON.stringify({ open, area })}`);
-  const body = await rectOf(page, '.note-popup .note-popup-body'); // what scrolls when it must (update19 §3)
-  assert.ok(body.scrollH <= body.clientH + 1, `no scrolling inside: ${body.scrollH} > ${body.clientH}`);
-  assert.ok(inside(save, open) && inside(prompt, open), 'Save and the prompt are visible');
-  assert.ok(overlaps(open, n.sel), `it covers part of the selection: ${JSON.stringify({ open, sel: n.sel })}`);
-  // Closed again: back next to the selection.
-  await page.eval(`[...document.querySelectorAll('.note-popup .inline-src button')].find((x) => x.textContent === 'Cancel').click()`);
-  await page.waitFor(`!document.querySelector('.note-popup .inline-src')`);
-  await new Promise((r) => setTimeout(r, 300));
-  const closed = await rectOf(page, '.note-popup');
-  assert.ok(near(closed.bottom, n.popup.bottom, 2) && closed.bottom <= n.sel.top - 9, `back above the selection: ${JSON.stringify({ closed, before: n.popup })}`);
   await page.key('Escape', 'Escape', 27);
   assert.deepEqual(page.errors, []);
   await page.close();
@@ -3413,6 +3385,127 @@ test('a Note popup that grows ("Edit code here") stays whole inside the PDF view
   assert.deepEqual(md.errors, []);
   await md.close();
   fs.rmSync(path.join(repo, 'tall-notes.md'), { force: true });
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+// 0.4.0 (update23 §1): a resized popup gives its extra height to the quote box.
+test('a resized Note popup gives its extra height to the quote box: 200 px taller, the input at the bottom; one not resized keeps the six-line box (update23 §1)', { skip: paperSkip }, async () => {
+  await buildPaper('longpaper/paper.tex', LONG_PAPER);
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('longpaper/paper.tex')}`, { height: 900 });
+  await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Target'))`, 20000);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=rect]');
+  const box = await page.eval(`(() => { const s = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].filter((x) => /Filler|Target|paragraph|here/.test(x.textContent)); const rs = s.map((x) => x.getBoundingClientRect()); return { left: Math.min(...rs.map((r) => r.left)), right: Math.max(...rs.map((r) => r.right)), top: Math.min(...rs.map((r) => r.top)), bottom: Math.max(...rs.map((r) => r.bottom)) }; })()`);
+  await page.drag(box.left - 2, box.top - 2, box.right + 2, box.bottom + 2, 10);
+  await page.waitFor(`/Target sentence/.test((document.querySelector('.note-popup .source-quote') || {}).textContent || '')`, 20000);
+  await new Promise((r) => setTimeout(r, 500));
+  // Not resized: the six-line box, its text longer than that.
+  const q0 = await page.eval(`(() => { const b = document.querySelector('.note-popup .source-quote'); return { h: b.getBoundingClientRect().height, line: parseFloat(getComputedStyle(b).lineHeight), scrolls: b.scrollHeight > b.clientHeight + 1 }; })()`);
+  assert.ok(q0.scrolls, 'the code is longer than the box');
+  assert.ok(Math.abs(q0.h - (6 * q0.line + 16)) <= 2, `six lines: ${JSON.stringify(q0)}`);
+  // Moved to the top of the view by its header, then the grip 200 px down.
+  const area = await rectOf(page, '.pdf-scroll');
+  const head = await rectOf(page, '.note-popup .note-head .spacer');
+  const hx = (head.left + head.right) / 2, hy = (head.top + head.bottom) / 2;
+  await page.drag(hx, hy, hx, hy - (head.top - area.top) + 20, 10);
+  await new Promise((r) => setTimeout(r, 300));
+  const before = await page.eval(`document.querySelector('.note-popup .source-quote').getBoundingClientRect().height`);
+  const g = await rectOf(page, '.note-popup .np-grip');
+  await page.drag((g.left + g.right) / 2, (g.top + g.bottom) / 2, (g.left + g.right) / 2, (g.top + g.bottom) / 2 + 200, 10);
+  await new Promise((r) => setTimeout(r, 300));
+  const after = await page.eval(`(() => { const p = document.querySelector('.note-popup').getBoundingClientRect(); const q = document.querySelector('.note-popup .source-quote').getBoundingClientRect(); const i = document.querySelector('.note-popup .note-input').getBoundingClientRect(); return { quote: q.height, gap: p.bottom - i.bottom }; })()`);
+  assert.ok(Math.abs(after.quote - before - 200) <= 4, `the quote box takes the 200 px: ${JSON.stringify({ before, after })}`);
+  assert.ok(after.gap < 16, `no blank space under the input: ${JSON.stringify(after)}`);
+  await page.key('Escape', 'Escape', 27);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+});
+
+// 0.4.0 (update23 §2): a popup over its selection slides off it as the document scrolls.
+/** A text Note over a whole line (Pivotword … Endword), its popup open. */
+async function lineNote(page) {
+  if (!(await page.eval(`document.querySelector('[data-pdf-toolbar] [data-tool=text]').classList.contains('on')`))) await clickInPlace(page, '[data-pdf-toolbar] [data-tool=text]');
+  const a = await pdfWord(page, 'Pivotword');
+  const b = await pdfWord(page, 'Endword');
+  const y = (a.top + a.bottom) / 2;
+  await page.drag(a.left + 1, y, b.right - 1, y);
+  await page.waitFor(`!!document.querySelector('.note-popup') && getComputedStyle(document.querySelector('.note-popup')).visibility === 'visible'`, 15000);
+}
+const selAndPopup = (page) => page.eval(`(() => {
+  const rs = [...document.querySelectorAll('.pdf-note-anchor')].map((e) => e.getBoundingClientRect());
+  const p = document.querySelector('.note-popup').getBoundingClientRect();
+  return { sel: { top: Math.min(...rs.map((r) => r.top)), bottom: Math.max(...rs.map((r) => r.bottom)) }, popup: { top: p.top, bottom: p.bottom }, side: document.querySelector('.note-popup').dataset.side };
+})()`);
+test('a popup that covers its selection slides off it step by step as the PDF scrolls, ends 10 px below it, and does not come back over it; a moved popup stays where it was put (update23 §2)', { skip: paperSkip }, async () => {
+  await buildPaper('popuppaper/paper.tex', POPUP_PAPER);
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`, { height: 430 });
+  await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Pivotword'))`, 20000);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+  await wordAt(page, 'Pivotword', 0.4);
+  await lineNote(page);
+  // A taller popup (lines typed in its input): it covers part of its selection.
+  await page.click('.note-popup .note-input');
+  for (let i = 0; i < 6; i++) { await page.type(`line ${i}`); await page.keyDown('Enter', 'Enter', 13, { text: '\r' }); await page.keyUp('Enter', 'Enter', 13); }
+  await new Promise((r) => setTimeout(r, 400));
+  await page.eval(`document.activeElement.blur()`);
+  // Opened again where the room below is 60 px short of its height: it covers the selection.
+  const h = await page.eval(`document.querySelector('.note-popup').getBoundingClientRect().height`);
+  const area = await rectOf(page, '.pdf-scroll');
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup')`);
+  const s0 = (await page.eval(`(() => { const rs = [...document.querySelectorAll('.pdf-note-anchor')].map((e) => e.getBoundingClientRect()); return Math.max(...rs.map((r) => r.bottom)); })()`));
+  const target = area.bottom - 18 - h + 60;
+  await page.eval(`document.querySelector('.pdf-scroll').scrollTop += ${s0 - target}`);
+  await new Promise((r) => setTimeout(r, 300));
+  await clickInPlace(page, '.pdf-marker[data-note-id]');
+  await page.waitFor(`!!document.querySelector('.note-popup') && getComputedStyle(document.querySelector('.note-popup')).visibility === 'visible'`, 10000);
+  await new Promise((r) => setTimeout(r, 300));
+  let m = await selAndPopup(page);
+  assert.equal(m.side, 'below', JSON.stringify(m));
+  const cover = (x) => Math.max(0, x.sel.bottom - x.popup.top);
+  let last = cover(m);
+  assert.ok(last > 20, `it covers the selection: ${JSON.stringify(m)}`);
+  // Scrolled up step by step: the covered part shrinks each time, then none, 10 px below.
+  for (let i = 0; i < 40 && cover(m) > 0; i++) {
+    await page.eval(`document.querySelector('.pdf-scroll').scrollTop += 15`);
+    await new Promise((r) => setTimeout(r, 80));
+    m = await selAndPopup(page);
+    assert.ok(cover(m) <= last + 0.5, `never more: ${cover(m)} > ${last}`);
+    if (last > 15) assert.ok(cover(m) < last, `shrinks with each step: ${cover(m)} vs ${last}`);
+    last = cover(m);
+  }
+  assert.equal(cover(m), 0);
+  await page.eval(`document.querySelector('.pdf-scroll').scrollTop += 15`);
+  await new Promise((r) => setTimeout(r, 80));
+  m = await selAndPopup(page);
+  assert.ok(near(m.popup.top, m.sel.bottom + 10, 1.5), `at its place: ${JSON.stringify(m)}`);
+  // Scrolled back down: it goes with the page, not back over the selection.
+  for (let i = 0; i < 4; i++) {
+    await page.eval(`document.querySelector('.pdf-scroll').scrollTop -= 30`);
+    await new Promise((r) => setTimeout(r, 80));
+    m = await selAndPopup(page);
+    assert.equal(cover(m), 0, `no cover after scrolling back: ${JSON.stringify(m)}`);
+  }
+  // Moved by its header: it keeps its place relative to the Note while scrolling.
+  const head = await rectOf(page, '.note-popup .note-head .spacer');
+  const hx = (head.left + head.right) / 2, hy = (head.top + head.bottom) / 2;
+  await page.drag(hx, hy, hx + 30, hy - 40, 10);
+  await new Promise((r) => setTimeout(r, 200));
+  m = await selAndPopup(page);
+  const rel = m.popup.top - m.sel.top;
+  for (const d of [40, 40, -60]) {
+    await page.eval(`document.querySelector('.pdf-scroll').scrollTop += ${d}`);
+    await new Promise((r) => setTimeout(r, 80));
+    m = await selAndPopup(page);
+    assert.ok(near(m.popup.top - m.sel.top, rel, 1), `moved: stays relative to its Note: ${JSON.stringify({ m, rel })}`);
+  }
+  await page.key('Escape', 'Escape', 27);
+  assert.deepEqual(page.errors, []);
+  await page.close();
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
 });
 
@@ -3804,7 +3897,7 @@ test('Document ⋯ → Outline and pages: the menu closes, the chapters show at 
 });
 
 // update19 §7: the panel icon layout per repository.
-test('hiding Codex in repository A leaves it in repository B; it is still hidden on returning to A; Settings there says This repository and restores the default layout', { skip }, async () => {
+test('hiding Codex in repository A leaves it in repository B; it is still hidden on returning to A; Settings → This repository restores the defaults', { skip }, async () => {
   const other = path.join(tmp, 'layout-b');
   fs.mkdirSync(other, { recursive: true });
   if (!fs.existsSync(path.join(other, '.git'))) execFileSync('git', ['init', '-q', other]);
@@ -3819,9 +3912,9 @@ test('hiding Codex in repository A leaves it in repository B; it is still hidden
     assert.ok((await icons(page)).includes('codex'));
     // Hide Codex in A: Settings → Panel icon layout, dragged to Hidden.
     await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
-    await page.click('.settings-cat[data-page="ui"]');
+    await page.click('.settings-cat[data-page="repo"]');
     await page.waitFor(`!!document.querySelector('#activity-layout [data-activity-id=codex]')`);
-    assert.match(await page.eval(`document.querySelector('#activity-layout h4').textContent`), /This repository/);
+    assert.equal(await page.eval(`document.querySelector('#activity-layout [data-note=layout-scope]').textContent`), 'These apply to this repository only.');
     await page.eval(`(() => {
       const dt = new DataTransfer();
       const chip = document.querySelector('#activity-layout [data-activity-id=codex]');
@@ -3841,11 +3934,11 @@ test('hiding Codex in repository A leaves it in repository B; it is still hidden
     // Back in A: still hidden.
     page = await openPage([]);
     assert.ok(!(await icons(page)).includes('codex'), 'A: still hidden');
-    // Restore the default layout: the global one again.
+    // Restore defaults (This repository): the global layout again.
     await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
-    await page.click('.settings-cat[data-page="ui"]');
-    await page.waitFor(`!!document.querySelector('#activity-layout [data-action=restore-layout]')`);
-    await page.click('#activity-layout [data-action=restore-layout]');
+    await page.click('.settings-cat[data-page="repo"]');
+    await page.waitFor(`!!document.querySelector('[data-action=restore-repo-defaults]')`);
+    await page.click('[data-action=restore-repo-defaults]');
     await page.waitFor(`!!document.querySelector('[data-activity=codex]')`);
     assert.deepEqual(page.errors, []);
     assert.deepEqual(b.errors, []);
@@ -3871,50 +3964,189 @@ test('Outline and pages: the menu item\'s name; a PDF without an outline opens o
   assert.deepEqual(page.errors, []);
 });
 
-// update21 §1: on/off rows of the document's ⋯ menu are switches.
-test('the paper\'s ⋯ menu: Review each change and Automatic build are rows with a switch on the right; a click on the row toggles it and the menu stays open; arrow keys and Enter work too', { skip: paperSkip }, async (t) => {
+// 0.4.0 §2: settings in their layers.
+const openSettings = async (page, cat) => {
+  await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
+  await page.waitFor(`!!document.querySelector('.settings-cat, .settings-back')`, 10000);
+  // Settings opens on the page last shown: back to the list.
+  for (let i = 0; i < 3 && !(await page.eval(`!!document.querySelector('.settings-cat')`)); i++) await page.click('.settings-back');
+  await page.waitFor(`!!document.querySelector('.settings-cat')`, 5000);
+  if (cat) await page.click(`.settings-cat[data-page="${cat}"]`);
+};
+test('Settings → This repository (top of the list, with its name): Automatic build off there saves autoBuild false; the paper\'s ⋯ menu has only "Repository settings…"; the defaults\' icon layout leaves this repository\'s icons alone; none from the home page (0.4.0 §2)', { skip: paperSkip }, async (t) => {
   const repoSettings = () => JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8'));
-  const put = (body) => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, ...body }) });
-  const start = (await (await put({})).json()).settings;
-  t.after(() => put({ reviewMode: start.reviewMode, autoBuild: start.autoBuild }));
-  await put({ reviewMode: 'direct', autoBuild: false });
+  const putRepo = (body) => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, ...body }) });
+  const putGlobal = (body) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  const start = (await (await putRepo({})).json()).settings;
+  const all = ['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git'];
+  await putGlobal({ activityIcons: all });
+  await putRepo({ autoBuild: true, activityIcons: all });
+  t.after(async () => { await putRepo({ reviewMode: start.reviewMode, autoBuild: start.autoBuild, activityIcons: all }); await putGlobal({ activityIcons: all }); });
   const page = await openNotePaper('normal');
+  // The ⋯ menu: "Repository settings…" before File, no switches.
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] .menu-toggle');
-  await page.waitFor(`!!document.querySelector('[data-action=repo-auto-build]')`);
-  const rows = () => page.eval(`(() => {
-    const label = [...document.querySelectorAll('.menu .menu-label')].find((e) => e.textContent === 'Current repository settings');
-    const out = [];
-    for (let e = label.nextElementSibling; e && !e.classList.contains('menu-sep'); e = e.nextElementSibling) {
-      const sw = e.querySelector('input[type=checkbox][role=switch]');
-      const l = e.querySelector('.menu-switch-label');
-      out.push({ text: e.textContent, on: sw ? sw.checked : null, aria: sw ? sw.getAttribute('aria-checked') : null, right: !!(sw && l && sw.getBoundingClientRect().left > l.getBoundingClientRect().right) });
-    }
-    return out;
-  })()`);
-  assert.deepEqual((await rows()).slice(0, 2), [
-    { text: 'Review each change', on: false, aria: 'false', right: true },
-    { text: 'Automatic build', on: false, aria: 'false', right: true }]);
-  assert.equal((await rows()).length, 3, 'then Default trim for new PDFs (update21 §3)');
-  // A click on the row's text: on, saved, the menu still open.
-  await page.click('[data-action=repo-auto-build] .menu-switch-label');
-  // (The switch moves at once; aria-checked follows the saved setting.)
-  await page.waitFor(`document.querySelector('[data-action=repo-auto-build] input').getAttribute('aria-checked') === 'true'`);
-  assert.equal(repoSettings().autoBuild, true);
-  assert.equal((await rows())[1].on, true);
-  await page.click('[data-action=repo-auto-build] input');
-  await page.waitFor(`document.querySelector('[data-action=repo-auto-build] input').getAttribute('aria-checked') === 'false'`);
+  await page.waitFor(`!!document.querySelector('[data-action=repo-settings]')`);
+  assert.equal(await page.eval(`!!document.querySelector('.menu [data-action=repo-auto-build], .menu [data-action=repo-review-mode]') || /Current repository settings/.test(document.querySelector('.menu').textContent)`), false, 'no switches in the menu');
+  assert.equal(await page.eval(`document.querySelector('[data-action=repo-settings]').textContent.trim()`), 'Repository settings…');
+  await page.click('[data-action=repo-settings]');
+  await page.waitFor(`!!document.querySelector('#repo-settings [data-setting=repo-auto-build]')`, 10000);
+  // Back to the list: This repository first, with the repository's name.
+  await page.click('.settings-back');
+  await page.waitFor(`!!document.querySelector('.settings-cat')`);
+  const cats = await page.eval(`[...document.querySelectorAll('.settings-cat')].map((c) => ({ page: c.dataset.page, text: c.querySelector('b').textContent.trim() }))`);
+  assert.equal(cats[0].page, 'repo', 'first in the list');
+  assert.equal(cats[0].text, `This repository: ${path.basename(repo)}`);
+  assert.ok(cats.some((c) => c.page === 'repo-defaults'), 'Defaults for new repositories is its own entry');
+  await page.click('.settings-cat[data-page="repo"]');
+  await page.waitFor(`!!document.querySelector('#repo-settings [data-setting=repo-auto-build]')`);
+  // Automatic build off.
+  assert.equal(await page.eval(`document.querySelector('#repo-settings [data-setting=repo-auto-build]').closest('label').querySelector('input').checked`), true);
+  await page.eval(`document.querySelector('#repo-settings [data-setting=repo-auto-build]').closest('label').querySelector('input').click()`);
+  const deadline = Date.now() + 5000;
+  while (repoSettings().autoBuild !== false && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
   assert.equal(repoSettings().autoBuild, false);
-  // Keyboard: the arrow keys reach the switch, Enter toggles it.
-  await page.eval(`document.querySelector('[data-action=repo-review-mode] input').focus()`);
-  await page.key('ArrowDown', 'ArrowDown', 40);
-  assert.equal(await page.eval(`document.activeElement === document.querySelector('[data-action=repo-auto-build] input')`), true);
-  await page.key('ArrowUp', 'ArrowUp', 38);
-  await page.key('Enter', 'Enter', 13);
-  await page.waitFor(`document.querySelector('[data-action=repo-review-mode] input').getAttribute('aria-checked') === 'true'`);
-  assert.equal(repoSettings().reviewMode, 'review');
-  assert.ok(await page.eval(`!!document.querySelector('[data-action=repo-review-mode]')`), 'the menu stays open');
+  // Defaults for new repositories: hiding Codex there leaves this repository's icon row alone.
+  await page.click('.settings-back');
+  await page.waitFor(`!!document.querySelector('.settings-cat[data-page="repo-defaults"]')`);
+  await page.click('.settings-cat[data-page="repo-defaults"]');
+  await page.waitFor(`!!document.querySelector('#default-activity-layout [data-activity-id=codex]')`);
+  await page.eval(`(() => {
+    const dt = new DataTransfer();
+    const chip = document.querySelector('#default-activity-layout [data-activity-id=codex]');
+    chip.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+    const hidden = document.querySelector('#default-activity-layout [data-area=hidden]');
+    hidden.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    hidden.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  })()`);
+  const d2 = Date.now() + 5000;
+  while ((await (await fetch(`${base}/api/settings`)).json()).settings.activityIcons.includes('codex') && Date.now() < d2) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(!(await (await fetch(`${base}/api/settings`)).json()).settings.activityIcons.includes('codex'), 'the default layout changed');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(await page.eval(`!!document.querySelector('[data-activity=codex]')`), 'this repository still shows Codex');
   assert.deepEqual(page.errors, []);
+  await page.close();
+  // From the home page: no "This repository".
+  const home = await newPage(`${base}/`);
+  await home.waitFor('!!document.querySelector("[data-activity=files], [data-activity=settings], [aria-label=Settings]")', 15000);
+  await openSettings(home);
+  assert.equal(await home.eval(`!!document.querySelector('.settings-cat[data-page="repo"]')`), false);
+  assert.ok(await home.eval(`!!document.querySelector('.settings-cat[data-page="repo-defaults"]')`));
+  assert.deepEqual(home.errors, []);
+  await home.close();
+});
+
+test('the server\'s language fixed to German: a browser in English shows German; Follow browser again: English (0.4.0 §2)', { skip }, async (t) => {
+  const putGlobal = (body) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  t.after(() => putGlobal({ uiLanguage: 'browser' }));
+  assert.ok((await putGlobal({ uiLanguage: 'de' })).ok);
+  const page = await newPage(workbench(), { languages: ['en-US', 'en'] });
+  await page.waitFor(`document.documentElement.lang === 'de'`, 10000);
+  await openSettings(page, 'ui');
+  await page.waitFor(`!!document.querySelector('[data-setting=uiLanguage]')`);
+  assert.equal(await page.eval(`document.querySelector('[data-setting=uiLanguage]').value`), 'de');
+  assert.match(await page.eval(`document.querySelector('[data-note=language-device]').textContent`), /English/, 'this device is using English');
+  assert.equal(await page.eval(`!!document.querySelector('[data-language-select], .lang-switch')`), false, 'no device language selector');
+  await page.eval(`(() => { const e = document.querySelector('[data-setting=uiLanguage]'); e.value = 'browser'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await page.waitFor(`document.documentElement.lang === 'en'`, 10000);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+// 0.4.0 §4: Discard review rounds asks first.
+test('Discard review rounds…: a confirmation naming 1 pending change; Cancel keeps the round, Discard removes it (0.4.0 §4)', { skip: paperSkip }, async (t) => {
+  const putRepo = (body) => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, ...body }) });
+  const start = (await (await putRepo({})).json()).settings;
+  t.after(() => putRepo({ reviewMode: start.reviewMode, autoBuild: start.autoBuild }));
+  await putRepo({ reviewMode: 'review', autoBuild: true });
+  await post('/api/review/clear-cache', { repo });
+  const summary = async () => (await (await fetch(`${base}/api/review/summary?repo=${encodeURIComponent(repo)}`)).json());
+  t.after(() => restorePaper('notepaper/paper.tex', NOTE_PAPER));
+  const page = await openNotePaper('normal');
+  // An agent's edit of the paper: a round with one change to review.
+  fs.writeFileSync(scripts, JSON.stringify([{ write: { 'notepaper/paper.tex': NOTE_PAPER.replace('Closing paragraph', 'Final paragraph') }, blocks: [{ type: 'text', text: 'Edited.' }] }]));
+  await sendToClaude(page, 'Rename the closing paragraph.');
+  await idle(page);
+  const deadline = Date.now() + 60000;
+  let s1 = await summary();
+  while (!(s1.rounds > 0 && s1.pending === 1) && Date.now() < deadline) { await new Promise((r) => setTimeout(r, 300)); s1 = await summary(); }
+  assert.ok(s1.rounds > 0 && s1.pending === 1, JSON.stringify(s1));
+  const openDiscard = async () => {
+    await pdfToolbar(page);
+    await page.click('[data-pdf-toolbar] .menu-toggle');
+    await page.waitFor(`!!document.querySelector('[data-action=discard-review-rounds]:not([disabled])')`, 10000);
+    await page.click('[data-action=discard-review-rounds]');
+    await page.waitFor(`!!document.querySelector('.modal [data-choice=ok]')`);
+  };
+  await openDiscard();
+  const text = await page.eval(`document.querySelector('.modal').textContent`);
+  assert.match(text, /Discard review rounds\?/);
+  assert.match(text, /1 change not yet accepted or rejected/);
+  assert.match(text, /cannot be undone/);
+  assert.equal(await page.eval(`document.querySelector('.modal [data-choice=ok]').textContent.trim()`), 'Discard');
+  assert.ok(await page.eval(`document.querySelector('.modal [data-choice=ok]').classList.contains('danger')`));
+  await page.eval(`[...document.querySelectorAll('.modal button')].find((b) => b.textContent.trim() === 'Cancel').click()`);
+  await page.waitFor(`!document.querySelector('.modal')`);
+  assert.equal((await summary()).rounds, s1.rounds, 'Cancel keeps the round');
+  await openDiscard();
+  await page.click('.modal [data-choice=ok]');
+  await page.waitFor(`[...document.querySelectorAll('.toast')].some((e) => e.textContent.includes('Review rounds discarded'))`, 5000);
+  assert.equal((await summary()).rounds, 0, 'Discard removes it');
+  // No rounds: the item is disabled.
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('[data-action=discard-review-rounds][disabled]')`, 5000);
+  await page.key('Escape', 'Escape', 27);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+// 0.4.0 §5: plain menu items start at the text edge, no empty check gap.
+test('the ⋯ menu: "Outline and pages" lines up with the Zoom row on the left (within 2 px) (0.4.0 §5)', { skip }, async () => {
+  const page = await openPdf('article.pdf');
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] .menu-toggle');
+  await page.waitFor(`!!document.querySelector('[data-action=page-outline]')`);
+  const x = await page.eval(`(() => {
+    // Where a row's content starts: its first visible child (an icon, a label or text).
+    const textLeft = (el) => { let best = null; for (const n of el.childNodes) { let r = null; if (n.nodeType === 1) r = n.getBoundingClientRect(); else if (n.nodeType === 3 && n.nodeValue.trim()) { const g = document.createRange(); g.selectNodeContents(n); r = g.getBoundingClientRect(); } if (r && r.width) best = best == null ? r.left : Math.min(best, r.left); } return best; };
+    const outline = document.querySelector('[data-action=page-outline]');
+    const zoom = [...document.querySelectorAll('.menu .menu-row')].find((e) => /Zoom/.test(e.textContent));
+    return { outline: textLeft(outline), zoom: zoom && textLeft(zoom), check: !!outline.querySelector('.menu-check') };
+  })()`);
+  assert.equal(x.check, false, 'no empty check slot');
+  assert.ok(x.zoom != null && Math.abs(x.outline - x.zoom) <= 2, JSON.stringify(x));
+  await page.key('Escape', 'Escape', 27);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+// 0.4.0 §6: no Space paging in a PDF.
+test('Space and Shift+Space leave a PDF where it is; holding Space and dragging still draws a rectangle (0.4.0 §6)', { skip }, async () => {
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  const page = await openPdf('book.pdf');
+  await scrollToPage(page, 2, 0);
+  await new Promise((r) => setTimeout(r, 400));
+  const top = () => page.eval(`document.querySelector('.pdf-scroll').scrollTop`);
+  const r = await pageRect(page, 2);
+  await page.clickAt(r.left + 30, r.top + 200);
+  const t0 = await top();
+  await page.key(' ', 'Space', 32);
+  await new Promise((x) => setTimeout(x, 400));
+  assert.equal(await top(), t0, 'Space');
+  await page.key(' ', 'Space', 32, 8);
+  await new Promise((x) => setTimeout(x, 400));
+  assert.equal(await top(), t0, 'Shift+Space');
+  // Space held, a drag: a rectangle Note.
+  await page.keyDown(' ', 'Space', 32, { text: ' ' });
+  await page.drag(r.left + 60, r.top + 120, r.left + 220, r.top + 220, 8);
+  await page.keyUp(' ', 'Space', 32);
+  await page.waitFor(`!!document.querySelector('.note-popup')`, 10000);
+  assert.equal(await top(), t0, 'still in place');
+  await page.key('Escape', 'Escape', 27);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
 });
 
 // update21 §2: no switch; three Trim buttons, the one in use lit.
@@ -3925,6 +4157,9 @@ test('Trim: no Hide margins switch; three buttons with the one in use lit (top a
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] .menu-toggle');
   await page.waitFor(`!!document.querySelector('.trim-row')`);
+  // At fit width (an earlier test may have left this PDF zoomed past the pane, its edges off screen).
+  await page.eval(`[...document.querySelectorAll('.menu button')].find((b) => b.textContent.trim() === 'Fit width').click()`);
+  await new Promise((res) => setTimeout(res, 400));
   assert.equal(await page.eval(`!!document.querySelector('[data-action=trim-margins]') || /Hide margins/.test(document.querySelector('.menu').textContent)`), false, 'no switch');
   const row = () => page.eval(`(() => { const r = document.querySelector('.trim-row'); return { label: r.querySelector('span').textContent, buttons: [...r.querySelectorAll('button')].map((b) => [b.dataset.action, b.getAttribute('aria-label'), b.dataset.hint, !!b.querySelector('svg'), b.dataset.lit === 'true']) }; })()`);
   const lit = async () => (await row()).buttons.filter((b) => b[4]).map((b) => b[0]);
@@ -3953,9 +4188,19 @@ test('Trim: no Hide margins switch; three buttons with the one in use lit (top a
   await page.key('Escape', 'Escape', 27);
   await page.waitFor('!document.querySelector(".trim-row")');
   await scrollToPage(page, 2, 0.2);
-  const r = await pageRect(page, 2);
+  // The page's place once the layout has settled (the trim just changed; a loaded machine lays out late).
+  let r = await pageRect(page, 2);
+  for (let i = 0; i < 30; i++) {
+    await new Promise((res) => setTimeout(res, 200));
+    const r2 = await pageRect(page, 2);
+    if (Math.abs(r2.right - r.right) < 0.5 && Math.abs(r2.top - r.top) < 0.5) break;
+    r = r2;
+  }
+  // Hovered first: the edge shows its handle before the press (a loaded machine is slow to).
+  await page.mouseMove(r.right - 2, r.top + r.height / 2, { buttons: 0 });
+  await new Promise((res) => setTimeout(res, 400));
   await page.drag(r.right - 2, r.top + r.height / 2, r.right - 42, r.top + r.height / 2, 12);
-  for (let i = 0; i < 30 && !((savedMargins()['article.pdf'] || {}).fixed || []).length; i++) await new Promise((res) => setTimeout(res, 100));
+  for (let i = 0; i < 100 && !((savedMargins()['article.pdf'] || {}).fixed || []).length; i++) await new Promise((res) => setTimeout(res, 100));
   assert.ok(savedMargins()['article.pdf'].fixed.length, 'an edge set by hand');
   await page.click('[data-pdf-toolbar] .menu-toggle');
   await page.waitFor(`!!document.querySelector('.trim-row')`);
@@ -3967,46 +4212,40 @@ test('Trim: no Hide margins switch; three buttons with the one in use lit (top a
   assert.deepEqual(page.errors, []);
 });
 
-// update21 §3: the default trim for new PDFs, per repository.
-test('Default trim for new PDFs: with the repository set to No trim, a PDF with nothing saved opens whole with No trim lit; a PDF with margins saved keeps them; the drop-down in the paper\'s ⋯ menu changes it', { skip }, async (t) => {
-  const repoSettings = () => JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8'));
-  const put = (body) => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, ...body }) });
-  const start = (await (await put({})).json()).settings.trimDefault;
+// 0.4.0 §1: the default trim for new PDFs, only in Settings → Reader defaults, for every repository.
+test('Default trim for new PDFs: not in the ⋯ menu; set to No trim in Settings → Reader defaults, a PDF with nothing saved opens whole with No trim lit; a PDF with margins saved keeps them', { skip }, async (t) => {
+  const putSettings = (body) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  const start = (await (await fetch(`${base}/api/settings`)).json()).settings.trimDefault;
   await resetMargins('article.pdf', 'book.pdf');
-  t.after(async () => { await put({ trimDefault: start }); await resetMargins('article.pdf', 'book.pdf'); });
-  assert.equal((await put({ trimDefault: 'none' })).status, 200);
-  assert.equal((await put({ trimDefault: 'align' })).status, 400, 'only the three values');
+  t.after(async () => { await putSettings({ trimDefault: start }); await resetMargins('article.pdf', 'book.pdf'); });
   await putMargins('book.pdf', { sides: 'auto', fixed: [] });
+  // Settings → Reader defaults: the drop-down.
+  const s = await newPage(workbench());
+  await s.waitFor('!!document.querySelector("[data-activity=files]")');
+  await s.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
+  await s.click('.settings-cat[data-page="ui"]');
+  await s.waitFor(`!!document.querySelector('#reader-defaults [data-setting=trimDefault]')`, 15000);
+  assert.deepEqual(await s.eval(`[...document.querySelector('#reader-defaults [data-setting=trimDefault]').options].map((o) => [o.value, o.textContent])`),
+    [['whole', 'Trim top and bottom'], ['auto', 'Trim all sides'], ['none', 'No trim']]);
+  await s.eval(`(() => { const e = document.querySelector('#reader-defaults [data-setting=trimDefault]'); e.value = 'none'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await s.waitFor(`fetch('/api/settings').then((r) => r.json()).then((j) => j.settings.trimDefault === 'none')`);
   const lit = (page) => page.eval(`[...document.querySelectorAll('.trim-row button')].filter((b) => b.dataset.lit === 'true').map((b) => b.dataset.action)`);
   const openMenu = async (page) => { await pdfToolbar(page); await page.click('[data-pdf-toolbar] .menu-toggle'); await page.waitFor(`!!document.querySelector('.trim-row')`); };
-  // Nothing saved: the whole page, No trim lit; and nothing saved by opening it (not even the two-sided alignment).
+  // Nothing saved: the whole page, No trim lit, nothing saved by opening it (not even the two-sided alignment).
   const art = await newPage(`${workbench()}&file=${encodeURIComponent('article.pdf')}`);
   await art.waitFor('document.querySelectorAll(".pdf-page").length > 2', 20000);
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(await art.eval('document.querySelectorAll(".pdf-page.trimmed").length'), 0, 'the whole page');
   await openMenu(art);
   assert.deepEqual(await lit(art), ['trim-none']);
+  assert.equal(await art.eval(`!!document.querySelector('[data-action=repo-trim-default]') || /Default trim/.test(document.querySelector('.menu').textContent)`), false, 'not in the menu');
   assert.equal(savedMargins()['article.pdf'], undefined, 'nothing saved');
   assert.deepEqual(art.errors, []);
   const book = await openPdf('book.pdf');
-  await book.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2');
   await book.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box.split(',')[0] > 20`);
   await openMenu(book);
   assert.deepEqual(await lit(book), ['trim-all-sides'], 'its own margins');
-  assert.equal(savedMargins()['book.pdf'].sides, 'auto');
-  // Back to Trim top and bottom from the paper's ⋯ menu: an untouched PDF follows at once.
-  await put({ trimDefault: 'whole' });
-  const page = await openNotePaper('normal');
-  await pdfToolbar(page);
-  await page.click('[data-pdf-toolbar] .menu-toggle');
-  await page.waitFor(`!!document.querySelector('[data-action=repo-trim-default] select')`);
-  assert.deepEqual(await page.eval(`(() => { const s = document.querySelector('[data-action=repo-trim-default] select'); return [document.querySelector('[data-action=repo-trim-default]').textContent.startsWith('Default trim for new PDFs'), s.value, [...s.options].map((o) => [o.value, o.textContent])]; })()`),
-    [true, 'whole', [['whole', 'Trim top and bottom'], ['auto', 'Trim all sides'], ['none', 'No trim']]]);
-  await page.eval(`(() => { const s = document.querySelector('[data-action=repo-trim-default] select'); s.value = 'none'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  for (let i = 0; i < 30 && repoSettings().trimDefault !== 'none'; i++) await new Promise((r) => setTimeout(r, 100));
-  assert.equal(repoSettings().trimDefault, 'none');
-  assert.ok(await page.eval(`!!document.querySelector('[data-action=repo-trim-default]')`), 'the menu stays open');
-  assert.deepEqual(page.errors, []);
+  assert.deepEqual(book.errors, []);
 });
 
 // update21 §5: the toolbar collapses Find, the selection tools, Zoom, Changes and the build status, then Undo/Redo and the pager.

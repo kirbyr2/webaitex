@@ -1,7 +1,10 @@
 /* The default theme: every color of the interface, with a light and a dark
-   variant. The color scheme follows the browser (prefers-color-scheme); a
+   variant. The color scheme is <html data-scheme> (colorscheme.js); a
    new theme adds its own two variable sets for its data-theme name. */
 :root { color-scheme: light dark; }
+/* Light or dark (0.4.0 §2, colorscheme.js): the server's Appearance when it is Light or Dark, else this device's (prefers-color-scheme). */
+:root[data-scheme="light"] { color-scheme: light; }
+:root[data-scheme="dark"] { color-scheme: dark; }
 :root[data-theme="default"] {
   --bg: #ffffff;
   --bg-soft: #f6f7f9;
@@ -244,247 +247,245 @@
   --codex-fill: #1a66f0;
   --claude-fill: #b5652b;
 }
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="default"] {
-    --bg: #1d1f24;
-    --bg-soft: #24272d;
-    --bg-sunken: #2b2e35;
-    --panel: #212328;
-    --border: #383c44;
-    --border-strong: #4a4f59;
-    --text: #e4e7ec;
-    --muted: #9aa3b0;
-    --accent: #6c9cf6;
-    --accent-soft: #1f2c47;
-    --accent-text: #ffffff;
-    --green: #4cc06a;
-    --green-btn: #2f7d43;
-    --green-soft: #1c3324;
-    --red: #f0736b;
-    --red-soft: #3d1f1e;
-    --yellow: #e0ac12;
-    --shadow: 0 6px 24px rgba(0, 0, 0, .5);
-    --switch-off: #4a4f59;
-    --switch-on: var(--accent-fill);
-    --switch-knob: #f2f4f7;
-    --switch-knob-shadow: rgba(0, 0, 0, .5);
-    --focus-ring: #6c9cf6;
-    --term-bg: #1d1f24;
-    --term-fg: #e4e7ec;
-    --term-cursor: #e4e7ec;
-    --term-selection: #2f4a7a;
-    --term-black: #484f58;
-    --term-red: #ff7b72;
-    --term-green: #3fb950;
-    --term-yellow: #d29922;
-    --term-blue: #58a6ff;
-    --term-magenta: #bc8cff;
-    --term-cyan: #39c5cf;
-    --term-white: #b1bac4;
-    --term-bright-black: #6e7681;
-    --term-bright-red: #ffa198;
-    --term-bright-green: #56d364;
-    --term-bright-yellow: #e3b341;
-    --term-bright-blue: #79c0ff;
-    --term-bright-magenta: #d2a8ff;
-    --term-bright-cyan: #56d4dd;
-    --term-bright-white: #f0f6fc;
-    --cm-keyword: #c792ea;
-    --cm-atom: #82aaff;
-    --cm-number: #a5d6a7;
-    --cm-string: #f28b82;
-    --cm-string2: #ffab70;
-    --cm-comment: #c0a080;
-    --cm-def: #8ab4ff;
-    --cm-type: #7fd1b9;
-    --cm-class: #6fc3d0;
-    --cm-meta: #a0a8a0;
-    --cm-invalid: #ff6b6b;
-    --cm-selection: #2a3a57;
-    --cm-selection-focused: #34507f;
-    --cm-active-line: rgba(255, 255, 255, .035);
-    --cm-active-line-gutter: #24272d;
-    --cm-matching-bracket: rgba(70, 200, 90, .26);
-    --cm-selection-match: rgba(120, 170, 60, .24);
-    --c-btn-primary-bg: #3b78e8;
-    --c-btn-on-line: #325093;
-    --c-chip-on-line: #3a589f;
-    --c-button-on-text: #ffffff;
-    --c-status-pill-conflict-bg: #43381a;
-    --c-status-pill-conflict-text: #f3d795;
-    --c-cmd-bg: #0b1220;
-    --c-cmd-text: #e2e8f0;
-    --c-splitter-h-bg: #283e6f;
-    --c-act-text: #ced2da;
-    --c-panel-title-text: #c5cad1;
-    --c-tree-shadow: #2c4a85;
-    --c-tree-row-sel-bg: #1c2a4b;
-    --c-tree-row-folder-icon-text: #789be3;
-    --c-build-btn-bg: #1d7433;
-    --c-pdf-viewer-bg: #16181c;
-    --c-pdf-page-bg: #000000;
-    --c-pdf-page-shadow: rgba(0, 0, 0, 0.396);
-    --c-pdf-hl-sync-bg: rgba(255, 202, 26, 0.438);
-    --c-pdf-hl-sync-line: rgba(255, 197, 26, 0.75);
-    --c-pdf-hl-flash-bg: rgba(40, 105, 241, 0.225);
-    --c-pdf-hl-flash-line: rgba(40, 105, 241, 0.688);
-    --c-pdf-hl-search-bg: rgba(255, 217, 26, 0.438);
-    --c-pdf-hl-search-current-bg: rgba(255, 152, 26, 0.562);
-    --c-pdf-hl-search-current-line: #f28c0f;
-    --c-pdf-hl-search-line-bg: rgba(255, 217, 26, 0.312);
-    --c-pdf-hl-search-line-line: #dca80c;
-    --c-pdf-hl-change-bg: rgba(72, 208, 107, 0.125);
-    --c-pdf-hl-change-line: rgba(72, 208, 107, 0.688);
-    --c-pdf-hl-change-focus-bg: rgba(72, 208, 107, 0.2);
-    --c-pdf-hl-change-focus-line: rgba(72, 208, 107, 0.9);
-    --c-pdf-hl-change-done-line: rgba(140, 140, 140, 0.5);
-    --c-pdf-marker-line: rgba(0, 0, 0, 0.306);
-    --c-pdf-marker-text: #dde1e6;
-    --c-pdf-marker-shadow: rgba(0, 0, 0, 0.264);
-    --c-pdf-rubber-bg: rgba(40, 105, 241, 0.1);
-    --c-textLayer-bg: rgba(40, 105, 241, 0.35);
-    --c-note-quote-bg: #172237;
-    --c-note-quote-quote-word-bg: #1a2d4a;
-    --c-note-warn-bg: #3d3317;
-    --c-note-input-line: #3d5fa5;
-    --c-note-input-shadow: rgba(108, 156, 246, .25);
-    --c-dot-btn-text: #dadada;
-    --c-dot-btn-yellow-bg: #c6970a;
-    --c-dot-btn-red-bg: #d62a2f;
-    --c-cm-search-hit-bg: rgba(255, 217, 26, 0.5);
-    --c-cm-search-current-bg: rgba(255, 152, 26, 0.688);
-    --c-cm-flash-line-bg: rgba(255, 202, 26, 0.35);
-    --c-file-banner-warn-text: #f6e2ad;
-    --c-md-blockquote-text: #bdc2ca;
-    --c-approval-line: #b58e45;
-    --c-approval-bg: #322813;
-    --c-split-btn-arrow-line: rgba(255, 255, 255, 0.35);
-    --c-modal-back-bg: rgba(0, 0, 0, 0.595);
-    --c-toast-bg: #1f2937;
-    --c-toast-error-bg: #92231b;
-    --c-toast-toast-action-bg: #fff;
-    --c-toast-toast-action-text: #7a1a12;
-    --c-toast-toast-action-line: #fff;
-    --c-lightbox-bg: rgba(0, 0, 0, 0.8);
-    --c-lightbox-img-bg: #fff;
-    --c-missing-tex-tool-mark-text: #e57575;
-    --c-tex-tools-warn-bg: #af650e;
-    --c-dock-title-text: #a4a9b2;
-    --c-change-head-linkish-bg: #1a2842;
-    --c-before-decidable-bg: #482122;
-    --c-after-decidable-bg: #2e4a34;
-    --c-excerpt-row-before-bg: #341515;
-    --c-excerpt-row-after-bg: #1e3121;
-    --c-excerpt-mark-del-bg: rgba(229, 72, 77, 0.375);
-    --c-excerpt-mark-add-bg: rgba(67, 214, 108, 0.375);
-    --c-source-diff-del-text: #e19592;
-    --c-source-diff-add-text: #b6e7c2;
-    --c-hit-text-mark-bg: #72612b;
-    --c-warning-diag-sev-text: #efcb73;
-    --c-build-log-text: #cbd5e1;
-    --c-st-M-text: #f0ca78;
-    --c-agent-image-img-bg: #fff;
-    --c-lightbox-bar-bg: rgba(0, 0, 0, 0.8);
-    --c-lightbox-bar-btn-bg: #fff;
-    --c-lightbox-bar-btn-text: #1f2328;
-    --c-terminal-host-bg: #1d1f24;
-    --c-tab-drop-target-bg: rgba(40, 105, 241, 0.075);
-    --c-md-doc-pre-bg: #1d2228;
-    --c-md-doc-blockquote-text: #afb5be;
-    --c-md-note-lines-bg: rgba(255, 196, 48, 0.175);
-    --c-md-flash-bg: rgba(255, 196, 48, 0.438);
-    --c-base-bg: rgba(255, 196, 48, 0.562);
-    --c-login-state-ok-bg: #203627;
-    --c-login-state-ok-text: #abe0bc;
-    --codex: #6c9cf6;
-    --codex-dark: #3b78e8;
-    --claude: #e39a66;
-    --claude-dark: #b8652c;
-    --c-shield-btn-plan-on-text: #f3d395;
-    --c-speed-mark-off-text: #a6acb5;
-    --c-effort-slider-effort-thumb-shadow: rgba(108, 156, 246, .4);
-    --c-effort-slider-effort-thumb-shadow-2: rgba(0, 0, 0, 0.55);
-    --c-effort-rail-bg: #2c2f33;
-    --c-effort-tick-bg: #5e6268;
-    --c-effort-tick-in-bg: rgba(255, 255, 255, 0.75);
-    --c-effort-thumb-bg: #e4e7ec;
-    --amber: #f0a640;
-    --amber-soft: #3a2c12;
-    --c-quote-tip-bg: #1c2129;
-    --c-quote-tip-text: #f2f4f7;
-    --c-msg-note-head-loc-label-bg: #3e6995;
-    --c-msg-note-head-loc-label-text: #66adf5;
-    --c-btn-copy-btn-bg: #fff;
-    --c-btn-copy-btn-text: #000;
-    --c-btn-copy-btn-line: #fff;
-    --c-activity-scroll-overflowing-bg: #696e75;
-    --c-sidebar-drop-outline-bg: rgba(40, 105, 241, 0.088);
-    --c-signin-command-btn-bg: #fff;
-    --c-signin-command-btn-text: #000;
-    --c-gesture-tip-btn-bg: #fff;
-    --c-gesture-tip-btn-text: #1c2129;
-    --c-guest-denied-bg: #922620;
-    --c-tool-normal-pdf-link-bg: rgba(40, 105, 241, 0.15);
-    --c-tool-normal-pdf-link-line: rgba(40, 105, 241, 0.438);
-    --c-link-preview-bg: #24272d;
-    --c-link-preview-page-bg: rgba(0, 0, 0, 0.8);
-    --c-split-arrows-arrow-source-text: #9fc1ff;
-    --c-build-chevron-line: rgba(255, 255, 255, 0.4);
-    --c-source-gesture-range-bg: rgba(255, 196, 48, 0.5);
-    --c-hover-bubble-bg: #24272d;
-    --c-hover-math-bg: #24272d;
-    --c-from-bg: rgba(255, 196, 48, 0.75);
-    --c-notify-popup-loginLog-line: #78869b;
-    --c-notify-popup-longTask-line: #21b357;
-    --c-chat-arrow-shadow: rgba(0, 0, 0, 0.55);
-    --c-agent-codex-chat-arrow-bg: #3a73d9;
-    --c-agent-claude-chat-arrow-bg: #c0723c;
-    --c-base-bg-2: rgba(255, 213, 79, 0.688);
-    --c-base-bg-3: rgba(255, 152, 26, 0.9);
-    --c-ref-preview-img-bg: #fff;
-    --c-html-frame-bg: #fff;
-    --c-pdf-hl-find-bg: rgba(255, 213, 79, 0.562);
-    --c-app-tooltip-bg: #2b2f36;
-    --c-app-tooltip-text: #f3f4f6;
-    --c-code-block-code-lang-text: #9eabbd;
-    --c-code-block-code-copy-line: #334155;
-    --c-code-block-code-copy-bg: #1e293b;
-    --c-msg-user-bg: #252d36;
-    --c-msg-user-line: #596675;
-    --c-msg-assistant-bg: #1e2026;
-    --c-msg-assistant-line: #545a64;
-    --c-aria-pressed-false-text: #a1abba;
-    --c-reply-marker-text: #f1f1f1;
-    --c-uploaded-icon-disc: #ececec;
-    --c-hb-row-sel-bg: #172543;
-    --c-ok-text-text: #9fdeb0;
-    --c-is-done-upload-item-fill-bg: #208049;
-    --c-upload-item-upload-ok-text: #84daa9;
-    --c-base-bg-4: #75672e;
-    --c-md-anchor-preview-bg: #24272d;
-    --c-move-drag-card-bg: #2b2e35;
-    --c-move-drag-card-line: #636871;
-    --c-move-drag-card-shadow: rgba(0, 0, 0, 0.44);
-    --c-sidebar-edge-strip-strip-grip-bg: #454950;
-    --c-sidebar-auto-sidebar-shadow: rgba(0, 0, 0, 0.484);
-    --c-expand-doc-btn-dragging-shadow: rgba(0, 0, 0, 0.7);
-    --c-fullscreen-tabrow-shadow: rgba(0, 0, 0, 0.308);
-    --c-notify-popup-taskNotice-line: #ec8814;
-    --c-cmp-code-a-bg: rgba(223, 57, 57, 0.125);
-    --c-cmp-code-b-bg: rgba(53, 228, 117, 0.125);
-    --c-cmp-code-a-bg-2: rgba(140, 140, 140, 0.1);
-    --c-a-mark-bg: rgba(223, 57, 57, 0.35);
-    --c-b-mark-bg: rgba(53, 228, 117, 0.35);
-    --c-pdf-thumb-canvas-bg: white;
-    --c-pdf-thumb-canvas-shadow: rgba(0, 0, 0, 0.44);
-    --c-source-note-range-bg: rgba(255, 196, 48, 0.5);
-    --c-source-note-caret-line: #c1840a;
-    --accent-fill: #2d6be0;
-    --green-fill: #2f7d43;
-    --red-fill: #c4372d;
-    --codex-fill: #2d6be0;
-    --claude-fill: #a3561f;
-  }
+:root[data-theme="default"][data-scheme="dark"] {
+  --bg: #1d1f24;
+  --bg-soft: #24272d;
+  --bg-sunken: #2b2e35;
+  --panel: #212328;
+  --border: #383c44;
+  --border-strong: #4a4f59;
+  --text: #e4e7ec;
+  --muted: #9aa3b0;
+  --accent: #6c9cf6;
+  --accent-soft: #1f2c47;
+  --accent-text: #ffffff;
+  --green: #4cc06a;
+  --green-btn: #2f7d43;
+  --green-soft: #1c3324;
+  --red: #f0736b;
+  --red-soft: #3d1f1e;
+  --yellow: #e0ac12;
+  --shadow: 0 6px 24px rgba(0, 0, 0, .5);
+  --switch-off: #4a4f59;
+  --switch-on: var(--accent-fill);
+  --switch-knob: #f2f4f7;
+  --switch-knob-shadow: rgba(0, 0, 0, .5);
+  --focus-ring: #6c9cf6;
+  --term-bg: #1d1f24;
+  --term-fg: #e4e7ec;
+  --term-cursor: #e4e7ec;
+  --term-selection: #2f4a7a;
+  --term-black: #484f58;
+  --term-red: #ff7b72;
+  --term-green: #3fb950;
+  --term-yellow: #d29922;
+  --term-blue: #58a6ff;
+  --term-magenta: #bc8cff;
+  --term-cyan: #39c5cf;
+  --term-white: #b1bac4;
+  --term-bright-black: #6e7681;
+  --term-bright-red: #ffa198;
+  --term-bright-green: #56d364;
+  --term-bright-yellow: #e3b341;
+  --term-bright-blue: #79c0ff;
+  --term-bright-magenta: #d2a8ff;
+  --term-bright-cyan: #56d4dd;
+  --term-bright-white: #f0f6fc;
+  --cm-keyword: #c792ea;
+  --cm-atom: #82aaff;
+  --cm-number: #a5d6a7;
+  --cm-string: #f28b82;
+  --cm-string2: #ffab70;
+  --cm-comment: #c0a080;
+  --cm-def: #8ab4ff;
+  --cm-type: #7fd1b9;
+  --cm-class: #6fc3d0;
+  --cm-meta: #a0a8a0;
+  --cm-invalid: #ff6b6b;
+  --cm-selection: #2a3a57;
+  --cm-selection-focused: #34507f;
+  --cm-active-line: rgba(255, 255, 255, .035);
+  --cm-active-line-gutter: #24272d;
+  --cm-matching-bracket: rgba(70, 200, 90, .26);
+  --cm-selection-match: rgba(120, 170, 60, .24);
+  --c-btn-primary-bg: #3b78e8;
+  --c-btn-on-line: #325093;
+  --c-chip-on-line: #3a589f;
+  --c-button-on-text: #ffffff;
+  --c-status-pill-conflict-bg: #43381a;
+  --c-status-pill-conflict-text: #f3d795;
+  --c-cmd-bg: #0b1220;
+  --c-cmd-text: #e2e8f0;
+  --c-splitter-h-bg: #283e6f;
+  --c-act-text: #ced2da;
+  --c-panel-title-text: #c5cad1;
+  --c-tree-shadow: #2c4a85;
+  --c-tree-row-sel-bg: #1c2a4b;
+  --c-tree-row-folder-icon-text: #789be3;
+  --c-build-btn-bg: #1d7433;
+  --c-pdf-viewer-bg: #16181c;
+  --c-pdf-page-bg: #000000;
+  --c-pdf-page-shadow: rgba(0, 0, 0, 0.396);
+  --c-pdf-hl-sync-bg: rgba(255, 202, 26, 0.438);
+  --c-pdf-hl-sync-line: rgba(255, 197, 26, 0.75);
+  --c-pdf-hl-flash-bg: rgba(40, 105, 241, 0.225);
+  --c-pdf-hl-flash-line: rgba(40, 105, 241, 0.688);
+  --c-pdf-hl-search-bg: rgba(255, 217, 26, 0.438);
+  --c-pdf-hl-search-current-bg: rgba(255, 152, 26, 0.562);
+  --c-pdf-hl-search-current-line: #f28c0f;
+  --c-pdf-hl-search-line-bg: rgba(255, 217, 26, 0.312);
+  --c-pdf-hl-search-line-line: #dca80c;
+  --c-pdf-hl-change-bg: rgba(72, 208, 107, 0.125);
+  --c-pdf-hl-change-line: rgba(72, 208, 107, 0.688);
+  --c-pdf-hl-change-focus-bg: rgba(72, 208, 107, 0.2);
+  --c-pdf-hl-change-focus-line: rgba(72, 208, 107, 0.9);
+  --c-pdf-hl-change-done-line: rgba(140, 140, 140, 0.5);
+  --c-pdf-marker-line: rgba(0, 0, 0, 0.306);
+  --c-pdf-marker-text: #dde1e6;
+  --c-pdf-marker-shadow: rgba(0, 0, 0, 0.264);
+  --c-pdf-rubber-bg: rgba(40, 105, 241, 0.1);
+  --c-textLayer-bg: rgba(40, 105, 241, 0.35);
+  --c-note-quote-bg: #172237;
+  --c-note-quote-quote-word-bg: #1a2d4a;
+  --c-note-warn-bg: #3d3317;
+  --c-note-input-line: #3d5fa5;
+  --c-note-input-shadow: rgba(108, 156, 246, .25);
+  --c-dot-btn-text: #dadada;
+  --c-dot-btn-yellow-bg: #c6970a;
+  --c-dot-btn-red-bg: #d62a2f;
+  --c-cm-search-hit-bg: rgba(255, 217, 26, 0.5);
+  --c-cm-search-current-bg: rgba(255, 152, 26, 0.688);
+  --c-cm-flash-line-bg: rgba(255, 202, 26, 0.35);
+  --c-file-banner-warn-text: #f6e2ad;
+  --c-md-blockquote-text: #bdc2ca;
+  --c-approval-line: #b58e45;
+  --c-approval-bg: #322813;
+  --c-split-btn-arrow-line: rgba(255, 255, 255, 0.35);
+  --c-modal-back-bg: rgba(0, 0, 0, 0.595);
+  --c-toast-bg: #1f2937;
+  --c-toast-error-bg: #92231b;
+  --c-toast-toast-action-bg: #fff;
+  --c-toast-toast-action-text: #7a1a12;
+  --c-toast-toast-action-line: #fff;
+  --c-lightbox-bg: rgba(0, 0, 0, 0.8);
+  --c-lightbox-img-bg: #fff;
+  --c-missing-tex-tool-mark-text: #e57575;
+  --c-tex-tools-warn-bg: #af650e;
+  --c-dock-title-text: #a4a9b2;
+  --c-change-head-linkish-bg: #1a2842;
+  --c-before-decidable-bg: #482122;
+  --c-after-decidable-bg: #2e4a34;
+  --c-excerpt-row-before-bg: #341515;
+  --c-excerpt-row-after-bg: #1e3121;
+  --c-excerpt-mark-del-bg: rgba(229, 72, 77, 0.375);
+  --c-excerpt-mark-add-bg: rgba(67, 214, 108, 0.375);
+  --c-source-diff-del-text: #e19592;
+  --c-source-diff-add-text: #b6e7c2;
+  --c-hit-text-mark-bg: #72612b;
+  --c-warning-diag-sev-text: #efcb73;
+  --c-build-log-text: #cbd5e1;
+  --c-st-M-text: #f0ca78;
+  --c-agent-image-img-bg: #fff;
+  --c-lightbox-bar-bg: rgba(0, 0, 0, 0.8);
+  --c-lightbox-bar-btn-bg: #fff;
+  --c-lightbox-bar-btn-text: #1f2328;
+  --c-terminal-host-bg: #1d1f24;
+  --c-tab-drop-target-bg: rgba(40, 105, 241, 0.075);
+  --c-md-doc-pre-bg: #1d2228;
+  --c-md-doc-blockquote-text: #afb5be;
+  --c-md-note-lines-bg: rgba(255, 196, 48, 0.175);
+  --c-md-flash-bg: rgba(255, 196, 48, 0.438);
+  --c-base-bg: rgba(255, 196, 48, 0.562);
+  --c-login-state-ok-bg: #203627;
+  --c-login-state-ok-text: #abe0bc;
+  --codex: #6c9cf6;
+  --codex-dark: #3b78e8;
+  --claude: #e39a66;
+  --claude-dark: #b8652c;
+  --c-shield-btn-plan-on-text: #f3d395;
+  --c-speed-mark-off-text: #a6acb5;
+  --c-effort-slider-effort-thumb-shadow: rgba(108, 156, 246, .4);
+  --c-effort-slider-effort-thumb-shadow-2: rgba(0, 0, 0, 0.55);
+  --c-effort-rail-bg: #2c2f33;
+  --c-effort-tick-bg: #5e6268;
+  --c-effort-tick-in-bg: rgba(255, 255, 255, 0.75);
+  --c-effort-thumb-bg: #e4e7ec;
+  --amber: #f0a640;
+  --amber-soft: #3a2c12;
+  --c-quote-tip-bg: #1c2129;
+  --c-quote-tip-text: #f2f4f7;
+  --c-msg-note-head-loc-label-bg: #3e6995;
+  --c-msg-note-head-loc-label-text: #66adf5;
+  --c-btn-copy-btn-bg: #fff;
+  --c-btn-copy-btn-text: #000;
+  --c-btn-copy-btn-line: #fff;
+  --c-activity-scroll-overflowing-bg: #696e75;
+  --c-sidebar-drop-outline-bg: rgba(40, 105, 241, 0.088);
+  --c-signin-command-btn-bg: #fff;
+  --c-signin-command-btn-text: #000;
+  --c-gesture-tip-btn-bg: #fff;
+  --c-gesture-tip-btn-text: #1c2129;
+  --c-guest-denied-bg: #922620;
+  --c-tool-normal-pdf-link-bg: rgba(40, 105, 241, 0.15);
+  --c-tool-normal-pdf-link-line: rgba(40, 105, 241, 0.438);
+  --c-link-preview-bg: #24272d;
+  --c-link-preview-page-bg: rgba(0, 0, 0, 0.8);
+  --c-split-arrows-arrow-source-text: #9fc1ff;
+  --c-build-chevron-line: rgba(255, 255, 255, 0.4);
+  --c-source-gesture-range-bg: rgba(255, 196, 48, 0.5);
+  --c-hover-bubble-bg: #24272d;
+  --c-hover-math-bg: #24272d;
+  --c-from-bg: rgba(255, 196, 48, 0.75);
+  --c-notify-popup-loginLog-line: #78869b;
+  --c-notify-popup-longTask-line: #21b357;
+  --c-chat-arrow-shadow: rgba(0, 0, 0, 0.55);
+  --c-agent-codex-chat-arrow-bg: #3a73d9;
+  --c-agent-claude-chat-arrow-bg: #c0723c;
+  --c-base-bg-2: rgba(255, 213, 79, 0.688);
+  --c-base-bg-3: rgba(255, 152, 26, 0.9);
+  --c-ref-preview-img-bg: #fff;
+  --c-html-frame-bg: #fff;
+  --c-pdf-hl-find-bg: rgba(255, 213, 79, 0.562);
+  --c-app-tooltip-bg: #2b2f36;
+  --c-app-tooltip-text: #f3f4f6;
+  --c-code-block-code-lang-text: #9eabbd;
+  --c-code-block-code-copy-line: #334155;
+  --c-code-block-code-copy-bg: #1e293b;
+  --c-msg-user-bg: #252d36;
+  --c-msg-user-line: #596675;
+  --c-msg-assistant-bg: #1e2026;
+  --c-msg-assistant-line: #545a64;
+  --c-aria-pressed-false-text: #a1abba;
+  --c-reply-marker-text: #f1f1f1;
+  --c-uploaded-icon-disc: #ececec;
+  --c-hb-row-sel-bg: #172543;
+  --c-ok-text-text: #9fdeb0;
+  --c-is-done-upload-item-fill-bg: #208049;
+  --c-upload-item-upload-ok-text: #84daa9;
+  --c-base-bg-4: #75672e;
+  --c-md-anchor-preview-bg: #24272d;
+  --c-move-drag-card-bg: #2b2e35;
+  --c-move-drag-card-line: #636871;
+  --c-move-drag-card-shadow: rgba(0, 0, 0, 0.44);
+  --c-sidebar-edge-strip-strip-grip-bg: #454950;
+  --c-sidebar-auto-sidebar-shadow: rgba(0, 0, 0, 0.484);
+  --c-expand-doc-btn-dragging-shadow: rgba(0, 0, 0, 0.7);
+  --c-fullscreen-tabrow-shadow: rgba(0, 0, 0, 0.308);
+  --c-notify-popup-taskNotice-line: #ec8814;
+  --c-cmp-code-a-bg: rgba(223, 57, 57, 0.125);
+  --c-cmp-code-b-bg: rgba(53, 228, 117, 0.125);
+  --c-cmp-code-a-bg-2: rgba(140, 140, 140, 0.1);
+  --c-a-mark-bg: rgba(223, 57, 57, 0.35);
+  --c-b-mark-bg: rgba(53, 228, 117, 0.35);
+  --c-pdf-thumb-canvas-bg: white;
+  --c-pdf-thumb-canvas-shadow: rgba(0, 0, 0, 0.44);
+  --c-source-note-range-bg: rgba(255, 196, 48, 0.5);
+  --c-source-note-caret-line: #c1840a;
+  --accent-fill: #2d6be0;
+  --green-fill: #2f7d43;
+  --red-fill: #c4372d;
+  --codex-fill: #2d6be0;
+  --claude-fill: #a3561f;
 }
 
 :root {
@@ -620,7 +621,7 @@ code, pre { font-family: var(--mono); }
 .menu-check { width: 16px; display: inline-flex; color: var(--accent); }
 .menu-label { font-size: 11.5px; color: var(--muted); padding: 6px 10px 2px; font-weight: 600; }
 .menu-sep { height: 1px; background: var(--border); margin: 5px 4px; }
-.menu-row { display: flex; align-items: center; gap: 4px; padding: 4px 8px; flex-wrap: wrap; }
+.menu-row { display: flex; align-items: center; gap: 4px; padding: 4px 10px; flex-wrap: wrap; } /* the same left edge as .menu-item (0.4.0 §5) */
 .zoom-row span { margin-right: auto; }
 .trim-row .trim-btn { display: inline-flex; align-items: center; }
 /* The Trim button the margins are exactly (computed): a blue border, unlike the focus outline. */
@@ -629,8 +630,6 @@ code, pre { font-family: var(--mono); }
 .menu-item.menu-switch { justify-content: space-between; gap: 16px; cursor: pointer; user-select: none; }
 .menu-item.menu-switch.disabled { opacity: .45; cursor: default; }
 .menu-switch .menu-switch-label { min-width: 0; }
-.menu-item.menu-select-row { cursor: default; }
-.menu-select-row select { font: inherit; font-size: 12px; max-width: 11em; }
 .popover.up { bottom: calc(100% + 6px); left: 0; }
 .popover.down { top: calc(100% + 4px); left: 0; right: 0; }
 .pop-title { font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 8px; display: flex; align-items: center; justify-content: space-between; }
@@ -756,6 +755,18 @@ code, pre { font-family: var(--mono); }
 .note-popup.adjusted { display: flex; flex-direction: column; }
 .note-popup.adjusted > .note-popup-body { flex: 1; min-height: 0; }
 .note-popup.adjusted .note-card { max-height: none; min-height: 100%; box-sizing: border-box; }
+/* A resized popup gives its extra height to the quote box (0.4.0, update23 §1): the header and the
+   input keep their heights, the quote box takes the rest with no limit of its own and scrolls inside
+   only when its text is longer; made smaller, it shrinks first, to about two lines, then the body scrolls. */
+.note-popup.adjusted .note-card > .note-quote, .note-popup.adjusted .note-card > .source-quote-slot { flex: 1 1 0; min-height: calc(2 * 1.5em + 16px); max-height: none; }
+.note-popup.adjusted .note-card > .source-quote-slot { display: flex; flex-direction: column; }
+.note-popup.adjusted .source-quote-slot > .note-quote { flex: 1 1 0; min-height: 0; max-height: none; }
+.note-popup.adjusted .source-quote-slot > .note-quote.pressed { flex: none; }
+.note-popup.adjusted .note-quote.quote-editor { display: flex; flex-direction: column; overflow: hidden; }
+.note-popup.adjusted .quote-editor .cm-editor { max-height: none; flex: 1 1 0; min-height: 0; }
+.note-popup.adjusted .note-card > .note-quote:has(> .note-shot) { display: flex; align-items: flex-start; justify-content: center; overflow: hidden; }
+.note-popup.adjusted .note-quote > .note-shot { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.note-popup.adjusted .note-card > :is(.note-head, .note-input, .note-warn, .attach-chips) { flex: none; }
 .note-popup.adjusting, .note-popup.adjusting * { user-select: none; }
 .note-popup .note-head { cursor: move; }
 .note-popup .note-head :is(button, [role=button], [role=radio], .quote-as) { cursor: pointer; }
@@ -774,6 +785,10 @@ code, pre { font-family: var(--mono); }
 /* pdf.js text layer (subset of pdf_viewer.css) */
 .textLayer { position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; caret-color: CanvasText; z-index: 2; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
 .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text; }
+/* Each span hit-tests as its own box: the glyphs' ascent and descent reach past it
+   and would cover the space between lines, where a press selects from the nearest
+   line (selectFromBlank in PdfViewer.jsx). */
+.textLayer span { overflow: clip; }
 .textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
 .textLayer .markedContent { display: contents; }
 .textLayer ::selection { background: var(--c-textLayer-bg); color: transparent; }
@@ -813,6 +828,17 @@ code, pre { font-family: var(--mono); }
 .source-quote .quote-part.excluded { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent); }
 .source-quote .quote-part.context { opacity: 0.55; }
 .source-quote-slot { position: relative; flex: none; }
+/* The quote edited in place (QuoteEditor.jsx): the same box, a CodeMirror editor inside. */
+.note-quote.source-quote.quote-editor { padding: 0; overflow: visible; max-height: none; cursor: text; box-shadow: inset 0 0 0 1px var(--accent); }
+.quote-editor .cm-editor { max-height: calc(6 * 1.5em + 16px); background: transparent; font-size: 12.5px; }
+.quote-editor .cm-editor.cm-focused { outline: none; }
+.quote-editor .cm-scroller { overflow: auto; font-family: var(--mono); line-height: 1.5; }
+.quote-editor .cm-content { padding: 8px 12px; }
+.quote-editor .cm-line { padding: 0; }
+.quote-editor .quote-part.excluded { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent); }
+.note-head .edit-code { flex: none; padding: 2px 4px; }
+.note-head .edit-code.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.note-quote .quote-deleted { color: var(--muted); font-style: italic; }
 .source-quote .quote-rows.cut.before::after, .source-quote .quote-rows.cut.after::before { content: "…"; color: var(--muted); }
 /* Pressed: a layer over the Note (placed by SourceQuote.jsx), opaque. */
 .note-quote.source-quote.pressed { background: linear-gradient(var(--c-note-quote-bg), var(--c-note-quote-bg)), var(--bg); box-shadow: var(--shadow); }
@@ -840,7 +866,6 @@ code, pre { font-family: var(--mono); }
 .note-warn { font-size: 12px; color: var(--c-status-pill-conflict-text); background: var(--c-note-warn-bg); border-radius: 6px; padding: 5px 8px; }
 .note-input { width: 100%; resize: none; border: 1.5px solid var(--c-note-input-line); border-radius: 8px; padding: 8px 10px; min-height: 38px; outline: none; font-size: 15px; line-height: 1.35; }
 .note-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--c-note-input-shadow); }
-.note-actions { display: flex; align-items: center; gap: 6px; }
 .dot-btn { width: 24px; height: 24px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; padding: 0; color: var(--c-dot-btn-text); flex: none; }
 .dot-btn.yellow { background: var(--c-dot-btn-yellow-bg); }
 .dot-btn.red { background: var(--c-dot-btn-red-bg); color: var(--c-button-on-text); }
@@ -852,11 +877,6 @@ code, pre { font-family: var(--mono); }
 .chip-x:hover { background: var(--bg-sunken); }
 
 /* Inline source editor */
-.inline-src { border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; background: var(--bg); }
-.inline-src.error { padding: 8px; color: var(--red); }
-.inline-src-head { padding: 5px 10px; background: var(--bg-soft); border-bottom: 1px solid var(--border); font-size: 12.5px; }
-.inline-src-lines .code-editor { max-height: 260px; }
-.inline-src-actions { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--border); background: var(--bg-soft); }
 
 /* Code editor */
 .text-pane, .tex-pane, .file-tab { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
@@ -1299,11 +1319,6 @@ code, pre { font-family: var(--mono); }
 .split-btn.send-claude .btn.primary:hover:not(:disabled) { background: var(--claude-dark); }
 .split-btn.send-codex .btn.primary { background: var(--codex-fill); border-color: var(--codex); color: var(--c-button-on-text); }
 .split-btn .arrow { color: var(--c-button-on-text); }
-.btn.send-btn { color: var(--c-button-on-text); }
-.btn.send-btn.send-claude { background: var(--claude-fill); border-color: var(--claude); }
-.btn.send-btn.send-claude:hover:not(:disabled) { background: var(--claude-dark); }
-.btn.send-btn.send-codex { background: var(--codex-fill); border-color: var(--codex); }
-.btn.send-btn.send-codex:hover:not(:disabled) { background: var(--codex-dark); }
 
 /* ---- Notes ---- */
 .note-head { cursor: default; }
@@ -1322,12 +1337,6 @@ code, pre { font-family: var(--mono); }
 .hint-tip > div + div { margin-top: 2px; }
 .hint-tip b { font-weight: 650; }
 .note-quote { cursor: text; }
-.note-card.editing .inline-src-lines .code-editor { max-height: 320px; }
-.inline-src { width: 100%; }
-.inline-src-head { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-.inline-src-found { margin-left: auto; color: var(--muted); }
-.inline-src-found.approx { color: var(--c-shield-btn-plan-on-text); }
-.note-popup .note-card.editing { max-height: none; }
 
 /* Chat preview: the dialog grows with the message; the content scrolls once it is full. */
 .modal.preview-dialog { max-height: calc(100vh - 48px); overflow: hidden; width: min(900px, calc(100vw - 48px)); }
@@ -1528,17 +1537,8 @@ code, pre { font-family: var(--mono); }
 .gesture-rect, .gesture-rect * { cursor: crosshair !important; }
 .gesture-text, .gesture-text * { cursor: text !important; }
 
-/* ===== Notes: header chips and send controls ===== */
+/* ===== Notes: header chips ===== */
 .note-loc-chip { font-size: 12px; color: var(--muted); flex: none; white-space: nowrap; }
-.note-send { display: inline-flex; align-items: center; gap: 4px; }
-.btn.icon.send-icon { border: 1px solid var(--border); background: var(--bg); padding: 5px 7px; }
-.btn.icon.send-icon.send-codex { color: var(--codex); border-color: color-mix(in srgb, var(--codex) 45%, var(--bg)); }
-.btn.icon.send-icon.send-claude { color: var(--claude); border-color: color-mix(in srgb, var(--claude) 45%, var(--bg)); }
-/* The other agent's button while a Send would queue (a reply running, a queue, a usage-limit hold): a small mark. */
-.btn.icon.send-icon { position: relative; }
-.btn.icon.send-icon.queues::after { content: ''; position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 1.5px var(--bg); }
-.btn.icon.send-icon.send-codex:hover:not(:disabled) { background: color-mix(in srgb, var(--codex) 10%, var(--bg)); }
-.btn.icon.send-icon.send-claude:hover:not(:disabled) { background: color-mix(in srgb, var(--claude) 10%, var(--bg)); }
 
 /* ===== Composer: suggestion, history ===== */
 .general-wrap { position: relative; display: flex; flex-direction: column; flex: none; }
@@ -2041,10 +2041,7 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .share-target .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Language switcher (welcome and share pages). */
-.lang-switch { position: absolute; top: 12px; right: 14px; z-index: 5; }
-.lang-switch select { padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
 .login { position: relative; }
-.guest-bar .lang-switch { position: static; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Guest share pages. */
@@ -2280,16 +2277,12 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .msg.assistant > .reply-mark.agent-codex { color: var(--text); }
 /* Theme variants must out-rank the `display: block` above, or both marks show side by side. */
 .msg.assistant > .reply-mark img.mark-dark { display: none; }
-@media (prefers-color-scheme: dark) {
-  .msg.assistant > .reply-mark img.mark-light { display: none; }
-  .msg.assistant > .reply-mark img.mark-dark { display: block; }
-}
+:root[data-scheme="dark"] .msg.assistant > .reply-mark img.mark-light { display: none; }
+:root[data-scheme="dark"] .msg.assistant > .reply-mark img.mark-dark { display: block; }
 /* An uploaded model icon or avatar (AgentIcon.jsx): scaled into its box; in dark mode on a light disc, so a black logo shows. */
 .uploaded-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--c-uploaded-icon-disc); }
 .uploaded-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
-@media (prefers-color-scheme: dark) {
-  .uploaded-icon { padding: 12%; }
-}
+:root[data-scheme="dark"] .uploaded-icon { padding: 12%; }
 /* Settings: Avatar, and a model's Icon: a preview, Upload…, Remove / Delete / Restore default. */
 .image-setting { display: flex; flex-direction: column; gap: 4px; }
 .image-setting .image-setting-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -2404,10 +2397,8 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
    other PDF readers; the hue rotation keeps colored links and plots close to
    their hues. Only the display changes; overlays drawn on top are not
    inverted (their own colors read on the dark page). */
-@media (prefers-color-scheme: dark) {
-  .pdf-canvas canvas, .djvu-canvas, .pdf-thumb canvas, .excerpt-inner canvas, .link-preview img, .ref-preview-img { filter: invert(1) hue-rotate(180deg); }
-  .excerpt-inner canvas, .reply-hl { mix-blend-mode: screen; }
-}
+:root[data-scheme="dark"] .pdf-canvas canvas, :root[data-scheme="dark"] .djvu-canvas, :root[data-scheme="dark"] .pdf-thumb canvas, :root[data-scheme="dark"] .excerpt-inner canvas, :root[data-scheme="dark"] .link-preview img, :root[data-scheme="dark"] .ref-preview-img { filter: invert(1) hue-rotate(180deg); }
+:root[data-scheme="dark"] .excerpt-inner canvas, :root[data-scheme="dark"] .reply-hl { mix-blend-mode: screen; }
 
 /* A server update noticed by an open page (UpdateBar). */
 .update-bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2000; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 10px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); border: 1px solid var(--border); font-size: 13px; }

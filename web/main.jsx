@@ -8,7 +8,8 @@ import './tooltip.js';
 import './hint.js';
 import { api, live, setUnauthorizedHandler } from './api.js';
 import { initState, useStore, setState, getState } from './store.js';
-import { deviceLanguage, watchLanguage } from './i18n.js';
+import { applyLanguage, watchLanguage } from './i18n.js';
+import { watchScheme } from './colorscheme.js';
 import { loadSettings, loadCapabilities, openFromUrl, handleLive, scheduleWorkspaceSave } from './actions.js';
 import { Workbench } from './components/Workbench.jsx';
 import { Login, Dialog, Toasts, Lightbox, pageOutboundIp } from './components/Chrome.jsx';
@@ -24,6 +25,7 @@ import { DesktopProjects, startDesktopProjects } from './components/Projects.jsx
 import { PasskeyHandoffPage } from './components/Passkeys.jsx';
 import { startDesktopMenu } from './desktopmenu.js';
 import { startDraftFieldMemory } from './sendtoagent.js';
+import { followNoteSources } from './notes.js';
 import { OpenInAppPrompt, decideOpenInApp } from './components/OpenInApp.jsx';
 
 initState({
@@ -45,7 +47,8 @@ async function boot() {
   setState({ authInfo: mode });
   const a = mode.mode === 'local' ? mode : await api.post('/api/session/visit', { browserIp: await pageOutboundIp() });
   // The server's version, shown before sign-in too (kept when a later 401 replaces auth).
-  setState({ auth: a, serverVersion: mode.version || a.version || getState().serverVersion || null, settings: { ...getState().settings, language: deviceLanguage() } });
+  setState({ auth: a, serverVersion: mode.version || a.version || getState().serverVersion || null });
+  applyLanguage(); // the server's Language (GET /api/auth), or this device's
   rememberLoadedVersion(mode.version || a.version);
   if (!a.authenticated) return;
   await loadSettings();
@@ -62,6 +65,7 @@ async function boot() {
 // Desktop apps: the menu bar shows this window's shortcuts and enabled items (also before sign-in).
 startDesktopMenu();
 startDraftFieldMemory();
+followNoteSources(); // Notes follow edits of the code they quote
 
 window.addEventListener('webaitex:origin-rejected', (e) => setState({ originRejected: e.detail }));
 
@@ -99,7 +103,7 @@ setInterval(() => {
 
 function App() {
   const auth = useStore((s) => s.auth);
-  // The UI style (theme name); light or dark follows the browser (prefers-color-scheme).
+  // The UI style (theme name); light or dark is colorscheme.js's (data-scheme).
   const theme = useStore((s) => themeName(s.settings && s.settings.theme));
   const language = useStore((s) => s.settings?.language || 'en');
   const mobile = useStore((s) => !!s.mobile);
@@ -126,6 +130,7 @@ function App() {
 
 // A share link (/s/<uuid>) opens the guest reader: no workbench, no sign-in.
 watchMobile();
+watchScheme(); // light or dark on <html data-scheme>, on every page
 const shareMatch = /^\/s\/([0-9a-fA-F-]{36})\/?$/.exec(location.pathname);
 // The browser page of the desktop app's passkey sign-in (no workbench, no sign-in of its own).
 const handoffId = new URLSearchParams(location.search).get('passkey-handoff');

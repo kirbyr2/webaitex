@@ -358,6 +358,7 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
 
   // Pointer-mode Note gestures (right / middle drag, Shift / Space + drag), as in the PDF reader.
   usePreviewGestures(scrollRef, {
+    noSpacePaging: true, // Space never pages (0.4.0 §6)
     active: () => tool === 'normal' && !!doc,
     textCommit: () => { textNote(); },
     rectUpdate: (d, x, y) => {

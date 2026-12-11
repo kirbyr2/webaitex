@@ -61,10 +61,10 @@ export async function launchBrowser(exe = findChrome()) {
    * context: a browser context from newContext() (its own storage, like
    * another browser profile); languages: the browser's preferred languages
    * (navigator.languages and Accept-Language), e.g. ['de-DE', 'de']; height:
-   * the desktop window's height (900).
+   * the desktop window's height (900); width: its width (1400).
    */
   let current = null; // the session of the page in front
-  async function newPage(url, { platform = null, phone = false, init = null, intercept = null, context = null, languages = null, height = 900 } = {}) {
+  async function newPage(url, { platform = null, phone = false, init = null, intercept = null, context = null, languages = null, height = 900, width = 1400 } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', ...(context ? { browserContextId: context } : {}) });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const call = (method, params) => send(method, params, sessionId);
@@ -91,7 +91,7 @@ export async function launchBrowser(exe = findChrome()) {
       await call('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
     }
     // phone: a 390 × 844 touch screen (the phone layout).
-    await call('Emulation.setDeviceMetricsOverride', phone ? { width: 390, height: 844, deviceScaleFactor: 2, mobile: true } : { width: 1400, height, deviceScaleFactor: 1, mobile: false });
+    await call('Emulation.setDeviceMetricsOverride', phone ? { width: 390, height: 844, deviceScaleFactor: 2, mobile: true } : { width, height, deviceScaleFactor: 1, mobile: false });
     if (phone) await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     if (platform === 'mac') await call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', platform: 'MacIntel', ...(languages ? { acceptLanguage: languages.join(',') } : {}) });
     else if (languages) await call('Emulation.setUserAgentOverride', { userAgent: (await send('Browser.getVersion')).userAgent, acceptLanguage: languages.join(',') });
@@ -121,6 +121,12 @@ export async function launchBrowser(exe = findChrome()) {
       /** The center of the first element matching the selector (scrolled into view), or null. */
       async center(selector) {
         return page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      },
+      /** The page as painted: a PNG (Buffer) of the whole viewport. */
+      async screenshot() {
+        await toFront();
+        const { data } = await call('Page.captureScreenshot', { format: 'png' });
+        return Buffer.from(data, 'base64');
       },
       /** The colour on screen at a point (CSS pixels), as painted: [r, g, b]. */
       async pixel(x, y) {

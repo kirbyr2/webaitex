@@ -40,7 +40,7 @@ test('the label agrees with sendDraft\'s queue decision, which uses the same fun
   const actions = fs.readFileSync(new URL('../web/actions.js', import.meta.url), 'utf8');
   const send = actions.slice(actions.indexOf('export async function sendDraft'));
   assert.match(send.slice(0, send.indexOf('\n}\n')), /if \(sendQueues\(cur\)\) \{/, 'sendDraft queues exactly when sendQueues says so');
-  for (const f of ['web/components/AgentPanel.jsx', 'web/components/NoteEditor.jsx']) {
+  for (const f of ['web/components/AgentPanel.jsx']) { // a Note has no Send of its own (0.4.0 §8)
     assert.match(fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /sendButtonState\(/, f);
   }
 });

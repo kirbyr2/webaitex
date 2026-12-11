@@ -38,6 +38,10 @@ export const LATEXMKRC_TEMPLATE = [
 
 /** A repository's default trim for PDFs with nothing saved: Trim top and bottom, Trim all sides, No trim (web/pdf/trim.js sides). */
 export const TRIM_DEFAULTS = ['whole', 'auto', 'none'];
+/** Settings → UI Language (0.4.0 §2): 'browser' (Follow browser: each device's own) or a language for every device. */
+export const UI_LANGUAGES = ['browser', 'en', 'zh', 'zh-Hant', 'ja', 'fr', 'de'];
+/** Settings → UI Appearance: 'browser' (Follow browser) or light or dark for every device. Not the UI style (`theme`). */
+export const UI_APPEARANCES = ['browser', 'light', 'dark'];
 
 export const DEFAULTS = {
   host: '127.0.0.1',
@@ -55,7 +59,9 @@ export const DEFAULTS = {
   recentRepositories: [],
   autoBuild: true,
   reviewMode: 'direct', // 'direct' | 'review'
-  trimDefault: 'whole', // TRIM_DEFAULTS: what a new repository's PDFs open with
+  trimDefault: 'whole', // TRIM_DEFAULTS: what a PDF with no margins saved opens with (every repository)
+  uiLanguage: 'browser', // UI_LANGUAGES
+  uiAppearance: 'browser', // UI_APPEARANCES
   texmfHome: '', // optional TEXMFHOME override for builds (personal texmf tree)
   bibInputs: '', // optional extra BIBINPUTS directories (e.g. Zotero export)
   texBinDir: '', // optional TeX bin directory put first on PATH for latexmk, synctex and the engines (server/texenv.js)
@@ -111,6 +117,7 @@ export function loadConfig() {
   cache = { ...DEFAULTS, ...data };
   // Only known UI styles: anything else (also a light or dark of the past) is the default theme.
   cache.theme = themeName(data.theme);
+  for (const [k, ok] of [['uiLanguage', UI_LANGUAGES], ['uiAppearance', UI_APPEARANCES], ['trimDefault', TRIM_DEFAULTS]]) if (!ok.includes(cache[k])) cache[k] = DEFAULTS[k];
   // Nested preference groups gain new keys over time.
   cache.readerDefaults = { ...READER_DEFAULTS, ...(data.readerDefaults || {}) };
   cache.editorDefaults = { ...EDITOR_DEFAULTS, ...(data.editorDefaults || {}) };

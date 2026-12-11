@@ -76,11 +76,12 @@ function nativeShortcuts({ platform, t }) {
  * @param {object} [o.projects]  { recent: [{ label, path }], integration: { available, installed } }
  * @param {object[]} [o.servers]  the saved servers: [{ id, label }] (label: kind icon and address)
  * @param {string|null} [o.currentServer]  the focused window's server (File → Servers' check mark)
- * @param {string|null} [o.language]  View → Language: the choice (null: System default)
+ * @param {string|null} [o.language]  View → Language: the choice (null: Follow system)
+ *   (o.page.display: the server's fixed Language and Appearance, which View → Language / Appearance then name, with Open Settings…)
  * @param {boolean} [o.serverLog]  the focused window's server was started by the app (Show Server Log)
  * @param {object} o.actions  click handlers: about, page(id), newWindow, newWindowOn(id), switchServer(id), manageServers,
  *   openLink, root, closeWindow, toggleDevTools, help, reportIssue, github, showServerLog, setKeepInBackground,
- *   setSystemNotifications, setAppearance(value), setLanguage(code | null),
+ *   setSystemNotifications, setAppearance(value), setLanguage(code | null), openDisplaySettings,
  *   and for projects openFolder, openEntry, newRepo, createEntry, openRecent(path), clearRecent, setIntegration(on)
  */
 function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInBackground = false, systemNotifications = true, openInNewWindow = false, projects = null, appearance = 'system', servers = [], currentServer = null, language = null, serverLog = false }) {
@@ -90,6 +91,13 @@ function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInB
   // Windows and Linux show & as a mnemonic marker: a folder name's & is doubled.
   const plain = (s) => (mac ? s : String(s).replace(/&/g, '&&'));
   const enabled = (page && page.enabled) || {};
+  const display = (page && page.display) || {};
+  // The server fixes Language or Appearance (its Settings → UI): say so, with the way there (0.4.0 §2).
+  const fixedBy = (kind, value) => (value ? [
+    { id: `${kind}-fixed`, label: t('fixedByServer', { value }), enabled: false },
+    ...(actions.openDisplaySettings ? [{ id: `${kind}-open-settings`, label: t('openSettingsEllipsis'), click: actions.openDisplaySettings }] : []),
+    sep,
+  ] : []);
   const bindings = (page && page.bindings) || {};
 
   /** An item that runs a page action, showing its current keys without registering them. */
@@ -207,12 +215,16 @@ function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInB
     // Like Chrome's Mode: the pages' prefers-color-scheme, native menus, dialogs and scrollbars follow it.
     ...(actions.setAppearance ? [{
       id: 'appearance', label: t('appearance'),
-      submenu: APPEARANCES.map((v) => ({ id: `appearance-${v}`, type: 'radio', label: t(`appearance_${v}`), checked: (APPEARANCES.includes(appearance) ? appearance : 'system') === v, click: () => actions.setAppearance(v) })),
+      submenu: [
+        ...fixedBy('appearance', display.appearance ? t(`appearance_${display.appearance}`) : null),
+        ...APPEARANCES.map((v) => ({ id: `appearance-${v}`, type: 'radio', label: t(`appearance_${v}`), checked: (APPEARANCES.includes(appearance) ? appearance : 'system') === v, click: () => actions.setAppearance(v) })),
+      ],
     }] : []),
     // This device's language, for every server and window (no server keeps it).
     ...(actions.setLanguage ? [{
       id: 'language', label: t('language'),
       submenu: [
+        ...fixedBy('language', display.language ? LANGUAGE_NAMES[display.language] : null),
         { id: 'language-system', type: 'radio', label: t('languageSystem'), checked: !language, click: () => actions.setLanguage(null) },
         sep,
         ...Object.entries(LANGUAGE_NAMES).map(([code, name]) => ({ id: `language-${code}`, type: 'radio', label: name, checked: language === code, click: () => actions.setLanguage(code) })),
@@ -282,6 +294,12 @@ function cleanReport(r) {
     authenticated: typeof r.authenticated === 'boolean' ? r.authenticated : null,
     serverRoot: str(r.serverRoot) && r.serverRoot.startsWith('/') ? r.serverRoot : null,
     checkout: str(r.checkout) && r.checkout.startsWith('/') ? r.checkout : null,
+    // The server's fixed Language / Appearance (null: Follow browser), and its configuration directory (About).
+    display: {
+      language: r.display && typeof r.display.language === 'string' && Object.hasOwn(LANGUAGE_NAMES, r.display.language) ? r.display.language : null,
+      appearance: r.display && ['light', 'dark'].includes(r.display.appearance) ? r.display.appearance : null,
+    },
+    configDir: str(r.configDir) || null,
   };
 }
 

@@ -10,7 +10,8 @@ import { availableActions, runKeyAction } from './keyactions.js';
 import { desktop } from './desktop.js';
 import { flushPendingSaves } from './components/TextFilePane.jsx';
 import { promptText } from './actions.js';
-import { t } from './i18n.js';
+import { t, serverLanguage } from './i18n.js';
+import { serverAppearance } from './colorscheme.js';
 
 /** File → Save: the focused source editor saves as with its own key; otherwise pending edits are written. */
 function saveFromMenu() {
@@ -33,6 +34,8 @@ extra.set('openLink', async () => {
   if (url && url.trim() && desktop) desktop.openLink(url.trim());
 });
 // Root… and Change Server Address… → Open the server root setting: web Settings at that field.
+// View → Language / Appearance → Open Settings… (the server fixes them): Settings → UI.
+extra.set('openDisplaySettings', () => setState({ activity: 'settings', settingsPage: 'ui', settingsAnchor: { id: 'display-settings', at: Date.now() } }));
 extra.set('openRootSetting', () => setState({ activity: 'settings', settingsPage: 'ui', settingsAnchor: { id: 'root-setting', at: Date.now() } }));
 /** The page handled this action's key now. */
 export function noteKeyAction(id) { lastKey.set(id, Date.now()); }
@@ -52,6 +55,10 @@ function menuState(s = getState()) {
     serverRoot: s.auth && s.auth.authenticated ? s.serverRoot || null : null,
     // The server's checkout, for the update dialog's commands (signed in only).
     checkout: s.auth && s.auth.authenticated && s.serverInfo ? s.serverInfo.checkout || null : null,
+    // The server's fixed Language and Appearance (Settings → UI; null: Follow browser): View → Language / Appearance say so.
+    display: { language: serverLanguage(s), appearance: serverAppearance(s) },
+    // The server's configuration directory, for About (signed in only).
+    configDir: s.auth && s.auth.authenticated && s.serverInfo ? s.serverInfo.configDir || null : null,
   };
 }
 

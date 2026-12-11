@@ -72,6 +72,21 @@ export function fitNotePopup(place, area, height) {
   return { dy: bottom - place.anchor, maxHeight };
 }
 
+/**
+ * A scroll of the document area (update23 §2): a popup that covers its
+ * selection because there was no room only moves back toward its place,
+ * never further over it. The fit with the selection where it is now, unless
+ * that covers more than `prevDy` did: the covered amount is the smaller of
+ * the two. Below: dy ≤ 0, the larger wins; above: dy ≥ 0, the smaller wins.
+ * Beside or inside the selection: unchanged.
+ */
+export function slideNotePopup(place, area, height, prevDy) {
+  const next = fitNotePopup(place, area, height);
+  if (place.side === 'below') return { ...next, dy: Math.max(prevDy, next.dy) };
+  if (place.side === 'above') return { ...next, dy: Math.min(prevDy, next.dy) };
+  return { ...next, dy: prevDy };
+}
+
 /** The smallest size a popup can be resized to (update19 §3). */
 export const MIN_WIDTH = 280;
 export const MIN_HEIGHT = 160;

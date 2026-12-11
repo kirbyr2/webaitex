@@ -1,7 +1,7 @@
 // A Note popup is shown whole (update18 §1) and quick hints (§4): web/notepopup.js, web/hint.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { placeNotePopup, fitNotePopup, adjustNotePopup, MIN_WIDTH, MIN_HEIGHT } from '../web/notepopup.js';
+import { placeNotePopup, fitNotePopup, slideNotePopup, adjustNotePopup, MIN_WIDTH, MIN_HEIGHT } from '../web/notepopup.js';
 import { hintLines } from '../web/hint.js';
 import { clickTip } from '../web/prefs.js';
 
@@ -93,4 +93,52 @@ test('clickTip adds a Middle-click line only when given a third action', () => {
   assert.equal(clickTip('show this tab', 'open the menu'), 'Left-click: show this tab\nRight-click: open the menu');
   assert.equal(clickTip('show this tab', 'open the menu', 'close this tab'), 'Left-click: show this tab\nRight-click: open the menu\nMiddle-click: close this tab');
   assert.deepEqual(hintLines(clickTip('a', 'b', 'c')).map((l) => l.label), ['Left-click:', 'Right-click:', 'Middle-click:']);
+});
+
+// 0.4.0 (update23 §2): a popup over its selection slides off it as the document scrolls, never further over it.
+test('a popup covering its selection uncovers it as the selection scrolls toward room, and never covers more again', () => {
+  const area = { left: 0, right: 1000, top: 0, bottom: 800 };
+  const H = 300;
+  // Below: the popup (300 high) fits only with its top at 792 - 300 = 492, covering the selection by 120 px.
+  const overlap = (side, sel, dy) => {
+    if (side === 'below') { const top = sel.bottom + 10 + dy; return Math.max(0, sel.bottom - top); }
+    const bottom = sel.top - 10 + dy; return Math.max(0, bottom - sel.top);
+  };
+  const below = (bottom) => ({ side: 'below', anchor: bottom + 10, maxHeight: 784 });
+  let sel = { top: bottom0() - 20, bottom: bottom0() };
+  function bottom0() { return 792 - H + 120; } // covered by 120 px
+  let f = fitNotePopup(below(sel.bottom), area, H);
+  assert.equal(overlap('below', sel, f.dy), 120);
+  sel = { top: sel.top - 100, bottom: sel.bottom - 100 };
+  f = slideNotePopup(below(sel.bottom), area, H, f.dy);
+  assert.equal(overlap('below', sel, f.dy), 20);
+  const at20 = f.dy;
+  // Back down 50: the cover stays at 20 (the popup goes with the page).
+  const back = { top: sel.top + 50, bottom: sel.bottom + 50 };
+  const g = slideNotePopup(below(back.bottom), area, H, f.dy);
+  assert.equal(g.dy, at20);
+  assert.equal(overlap('below', back, g.dy), 20);
+  sel = { top: sel.top - 100, bottom: sel.bottom - 100 };
+  f = slideNotePopup(below(sel.bottom), area, H, f.dy);
+  assert.equal(overlap('below', sel, f.dy), 0);
+  assert.equal(f.dy, 0, 'at its place, 10 px below');
+  sel = { top: sel.top + 300, bottom: sel.bottom + 300 };
+  assert.equal(slideNotePopup(below(sel.bottom), area, H, f.dy).dy, 0, 'not back over the selection');
+  // Above, mirrored: the popup fits only with its bottom at 8 + 300, covering the selection by 120 px.
+  const above = (top) => ({ side: 'above', anchor: top - 10, maxHeight: 784 });
+  let s2 = { top: 8 + H - 120, bottom: 8 + H - 100 };
+  let f2 = fitNotePopup(above(s2.top), area, H);
+  assert.equal(overlap('above', s2, f2.dy), 120);
+  s2 = { top: s2.top + 100, bottom: s2.bottom + 100 };
+  f2 = slideNotePopup(above(s2.top), area, H, f2.dy);
+  assert.equal(overlap('above', s2, f2.dy), 20);
+  const up = { top: s2.top - 50, bottom: s2.bottom - 50 };
+  assert.equal(overlap('above', up, slideNotePopup(above(up.top), area, H, f2.dy).dy), 20, 'not more');
+  s2 = { top: s2.top + 100, bottom: s2.bottom + 100 };
+  f2 = slideNotePopup(above(s2.top), area, H, f2.dy);
+  assert.equal(overlap('above', s2, f2.dy), 0);
+  assert.equal(f2.dy, 0);
+  // Beside or inside: unchanged.
+  assert.equal(slideNotePopup({ side: 'inside', anchor: 500, maxHeight: 784 }, area, H, 7).dy, 7);
+  assert.equal(slideNotePopup({ side: 'right', anchor: 500, maxHeight: 300 }, area, H, 0).dy, 0);
 });

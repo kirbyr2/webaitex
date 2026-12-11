@@ -10,7 +10,7 @@ import { api } from '../api.js';
 import { loadText } from '../doccache.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { updateTab, sendDraft, targetAgent, openPath, openIndependentPreview, updateNote, getDraft, markMarkdownSeen } from '../actions.js';
+import { updateTab, openPath, openIndependentPreview, updateNote, getDraft, markMarkdownSeen } from '../actions.js';
 import { ReturnControl } from './ReturnControl.jsx';
 import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
 import { editorApis, previewApis } from '../panes.js';
@@ -574,7 +574,6 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const onLinkOut = (e) => { if (e.target.closest && e.target.closest('a')) hideLinkPreview(); };
 
   const shown = active && geom;
-  const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
   return (
     <div class={`md-preview tool-${tool}`} data-find-pane="preview">
       <div class="md-scroll" ref={scrollRef} tabIndex={0}
@@ -595,7 +594,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
             {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}
             {shown && popupId === active.id && (active.pane === 'preview' || tab.view === 'preview') && (
               <NotePopup key={active.id} noteId={active.id} class="md-popup" maxWidth={430} sel={{ x: geom.x * zoom, y: geom.y * zoom, w: geom.w * zoom, h: geom.h * zoom }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
-                <NoteEditor note={active} mode="popup" total={numbered.length} onSend={onSend}
+                <NoteEditor note={active} mode="popup"
                   onDelete={() => restoreNoteSelection(active, { root: docRef.current, resolve: domRange })}
                   onLocate={(n, o) => locateNote(n, o)} />
               </NotePopup>
@@ -628,9 +627,8 @@ function MdSource({ tab, onText, onUserScroll }) {
         onFontSize={(texFontSize) => updateTab(tab.id, { texFontSize })} apiRef={apiRef}
         reveal={tab.reveal && tab.reveal.file === tab.path ? tab.reveal : null} onText={onText} onUserScroll={onUserScroll} />
       {current && popupId === current.id && current.pane !== 'preview' && tab.view !== 'preview' && <div class="source-note-editor">
-        <NoteEditor note={{ ...current, num: notes.indexOf(current) + 1 }} mode="popup" total={notes.length}
-          onLocate={(n, opts) => locateNote(n, opts)}
-          onSend={(a) => sendDraft({ agent: a || targetAgent(), tab })} />
+        <NoteEditor note={{ ...current, num: notes.indexOf(current) + 1 }} mode="popup"
+          onLocate={(n, opts) => locateNote(n, opts)} />
       </div>}
     </div>
   );

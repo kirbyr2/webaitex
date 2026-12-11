@@ -34,11 +34,12 @@ function createVersionTracker({ appVersion, fetchImpl, onChange = () => {}, onCh
   let server = null;
   let required = null; // the desktop version the server requires (null: not declared)
   let passkeyHandoff = false;
+  let latest = null; // the latest Release on GitHub as the server last saw it: { version, url, newer } (About)
   let status = 'none'; // none | checking | known | unavailable
   let seq = 0; // the latest request; older answers are ignored
   let inflight = null;
 
-  const snapshot = () => ({ desktop: appVersion, server, status, origin, required, passkeyHandoff });
+  const snapshot = () => ({ desktop: appVersion, server, status, origin, required, passkeyHandoff, latest });
   const set = (v, st) => {
     const changed = v !== server || st !== status;
     server = v;
@@ -68,6 +69,7 @@ function createVersionTracker({ appVersion, fetchImpl, onChange = () => {}, onCh
       let version = null;
       let req = null;
       let handoff = false;
+      let lt = null;
       try {
         const res = await fetchImpl(new URL('/api/auth', from).href, { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual', cache: 'no-store', headers: { accept: 'application/json' } });
         const body = res.ok ? await res.json() : null;
@@ -75,9 +77,13 @@ function createVersionTracker({ appVersion, fetchImpl, onChange = () => {}, onCh
         // The one desktop version the server requires.
         if (body && typeof body.desktopVersion === 'string' && body.desktopVersion.trim()) req = body.desktopVersion.trim().slice(0, 40);
         handoff = !!(body && body.passkeyHandoff === true);
+        const l = body && body.latest;
+        lt = l && typeof l.version === 'string' && /^\d+\.\d+\.\d+$/.test(l.version) && typeof l.url === 'string' && l.url.startsWith('https://github.com/')
+          ? { version: l.version, url: l.url, newer: l.newer === true } : null;
       } catch { /* unavailable */ }
       if (id !== seq || from !== origin) return snapshot(); // a newer request or another server
       passkeyHandoff = handoff;
+      latest = lt;
       // A changed requirement alone (same server version) counts as a change too.
       if (req !== required) { required = req; if (status === 'known' && version === server) onChange(snapshot()); }
       if (version) { set(version, 'known'); onChecked(snapshot()); } else set(null, 'unavailable');

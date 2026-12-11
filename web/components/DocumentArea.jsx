@@ -9,7 +9,7 @@ import { docVersion } from '../doccache.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import {
-  activateTab, closeTab, moveTab, updateTab, toolActionDone, getDraft, activeDraftId, noteOnDoc, errorToast, toast, sendDraft, targetAgent, openNoteAgent, validSplit, splitTab, focusSplitPane, setSplitRatio, copyText, scheduleWorkspaceSave, stepDocumentTab, openIndependentPreview,
+  activateTab, closeTab, moveTab, updateTab, toolActionDone, getDraft, activeDraftId, noteOnDoc, errorToast, toast, openNoteAgent, validSplit, splitTab, focusSplitPane, setSplitRatio, copyText, scheduleWorkspaceSave, stepDocumentTab, openIndependentPreview,
   savePdfMargins, tabFiles, deletePaperPdf, closePageOutline, trimDefaultOf,
 } from '../actions.js';
 import { DeletedBar } from './DeletedBar.jsx';
@@ -31,7 +31,7 @@ import { FindBar } from './FindBar.jsx';
 import { ChangesDock, changeHighlights } from './ChangesView.jsx';
 import { CompareTab } from './CompareTab.jsx';
 import { NoteEditor } from './NoteEditor.jsx';
-import { createNote, createSourceNote, locateNote, screenshotNote } from '../notes.js';
+import { createNote, createSourceNote, locateNote } from '../notes.js';
 import { viewerApis, editorApis } from '../panes.js';
 import { Toolbar, SplitBody, Splitter, UndoRedo } from './DocToolbar.jsx';
 import { MarkdownTab } from './MarkdownTab.jsx';
@@ -231,7 +231,6 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
     return () => clearTimeout(h);
   }, [tab.syncHighlight && tab.syncHighlight.at, tab.flashNote && tab.flashNote.at]);
 
-  const onSend = (a) => sendDraft({ agent: a || targetAgent(), tab });
   // The navigation panel, opened from the document's ⋯ menu (Outline and pages); not saved.
   const navShown = useStore((s) => s[`pageOutline:${tab.id}`] || null);
   // Trimmed reading: always, unless No trim was chosen for this PDF; margins belong to the PDF (every device).
@@ -293,7 +292,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
         notesDraggable
         pickedIds={picked}
         popupNoteId={popupNoteId}
-        renderPopup={(n) => <NoteEditor note={n} mode="popup" onDelete={() => { if (n.kind === 'text' && n.pdfVersion === version) apiRef.current?.restoreSelection(n.selection); }} total={notes.length} onSend={onSend} onLocate={(note, o) => locateNote(note, o)} screenshotFn={screenshotNote} />}
+        renderPopup={(n) => <NoteEditor note={n} mode="popup" onDelete={() => { if (n.kind === 'text' && n.pdfVersion === version) apiRef.current?.restoreSelection(n.selection); }} onLocate={(note, o) => locateNote(note, o)} />}
         onCreateNote={(info, existingId) => {
           openNoteAgent();
           return createNote(tab, info, { pdfUrl: url, version, pdfPath }, existingId);
@@ -402,9 +401,8 @@ function TexPane({ tab, sources, searchMarks, onUserScroll }) {
         onGestureNote={!noteMode ? (info, writable) => createSourceNote(tab, file, info, writable) : null}
         onFontSize={(texFontSize) => updateTab(tab.id, { texFontSize })} apiRef={apiRef} reveal={tab.reveal && tab.reveal.file === file ? tab.reveal : null} header={header} searchMarks={searchMarks} onUserScroll={onUserScroll} />
       {current && popupId === current.id && <div class="source-note-editor">
-        <NoteEditor note={{ ...current, num: notes.indexOf(current) + 1 }} mode="popup" total={notes.length}
-          onLocate={(n, opts) => locateNote(n, opts)}
-          onSend={(a) => sendDraft({ agent: a || targetAgent(), tab })} />
+        <NoteEditor note={{ ...current, num: notes.indexOf(current) + 1 }} mode="popup"
+          onLocate={(n, opts) => locateNote(n, opts)} />
       </div>}
     </div>
   );

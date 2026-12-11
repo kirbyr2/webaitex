@@ -10,7 +10,7 @@ This guide lists the **installation defaults**. To see or change the bindings th
 | --- | --- | --- |
 | PDF or Markdown preview in **Pointer** mode | Read, follow links, select text | Write a Note at once: inside selected text it quotes the selection, elsewhere it inserts a Note at that point (a middle-click does the same) |
 | TeX or Markdown source in **Normal editing** | Place the caret, select text | The browser’s own menu. Source Notes use the middle button and **Shift** (see below) |
-| Blue quotation in an expanded Note | Select and copy text. On a compiled PDF the quotation is the TeX source, trimmed to the selection: drag the handles at its ends inward to send less, or press one to see the text around it and drag outward to send more; **⟲ Reset** restores it. | **Edit code here** at the word under the pointer (rest the pointer on a word to see this) |
+| Blue quotation in an expanded Note | Select and copy text. On a compiled PDF the quotation is the TeX source, trimmed to the selection: drag the handles at its ends inward to send less, or press one to see the text around it and drag outward to send more; **⟲ Reset** restores it. | Edit the code in place at the word under the pointer (rest the pointer on a word to see this) |
 | Elsewhere in an expanded Note | Each part keeps its own action; the empty part of the header collapses the card or hides the popup | Nothing special: a Note never collapses on a right-click |
 | **Send** button in the chat | Send the draft (chevron: send options) | Open the send options |
 | Model control in the chat | Model, effort and speed | The full model list |
@@ -74,9 +74,9 @@ In Split, the source side uses these source gestures and the PDF or preview side
 
 ### Edit the source from a Note, or put the Note away
 
-- **Right-click a word** in the blue quotation: **Edit code here** opens at that word. If the editor is already open, it moves to the new word. Rest the pointer on a word for a moment and a tooltip names both ways; while the pointer is on a word, ⌘⌃J (Ctrl+Alt+J) does the same, even with the caret still in the prompt. From the keyboard, press **Tab** until a word of the quotation has focus, move between words with **←** and **→**, and press ⌘⌃J (Ctrl+Alt+J).
+- **Right-click a word** in the blue quotation, or click the pencil (**Edit code**) in the Note's header: the quotation becomes an editor of the TeX file itself, with the caret at that word. What you type shows in the TeX tab at once, and the other way round; ⌘Z (Ctrl+Z) undoes in both, and **Esc** ends the editing. Rest the pointer on a word for a moment and a tooltip names both ways; while the pointer is on a word, ⌘⌃J (Ctrl+Alt+J) does the same, even with the caret still in the prompt. From the keyboard, press **Tab** until a word of the quotation has focus, move between words with **←** and **→**, and press ⌘⌃J (Ctrl+Alt+J).
 - **Left-drag** in the blue quotation selects text for copying.
-- **Click the header** of an expanded Note (its empty part darkens under the pointer) to collapse the chat card or hide the PDF popup; click a collapsed card to expand it. In the PDF, pressing any mouse button on the page outside an open popup also hides it, and the same press still selects, drags, follows a link or opens another Note. Your question, images and unsaved edits in **Edit code here** are kept and come back when you reopen it. A right-click inside a Note never collapses it.
+- **Click the header** of an expanded Note (its empty part darkens under the pointer) to collapse the chat card or hide the PDF popup; click a collapsed card to expand it. In the PDF, pressing any mouse button on the page outside an open popup also hides it, and the same press still selects, drags, follows a link or opens another Note. Your question and images are kept and come back when you reopen it. A right-click inside a Note never collapses it.
 
 ### Review an agent’s changes
 
@@ -86,7 +86,7 @@ In **Review** mode, **Other changes** lists every change of the round as cards i
 
 - **Send options:** right-click anywhere on **Send** (or click its chevron) for **Preview & edit message**, **Goal ›** (set, edit or clear the agent’s goal), **Task notification settings…** (while a task runs) and **Delete current draft**; with several drafts, also **Merge into another draft**. Opening the menu never sends.
 - **Full model list:** right-click the compact model control in the composer.
-- **Note popups:** choosing **Text Note** or **Rectangle Note**, or starting a Note in a document, opens the leftmost visible agent of the icon row unless an agent panel is already open. That agent has the full **Send** button and receives **Enter** in the Note; the other agent has a compact send icon. With one agent visible, a single **Send** button sends to it; with none, the Note can be edited but not sent.
+- **Note popups** have no send buttons: **Enter** in a popup is a new line. Choosing **Text Note** or **Rectangle Note**, or starting a Note in a document, opens the leftmost visible agent of the icon row unless an agent panel is already open; send the Note from its prompt box on the left.
 - **While an agent is working:** **Send** (or Enter) queues the message: it appears above the composer as **Queued** and the composer clears. When the reply finishes, queued messages are sent in order, one per turn. **Steer** delivers a queued message to the running reply at once, so the agent can use it while it keeps working.
 - **Composer keys:** **↑** in the empty composer brings back your last prompt in this conversation for editing. A faint suggested next message is accepted only with **Tab**; clicking it simply places the caret, so you can type or paste over it.
 - **New repository with an agent:** opening Codex or Claude Code from the Repositories screen, or **Create with an agent**, fills the composer with an editable request that includes the `.gitignore` and `.latexmkrc` templates. Nothing is sent until you press **Send**.
@@ -106,8 +106,8 @@ In **Review** mode, **Other changes** lists every change of the round as cards i
 | macOS | Windows / Linux | Where | Effect |
 | --- | --- | --- | --- |
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | TeX, PDF and Markdown views | Jump between source and preview |
-| ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | A focused word of a Note quotation | **Edit code here** at that word (like right-clicking it) |
-| ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | The word under the pointer in a Note quotation | **Edit code here** at that word, even while the prompt has focus |
+| ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | A focused word of a Note quotation | Edit the code in place at that word (like right-clicking it) |
+| ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | The word under the pointer in a Note quotation | Edit the code in place at that word, even while the prompt has focus |
 | ⌘⌃A / ⌘⌃S (Cmd+Control+A / S) | Alt+Shift+A / S | Document tabs, or draft tabs while the agent panel has focus | Previous / next tab |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V (Cmd+Control+X / C / V) | Alt+Shift+X / C / V | TeX, Markdown and HTML tabs | Show source / preview / split view |
 | ⌘⌃Z (Cmd+Control+Z) | Alt+Shift+Z | Chat history and document readers | Swap with the return position |

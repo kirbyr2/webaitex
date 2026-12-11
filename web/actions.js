@@ -11,7 +11,7 @@ import { encodePath, parseDirectLink } from '../shared/links.js';
 import { api, live } from './api.js';
 import { getState, setState, updateIn } from './store.js';
 import { resetStateText } from './repostate.js';
-import { t, deviceLanguage } from './i18n.js';
+import { t, withLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { newViewPrefs, newTabView, KEY_SET } from './prefs.js';
@@ -63,8 +63,33 @@ export async function promptText(title, value = '', { placeholder = '' } = {}) {
   return showDialog({ kind: 'prompt', title, value, placeholder });
 }
 
-export async function confirmDialog(title, body, { okLabel } = {}) {
-  return showDialog({ kind: 'confirm', title, body, okLabel });
+export async function confirmDialog(title, body, { okLabel, danger = false } = {}) {
+  return showDialog({ kind: 'confirm', title, body, okLabel, danger });
+}
+
+/**
+ * Discard review rounds… (0.4.0 §4): every review round of this repository
+ * with its snapshots, comparison PDFs and the changes not yet accepted or
+ * rejected, after a confirmation that says how many go.
+ */
+export async function discardReviewRounds() {
+  const repo = getState().repo && getState().repo.path;
+  if (!repo) return false;
+  let sum;
+  try { sum = await api.get('/api/review/summary', { repo }); } catch (e) { errorToast(e); return false; }
+  if (!sum.rounds) return false;
+  const body = [
+    t('This deletes all of this repository’s review rounds and comparison files: the snapshots taken before the agents’ edits and the before and after PDFs.'),
+    sum.pending ? (sum.pending === 1 ? t('1 change not yet accepted or rejected is discarded with them.') : t('{n} changes not yet accepted or rejected are discarded with them.', { n: sum.pending })) : null,
+    t('This cannot be undone.'),
+  ].filter(Boolean).join(' ');
+  if (!(await confirmDialog(t('Discard review rounds?'), body, { okLabel: t('Discard'), danger: true }))) return false;
+  try {
+    await api.post('/api/review/clear-cache', { repo });
+    setState({ reviews: {} });
+    toast(t('Review rounds discarded'));
+    return true;
+  } catch (e) { errorToast(e); return false; }
 }
 
 export function errorToast(e) { toast(e && e.message ? e.message : String(e), 'error', 6000); }
@@ -181,7 +206,7 @@ export async function openResolved(r) {
 export async function loadSettings() {
   const r = await api.get('/api/settings');
   // The interface language is per browser: a saved choice, else the device preferences.
-  setState({ settings: { ...r.settings, language: deviceLanguage() }, ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, checkout: r.checkout, listen: r.listen || null, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
+  setState({ settings: withLanguage(r.settings), ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, checkout: r.checkout, listen: r.listen || null, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
 }
 
 /** Download a URL with the browser's normal download flow (its save location preferences apply). */
@@ -208,7 +233,7 @@ export async function copyText(text, done = t('Copied')) {
 export async function saveSettings(patch) {
   try {
     const r = await api.put('/api/settings', patch);
-    setState((s) => ({ settings: { ...r.settings, language: deviceLanguage() }, ...(r.texTools ? { serverInfo: { ...s.serverInfo, texTools: r.texTools } } : {}) }));
+    setState((s) => ({ settings: withLanguage(r.settings), ...(r.texTools ? { serverInfo: { ...s.serverInfo, texTools: r.texTools } } : {}) }));
   } catch (e) { errorToast(e); }
 }
 
@@ -250,7 +275,7 @@ export async function restoreAllDefaultSettings() {
     const r = await api.post('/api/settings/restore-defaults', {});
     // This browser's preferences: sidebar, sorting, first-use tips. The language stays: it is this device's choice.
     for (const k of ['webaitex.sidebarAutoHide', 'webaitex.sort.picker', 'webaitex.sort.tree', 'webaitex.expandButton']) { try { localStorage.removeItem(k); } catch { /* blocked */ } }
-    setState({ settings: { ...r.settings, language: deviceLanguage() }, sidebarAutoHide: false, gestureTipShown: {} });
+    setState({ settings: withLanguage(r.settings), sidebarAutoHide: false, gestureTipShown: {} });
     toast(t('All settings restored to their defaults'), 'info');
     return true;
   } catch (e) { errorToast(e); return false; }
@@ -381,8 +406,8 @@ export function openPageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: Da
 /** Close it. */
 export function closePageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: null }); }
 
-/** The trim a PDF with nothing saved opens with: the repository's (update21 §3), in a folder the global default. */
-export const trimDefaultOf = (s) => (s.repo && !s.repo.directoryOnly && s.repo.settings && s.repo.settings.trimDefault) || (s.settings && s.settings.trimDefault) || 'whole';
+/** The trim a PDF with nothing saved opens with: Settings → Reader defaults, for every repository (0.4.0 §1). */
+export const trimDefaultOf = (s) => (s.settings && s.settings.trimDefault) || 'whole';
 
 /** Save what is set for one PDF (trim.js marginsRecord; null: nothing), here and on every device. */
 export async function savePdfMargins(rel, margins) {
@@ -1091,6 +1116,18 @@ export function openIndependentPreview(rel, { anchor = null, page = null, frac =
 export function applyPaperStatus(root, status) {
   if (!status) return;
   updateIn('paperStatus', root, () => status);
+  // Notes whose code was edited since the PDF they were made on: once the
+  // paper is rebuilt, their box goes and they send Code only (0.4.0 §7).
+  if (status.version == null) return;
+  const doc = `paper:${root}`;
+  const els = (storeOf(getState()).elements) || {};
+  const ids = Object.keys(els).filter((id) => { const n = els[id]; return n.type === 'note' && n.doc === doc && n.codeEdited && !n.pdfRebuilt && n.editedVersion !== status.version; });
+  if (!ids.length) return;
+  writeStore((st) => {
+    const elements = { ...st.elements };
+    for (const id of ids) if (elements[id]) elements[id] = { ...elements[id], pdfRebuilt: true, quoteAs: null, capture: null };
+    return { ...st, elements };
+  });
 }
 
 export async function refreshPaper(root) {
@@ -1204,7 +1241,7 @@ export function handleLive(msg) {
       break;
     case 'settings':
       // The interface language stays this browser's own; the server root goes to the desktop app's cache.
-      setState({ settings: { ...msg.settings, language: deviceLanguage() }, ...(msg.root ? { serverRoot: msg.root } : {}) });
+      setState({ settings: withLanguage(msg.settings), ...(msg.root ? { serverRoot: msg.root } : {}) });
       break;
     case 'subscribed':
       for (const r of msg.running || []) markRunning(r);

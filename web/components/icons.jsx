@@ -122,3 +122,5 @@ export const IconTrimAllSides = (p) => <S {...p}><rect x="8.5" y="9" width="7" h
 export const IconOutline = (p) => <S {...p}><path d="M4 6h.01M8 6h12M7 12h.01M11 12h9M7 18h.01M11 18h9" /></S>;
 // No trim (document ⋯ menu): four chevrons pushing outward from the page, the whole page shown.
 export const IconTrimNone = (p) => <S {...p}><rect x="7.5" y="8.5" width="9" height="7" rx="1" /><path d="M8.5 5.5 12 2.5l3.5 3" /><path d="M8.5 18.5 12 21.5l3.5-3" /><path d="M5.5 8.5 2.5 12l3 3.5" /><path d="M18.5 8.5 21.5 12l-3 3.5" /></S>;
+// Back to the composer (a queued message, 0.4.0 §9): ↩, the arrow curving up and back to the left; not a ×.
+export const IconBack = (p) => <S {...p}><path d="M9 10 4 15l5 5" /><path d="M4 15h10a6 6 0 0 0 0-12h-4" /></S>;

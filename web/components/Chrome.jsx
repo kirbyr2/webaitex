@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
 import { holdToast } from '../actions.js';
-import { t, LANGUAGES, chooseLanguage } from '../i18n.js';
+import { t } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
 import { PasskeyChoice } from './Passkeys.jsx';
 import { compareHost } from '../../shared/hostcheck.js';
@@ -154,30 +154,6 @@ function CodeVerification({ channels, onDone, blocked = false }) {
 }
 
 /**
- * This device's language: System default first, then each language in its own
- * language. Shared by web Settings, the sign-in page and share pages.
- */
-export function LanguageSelect({ id, label = true }) {
-  const choice = useStore((s) => s.languageChoice || '');
-  return (
-    <select id={id} data-language-select value={choice} aria-label={label ? t('Language') : undefined} onChange={(e) => chooseLanguage(e.currentTarget.value || null)}>
-      <option value="">{t('System default')}</option>
-      {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-    </select>
-  );
-}
-
-/** The interface language for this device (upper-right of the welcome and share pages). */
-export function LanguageSwitcher() {
-  return (
-    <label class="lang-switch" title={t('Language')}>
-      <span class="sr-only">{t('Language')}</span>
-      <LanguageSelect />
-    </label>
-  );
-}
-
-/**
  * The running server's version, compact ("v0.2.5"): on the sign-in screen and
  * in the document workspace's frame. Asks the server (GET /api/auth, before
  * sign-in too) when it is not known yet.
@@ -243,7 +219,6 @@ export function Login({ onDone }) {
   const channels = (verify && verify.channels) || [];
   return (
     <div class="login">
-      <LanguageSwitcher />
       <div class="login-card">
         <h1 class="login-logo"><img src="/logo.svg" alt="WebAiTeX" width="236" height="58" /><ServerVersion class="login-version" /></h1>
         <HostWarning problem={problem} />
@@ -349,7 +324,7 @@ export function Dialog() {
           ) : (
             <>
               <button class="btn" onClick={() => close(null)}>{t('Cancel')}</button>
-              <button class="btn primary" disabled={nf && !value.trim()} onClick={submit}>{d.okLabel || t('OK')}</button>
+              <button class={`btn ${d.danger ? 'danger' : 'primary'}`} data-choice="ok" disabled={nf && !value.trim()} onClick={submit}>{d.okLabel || t('OK')}</button>
             </>
           )}
         </div>

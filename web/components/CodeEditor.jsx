@@ -1,9 +1,9 @@
 // CodeMirror 6 editor for TeX and other text files.
 import { useEffect, useRef } from 'preact/hooks';
-import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
+import { EditorState, Compartment, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, Decoration, WidgetType } from '@codemirror/view';
 import { defaultKeymap, historyKeymap, historyField, indentWithTab } from '@codemirror/commands';
-import { historyExtension, attachEditor, detachEditor, editorUpdated, historyChanged, externalChange, undoFile, redoFile } from '../edithistory.js';
+import { historyExtension, attachEditor, detachEditor, editorUpdated, historyChanged, externalChange, undoFile, redoFile, fileEdited } from '../edithistory.js';
 import { StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { isDark, onSchemeChange } from '../colorscheme.js';
@@ -85,7 +85,7 @@ const markSearch = Decoration.mark({ class: 'cm-search-hit' });
 const markCurrent = Decoration.mark({ class: 'cm-search-current' });
 const lineFlash = Decoration.line({ class: 'cm-flash-line' });
 
-function languageFor(path) {
+export function languageFor(path) {
   const ext = (path.split('.').pop() || '').toLowerCase();
   if (['tex', 'sty', 'cls', 'ltx', 'dtx', 'bib', 'bbx', 'cbx', 'def', 'clo'].includes(ext)) return StreamLanguage.define(stex);
   return [];
@@ -98,7 +98,7 @@ function languageFor(path) {
 
 // Syntax colors and the editor's surfaces come from the theme's variables
 // (styles.css), so both follow the theme and the color scheme.
-const highlightStyle = HighlightStyle.define([
+export const highlightStyle = HighlightStyle.define([
   { tag: tags.meta, color: 'var(--cm-meta)' },
   { tag: tags.link, textDecoration: 'underline' },
   { tag: tags.heading, textDecoration: 'underline', fontWeight: 'bold' },
@@ -196,7 +196,11 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
         theme.current.of(EditorView.theme({ '&': { fontSize: `${p.fontSize}px` } })),
         EditorView.updateListener.of((u) => {
           if (u.docChanged && !applying.current && cbs.current.onChange) cbs.current.onChange(u.state.doc.toString());
-          if (u.docChanged && hist.current) { historyChanged(); reportHistory(); }
+          if (u.docChanged && hist.current) {
+            historyChanged(); reportHistory();
+            const ev = u.transactions.map((tr) => tr.annotation(Transaction.userEvent)).find(Boolean) || null;
+            fileEdited(hist.current.repo, hist.current.path, u.changes, u.startState.doc, u.state.doc, ev);
+          }
           if ((u.selectionSet || u.docChanged) && cbs.current.onCursor) {
             const pos = u.state.selection.main.head;
             const line = u.state.doc.lineAt(pos);

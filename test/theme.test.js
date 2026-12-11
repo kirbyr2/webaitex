@@ -1,5 +1,5 @@
 // Themes and dark mode: the `theme` setting is a UI style name; light or dark
-// follows the device (prefers-color-scheme); every stylesheet color is a theme
+// is <html data-scheme>: the server's Appearance, else the device (prefers-color-scheme); every stylesheet color is a theme
 // variable; immediate on/off settings are switches; the terminal and the code
 // editor follow the scheme live. Run with `npm test`.
 import { test, after } from 'node:test';
@@ -54,7 +54,7 @@ test('every stylesheet color is a theme variable with a light and a dark value',
   const css = read('web/styles.css');
   assert.match(css, /:root \{ color-scheme: light dark; \}/);
   const light = /:root\[data-theme="default"\] \{([\s\S]*?)\n\}/.exec(css)[1];
-  const dark = /@media \(prefers-color-scheme: dark\) \{\s*:root\[data-theme="default"\] \{([\s\S]*?)\n  \}/.exec(css)[1];
+  const dark = /:root\[data-theme="default"\]\[data-scheme="dark"\] \{([\s\S]*?)\n\}/.exec(css)[1];
   const names = (block) => new Set([...block.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
   const L = names(light);
   const D = names(dark);
@@ -68,7 +68,7 @@ test('every stylesheet color is a theme variable with a light and a dark value',
   const RUNTIME = new Set(['--rect-cursor', '--total-scale-factor', '--note-color', '--tab-w', '--tabbar-h']);
   assert.deepEqual([...used].filter((n) => !defined.has(n) && !RUNTIME.has(n)), []);
   // PDF and DjVu pages are inverted in dark mode; overlays are not.
-  assert.match(css, /@media \(prefers-color-scheme: dark\)[\s\S]*\.pdf-canvas canvas[^{]*\{[^}]*invert\(1\) hue-rotate\(180deg\)/);
+  assert.match(css, /:root\[data-scheme="dark"\] \.pdf-canvas canvas[^{]*\{[^}]*invert\(1\) hue-rotate\(180deg\)/);
 });
 
 test('the page declares both schemes and the theme before the first paint', () => {
@@ -109,7 +109,7 @@ function fakeWindow(vars) {
   const listeners = new Set();
   const mq = { get matches() { return dark; }, addEventListener: (_e, h) => listeners.add(h), removeEventListener: (_e, h) => listeners.delete(h) };
   globalThis.window = { matchMedia: (q) => (q === '(prefers-color-scheme: dark)' ? mq : { matches: false }) };
-  globalThis.document = { documentElement: {} };
+  globalThis.document = { documentElement: { dataset: {} } };
   globalThis.getComputedStyle = () => ({ getPropertyValue: (n) => (vars[dark ? 'dark' : 'light'][n] || '') });
   return { set(d) { dark = d; for (const h of [...listeners]) h(); }, listeners };
 }
@@ -117,7 +117,7 @@ function fakeWindow(vars) {
 test('the terminal and the editor take the scheme from matchMedia and switch live', () => {
   const css = read('web/styles.css');
   const block = (re) => Object.fromEntries([...re.exec(css)[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
-  const vars = { light: block(/:root\[data-theme="default"\] \{([\s\S]*?)\n\}/), dark: block(/@media \(prefers-color-scheme: dark\) \{\s*:root\[data-theme="default"\] \{([\s\S]*?)\n  \}/) };
+  const vars = { light: block(/:root\[data-theme="default"\] \{([\s\S]*?)\n\}/), dark: block(/:root\[data-theme="default"\]\[data-scheme="dark"\] \{([\s\S]*?)\n\}/) };
   const w = fakeWindow(vars);
   try {
     assert.equal(isDark(), false);
@@ -129,8 +129,11 @@ test('the terminal and the editor take the scheme from matchMedia and switch liv
     assert.deepEqual(seen, [[true, vars.dark['--term-bg']]]);
     assert.notEqual(vars.dark['--term-bg'], vars.light['--term-bg']);
     assert.equal(Object.keys(terminalTheme()).length, Object.keys(TERMINAL_VARS).length);
+    assert.equal(document.documentElement.dataset.scheme, 'dark', '<html data-scheme> follows');
     off();
-    assert.equal(w.listeners.size, 0);
+    w.set(false);
+    assert.equal(seen.length, 1, 'no calls after unsubscribing');
+    assert.equal(document.documentElement.dataset.scheme, 'light');
   } finally { delete globalThis.window; delete globalThis.document; delete globalThis.getComputedStyle; }
   // Both components subscribe and reconfigure without remounting.
   const term = read('web/components/Terminal.jsx');

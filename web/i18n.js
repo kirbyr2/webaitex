@@ -65,68 +65,52 @@ export function detectLanguage(prefs = (typeof navigator !== 'undefined' && (nav
 }
 
 // ---------------------------------------------------------------------------
-// This device's language. It is chosen and kept on each device, never on the
-// server: in a browser under webaitex.language in localStorage (shared by the
-// sign-in page, the app and share pages of one server, followed by the other
-// tabs through the storage event; System default removes the key); in the
-// desktop app by the app (its config, for every window and server), which
-// pages read and set through the preload bridge and never through
-// localStorage. System default: the first supported language of
-// navigator.languages (again on languagechange), or the app's system language.
+// The language, in two layers (0.4.0 §2). This device: what the browser
+// reports (navigator.languages), or in the desktop app its menu bar's Language
+// (Follow system or one language), which the app reports through the preload
+// bridge; WebAiTeX has no control of its own in a browser. The server:
+// Settings → UI Language, 'browser' (Follow browser) or one language for every
+// device. The server's applies unless it is Follow browser.
 
-const LANG_KEY = 'webaitex.language';
 const valid = (id) => LANGUAGES.some((l) => l.id === id);
 const appBridge = () => {
   const d = typeof window !== 'undefined' ? window.webaitexDesktop : null;
-  return d && typeof d.language === 'function' && typeof d.setLanguage === 'function' ? d : null;
+  return d && typeof d.language === 'function' ? d : null;
 };
 
-/** This device's choice: a language id, or null for System default. */
-export function languageChoice() {
-  const app = appBridge();
-  if (app) { const st = app.language() || {}; return valid(st.choice) ? st.choice : null; }
-  try { const v = localStorage.getItem(LANG_KEY); return valid(v) ? v : null; } catch { return null; }
-}
-
-/** The language in effect on this device. */
+/** The language this device reports (the browser's, or the desktop app's choice). */
 export function deviceLanguage() {
   const app = appBridge();
   if (app) { const st = app.language() || {}; return valid(st.language) ? st.language : 'en'; }
-  return languageChoice() || detectLanguage();
+  return detectLanguage();
 }
 
-/** Put the device's language into effect on this page (no reload). */
+/** The server's fixed language (Settings → UI), or null for Follow browser. From settings once loaded, else GET /api/auth. */
+export function serverLanguage(s = getState()) {
+  const v = s.settings && s.settings.uiLanguage !== undefined ? s.settings.uiLanguage : s.authInfo && s.authInfo.uiLanguage;
+  return valid(v) ? v : null;
+}
+
+/** The server's settings as kept in the store: with `language`, the one in effect. */
+export function withLanguage(settings) {
+  const fixed = settings && valid(settings.uiLanguage) ? settings.uiLanguage : null;
+  return { ...(settings || {}), language: fixed || deviceLanguage() };
+}
+
+/** Put the language in effect on this page (no reload). */
 export function applyLanguage() {
-  const language = deviceLanguage();
-  const choice = languageChoice();
-  const s = getState();
-  if ((s.settings || {}).language !== language || s.languageChoice !== choice) {
-    setState((st) => ({ settings: { ...(st.settings || {}), language }, languageChoice: choice }));
-  }
+  const language = serverLanguage() || deviceLanguage();
+  if ((getState().settings || {}).language !== language) setState((st) => ({ settings: { ...(st.settings || {}), language } }));
   return language;
 }
 
-/** Choose the language on this device (null: System default); every entry point does this. */
-export function chooseLanguage(id) {
-  const choice = valid(id) ? id : null;
-  const app = appBridge();
-  if (app) {
-    // The app saves it and tells every window, this one included.
-    Promise.resolve(app.setLanguage(choice)).then(applyLanguage, applyLanguage);
-    return;
-  }
-  try { if (choice) localStorage.setItem(LANG_KEY, choice); else localStorage.removeItem(LANG_KEY); } catch { /* private mode: this page only */ }
-  applyLanguage();
-}
-
 let watching = false;
-/** Follow changes made elsewhere: other tabs, the system's languages, the app's menu. */
+/** Follow changes: the browser's languages, the desktop app's menu. (The server's arrive with its settings.) */
 export function watchLanguage() {
   applyLanguage();
   if (watching || typeof window === 'undefined') return;
   watching = true;
   const app = appBridge();
   if (app) { if (typeof app.onLanguage === 'function') app.onLanguage(() => applyLanguage()); return; }
-  window.addEventListener('storage', (e) => { if (e.key === LANG_KEY || e.key === null) applyLanguage(); });
   window.addEventListener('languagechange', () => applyLanguage());
 }

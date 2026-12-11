@@ -60,14 +60,24 @@ function aboutLines(t, s) {
  * where actions[i] names what buttons[i] does: ok | copy | guide | release | later | ignore, and
  * guide is the setup guide's tab Update Guide… opens ('local' or 'vps'), or null.
  */
-function appDialog(t, { platform, arch = null, run = false, checkout = null, kind = 'remote', appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null, exe = null }) {
+function appDialog(t, { platform, arch = null, run = false, checkout = null, kind = 'remote', appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null, exe = null, latest = null, configDir = null }) {
   const lines = aboutLines(t, { desktop, server, status, address });
   const known = status === 'known';
   const mismatch = known && !matches({ desktop, required });
   if (known) lines.push(t('compatRequired', { version: required || '—' }), mismatch ? t('compatMismatch', { desktop, server, required: required || '—', address }) : t('compatMatch'));
   if (!mismatch) {
     const tail = t('aboutDetail', { version: desktop }).split('\n').slice(1);
-    return { title: t('about', { app: appName }), message: appName, detail: [...lines, '', ...tail].join('\n'), buttons: [t('ok')], actions: ['ok'], defaultId: 0, cancelId: 0, commands: null, mismatch: false, guide: null };
+    // About (0.4.0 §3): the server's configuration directory and the latest version on GitHub (as the server last saw it).
+    const extra = [];
+    if (known && configDir) extra.push(t('aboutConfigDir', { dir: configDir }));
+    const fresh = known && latest && latest.newer;
+    if (known && latest) extra.push(fresh ? t('aboutLatestNew', { version: latest.version }) : t('aboutLatestCurrent'));
+    const tab = kind === 'local' ? 'local' : 'vps';
+    return {
+      title: t('about', { app: appName }), message: appName, detail: [...lines, ...extra, '', ...tail].join('\n'),
+      buttons: fresh ? [t('ok'), t('releaseNotes'), t('updateGuide')] : [t('ok')], actions: fresh ? ['ok', 'release', 'guide'] : ['ok'],
+      defaultId: 0, cancelId: 0, commands: null, mismatch: false, guide: fresh ? tab : null, releaseUrl: fresh ? latest.url : null,
+    };
   }
   const tab = kind === 'local' ? 'local' : 'vps';
   // The app is newer than the server requires: the server is the old one (never go back to an older app).

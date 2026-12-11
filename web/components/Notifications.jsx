@@ -212,9 +212,31 @@ function SmtpForm({ view }) {
 
 function fmtUntil(ms) { return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
 
-function EventTable({ view }) {
+/**
+ * This browser's switch for desktop notifications while its tab is in the
+ * background (Settings → UI → This device, 0.4.0 §2). Kept in this browser;
+ * the desktop app has its own in the menu bar.
+ */
+export function BrowserNotificationSwitch() {
   const [system, setSystem] = useState(systemEnabled);
   const [perm, setPerm] = useState(typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
+  const toggleSystem = async (on) => {
+    if (on && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+      try { setPerm(await Notification.requestPermission()); } catch { /* unsupported */ }
+    }
+    try { localStorage.setItem(SYSTEM_KEY, on ? '1' : '0'); } catch { /* private window */ }
+    setSystem(on);
+  };
+  if (desktopApp) return null;
+  return (
+    <>
+      <label class="check"><input type="checkbox" role="switch" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('Desktop notifications when this tab is in the background (this browser)')}</label>
+      {system && perm !== 'granted' && <div class="muted small">{perm === 'denied' ? t('The browser blocked notifications for this site; workbench popups are shown instead.') : t('The browser has not allowed notifications yet; workbench popups are shown instead.')}</div>}
+    </>
+  );
+}
+
+function EventTable({ view }) {
   const put = async (events, extra = {}) => {
     try { setState({ notifications: await api.put('/api/notifications/events', { events, linkBase: location.origin, ...extra }) }); } catch (e) { errorToast(e); }
   };
@@ -228,13 +250,6 @@ function EventTable({ view }) {
         onChange={(e) => put({ [type]: { [ch]: e.currentTarget.checked } })} />
     </td>
   );
-  const toggleSystem = async (on) => {
-    if (on && !desktopApp && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
-      try { setPerm(await Notification.requestPermission()); } catch { /* unsupported */ }
-    }
-    try { localStorage.setItem(SYSTEM_KEY, on ? '1' : '0'); } catch { /* private window */ }
-    setSystem(on);
-  };
   return (
     <section id="notify-events">
       <h4>{t('Events')}</h4>
@@ -275,9 +290,7 @@ function EventTable({ view }) {
         <div key={c} class="channel-result bad small" data-delivery-error={c} role="alert">{c === 'telegram' ? 'Telegram' : t('Email')} · {new Date(view.lastErrors[c].at).toLocaleString()}: {view.lastErrors[c].message}</div>
       ))}
       <label class="check"><input type="checkbox" role="switch" data-setting="sound" checked={view.sound} onChange={(e) => put({}, { sound: e.currentTarget.checked })} /> {t('Play a sound with workbench popups')}</label>
-      {/* The desktop app keeps these in its menu bar (File menu): nothing desktop-only here. */}
-      {!desktopApp && <label class="check"><input type="checkbox" role="switch" data-setting="system" checked={system} onChange={(e) => toggleSystem(e.currentTarget.checked)} /> {t('Desktop notifications when this tab is in the background (this browser)')}</label>}
-      {!desktopApp && system && perm !== 'granted' && <div class="muted small">{perm === 'denied' ? t('The browser blocked notifications for this site; workbench popups are shown instead.') : t('The browser has not allowed notifications yet; workbench popups are shown instead.')}</div>}
+      {/* This browser's background notifications: Settings → UI → This device (0.4.0 §2); the desktop app's are in its menu bar. */}
       {view.linkBase && <div class="muted small">{t('Links in messages open {u}', { u: view.linkBase })}</div>}
     </section>
   );

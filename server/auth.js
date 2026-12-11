@@ -296,8 +296,21 @@ export function lookup(token) {
  * public outbound IP reported by the browser (null when the lookup failed:
  * the previous value is not carried forward).
  */
+/** Reloads, new tabs and reconnects within this long from the same IP are one visit (0.4.0 §10). */
+export const VISIT_MERGE_MS = 12 * 3600_000;
+
+/**
+ * A page load of a signed-in browser (POST /api/session/visit). It renews the
+ * session; `event` says whether it is worth a sign-in notification: only
+ * after more than 12 hours away, or when the public IP the browser reports
+ * changed. Visits within 12 hours from the same IP make one "Restored" entry
+ * of the device's record, whose time is updated. The load right after a
+ * sign-in reports nothing (that sign-in already did).
+ */
 export function restoreVisit(s, ip, currentIp = undefined) {
   const now = now0();
+  const away = now - lastVisitOf(s) > VISIT_MERGE_MS;
+  const ipChanged = currentIp !== undefined && (currentIp || null) !== (s.currentIp || null);
   if (currentIp !== undefined) s.currentIp = currentIp || null;
   const fresh = !!s.freshSignIn;
   delete s.freshSignIn;
@@ -305,9 +318,14 @@ export function restoreVisit(s, ip, currentIp = undefined) {
   s.lastSeen = now;
   s.expiresAt = now + sessionDays() * DAY_MS;
   if (ip) s.ip = ip;
-  if (!fresh) s.activity = [{ at: now, what: 'Restored', ip }, ...(s.activity || [])].slice(0, 20);
+  const notable = !fresh && (away || ipChanged);
+  if (!fresh) {
+    const top = (s.activity || [])[0];
+    if (!notable && top && top.what === 'Restored' && top.ip === ip) top.at = now;
+    else s.activity = [{ at: now, what: 'Restored', ip }, ...(s.activity || [])].slice(0, 20);
+  }
   persist();
-  return { session: s, event: !fresh };
+  return { session: s, event: notable };
 }
 
 // ---------------------------------------------------------------------------

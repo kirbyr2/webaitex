@@ -183,6 +183,8 @@ export function draftHasImage(store, draftId) {
 export function noteQuoteChoices(n) {
   if (!n || n.reply || n.origin === 'source' || !n.pdfUrl) return null;
   const paper = typeof n.doc === 'string' ? n.doc.startsWith('paper:') : !!(n.mapping || n.texSource || n.texPoint || n.source || n.sourceError);
+  // Rebuilt after its code was edited (0.4.0 §7): the old PDF's text and region are gone; Code only.
+  if (n.pdfRebuilt) return { code: !!(n.kind === 'point' ? n.texPoint : n.texSource), pdf: false, screenshot: false };
   if (n.kind === 'point') return paper ? { code: !!n.texPoint, pdf: !!(n.quote || '').replace('▏', '').trim(), screenshot: true } : null;
   if (n.kind !== 'text' && n.kind !== 'rect') return null;
   return { ...(paper ? { code: !!n.texSource } : {}), pdf: !!(n.quote && n.quote.trim()), screenshot: true };
@@ -199,6 +201,7 @@ export function noteQuoteAs(n) {
   const c = noteQuoteChoices(n);
   if (!c) return null;
   if (n.quoteAs && c[n.quoteAs]) return n.quoteAs;
+  if (n.pdfRebuilt) return c.code ? 'code' : null;
   // A box with no text: a screenshot (SyncTeX still names a nearby line, which is not what was selected).
   if (n.kind === 'rect' && !c.pdf) return 'screenshot';
   if (c.code) return 'code';

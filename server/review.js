@@ -505,6 +505,13 @@ export class ReviewManager extends EventEmitter {
     this.emit('round', { paper: paperRoot, round: null });
   }
 
+  /** Discard review rounds… asks first: how many rounds, and how many of their changes are still pending. */
+  summary() {
+    const rounds = [...this.rounds.values()];
+    const pending = rounds.reduce((n, r) => n + (r.status === 'ready' && Array.isArray(r.items) ? r.items.filter((i) => i.status === 'pending').length : 0), 0);
+    return { rounds: rounds.length, pending };
+  }
+
   clearCache() {
     for (const r of [...this.rounds.values()]) this.cleanupFiles(r);
     this.rounds.clear();

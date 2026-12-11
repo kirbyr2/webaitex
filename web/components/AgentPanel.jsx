@@ -26,7 +26,7 @@ import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
-  IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning } from './icons.jsx';
+  IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
 import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';
 import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
@@ -954,7 +954,7 @@ export function AgentPanel({ agent }) {
                 <span class="queued-text" title={q.text || ''}>{(q.text || '').replace(/\s+/g, ' ').slice(0, 160) || t('(image)')}{(q.images || []).length ? ` · ${t('{n} image(s)', { n: q.images.length })}` : ''}</span>
                 {running && q.status !== 'steering' && q.status !== 'failed' && <button class="btn small steer-btn" title={t('Deliver this message to the running reply now; the agent takes it into account while it keeps working')} onClick={() => steerQueued(agent, cKey, q.id)}>{t('Steer')}</button>}
                 {!running && q.status === 'failed' && <button class="btn small" onClick={() => retryQueued(agent, cKey, q.id)}>{t('Send')}</button>}
-                {q.status !== 'steering' && <button class="btn icon tiny" data-action="unqueue" title={t('Back to the composer for editing')} aria-label={t('Back to the composer for editing')} onClick={() => unqueueToDraft(cKey, q.id)}><IconClose size={12} /></button>}
+                {q.status !== 'steering' && <button class="btn icon tiny" data-action="unqueue" title={t('Back to the composer for editing')} aria-label={t('Back to the composer for editing')} onClick={() => unqueueToDraft(cKey, q.id)}><IconBack size={12} /></button>}
                 {q.status === 'steering' && <span class="queued-note muted small">{t('Waiting for {a} to take it into the current reply', { a: AGENT_NAMES[agent] })}</span>}
                 {q.error && <span class="queued-error small" role="status">{q.error}{q.status === 'steerFailed' ? ` ${t('It stays queued.')}` : ''}</span>}
               </div>

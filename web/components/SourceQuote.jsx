@@ -11,7 +11,7 @@
 // visible area (the clamped side scrolls). Its place in the Note keeps its
 // height. The handles and the dashed rules take no width, so they never
 // re-wrap the text; while dragging, text joins or leaves what is sent only by
-// changing its style.
+// changing its style. Editing the code is QuoteEditor.jsx's (the pencil).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { updateNote } from '../actions.js';
@@ -152,6 +152,35 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
     box.style.height = `${height}px`;
     box.scrollTop = scroll;
   }, [pressed, extent && extent[0], extent && extent[1]]);
+  // What is sent in sight (0.4.0 §7): when the box opens, after a handle is
+  // released and after an edit, it scrolls so the sent part starts at its top,
+  // with at most one line of excluded text above (a sent part taller than the
+  // box shows its start). The excluded parts can still be scrolled to.
+  // While the popup settles (its width and place are set after it opens, the
+  // fonts load) the scroll follows the layout, until the user scrolls the box.
+  useLayoutEffect(() => {
+    const box = quoteRef.current;
+    if (!box || pressed) return undefined;
+    const toSent = () => {
+      const first = box.querySelector('.quote-part.sent');
+      if (!first) return;
+      const cs = getComputedStyle(box);
+      const line = parseFloat(cs.lineHeight) || 18;
+      const top = first.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - (parseFloat(cs.paddingTop) || 0);
+      box.scrollTop = Math.max(0, top - line);
+    };
+    toSent();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => toSent());
+    ro.observe(box);
+    const mid = box.querySelector('.quote-rows.mid');
+    if (mid) ro.observe(mid);
+    const stop = () => { ro.disconnect(); box.removeEventListener('wheel', stop); box.removeEventListener('pointerdown', stop); box.removeEventListener('keydown', stop); };
+    box.addEventListener('wheel', stop, { passive: true });
+    box.addEventListener('pointerdown', stop);
+    box.addEventListener('keydown', stop);
+    return stop;
+  }, [pressed, text, a, b]);
   useEffect(() => () => clearTimeout(tipTimer.current), []);
 
   const setRange = (next) => {

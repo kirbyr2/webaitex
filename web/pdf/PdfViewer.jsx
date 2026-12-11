@@ -144,7 +144,9 @@ function bindTextLayer(layer) {
  */
 function layerCaret(layer, x, y) {
   const hit = document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y) : null;
-  if (hit && hit.offsetNode && hit.offsetNode.nodeType === 3 && layer.contains(hit.offsetNode) && hit.offsetNode.parentElement.closest('.textLayer span')) return { node: hit.offsetNode, offset: hit.offset };
+  // On the text only: caretPositionFromPoint also snaps a point between lines to the nearest text.
+  const onSpan = (n) => { const sp = n.parentElement.closest('.textLayer span'); if (!sp) return false; const b = sp.getBoundingClientRect(); return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; };
+  if (hit && hit.offsetNode && hit.offsetNode.nodeType === 3 && layer.contains(hit.offsetNode) && onSpan(hit.offsetNode)) return { node: hit.offsetNode, offset: hit.offset };
   const page = layer.closest('.pdf-page');
   const shown = page ? page.getBoundingClientRect() : null;
   const r = document.createRange();
@@ -153,8 +155,12 @@ function layerCaret(layer, x, y) {
     const n = span.firstChild;
     if (!n || n.nodeType !== 3 || !n.nodeValue.trim()) continue;
     r.selectNodeContents(n);
-    const b = r.getBoundingClientRect();
-    if (!b.width || !b.height) continue;
+    const t = r.getBoundingClientRect();
+    // The text's height is the span's (its glyph box reaches into the space between lines).
+    const sb = span.getBoundingClientRect();
+    const b = { left: t.left, right: t.right, width: t.width, top: Math.max(t.top, sb.top), bottom: Math.min(t.bottom, sb.bottom) };
+    b.height = b.bottom - b.top;
+    if (!b.width || b.height <= 0) continue;
     const cy = (b.top + b.bottom) / 2;
     if (shown && (cy < shown.top || cy > shown.bottom)) continue;
     boxes.push({ n, b });
@@ -884,6 +890,7 @@ export function PdfViewer({
   usePopupDismissOnPress(scrollRef, !!popupNoteId, () => onPopupDismiss?.());
   // Pointer-mode gestures (see gestures.js).
   usePreviewGestures(scrollRef, {
+    noSpacePaging: true, // Space never pages (0.4.0 §6)
     active: () => tool === 'normal' && !!doc,
     textCommit: () => { createTextNote(); },
     rectUpdate: (d, x, y) => {
@@ -1465,7 +1472,8 @@ export function PdfViewer({
 
   const byPage = (p) => highlights.filter((h) => h.page === p);
   const pageNotes = (p) => notes.filter((n) => (n.page === p || n.rects?.some((r) => r.page === p)) && n.pdfVersion === version);
-  const markerNotes = (p) => notes.filter((n) => n.page === p);
+  // A Note rebuilt after its code was edited has no place on this PDF any more (no box, no marker).
+  const markerNotes = (p) => notes.filter((n) => n.page === p && !n.pdfRebuilt);
 
   if (!url) return <div class={`pdf-viewer empty ${className}`}><div class="pdf-empty">{emptyMessage || ''}</div></div>;
 

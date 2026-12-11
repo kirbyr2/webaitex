@@ -163,6 +163,8 @@ export function pointInSelection(root, x, y) {
  *   cancel(mode)                 — clear previews
  *   note(e, { inSelection })     — create the Note at a client point: quote
  *                                  the selection, else an insertion Note
+ *   noSpacePaging                — (PDF and DjVu, 0.4.0 §6) Space and Shift+Space
+ *                                  never scroll, not even the browser's own
  * }
  */
 export function usePreviewGestures(ref, handlers) {
@@ -341,6 +343,8 @@ export function usePreviewGestures(ref, handlers) {
         return;
       }
       if (!k) return;
+      // A PDF or DjVu reader never pages with Space (the pointer over it, or the focus in it).
+      if (k === 'Space' && h.current.noSpacePaging && !editable(e.target) && (S.over || el.contains(e.target))) e.preventDefault();
       if (!on() || editable(e.target)) {
         if (k === 'Space' && on() && modeForKey('Space')) {
           // During a Space gesture its key repeats type nothing.
@@ -376,7 +380,7 @@ export function usePreviewGestures(ref, handlers) {
       if (k === 'Space' && S.spacePending) {
         const p = S.spacePending;
         S.spacePending = false;
-        if (!S.down && on() && !editable(e.target)) el.scrollBy({ top: (p.shift ? -1 : 1) * el.clientHeight * 0.85 });
+        if (!S.down && on() && !editable(e.target) && !h.current.noSpacePaging) el.scrollBy({ top: (p.shift ? -1 : 1) * el.clientHeight * 0.85 });
       }
     };
     // While a left-button gesture is active the browser's own drag selection stays out of the way.

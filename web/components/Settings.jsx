@@ -7,10 +7,11 @@ import { api } from '../api.js';
 import { clearDirectoryCache } from '../repository-browser/core.js';
 import { useStore, setState, getState } from '../store.js';
 import { allAgentsOrdered, activityLayout } from '../../shared/activity.js';
-import { t } from '../i18n.js';
-import { LanguageSelect } from './Chrome.jsx';
+import { t, LANGUAGES, deviceLanguage } from '../i18n.js';
+import { deviceDark, onDeviceSchemeChange } from '../colorscheme.js';
+import { BrowserNotificationSwitch } from './Notifications.jsx';
 import { shareUrl } from './ShareDialog.jsx';
-import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode, resetRepoState } from '../actions.js';
+import { errorToast, toast, saveSettings, saveRepoSettings, discardReviewRounds, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode, resetRepoState } from '../actions.js';
 import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaudeCode, IconTerminal, IconCopy } from './icons.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
 import {
@@ -137,13 +138,18 @@ function TemplateSetting({ k, title, help, def, id }) {
 
 // ---------------------------------------------------------------------------
 
+/** The open repository (not a plain folder), or null: Settings has This repository only then. */
+const openRepoOf = (s) => (s.repo && s.repo.path && !s.repo.directoryOnly ? s.repo : null);
+
 function CategoryList() {
   const agentAuth = useStore((s) => s.agentAuth);
-  const repo = useStore((s) => s.repo);
-  const repoOpen = !!(repo && repo.path);
+  const repo = useStore(openRepoOf);
+  const repoOpen = useStore((s) => !!(s.repo && s.repo.path));
   const cats = [
-    { id: 'ui', label: t('UI'), help: t('Language, toolbar, layout defaults, reader and editor defaults') },
+    repo && { id: 'repo', label: t('This repository: {name}', { name: repo.name }), help: t('Review each change, Automatic build, toolbar icons') },
+    { id: 'ui', label: t('UI'), help: t('Language, appearance, reader and editor defaults') },
     { id: 'shortcuts', label: t('Shortcuts and gestures'), help: t('Mouse gestures for Notes, keyboard shortcuts and tab switching') },
+    { id: 'repo-defaults', label: t('Defaults for new repositories'), help: t('Build mode, review mode and toolbar icons that repositories opened for the first time start with') },
     { id: 'agents', label: t('Agents'), help: t('Codex and Claude Code: sign-in, default model, effort and speed') },
     { id: 'latex', label: t('LaTeX'), help: t('Builds, TeX and BibTeX paths, templates for new repositories and new files') },
     { id: 'login', label: t('Login and Security'), help: localMode() ? t('Local mode and the listening address') : t('Browser sign-in, signed-in devices, server and cookies') },
@@ -186,6 +192,12 @@ function ReaderDefaults({ settings }) {
         <select value={r.pdfZoom} onChange={(e) => save({ pdfZoom: e.currentTarget.value })}>
           <option value="fit-width">{t('Fit width')}</option>
           <option value="fit-page">{t('Fit page')}</option>
+        </select>
+      </label>
+      {/* Every PDF with no margins saved, in every repository (0.4.0 §1). */}
+      <label class="field"><span>{t('Default trim for new PDFs')}</span>
+        <select data-setting="trimDefault" value={settings.trimDefault || 'whole'} onChange={(e) => saveSettings({ trimDefault: e.currentTarget.value })}>
+          {TRIM_DEFAULT_OPTIONS.map(([v, label]) => <option value={v}>{t(label)}</option>)}
         </select>
       </label>
       <Check checked={r.showLineNumbers} onChange={(v) => save({ showLineNumbers: v })}>{t('Show line numbers')}</Check>
@@ -431,21 +443,60 @@ function AvatarSetting() {
   );
 }
 
+/**
+ * Language and Appearance for every device (0.4.0 §2): Follow browser (each
+ * device's own: the browser's, or the desktop app's menu bar) or one value.
+ * Under each, what this device uses, and in the desktop app where to change it.
+ */
+function DisplaySettings({ settings }) {
+  useStore((s) => s.settings && s.settings.language); // again when the device's language changes
+  const [, redraw] = useState(0);
+  useEffect(() => onDeviceSchemeChange(() => redraw((n) => n + 1)), []);
+  const lang = settings.uiLanguage || 'browser';
+  const look = settings.uiAppearance || 'browser';
+  const devLang = (LANGUAGES.find((l) => l.id === deviceLanguage()) || LANGUAGES[0]).label;
+  const devLook = deviceDark() ? t('Dark') : t('Light');
+  return (
+    <section id="display-settings">
+      <h4>{t('Language and appearance')}</h4>
+      <label class="field"><span>{t('Language')}</span>
+        <select data-setting="uiLanguage" value={lang} onChange={(e) => saveSettings({ uiLanguage: e.currentTarget.value })}>
+          <option value="browser">{t('Follow browser')}</option>
+          {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+        </select>
+      </label>
+      <div class="muted small" data-note="language-device">{t('This device is using {x}.', { x: devLang })}{desktop ? ` ${t('Change it in the menu bar under View → Language.')}` : ''}</div>
+      <label class="field"><span>{t('Appearance')}</span>
+        <select data-setting="uiAppearance" value={look} onChange={(e) => saveSettings({ uiAppearance: e.currentTarget.value })}>
+          <option value="browser">{t('Follow browser')}</option>
+          <option value="light">{t('Light')}</option>
+          <option value="dark">{t('Dark')}</option>
+        </select>
+      </label>
+      <div class="muted small" data-note="appearance-device">{t('This device is using {x}.', { x: devLook })}{desktop ? ` ${t('Change it in the menu bar under View → Appearance.')}` : ''}</div>
+      <p class="muted small">{t('Follow browser: each device uses its own. Any other choice applies to every device.')}</p>
+    </section>
+  );
+}
+
 function UiPage() {
   const settings = useStore((s) => s.settings || {});
   const info = useStore((s) => s.serverInfo || {});
   return (
     <>
+      <DisplaySettings settings={settings} />
+      {!desktop && (
+        <section id="this-device">
+          <h4>{t('This device')}</h4>
+          <p class="muted small">{t('Kept in this browser only.')}</p>
+          <BrowserNotificationSwitch />
+        </section>
+      )}
       <section>
         <h4>{t('General')}</h4>
-        <label class="field"><span>{t('Language')}</span>
-          <LanguageSelect label={false} />
-        </label>
-        <div class="muted small" data-note="language-device">{t('Saved on this device (this browser, or this desktop app), not on the server.')}</div>
         <div id="root-setting"><RootSetting settings={settings} info={info} /></div>
         <AvatarSetting />
       </section>
-      <PanelLayout />
       <section id="layout-settings">
         <h4>{t('Layout defaults')}</h4>
         <label class="field"><span>{t('Default sidebar side')}</span>
@@ -728,39 +779,16 @@ function TexEnvironment({ settings, tools }) {
 function LatexPage() {
   const settings = useStore((s) => s.settings || {});
   const info = useStore((s) => s.serverInfo || {});
-  const repo = useStore((s) => s.repo);
   const encs = info.encodings || ['UTF-8'];
   const defs = info.templateDefaults || {};
   const nt = { encoding: 'UTF-8', engine: 'project', ...(settings.newTexDefaults || {}) };
   return (
     <>
       <TexEnvironment settings={settings} tools={info.texTools || {}} />
-      <section id="repo-defaults">
-        <h4>{t('Defaults for new repositories')}</h4>
-        <p class="muted small">{t('A repository takes these values the first time it is opened. Change the current repository from the PDF toolbar’s … menu.')}</p>
-        <label class="field"><span>{t('Build mode')}</span>
-          <select value={settings.autoBuild ? 'auto' : 'manual'} onChange={(e) => saveSettings({ autoBuild: e.currentTarget.value === 'auto' })}>
-            <option value="auto">{t('Automatic')}</option>
-            <option value="manual">{t('Manual')}</option>
-          </select>
-        </label>
-        <label class="field"><span>{t('Review mode')}</span>
-          <select value={settings.reviewMode} onChange={(e) => saveSettings({ reviewMode: e.currentTarget.value })}>
-            <option value="direct">{t('Direct edits')}</option>
-            <option value="review">{t('Review each change')}</option>
-          </select>
-        </label>
-        <label class="field"><span>{t('Default trim for new PDFs')}</span>
-          <select data-setting="trimDefault" value={settings.trimDefault || 'whole'} onChange={(e) => saveSettings({ trimDefault: e.currentTarget.value })}>
-            {TRIM_DEFAULT_OPTIONS.map(([v, label]) => <option value={v}>{t(label)}</option>)}
-          </select>
-        </label>
-      </section>
       <section>
         <h4>{t('Building')}</h4>
         <TextSetting k="texmfHome" settings={settings} label={t('Personal texmf tree (TEXMFHOME)')} placeholder={t('inherit from the VPS TeX environment')} help={t('Optional. Used for builds, e.g. a tree with your packages and the Zotero-managed .bib file.')} />
         <TextSetting k="bibInputs" settings={settings} label={t('Extra BibTeX directories (BIBINPUTS)')} placeholder={t('optional')} />
-        {repo && !repo.directoryOnly && <button class="btn small" onClick={async () => { try { await api.post('/api/review/clear-cache', { repo: repo.path }); setState({ reviews: {} }); toast(t('Comparison cache cleared')); } catch (e) { errorToast(e); } }}>{t('Clear comparison cache')}</button>}
       </section>
       <section id="new-tex-defaults">
         <h4>{t('New TeX file defaults')}</h4>
@@ -976,16 +1004,89 @@ function SharingPage() {
 }
 
 /** Settings → About: the server's version and, in a desktop app, the app's. */
+/**
+ * About (0.4.0 §3). In a browser, this page: the versions, the configuration
+ * directory and the latest version on GitHub. In the desktop app the menu
+ * bar's About is the only one: this page opens it.
+ */
 function AboutPage() {
   const info = useStore((s) => s.serverInfo || {});
+  const [latest, setLatest] = useState(null);
+  useEffect(() => { if (!desktop) api.get('/api/auth').then((a) => setLatest(a.latest || null), () => {}); }, []);
+  if (desktop) {
+    return (
+      <section class="about-page" data-about>
+        <button class="btn" data-action="show-about" onClick={() => desktop.showAbout && desktop.showAbout()}>{t('About WebAiTeX…')}</button>
+      </section>
+    );
+  }
+  const lang = (getState().settings && getState().settings.language) || 'en';
+  const guide = `https://github.com/kirbyr2/webaitex/blob/main/docs/install/${['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de'].includes(lang) ? lang : 'en'}.md#update`;
   return (
     <section class="about-page" data-about>
       <h4>WebAiTeX</h4>
       <div class="problem-path"><span class="muted small">{t('Server')}</span><code data-about-server>{info.version || '—'}</code></div>
-      {desktop && <div class="problem-path"><span class="muted small">{t('Desktop app')}</span><code data-about-desktop>{desktopVersion}</code></div>}
+      {latest && (latest.newer ? (
+        <div class="small" data-about-latest="new">{t('A new version {v} is available.', { v: latest.version })}{' '}
+          <a href={latest.url} target="_blank" rel="noopener noreferrer">{t('Release notes')}</a>{' · '}
+          <a href={guide} target="_blank" rel="noopener noreferrer">{t('How to update')}</a>
+        </div>
+      ) : <div class="muted small" data-about-latest="current">{t('Up to date')}</div>)}
       <p class="muted small">{t('Each server release requires exactly one desktop app version, the one included in that release. The desktop app checks it when it connects; its About shows the result.')}</p>
       <div class="muted small">{t('Configuration')}: <code>{info.configDir}</code></div>
     </section>
+  );
+}
+
+/**
+ * This repository (0.4.0 §2): every setting of the open repository, the only
+ * place Settings changes it. Restore defaults takes the defaults for new
+ * repositories.
+ */
+function RepoPage({ repo }) {
+  const own = repo.settings || {};
+  const defaults = useStore((s) => s.settings || {});
+  return (
+    <>
+      <section id="repo-settings">
+        <p class="muted small">{t('These settings belong to this repository and are kept in its .webaitex-local/settings.json.')}</p>
+        <Check checked={own.reviewMode === 'review'} onChange={(v) => saveRepoSettings({ reviewMode: v ? 'review' : 'direct' })}><span data-setting="repo-review-mode">{t('Review each change')}</span></Check>
+        <Check checked={!!own.autoBuild} onChange={(v) => saveRepoSettings({ autoBuild: v })}><span data-setting="repo-auto-build">{t('Automatic build')}</span></Check>
+      </section>
+      <PanelLayout scope="repo" />
+      <section>
+        <div class="row-actions">
+          <button class="btn small" data-action="restore-repo-defaults" title={t('Take the defaults for new repositories: build mode, review mode and toolbar icons')}
+            onClick={() => saveRepoSettings({ reviewMode: defaults.reviewMode, autoBuild: !!defaults.autoBuild, activityIcons: null })}>{t('Restore defaults')}</button>
+          <button class="btn small" data-action="discard-review-rounds" onClick={() => discardReviewRounds()}>{t('Discard review rounds…')}</button>
+        </div>
+      </section>
+    </>
+  );
+}
+
+/** Defaults for new repositories: what a repository takes the first time it is opened; never the open one's. */
+function RepoDefaultsPage() {
+  const settings = useStore((s) => s.settings || {});
+  return (
+    <>
+      <section id="repo-defaults">
+        <p class="muted small">{t('A repository takes these values the first time it is opened. Repositories already opened keep their own: change the open one under This repository.')}</p>
+        <label class="field"><span>{t('Build mode')}</span>
+          <select data-setting="autoBuild" value={settings.autoBuild ? 'auto' : 'manual'} onChange={(e) => saveSettings({ autoBuild: e.currentTarget.value === 'auto' })}>
+            <option value="auto">{t('Automatic')}</option>
+            <option value="manual">{t('Manual')}</option>
+          </select>
+        </label>
+        <label class="field"><span>{t('Review mode')}</span>
+          <select data-setting="reviewMode" value={settings.reviewMode} onChange={(e) => saveSettings({ reviewMode: e.currentTarget.value })}>
+            <option value="direct">{t('Direct edits')}</option>
+            <option value="review">{t('Review each change')}</option>
+          </select>
+        </label>
+      </section>
+      <PanelLayout scope="defaults" />
+    </>
   );
 }
 
@@ -1003,7 +1104,10 @@ export function SettingsPanel() {
   let title = t('Settings');
   let back = false;
   let content = <CategoryList />;
-  if (page === 'ui') { title = t('UI'); back = null; content = <UiPage />; }
+  const repo = useStore(openRepoOf);
+  if (page === 'repo' && repo) { title = t('This repository: {name}', { name: repo.name }); back = null; content = <RepoPage repo={repo} />; }
+  else if (page === 'repo-defaults') { title = t('Defaults for new repositories'); back = null; content = <RepoDefaultsPage />; }
+  else if (page === 'ui') { title = t('UI'); back = null; content = <UiPage />; }
   else if (page === 'shortcuts') { title = t('Shortcuts and gestures'); back = null; content = <ShortcutsPage />; }
   else if (page === 'agents') { title = t('Agents'); back = null; content = <AgentList />; }
   else if (page && page.startsWith('agent:')) { const a = page.slice(6); title = AGENT_NAME[a] || a; back = 'agents'; content = <AgentPage agent={a} />; }

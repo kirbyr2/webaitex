@@ -7,18 +7,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
 import { useStore, setState, getState } from '../store.js';
-import { updateNote, deleteNote, errorToast, findNote, attachmentUrl, addImages, droppedImages, unreadableImageToast, sendButtonState, sendChat, CONV_KEY, activeDraftId, isDraftEmpty, draftHasImageIn, draftMessagePreview, askSideQuestion } from '../actions.js';
+import { updateNote, errorToast, attachmentUrl, addImages, droppedImages, unreadableImageToast } from '../actions.js';
 import { noteUsesCapture, noteQuoteChoices, noteQuoteAs } from '../../shared/draftmodel.js';
-import { captureNote, refreshNoteSource } from '../notes.js';
+import { captureNote } from '../notes.js';
 import { SourceQuote } from './SourceQuote.jsx';
 import { sentText, sentLines, sentRange, rangeAdjusted } from '../../shared/texquote.js';
-import { visibleAgents, activityLayout } from '../../shared/activity.js';
 import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
-import { api } from '../api.js';
-import { wordAtOffset } from '../../shared/texlocate.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
-import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconSend, IconFile } from './icons.jsx';
-import { InlineSourceEditor } from './InlineSourceEditor.jsx';
+import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconFile, IconEdit } from './icons.jsx';
+import { QuoteEditor } from './QuoteEditor.jsx';
 import { openLightbox } from './Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
 import { hint } from '../hint.js';
@@ -88,36 +85,6 @@ function clickOffset(e, root) {
   return null;
 }
 
-/**
- * The source line SyncTeX gives for a position in the quotation: the
- * quotation is spread over the Note's PDF boxes in reading order and the
- * point is looked up like Command-click in the PDF.
- */
-async function syncTexHint(note, fraction) {
-  if (note.origin === 'source' || !note.source) return null;
-  const s = getState();
-  const tab = (s.tabs || []).find((x) => x.id === note.tabId);
-  if (!tab || tab.type !== 'paper' || !s.repo) return null;
-  let pt = null;
-  if (note.kind === 'text' && note.rects && note.rects.length) {
-    const total = note.rects.reduce((a, r) => a + r.w, 0);
-    let want = Math.min(0.999, Math.max(0, fraction)) * total;
-    for (const r of note.rects) {
-      if (want <= r.w) { pt = { page: r.page || note.page, x: r.x + want, y: r.y + r.h / 2 }; break; }
-      want -= r.w;
-    }
-  } else if (note.kind === 'rect' && note.rect) pt = { page: note.page, x: note.rect.x + note.rect.w / 2, y: note.rect.y + note.rect.h * Math.min(1, Math.max(0, fraction)) };
-  else if (note.kind === 'point' && note.point) pt = { page: note.page, x: note.point.x, y: note.point.y };
-  if (!pt) return null;
-  try {
-    const r = await Promise.race([
-      api.post('/api/paper/reverse', { repo: s.repo.path, root: tab.root, page: pt.page, x: pt.x, y: pt.y }),
-      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
-    ]);
-    return r && r.found && r.file === note.source.file ? r.line : null;
-  } catch { return null; }
-}
-
 
 /** Header location: Line 81 / Lines 81–83 for code Notes, Page 4 for PDF Notes. */
 export function noteLocation(note) {
@@ -154,7 +121,7 @@ function CardPreview({ note, code, usingCapture, onOpen }) {
   const go = (e) => { e.stopPropagation(); onOpen(); };
   const keys = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } };
   // What is sent: the code, the PDF text (a point's with ▏ where it was clicked), or the region.
-  const text = usingCapture ? '' : code ? sentText(note) : note.kind === 'rect' && !(note.quote || '').trim() ? t('Selected region') : note.kind === 'point' ? (note.quote || '') : (note.quote || '').replace('▏', '');
+  const text = usingCapture ? '' : note.quoteDeleted && note.kind === 'point' && code ? t('(The quoted text was deleted)') : code ? sentText(note) : note.kind === 'rect' && !(note.quote || '').trim() ? t('Selected region') : note.kind === 'point' ? (note.quote || '') : (note.quote || '').replace('▏', '');
   const shot = usingCapture ? attachmentUrl(note.capture.uuid) : null;
   useLayoutEffect(() => {
     const el = box.current;
@@ -231,29 +198,9 @@ function QuoteTip({ rect, text }) {
 }
 const QUOTE_TIP_DELAY = 350;
 
-/**
- * Which send controls a Note popup shows (Settings → UI icon visibility and
- * the selected sidebar panel): { controls: [{ agent, primary }], enter }.
- */
-export function noteSendControls(s) {
-  const agents = visibleAgents(activityLayout(s));
-  if (!agents.length) return { controls: [], enter: null };
-  if (agents.length === 1) return { controls: [{ agent: agents[0], primary: true }], enter: agents[0] };
-  // The open agent panel, else the leftmost visible agent (agents are in sidebar order), has the full Send button and takes Enter.
-  const main = agents.includes(s.activity) ? s.activity : agents[0];
-  const other = agents.find((a) => a !== main);
-  return { controls: [{ agent: other, primary: false }, { agent: main, primary: true }], enter: main };
-}
-
-// "Edit code here" stays open (with its unsaved text) while its Note is collapsed or hidden.
-const openEditors = new Map();
-
-/** A Note is empty when it has no comment and no image (the automatic quotation does not count). */
-export const noteIsEmpty = (n) => !!n && !(n.comment || '').trim() && !(n.images || []).length && !(n.quoteAs === 'screenshot' && noteUsesCapture(n));
-
-export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, collapsed, onToggle, screenshotFn, sending, gapBefore = false }) {
+export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, onToggle, gapBefore = false }) {
   const focusNoteId = useStore((s) => s.focusNoteId);
-  // Mobile: no source editing; one Send to the current agent.
+  // Phones: no source editing.
   const mobile = useStore((s) => !!s.mobile);
   const picked = useSelected(note.id);
   const lifted = useStore((s) => !!(s.elementDrag && s.elementDrag.ids.includes(note.id)));
@@ -263,26 +210,6 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   const bodyGestures = { 'data-el-id': el['data-el-id'], 'data-el-type': 'note', onClickCapture: el.onClickCapture, onContextMenu: el.onContextMenu };
   // Only cards in the prompt box drag onto tabs; in a document the popup's header moves the popup (NotePopup.jsx).
   const dragProps = mode === 'popup' ? {} : { onPointerDown: (e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) pressElement(e, note.id, { source: rootRef.current || e.currentTarget.closest('.note-card') }); } };
-  const sendKey = useStore((s) => JSON.stringify(noteSendControls(s)));
-  const sendCtl = JSON.parse(sendKey);
-  // Each agent's Send, Queue or Send at, as its panel shows it (live: a reply ending turns Queue back into Send).
-  // BTW: the panel's rule (shared sendButtonState) for the conversation and the active draft a Send would use.
-  const sendStates = JSON.parse(useStore((s) => {
-    const conv = ((s.conversations || {})[CONV_KEY]) || {};
-    const did = activeDraftId(s);
-    const draftEmpty = isDraftEmpty(did, s);
-    return JSON.stringify(Object.fromEntries(sendCtl.controls.map(({ agent: a }) => [a, sendButtonState(sendChat(s, a), { count: total > 1 ? total : 0, agent: a, sessionId: conv[a] || null, draftEmpty })])));
-  }));
-  const btwImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
-  const primaryAgent = (sendCtl.controls.find((c) => c.primary) || {}).agent;
-  const btwOn = mode === 'popup' && primaryAgent === 'claude' && !!(sendStates.claude && sendStates.claude.btw);
-  const askBtw = () => {
-    if (!btwOn || btwImage) return;
-    const did = activeDraftId();
-    const sid = ((getState().conversations || {})[CONV_KEY] || {}).claude;
-    const text = draftMessagePreview(did).text;
-    if (text && sid) askSideQuestion('claude', sid, text, { draftId: did });
-  };
   const inputRef = useRef();
   const rootRef = useRef();
   const quoteRef = useRef();
@@ -305,14 +232,8 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     const m = /[\p{L}\p{N}]/u.exec(q.replace('▏', ' '));
     return m ? 1 + m.index : null;
   })();
-  // null, or { target, at }: the inline editor and where to show the source.
-  // An editor restored from openEditors (its Note reappeared) does not take the focus.
-  const [editing, setEditing0] = useState(() => { const e = openEditors.get(note.id); return e ? { ...e, restored: true } : null; });
-  const setEditing = (v) => setEditing0((cur) => {
-    const next = typeof v === 'function' ? v(cur) : v;
-    if (next) openEditors.set(note.id, { ...next, restored: undefined }); else openEditors.delete(note.id);
-    return next;
-  });
+  // null, or { caret, at }: the quote is being edited in place (the caret's offset in the quote box, or null: the selection's start).
+  const [editing, setEditing] = useState(null);
   const [quoteMsg, setQuoteMsg] = useState(null);
   const color = noteColor(note.num);
   // The quotation word under the pointer ({ off, el }) and its tooltip ({ rect }).
@@ -334,40 +255,8 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(220, el.scrollHeight)}px`; }
   }, [note.comment, collapsed]);
 
-  // While "Edit code here" is open the popup grows wider, away from the side
-  // it is aligned on (NotePopup: a right-aligned popup, or one left of its
-  // Note, keeps its right edge), inside the visible area; it returns to its
-  // compact width when the editor closes.
-  useLayoutEffect(() => {
-    const el = rootRef.current && rootRef.current.closest('.note-popup');
-    if (!el) return;
-    if (el.__base && (el.style.left !== el.__set.left || el.style.width !== el.__set.width)) el.__base = null; // re-laid out by the viewer
-    if (!editing) {
-      if (el.__base) { el.style.left = el.__base.left; el.style.width = el.__base.width; el.__base = null; el.__set = null; }
-      return;
-    }
-    if (!el.__base) el.__base = { left: el.style.left, width: el.style.width };
-    el.style.left = el.__base.left; el.style.width = el.__base.width;
-    const r = el.getBoundingClientRect();
-    const box = (el.closest('.pdf-scroll, .md-scroll, .pdf-viewer') || document.documentElement).getBoundingClientRect();
-    const width = Math.min(820, box.width - 16);
-    const left0 = parseFloat(el.__base.left);
-    if (width > r.width && Number.isFinite(left0)) {
-      const keepRight = el.dataset.align === 'right' || el.dataset.side === 'left';
-      const left = Math.max(box.left + 8, Math.min(keepRight ? r.right - width : r.left, box.right - 8 - width));
-      el.style.width = `${width}px`;
-      el.style.left = `${left0 + (left - r.left)}px`;
-    }
-    el.__set = { left: el.style.left, width: el.style.width };
-  });
-  useEffect(() => () => {
-    const el = rootRef.current && rootRef.current.closest('.note-popup');
-    if (el && el.__base) { el.style.left = el.__base.left; el.style.width = el.__base.width; el.__base = null; }
-  }, []);
-
   const hidePopup = () => { if (getState().popupNoteId === note.id) setState({ popupNoteId: null }); };
   const collapse = () => { if (mode === 'popup') hidePopup(); else if (onToggle) onToggle(true); };
-  const remove = () => { deleteNote(note.id); onDelete?.(); };
 
   const owner = () => ({ noteId: note.id });
   const usingCapture = noteUsesCapture(note);
@@ -388,6 +277,8 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     updateNote(note.id, { quoteAs: as });
   };
   const choiceTitle = (as) => {
+    // Rebuilt after its code was edited: the old PDF's text and screenshot are gone.
+    if (note.pdfRebuilt && as !== 'code') return t('The PDF was rebuilt');
     if (note.kind === 'point') {
       if (as === 'code') return choices.code ? t('Send the source line, marked where you clicked') : note.mapping ? t('Looking up the TeX source…') : t('The place wasn’t found in the source');
       if (as === 'pdf') return choices.pdf ? t('Send the text around the click as it appears in the PDF') : t('No extractable text in the selection');
@@ -399,20 +290,27 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
   };
   const CHOICES = [['code', t('Code'), IconCode], ['pdf', t('PDF'), IconFile], ['screenshot', t('Screenshot'), IconCamera]];
 
-  /** A right-click on the quotation opens "Edit code here" at that word (reusing an open editor). */
+  // The quote is edited in place (Code only, not on phones): the pencil, a right-click on a word, or the sync shortcut on it.
+  const canEdit = !!note.source && !!note.sourceWritable;
+  const editReason = !note.source
+    ? (note.mapping ? t('The source location is still being looked up.') : (note.sourceError || t('No source location')))
+    : !note.sourceWritable ? t('This source file is read-only here') : null;
+  const editable = sourceQuote && mode !== 'card' && !mobile;
+  useEffect(() => { if (!editable && editing) setEditing(null); }, [editable]);
+  /** A right-click on the quotation turns editing on with the caret at that word. */
   const onQuoteEdit = (e) => {
+    if (!editable) return;
     e.preventDefault();
     e.stopPropagation();
-    // Code and Notes with no choice: at the word; PDF and Screenshot: at the Note's first source line.
-    editQuoteAt(quoteRef.current && (!choices || sourceQuote) ? clickOffset(e, quoteRef.current) : null);
+    editQuoteAt(quoteRef.current ? clickOffset(e, quoteRef.current) : null);
   };
   // Hovering a quotation word: after a short rest a tooltip names both ways to
-  // open its source; while the pointer is on the word the sync shortcut does
-  // what a right-click there does, even with the caret in the prompt. Hovering
-  // never moves focus, the caret or the selection.
+  // edit there; while the pointer is on the word the sync shortcut does what a
+  // right-click there does, even with the caret in the prompt. Hovering never
+  // moves focus, the caret or the selection.
   const hideTip = () => { clearTimeout(tipTimer.current); hoverRef.current = null; setQuoteTip(null); };
   const onQuoteMove = (e) => {
-    if (!note.source || usingCapture || (choices && !sourceQuote)) return;
+    if (!editable || !canEdit) return;
     const w = e.target.closest && e.target.closest('.quote-word');
     if (!w) { if (hoverRef.current) hideTip(); return; }
     if (hoverRef.current && hoverRef.current.el === w) return;
@@ -424,7 +322,7 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     }, QUOTE_TIP_DELAY);
   };
   useEffect(() => {
-    if (!note.source) return undefined;
+    if (!editable) return undefined;
     const onKey = (e) => {
       const h = hoverRef.current;
       if (!h || !h.el.isConnected || !matchesKey(e, keyBinding('sync'))) return;
@@ -434,8 +332,8 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     };
     window.addEventListener('keydown', onKey, true);
     return () => { window.removeEventListener('keydown', onKey, true); clearTimeout(tipTimer.current); };
-  }, [note.source && note.source.file, usingCapture, note.quote]);
-  useEffect(() => { if (!note.source || usingCapture || (choices && !sourceQuote)) hideTip(); }, [!!note.source, usingCapture, quoteAs]);
+  }, [editable]);
+  useEffect(() => { if (!editable || editing) hideTip(); }, [editable, !!editing]);
   /** The configured shortcut (⌘⌃J / Ctrl+Alt+J) on a focused quotation word acts like right-clicking it. */
   const onQuoteKey = (e) => {
     const w = e.target.closest && e.target.closest('.quote-word');
@@ -447,38 +345,24 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
       if (next) { e.preventDefault(); next.focus(); }
       return;
     }
-    if (matchesKey(e, keyBinding('sync'))) {
+    if (editable && matchesKey(e, keyBinding('sync'))) {
       e.preventDefault();
       e.stopPropagation();
       editQuoteAt(Number(w.dataset.off));
     }
   };
-  const editQuoteAt = async (off) => {
-    if (!note.source) {
-      setQuoteMsg(note.mapping ? t('The source location is still being looked up.') : (note.sourceError || t('The source of this quotation could not be located: there is no SyncTeX mapping for it.')));
-      return;
-    }
+  /** Editing on, the caret at `off` in the quote box (null: the selection's start). */
+  const editQuoteAt = (off) => {
+    if (!canEdit) { setQuoteMsg(editReason); return; }
     setQuoteMsg(null);
-    const at = Date.now();
-    let target = null;
-    const text = quoteRef.current ? quoteRef.current.textContent : '';
-    if (off != null) target = wordAtOffset(text, off);
-    if (target && note.origin !== 'source') target.hintLine = await syncTexHint(note, (target.start + target.end) / 2 / Math.max(1, text.length));
-    setEditing({ target, at });
+    hideTip();
+    setEditing({ caret: off, at: Date.now() });
   };
-
   const editRef = useRef(null);
   editRef.current = editQuoteAt;
 
-  const onSaved = () => {
-    setEditing(null);
-    // Saving the source answers a Note with no comment and no image: remove it like ×.
-    const latest = findNote(note.id);
-    if (noteIsEmpty(latest)) remove();
-    else if (latest && latest.texSource) refreshNoteSource(note.id);
-  };
-
   const quoteView = () => {
+    if (note.quoteDeleted && note.kind === 'point' && pointCode) return <span class="quote-deleted">{t('(The quoted text was deleted)')}</span>;
     if (usingCapture) return <img class="note-shot" src={attachmentUrl(note.capture.uuid)} alt={t('Screenshot of the selected area')} draggable={false} />;
     if (note.kind === 'rect' && !(note.quote && note.quote.trim())) return <span>{t('Selected region')}</span>;
     const q = note.quote || '';
@@ -495,7 +379,6 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     return <span>“{words(q, 1)}”</span>;
   };
 
-  const sendTo = (a) => onSend(a);
   if (mode === 'card' && collapsed) {
     return (
       <div ref={rootRef} class={`note-card collapsed ${picked ? 'picked el-selected' : ''} ${lifted ? 'lifted' : ''} ${gapBefore ? 'gap-before' : ''}`} data-note-id={note.id} {...hint(`${t('Click: {a}', { a: t('expand this Note') })}\n${t('Drag: {a}', { a: t('move or reorder it') })}`)} {...dragProps} {...bodyGestures}
@@ -510,7 +393,6 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
     );
   }
 
-  const canEdit = !!note.source && !!note.sourceWritable;
   return (
     <div
       ref={rootRef}
@@ -530,6 +412,11 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
       }}>
         <span class="note-num" role="button" tabIndex={0} title={t('Show in the document ({k}-click to select several)', { k: isMac ? '⌘' : 'Ctrl' })} style={{ background: color }} onClick={(e) => { e.stopPropagation(); onLocate(note, {}); }}>{note.num}</span>
         <span class="note-head-loc" role="button" tabIndex={0} title={t('Show in the document')} onClick={(e) => { e.stopPropagation(); onLocate(note, {}); }}>• {noteLocation(note)}</span>
+        {editable && (
+          <button type="button" class={`btn ghost icon small edit-code${editing ? ' on' : ''}`} data-action="edit-code" aria-pressed={String(!!editing)} aria-label={t('Edit code')}
+            disabled={!canEdit} title={canEdit ? undefined : editReason} {...(canEdit ? hint(t('Edit code')) : {})}
+            onClick={(e) => { e.stopPropagation(); if (editing) setEditing(null); else editQuoteAt(null); }}><IconEdit size={14} /></button>
+        )}
         <span class="spacer" />
         {choices && mode !== 'card' && (
           <span class="quote-as" role="radiogroup" aria-label={t('What this Note sends')}>
@@ -548,12 +435,14 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
       </div>
       {mode === 'card'
         ? <CardPreview note={note} code={(sourceQuote && !!note.texSource) || pointCode} usingCapture={usingCapture} onOpen={() => onLocate(note, {})} />
+        : sourceQuote && editing
+        ? <QuoteEditor key={editing.at} note={note} caret={editing.caret} onClose={() => setEditing(null)} />
         : sourceQuote
         ? <SourceQuote note={note} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip} onPress={(on) => setPressedReset(on ? rangeAdjusted(note) : null)}
             words={(text, base) => <QuoteWords text={text} base={base} active={wordFocus != null ? wordFocus : firstWordOffset} onFocusWord={setWordFocus} />}
             boxProps={{ onContextMenu: onQuoteEdit, onKeyDown: onQuoteKey, onPointerMove: onQuoteMove, onPointerLeave: hideTip }} />
         : <div class="note-quote" ref={quoteRef} data-source={note.source ? 'yes' : 'no'} onContextMenu={onQuoteEdit} onKeyDown={onQuoteKey} onPointerMove={onQuoteMove} onPointerLeave={hideTip}>{quoteView()}</div>}
-      {mode !== 'card' && quoteTip && !handleTip && <QuoteTip rect={quoteTip.rect} text={t('Right-click or press {k} to open the source at this word.', { k: keyLabel(keyBinding('sync')) })} />}
+      {mode !== 'card' && quoteTip && !handleTip && <QuoteTip rect={quoteTip.rect} text={t('Right-click or press {k} to edit the code at this word.', { k: keyLabel(keyBinding('sync')) })} />}
       {handleTip && <QuoteTip rect={handleTip.rect} text={handleTip.text} />}
       {mode !== 'card' && quoteMsg && <div class="note-warn">{quoteMsg}</div>}
       {mode !== 'card' && note.sourceError && !quoteMsg && <div class="note-warn">{note.sourceError}</div>}
@@ -567,36 +456,13 @@ export function NoteEditor({ note, mode, total, onSend, onDelete, onLocate, coll
         onFocus={() => { if (mode !== 'popup') onLocate(note, { keepFocus: true }); }}
         onInput={(e) => updateNote(note.id, { comment: e.currentTarget.value })}
         onKeyDown={(e) => {
-          // Cmd/Ctrl+Enter: BTW while Claude works (as in the panel's composer); Enter stays Queue or Send.
-          if (e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && btwOn) { e.preventDefault(); e.stopPropagation(); askBtw(); return; }
-          sendKeyHandler(() => { if (mode !== 'popup') onSend(); else if (sendCtl.enter) sendTo(sendCtl.enter); }, { onEscape: mode === 'popup' ? hidePopup : null })(e);
+          // A popup only writes the Note (Enter: a new line; sending is the prompt box's); Esc hides it.
+          if (mode === 'popup') { if (e.key === 'Escape') { e.preventDefault(); hidePopup(); } return; }
+          if (onSend) sendKeyHandler(() => onSend())(e);
         }}
         onPaste={(e) => pasteImagesInto(e, owner())}
       />
       <AttachmentChips images={note.images} />
-      {mode !== 'card' && editing && note.source && <InlineSourceEditor source={note.source} target={editing.target} at={editing.at} autoFocus={!editing.restored} persistKey={note.id} onClose={() => setEditing(null)} onSaved={onSaved} />}
-      {mode !== 'card' && (
-        <div class="note-actions">
-          {!mobile && <button class="btn ghost" disabled={!canEdit} title={!note.source ? (note.sourceError || t('No source location')) : (!note.sourceWritable ? t('This source file is read-only here') : '')} onClick={(e) => { e.stopPropagation(); setEditing((x) => (x ? null : { target: null, at: Date.now() })); }}>
-            <IconCode size={16} /> {t('Edit code here')}
-          </button>}
-          <span class="spacer" />
-          <div class="note-send" data-controls={sendKey}>
-            {sendCtl.controls.filter((c) => !mobile || c.primary).map(({ agent: a, primary }) => {
-              const st = sendStates[a] || { kind: 'send', label: t('Send'), iconTip: t('Send to {a}', { a: AGENT_NAMES[a] }) };
-              const label = st.kind === 'send' ? t('Send to {a}', { a: AGENT_NAMES[a] }) : st.iconTip;
-              const btwBtn = primary && btwOn && (
-                <span key="btw" class="tip-wrap" data-tip={btwImage ? t('Text only') : undefined}>
-                  <button class="btn btw-btn" data-action="btw" disabled={btwImage || sending} aria-disabled={btwImage} title={btwImage ? undefined : t('Ask a side question about this conversation ({k}+Enter)', { k: isMac ? 'Cmd' : 'Ctrl' })} onClick={(e) => { e.stopPropagation(); askBtw(); }}>BTW</button>
-                </span>
-              );
-              return primary
-                ? [btwBtn, <button key={a} class={`btn send-btn send-${a}`} data-agent={a} data-send-state={st.kind} disabled={sending} title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); sendTo(a); }}>{st.label}</button>]
-                : <button key={a} class={`btn icon send-icon send-${a}${st.kind !== 'send' ? ' queues' : ''}`} data-agent={a} data-send-state={st.kind} disabled={sending} title={label} aria-label={label} onClick={(e) => { e.stopPropagation(); sendTo(a); }}><IconSend size={15} /></button>;
-            })}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

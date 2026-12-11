@@ -11,8 +11,8 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { copyLink, linkable, outsideTip, sharingAvailable } from '../links.js';
 import { openShareDialog } from './ShareDialog.jsx';
-import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins, openPageOutline, trimDefaultOf } from '../actions.js';
-import { trimCommand, trimKindOf, marginsWithDefault, TRIM_DEFAULT_OPTIONS } from '../pdf/trim.js';
+import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins, openPageOutline, trimDefaultOf, discardReviewRounds } from '../actions.js';
+import { trimCommand, trimKindOf, marginsWithDefault } from '../pdf/trim.js';
 import { viewerApis } from '../panes.js';
 import {
   IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconTrimNone, IconOutline,
@@ -64,8 +64,14 @@ export function Menu({ open, onClose, children }) {
   return <div class="menu placed" role="menu" ref={ref} style={pos ? { position: 'fixed', left: `${pos.left}px`, top: `${pos.top}px`, right: 'auto', maxHeight: `min(${pos.maxHeight}px, 80vh, 640px)` } : { visibility: 'hidden' }}>{children}</div>;
 }
 
-export const MenuItem = ({ checked, onClick, children, disabled, role = 'menuitemcheckbox', ...rest }) => (
-  <button class="menu-item" role={role} aria-checked={checked == null ? undefined : !!checked} disabled={disabled} onClick={onClick} data-action={rest['data-action']} title={rest.title}><span class="menu-check">{checked ? <IconCheck size={14} /> : null}</span>{children}</button>
+/**
+ * A menu item. A pick-one item (given `checked`) has the check slot; a plain
+ * action starts at the left edge like the switch rows and the Zoom and Trim
+ * rows (0.4.0 §5). `checkSlot` keeps the slot on the plain items of a group
+ * that has check items, so they stay aligned.
+ */
+export const MenuItem = ({ checked, onClick, children, disabled, role, checkSlot = checked !== undefined, ...rest }) => (
+  <button class="menu-item" role={role || (checked !== undefined ? 'menuitemradio' : 'menuitem')} aria-checked={checked == null ? undefined : !!checked} disabled={disabled} onClick={onClick} data-action={rest['data-action']} title={rest.title}>{checkSlot && <span class="menu-check">{checked ? <IconCheck size={14} /> : null}</span>}{children}</button>
 );
 
 /**
@@ -305,6 +311,13 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const md = kind === 'markdown' || kind === 'html';
   const view = tab.view || (md ? 'split' : 'pdf');
   const isPaper = kind === 'paper';
+  const inRepo = useStore((s) => !!(s.repo && s.repo.path && !s.repo.directoryOnly));
+  // Discard review rounds… is disabled without rounds (asked when the menu opens).
+  const [roundInfo, setRoundInfo] = useState(null);
+  useEffect(() => {
+    if (!menu || !isPaper || !inRepo) return;
+    api.get('/api/review/summary', { repo: getState().repo.path }).then(setRoundInfo, () => setRoundInfo(null));
+  }, [menu]);
   const showSource = kind === 'paper' ? view !== 'pdf' : md ? view !== 'preview' : false;
   const showRendered = kind === 'pdf' || kind === 'djvu' || (kind === 'paper' ? view !== 'tex' : view !== 'source');
   const sourceOnly = showSource && !showRendered;
@@ -496,22 +509,6 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
           {level >= 3 && <div class="menu-row overflow-row zoom-overflow">{zoom}{level >= 4 && changesBtn}</div>}
           {level >= 4 && isPaper && status && (status.pending || status.state === 'building') && <div class="menu-row">{buildState}</div>}
           {level >= 1 && <div class="menu-sep" />}
-          {isPaper && (
-            <>
-              <div class="menu-label">{t('Current repository settings')}</div>
-              {/* Two switches for this repository (update20 §2): checked = review each change / automatic builds. */}
-              <MenuSwitch checked={settings.reviewMode === 'review'} data-action="repo-review-mode" onChange={(on) => saveRepoSettings({ reviewMode: on ? 'review' : 'direct' })}>{t('Review each change')}</MenuSwitch>
-              <MenuSwitch checked={!!settings.autoBuild} data-action="repo-auto-build" onChange={(on) => saveRepoSettings({ autoBuild: on })}>{t('Automatic build')}</MenuSwitch>
-              {/* What this repository's PDFs with nothing saved open with (update21 §3). */}
-              <label class="menu-item menu-switch menu-select-row" data-action="repo-trim-default">
-                <span class="menu-switch-label">{t('Default trim for new PDFs')}</span>
-                <select value={settings.trimDefault || 'whole'} onChange={(e) => saveRepoSettings({ trimDefault: e.currentTarget.value })}>
-                  {TRIM_DEFAULT_OPTIONS.map(([v, label]) => <option value={v}>{t(label)}</option>)}
-                </select>
-              </label>
-              <div class="menu-sep" />
-            </>
-          )}
           {showSource && (
             <>
               <div class="menu-label">{kind === 'markdown' ? t('Markdown source') : kind === 'html' ? t('HTML source') : t('TeX source')}</div>
@@ -536,11 +533,15 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
             </>
           )}
           {md && showRendered && <><MenuItem role="menuitem" onClick={() => updateTab(tab.id, { mdZoom: 1 })}>{t('Reset preview zoom')}</MenuItem><div class="menu-sep" /></>}
-          <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
-          <div class="menu-sep" />
-          {isPaper && (
-            <MenuItem role="menuitem" onClick={async () => { setMenu(false); try { await api.post('/api/review/clear-cache', { repo: getState().repo.path }); setState({ reviews: {} }); toast(t('Comparison cache cleared')); } catch (e) { errorToast(e); } }}>{t('Clear comparison cache')}</MenuItem>
+          {/* This repository's settings live in Settings → This repository (0.4.0 §2): one item jumps there. */}
+          {inRepo && (
+            <>
+              <MenuItem role="menuitem" data-action="repo-settings" onClick={() => { setMenu(false); setState({ activity: 'settings', settingsPage: 'repo', settingsAnchor: null }); }}>{t('Repository settings…')}</MenuItem>
+              {isPaper && <MenuItem role="menuitem" data-action="discard-review-rounds" disabled={!!roundInfo && !roundInfo.rounds} onClick={() => { setMenu(false); discardReviewRounds(); }}>{t('Discard review rounds…')}</MenuItem>}
+              <div class="menu-sep" />
+            </>
           )}
+          <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
         </Menu>
       </div>
     </div>

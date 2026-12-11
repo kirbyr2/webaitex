@@ -15,6 +15,7 @@ import * as passkeys from './passkeys.js';
 import * as handoff from './handoff.js';
 import { resolveDesktopOpen } from './desktopresolve.js';
 import { saveIcon, iconPath, pruneIcons } from './icons.js';
+import { latestFor, startLatestChecks } from './latest.js';
 import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
 import { compareHost } from '../shared/hostcheck.js';
 import { relativeTo, completeRepo } from '../shared/links.js';
@@ -230,7 +231,11 @@ const repoOf = (v) => assertRepo(v);
 // apps), and the Host header as received, so that the sign-in screen can warn
 // when a reverse proxy drops the port before any sign-in is attempted.
 route('GET', '/api/auth', async ({ session, req }) => {
-  const common = { version: VERSION, desktopVersion: DESKTOP_VERSION, host: req.headers.host || '', passkeyHandoff: true };
+  // The server's Language and Appearance (Settings → UI): the sign-in screen follows them too.
+  const cfg = loadConfig();
+  // About (0.4.0 §3): the latest Release on GitHub, when a check has succeeded.
+  const lt = latestFor(VERSION);
+  const common = { version: VERSION, desktopVersion: DESKTOP_VERSION, host: req.headers.host || '', passkeyHandoff: true, uiLanguage: cfg.uiLanguage, uiAppearance: cfg.uiAppearance, ...(lt ? { latest: lt } : {}) };
   if (LOCAL()) return { mode: 'local', authenticated: true, verify: false, sessionId: session.id, ...common };
   const stale = !session && auth.lookupAny(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
   return { mode: 'auth', authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, ...common };
@@ -554,7 +559,7 @@ route('PUT', '/api/settings', async ({ body }) => {
  * the file-browser root, notification channels, recent repositories, and all
  * data (repositories, documents, conversations, drafts, shares).
  */
-const PREFERENCE_KEYS = ['theme', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'trimDefault', 'agentDefaults', 'predictNext',
+const PREFERENCE_KEYS = ['theme', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'trimDefault', 'uiLanguage', 'uiAppearance', 'agentDefaults', 'predictNext',
   'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings', 'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar'];
 route('POST', '/api/settings/restore-defaults', async () => {
   const patch = {};
@@ -950,7 +955,7 @@ route('POST', '/api/repo/open', async ({ body, session, req }) => {
   return { repo, name: path.basename(repo), workspace, settings: ctx.settings, papers: await listPapers(repo), ...rootRelation(repo) };
 });
 route('PUT', '/api/repo/settings', async ({ body }) => ({
-  settings: getRepoContext(repoOf(body.repo)).updateSettings(body),
+  settings: getRepoContext(repoOf(body.repo)).updateSettings(Object.fromEntries(Object.entries(body || {}).filter(([k]) => k !== 'repo'))),
 }));
 route('GET', '/api/repo/tree', async ({ url }) => ({ entries: await files.listRepoDir(repoOf(q(url, 'repo')), q(url, 'dir') || '.') }));
 route('GET', '/api/repo/file', async ({ url }) => {
@@ -1316,17 +1321,6 @@ route('POST', '/api/paper/snippet', async ({ body }) => {
   const to = Math.min(lines.length, (body.to || body.from) + ctxN);
   return { file: toRepoRelOrAbs(repo, abs), from, to, lines: lines.slice(from - 1, to), mtimeMs, writable: canWrite(repo, abs), matchFrom: body.from, matchTo: body.to || body.from };
 });
-route('POST', '/api/paper/snippet-save', async ({ body }) => {
-  const repo = repoOf(body.repo);
-  const abs = path.isAbsolute(body.file) ? body.file : repoPath(repo, body.file);
-  files.assertWritable(repo, abs);
-  const { text } = await files.readText(abs, { repo });
-  const lines = text.split('\n');
-  const cur = lines.slice(body.from - 1, body.from - 1 + body.original.length);
-  if (cur.join('\n') !== body.original.join('\n')) throw new HttpError(409, 'The source changed on disk since the editor opened. Reopen it to see the current text.');
-  lines.splice(body.from - 1, body.original.length, ...body.text.split('\n'));
-  return files.writeText(repo, abs, lines.join('\n'));
-});
 
 // Review / Changes.
 route('GET', '/api/review', async ({ url }) => {
@@ -1353,6 +1347,7 @@ route('GET', '/api/review/source-compare', async ({ url }) => {
   return { ...r, rows: alignRows(r.before, r.after), commit: null };
 });
 route('POST', '/api/review/dismiss', async ({ body }) => { getRepoContext(repoOf(body.repo)).review.dismiss(body.root); return { ok: true }; });
+route('GET', '/api/review/summary', async ({ url }) => getRepoContext(repoOf(q(url, 'repo'))).review.summary());
 route('POST', '/api/review/clear-cache', async ({ body }) => { getRepoContext(repoOf(body.repo)).review.clearCache(); return { ok: true }; });
 route('GET', '/api/review/pdf', async ({ url, req, res }) => {
   const ctx = getRepoContext(repoOf(q(url, 'repo')));
@@ -2032,6 +2027,8 @@ export async function startServer({ host, port, local = false } = {}) {
   setInterval(cleanTrashes, 24 * 3600 * 1000).unref();
   // Queues and usage-limit holds of before the restart: their timers run again, and idle queues send.
   queues.load();
+  // The latest version on GitHub every 6 hours (not under the test runner, or with WEBAITEX_LATEST_CHECK=0).
+  if (process.env.WEBAITEX_LATEST_CHECK === '1' || (!process.env.NODE_TEST_CONTEXT && process.env.WEBAITEX_LATEST_CHECK !== '0')) startLatestChecks();
   console.log(`WebAiTeX ${VERSION} listening on ${proto}://${h.includes(':') ? `[${h}]` : h}:${listening.port} (${MODE === 'local' ? 'local mode: no sign-in, this computer only' : 'authenticated mode'})`);
   // Fetch model lists for all configured native agents at startup.
   agents.refreshModels().catch((e) => console.error('model list:', e.message));

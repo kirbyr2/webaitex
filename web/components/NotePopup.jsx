@@ -20,7 +20,13 @@
 //   when its height changes (a ResizeObserver), not on every render.
 //
 // The side does not change while the popup is open (switching Code/PDF,
-// content growing, dragging a handle); scrolling carries it with its Note.
+// content growing, dragging a handle); scrolling carries it with its Note,
+// except that a popup over its selection (no room when it was fitted)
+// slides off it as the document scrolls to make room: on each scroll, at
+// most once a frame, it is fitted again to the selection where it is now, but
+// only ever back toward its place, never further over the selection
+// (slideNotePopup); at its place it goes with its Note again. Its own height
+// growing can still move it over the selection.
 //
 // One Note's popup can be resized (its edges and corners, a grip at the
 // bottom right) and moved (its header), inside the visible area and at least
@@ -30,7 +36,7 @@
 // only: a reload brings back automatic placement. Not on phones.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { placeNotePopup, fitNotePopup, adjustNotePopup, GAP } from '../notepopup.js';
+import { placeNotePopup, fitNotePopup, slideNotePopup, adjustNotePopup, GAP } from '../notepopup.js';
 import { useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { hint } from '../hint.js';
@@ -73,25 +79,43 @@ export function NotePopup({ sel, areaRef, maxWidth = 440, noteId = null, class: 
     setPlace(placeNotePopup(selClient(el), area.getBoundingClientRect(), maxWidth));
   }, []);
   // Whole: measured when the popup's height changes (and once placed).
+  const fitRef = useRef(null);
+  fitRef.current = fit;
   useLayoutEffect(() => {
     const el = ref.current;
     const area = areaRef && areaRef.current;
     if (!el || !area || !place) return undefined;
-    const measure = () => {
-      if (!el.isConnected) return;
-      // The anchor now (the document may have scrolled since the popup opened).
+    /** The placement with the anchor where the selection is now (the document may have scrolled). */
+    const now = () => {
       const s = selClient(el);
       const anchor = place.side === 'below' ? s.bottom + GAP : place.side === 'above' ? s.top - GAP
         : place.side === 'inside' ? s.bottom + place.shiftY : s.top + place.shiftY;
-      const next = fitNotePopup({ ...place, anchor }, area.getBoundingClientRect(), (bodyRef.current || el).scrollHeight);
-      setFit((f) => (f && f.dy === next.dy && f.maxHeight === next.maxHeight ? f : next));
+      return { ...place, anchor };
+    };
+    const apply = (next) => setFit((f) => (f && f.dy === next.dy && f.maxHeight === next.maxHeight ? f : next));
+    const measure = () => {
+      if (!el.isConnected) return;
+      apply(fitNotePopup(now(), area.getBoundingClientRect(), (bodyRef.current || el).scrollHeight));
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    for (const c of (bodyRef.current || el).children) ro.observe(c);
-    return () => ro.disconnect();
+    // Scrolling: over the selection, it slides back toward its place (never further over it).
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const f = fitRef.current;
+        if (!el.isConnected || !f || !f.dy || (place.side !== 'below' && place.side !== 'above')) return;
+        apply(slideNotePopup(now(), area.getBoundingClientRect(), (bodyRef.current || el).scrollHeight, f.dy));
+      });
+    };
+    area.addEventListener('scroll', onScroll, { passive: true });
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    if (ro) {
+      ro.observe(el);
+      for (const c of (bodyRef.current || el).children) ro.observe(c);
+    }
+    return () => { area.removeEventListener('scroll', onScroll); if (frame) cancelAnimationFrame(frame); if (ro) ro.disconnect(); };
   }, [place]);
   const p = place || { side: 'below', alignRight: false, width: maxWidth, maxHeight: null, shiftX: 0, shiftY: 0 };
   const dy = fit ? fit.dy : 0;
