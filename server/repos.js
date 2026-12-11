@@ -5,20 +5,21 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { Paper } from './papers.js';
 import { ReviewManager } from './review.js';
-import { LOCAL_DIR, ensureLocalDir, relPath, writeText, HttpError } from './files.js';
+import { LOCAL_DIR, ensureLocalDir, relPath, writeText } from './files.js';
 import { loadConfig, writeJsonAtomic } from './config.js';
 import { indexChanged } from './fileindex.js';
-import { readStateFile, isObject } from './localstate.js';
+import { readStateFile } from './localstate.js';
+import { cleanRepoSettings, changeRepoSettings } from './reposettings.js';
+import { REPO_SETTING_KEYS, mergeSettings } from '../shared/reposettings.js';
 import { readWorkspace, writeWorkspace } from './draftstore.js';
 import { HOLD_LIMIT_MS } from './agentbuild.js';
-import { validActivityLayout, visibleActivities } from '../shared/activity.js';
+import { visibleActivities } from '../shared/activity.js';
 
-// activityIcons: the panel icon layout (order and visibility), per repository since 0.3.5.
-const SETTING_KEYS = ['autoBuild', 'reviewMode', 'activityIcons'];
-const validSettings = (v) => isObject(v) && (!('autoBuild' in v) || typeof v.autoBuild === 'boolean') && (!('reviewMode' in v) || ['direct', 'review'].includes(v.reviewMode))
-  && (!('activityIcons' in v) || validActivityLayout(v.activityIcons));
-/** The global panel icon layout (Settings on the home page): a new repository's. */
-const globalLayout = () => visibleActivities(loadConfig().activityIcons);
+/** The global values of the settings a repository may set: what a repository without its own follows. */
+const globalRepoSettings = () => {
+  const cfg = loadConfig();
+  return Object.fromEntries(REPO_SETTING_KEYS.map((k) => [k, k === 'activityIcons' ? visibleActivities(cfg.activityIcons) : cfg[k]]));
+};
 
 const contexts = new Map();
 
@@ -32,11 +33,16 @@ export class RepoContext extends EventEmitter {
     const localDir = ensureLocalDir(repo);
     this.localDir = localDir;
     this.settingsFile = path.join(localDir, 'settings.json');
-    // The repository's settings: the global defaults when first opened, then its own.
-    const defaults = loadConfig();
-    const saved = readStateFile(this.settingsFile, { validate: validSettings, fields: SETTING_KEYS, localDir }) || {};
-    this.settings = { autoBuild: defaults.autoBuild, reviewMode: defaults.reviewMode, activityIcons: globalLayout(), ...saved };
-    if (SETTING_KEYS.some((k) => !Object.hasOwn(saved, k))) writeJsonAtomic(this.settingsFile, this.settings);
+    // The repository's own settings (update24): only what it sets; everything
+    // else follows the global settings, read each time (ctx.settings).
+    this.own = cleanRepoSettings(readStateFile(this.settingsFile, { localDir }) || {});
+    // What a paper reads: always the values in effect now.
+    const ctx = this;
+    this.liveSettings = {
+      get autoBuild() { return ctx.settings.autoBuild; },
+      get texmfHome() { return ctx.settings.texmfHome; },
+      get bibInputs() { return ctx.settings.bibInputs; },
+    };
     this.review = new ReviewManager(this);
     this.review.on('round', (ev) => this.emit('broadcast', { type: 'review', ...ev }));
     this.review.on('deletionRejected', (ev) => this.emit('deletionRejected', ev));
@@ -126,7 +132,7 @@ export class RepoContext extends EventEmitter {
       await this.paperInits.get(root);
       return this.papers.get(root);
     }
-    const p = new Paper(this.repo, root, this.settings);
+    const p = new Paper(this.repo, root, this.liveSettings);
     if (this.agentBuilds.size) p.hold();
     this.papers.set(root, p);
     const init = p.init().catch(() => {});
@@ -158,26 +164,39 @@ export class RepoContext extends EventEmitter {
     if (!this.agentBuilds.size) for (const p of this.papers.values()) p.release();
   }
 
-  updateSettings(patch) {
-    // Only this repository's own settings (the default trim, say, is global since 0.4.0).
-    for (const k of Object.keys(patch)) if (!SETTING_KEYS.includes(k)) throw new HttpError(400, `Not a repository setting: ${k}`);
-    if ('autoBuild' in patch && typeof patch.autoBuild !== 'boolean') throw new HttpError(400, 'Invalid build mode');
-    if ('reviewMode' in patch && !['direct', 'review'].includes(patch.reviewMode)) throw new HttpError(400, 'Invalid review mode');
-    if ('activityIcons' in patch && patch.activityIcons !== null && !validActivityLayout(patch.activityIcons)) throw new HttpError(400, 'Invalid activity icon layout');
-    const next = { ...this.settings };
-    for (const key of SETTING_KEYS) if (key in patch) next[key] = patch[key];
-    // null: back to the global layout (Restore the default layout).
-    if (next.activityIcons === null) next.activityIcons = globalLayout();
+  /** The settings in effect in this repository: its own on top of the global ones, computed on read. */
+  get settings() { return mergeSettings(globalRepoSettings(), this.own); }
+
+  /**
+   * Settings → Set for repository: `set` { key: value } and `unset` [path]
+   * (Follow global). Writes only those keys; returns the repository's own settings.
+   */
+  updateSettings(change) {
+    const before = this.settings;
+    const next = changeRepoSettings(this.own, change);
     writeJsonAtomic(this.settingsFile, next);
-    Object.assign(this.settings, next);
-    if ('autoBuild' in patch) {
+    this.own = next;
+    this.settingsChanged(before);
+    this.emit('broadcast', { type: 'repo-settings', repo: this.repo, settings: next });
+    return next;
+  }
+
+  /**
+   * The settings in effect changed (its own, or global ones it follows): a
+   * paper starts or stops building automatically, and a different TeX tree
+   * rebuilds the open papers.
+   */
+  settingsChanged(before) {
+    const now = this.settings;
+    if (before.autoBuild !== now.autoBuild) {
       for (const p of this.papers.values()) {
-        if (!next.autoBuild) clearTimeout(p.timer);
+        if (!now.autoBuild) clearTimeout(p.timer);
         else if (p.pending && !p.held) p.scheduleBuild(100);
       }
     }
-    this.emit('broadcast', { type: 'repo-settings', repo: this.repo, settings: next });
-    return next;
+    if (before.texmfHome !== now.texmfHome || before.bibInputs !== now.bibInputs) {
+      for (const p of this.papers.values()) if (fs.existsSync(p.mainAbs)) { p.forceNext = true; p.sourceChanged(p.mainAbs); }
+    }
   }
 
   loadWorkspace() { return readWorkspace(path.join(this.repo, LOCAL_DIR)); }

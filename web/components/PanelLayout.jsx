@@ -1,12 +1,11 @@
-// The panel icon layout, in two places of Settings (0.4.0 §2): This repository
-// edits the open repository's (its settings.json); Defaults for new
-// repositories edits only the global one, which repositories opened for the
-// first time later copy.
-import { useState } from 'preact/hooks';
+// The toolbar icon layout (Settings → UI, update24): the global one, or in
+// repository mode the open repository's own activityIcons. One line with the
+// icons in order until Edit… opens the draggable list.
+import { useState, useEffect } from 'preact/hooks';
 import { t } from '../i18n.js';
-import { saveActivityLayout, saveSettings } from '../actions.js';
 import { useStore } from '../store.js';
-import { activityIds, visibleActivities, activityLayout } from '../../shared/activity.js';
+import { activityIds, visibleActivities } from '../../shared/activity.js';
+import { useScope, Mark } from './SettingScope.jsx';
 import { IconFiles, IconSearch, IconWarning, IconGpt, IconClaude, IconGit, IconTerminal } from './icons.jsx';
 import { agentName } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
@@ -18,13 +17,18 @@ export function activityLabel(id) {
   return { files: t('Files'), search: t('Search'), diagnostics: t('Build Diagnostics'), codex: agentName('codex'), claude: agentName('claude'), terminal: t('Terminal'), git: t('Git') }[id];
 }
 
-/** Drag icons within Visible to reorder, to Hidden to hide, and back to restore. scope: 'repo' or 'defaults'. */
-export function PanelLayout({ scope }) {
-  const inRepo = scope === 'repo';
-  const layout = useStore((s) => (inRepo ? activityLayout(s) : s.settings && s.settings.activityIcons));
-  const save = (next) => (inRepo ? saveActivityLayout(next) : saveSettings({ activityIcons: next }));
+/** Drag icons within Visible to reorder, to Hidden to hide, and back to restore. */
+export function PanelLayout() {
+  const { values, save: put, repoMode } = useScope();
+  const layout = values.activityIcons;
+  const save = (next) => put('activityIcons', next);
   const visible = visibleActivities(layout);
   const hidden = activityIds.filter((id) => !visible.includes(id));
+  // The toolbar's context menu opens the list at once.
+  const anchor = useStore((s) => s.settingsAnchor);
+  const [editing, setEditing] = useState(!!(anchor && anchor.id === 'activity-layout'));
+  useEffect(() => { if (anchor && anchor.id === 'activity-layout') setEditing(true); }, [anchor && anchor.at]);
+  const iconOf = (id) => { const Icon = icons[id]; return id === 'codex' || id === 'claude' ? <AgentIcon agent={id} size={16} /> : <Icon size={16} />; };
   const [over, setOver] = useState(null);
   function drop(e, show) {
     e.preventDefault();
@@ -51,24 +55,27 @@ export function PanelLayout({ scope }) {
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(null); }}
       onDrop={(e) => drop(e, show)}>
       {(show ? visible : hidden).map((id) => {
-        const Icon = icons[id];
         return <span key={id} data-activity-id={id} class="activity-chip" title={activityLabel(id)} draggable
           onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(MIME, id); }}>
-          {id === 'codex' || id === 'claude' ? <AgentIcon agent={id} size={16} /> : <Icon size={16} />}{activityLabel(id)}
+          {iconOf(id)}{activityLabel(id)}
         </span>;
       })}
       {!(show ? visible : hidden).length && <span class="muted small">{show ? t('Drag icons here to show them') : t('Drag icons here to hide them')}</span>}
     </div>
   );
-  return <section id={inRepo ? 'activity-layout' : 'default-activity-layout'} data-scope={scope}>
-    <h4>{t('Toolbar icons')}</h4>
-    <p class="muted small" data-note="layout-scope">{inRepo
-      ? t('These apply to this repository only.')
-      : t('Only repositories opened for the first time from now on start with this layout. Repositories already opened keep their own.')}</p>
-    <p class="muted small">{t('Drag to reorder the sidebar toolbar icons, or move them to Hidden. You can also drag icons in the toolbar itself, or onto its “Hide from toolbar” target. The Settings gear always stays at the end.')}</p>
-    <span class="small muted">{t('Visible')}</span>
-    {area(true)}
-    <span class="small muted">{t('Hidden')}</span>
-    {area(false)}
+  const names = (v) => visibleActivities(v).map(activityLabel).join(', ') || t('None');
+  return <section id="activity-layout" data-scope={repoMode ? 'repo' : 'global'}>
+    <h4><Mark path="activityIcons" fmt={names} />{t('Toolbar icons')}</h4>
+    <div class="activity-line" data-activity-line>
+      <span class="activity-line-icons" title={names(layout)}>{visible.length ? visible.map((id) => <span key={id} class="activity-line-icon" title={activityLabel(id)}>{iconOf(id)}</span>) : <span class="muted small">{t('None')}</span>}</span>
+      <button class="btn small" data-action="edit-activity-layout" aria-expanded={editing} onClick={() => setEditing(!editing)}>{editing ? t('Done') : t('Edit…')}</button>
+    </div>
+    {editing && <>
+      <p class="muted small">{t('Drag to reorder the sidebar toolbar icons, or move them to Hidden. You can also drag icons in the toolbar itself, or onto its “Hide from toolbar” target. The Settings gear always stays at the end.')}</p>
+      <span class="small muted">{t('Visible')}</span>
+      {area(true)}
+      <span class="small muted">{t('Hidden')}</span>
+      {area(false)}
+    </>}
   </section>;
 }

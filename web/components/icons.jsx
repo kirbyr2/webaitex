@@ -77,6 +77,8 @@ export const IconRefresh = (p) => <S {...p}><path d="M20 11a8 8 0 0 0-14.3-4.6L4
 export const IconTrash = (p) => <S {...p}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></S>;
 export const IconLink = (p) => <S {...p}><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></S>;
 export const IconLock = (p) => <S {...p}><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></S>;
+/** Locate in document: a crosshair inside a circle. */
+export const IconLocate = (p) => <S {...p}><circle cx="12" cy="12" r="7" /><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5" /></S>;
 export const IconTarget = (p) => <S {...p}><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4" /><circle cx="12" cy="12" r=".8" fill="currentColor" /></S>;
 export const IconLayout = (p) => <S {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M10 4v16" /></S>;
 export const IconLayoutV = (p) => <S {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 12h18" /></S>;

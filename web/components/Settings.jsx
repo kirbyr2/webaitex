@@ -11,17 +11,19 @@ import { t, LANGUAGES, deviceLanguage } from '../i18n.js';
 import { deviceDark, onDeviceSchemeChange } from '../colorscheme.js';
 import { BrowserNotificationSwitch } from './Notifications.jsx';
 import { shareUrl } from './ShareDialog.jsx';
-import { errorToast, toast, saveSettings, saveRepoSettings, discardReviewRounds, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode, resetRepoState } from '../actions.js';
+import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode, resetRepoState } from '../actions.js';
 import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaudeCode, IconTerminal, IconCopy } from './icons.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
+import { useSettingScope, ScopeProvider, ScopeBar, Mark, GlobalOnly, useScope, leaveRepoMode } from './SettingScope.jsx';
+import { READER_DEFAULTS, EDITOR_DEFAULTS } from '../prefs.js';
 import {
-  readerDefaults, editorDefaults, GESTURE_ACTIONS, MOUSE_CHOICES, KEY_CHOICES, gestureBindings, gestureConflicts, gesturesEnabled,
+  GESTURE_ACTIONS, MOUSE_CHOICES, KEY_CHOICES, gestureBindings, gestureConflicts, gesturesEnabled,
   mouseName, KEY_ACTIONS, KEY_REFERENCE, KEY_SET, keyBinding, keyBindingPatch, keyLabel, keyFromEvent, keyConflict, isMac,
 } from '../prefs.js';
 import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
 import { confirmRisky, cliText, cliValue } from './risky.jsx';
-import { desktop, desktopVersion } from '../desktop.js';
+import { desktop } from '../desktop.js';
 import { pickAndUploadIcon } from '../iconupload.js';
 import { NATIVE_NAMES, agentListParts } from '../agentnames.js';
 import { AgentIcon, UserMark, userAvatar } from './AgentIcon.jsx';
@@ -50,7 +52,7 @@ function Check({ checked, onChange, children, title }) {
 }
 
 /** A text input saved on blur (or Enter). */
-function TextSetting({ k, label, help, placeholder, type = 'text', settings, min, max, confirm = null, children = null }) {
+function TextSetting({ k, label, help, placeholder, type = 'text', settings, min, max, confirm = null, children = null, save = null, mark = null }) {
   const [v, setV] = useState(settings[k] ?? '');
   useEffect(() => setV(settings[k] ?? ''), [settings[k]]);
   const busy = useRef(false);
@@ -64,11 +66,11 @@ function TextSetting({ k, label, help, placeholder, type = 'text', settings, min
       busy.current = false;
       if (!ok) { setV(settings[k] ?? ''); return; }
     }
-    saveSettings({ [k]: val });
+    if (save) save(val); else saveSettings({ [k]: val });
   };
   return (
     <label class="field">
-      <span>{label}</span>
+      <span>{mark}{label}</span>
       <input type={type} value={v} min={min} max={max} placeholder={placeholder || ''} onInput={(e) => setV(e.currentTarget.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit(); }} />
       {help && <span class="help">{help}</span>}
       {children}
@@ -138,24 +140,19 @@ function TemplateSetting({ k, title, help, def, id }) {
 
 // ---------------------------------------------------------------------------
 
-/** The open repository (not a plain folder), or null: Settings has This repository only then. */
-const openRepoOf = (s) => (s.repo && s.repo.path && !s.repo.directoryOnly ? s.repo : null);
-
 function CategoryList() {
   const agentAuth = useStore((s) => s.agentAuth);
-  const repo = useStore(openRepoOf);
   const repoOpen = useStore((s) => !!(s.repo && s.repo.path));
+  // The grouping of 0.3.7 (update24): by function; a repository's own settings are a mode of the UI and LaTeX pages.
   const cats = [
-    repo && { id: 'repo', label: t('This repository: {name}', { name: repo.name }), help: t('Review each change, Automatic build, toolbar icons') },
-    { id: 'ui', label: t('UI'), help: t('Language, appearance, reader and editor defaults') },
+    { id: 'ui', label: t('UI'), help: t('Language, appearance, toolbar, layout, reader and editor defaults') },
     { id: 'shortcuts', label: t('Shortcuts and gestures'), help: t('Mouse gestures for Notes, keyboard shortcuts and tab switching') },
-    { id: 'repo-defaults', label: t('Defaults for new repositories'), help: t('Build mode, review mode and toolbar icons that repositories opened for the first time start with') },
     { id: 'agents', label: t('Agents'), help: t('Codex and Claude Code: sign-in, default model, effort and speed') },
-    { id: 'latex', label: t('LaTeX'), help: t('Builds, TeX and BibTeX paths, templates for new repositories and new files') },
+    { id: 'latex', label: t('LaTeX'), help: t('Build and review mode, TeX and BibTeX paths, templates for new repositories and new files') },
     { id: 'login', label: t('Login and Security'), help: localMode() ? t('Local mode and the listening address') : t('Browser sign-in, signed-in devices, server and cookies') },
     { id: 'notifications', label: t('Notifications'), help: t('Telegram and email: verification codes, sign-in logs and agent events') },
     !localMode() && { id: 'sharing', label: t('Sharing'), help: t('Share links: copy or revoke them') },
-    { id: 'about', label: t('About'), help: t('Versions of the server and the desktop app') },
+    { id: 'about', label: t('About Server'), help: t('The server’s version, its updates and its configuration directory') },
   ].filter(Boolean);
   return (
     <>
@@ -181,45 +178,52 @@ function CategoryList() {
 // ---------------------------------------------------------------------------
 // UI
 
-function ReaderDefaults({ settings }) {
-  const r = readerDefaults();
-  const save = (patch) => saveSettings({ readerDefaults: patch });
+const TRIM_NAMES = Object.fromEntries(TRIM_DEFAULT_OPTIONS.map(([v, label]) => [v, label]));
+const onOff = (v) => (v ? t('On') : t('Off'));
+
+/** Reader defaults: each field has its own dot in a repository (update24). */
+function ReaderDefaults() {
+  const { values, save: put } = useScope();
+  const r = { ...READER_DEFAULTS, ...(values.readerDefaults || {}) };
+  const save = (patch) => put('readerDefaults', patch);
+  const m = (f, fmt) => <Mark path={`readerDefaults.${f}`} fmt={fmt} />;
+  const views = { pdf: t('PDF'), tex: t('Source'), split: t('Split'), preview: t('Preview'), source: t('Source') };
   return (
     <section id="reader-defaults">
       <h4>{t('Reader defaults')}</h4>
-      <p class="muted small">{t('New views start with these “…” menu preferences. Build and review choices stay with each repository.')}</p>
-      <label class="field"><span>{t('PDF zoom')}</span>
-        <select value={r.pdfZoom} onChange={(e) => save({ pdfZoom: e.currentTarget.value })}>
+      <p class="muted small">{t('New views start with these “…” menu preferences.')}</p>
+      <label class="field"><span>{m('pdfZoom', (v) => (v === 'fit-page' ? t('Fit page') : t('Fit width')))}{t('PDF zoom')}</span>
+        <select data-setting="pdfZoom" value={r.pdfZoom} onChange={(e) => save({ pdfZoom: e.currentTarget.value })}>
           <option value="fit-width">{t('Fit width')}</option>
           <option value="fit-page">{t('Fit page')}</option>
         </select>
       </label>
-      {/* Every PDF with no margins saved, in every repository (0.4.0 §1). */}
-      <label class="field"><span>{t('Default trim for new PDFs')}</span>
-        <select data-setting="trimDefault" value={settings.trimDefault || 'whole'} onChange={(e) => saveSettings({ trimDefault: e.currentTarget.value })}>
+      {/* Every PDF with no trim saved; a PDF's own choice wins. */}
+      <label class="field"><span><Mark path="trimDefault" fmt={(v) => t(TRIM_NAMES[v] || v)} />{t('Default trim for new PDFs')}</span>
+        <select data-setting="trimDefault" value={values.trimDefault || 'whole'} onChange={(e) => put('trimDefault', e.currentTarget.value)}>
           {TRIM_DEFAULT_OPTIONS.map(([v, label]) => <option value={v}>{t(label)}</option>)}
         </select>
       </label>
-      <Check checked={r.showLineNumbers} onChange={(v) => save({ showLineNumbers: v })}>{t('Show line numbers')}</Check>
-      <Check checked={r.wordWrap} onChange={(v) => save({ wordWrap: v })}>{t('Word wrap')}</Check>
-      <Check checked={r.syncScroll} onChange={(v) => save({ syncScroll: v })}>{t('Sync scroll')}</Check>
-      <Check checked={r.showStatusBar} onChange={(v) => save({ showStatusBar: v })}>{t('Show editor status bar')}</Check>
-      <label class="field"><span>{t('Papers open in')}</span>
+      <Check checked={r.showLineNumbers} onChange={(v) => save({ showLineNumbers: v })}>{m('showLineNumbers', onOff)}{t('Show line numbers')}</Check>
+      <Check checked={r.wordWrap} onChange={(v) => save({ wordWrap: v })}>{m('wordWrap', onOff)}{t('Word wrap')}</Check>
+      <Check checked={r.syncScroll} onChange={(v) => save({ syncScroll: v })}>{m('syncScroll', onOff)}{t('Sync scroll')}</Check>
+      <Check checked={r.showStatusBar} onChange={(v) => save({ showStatusBar: v })}>{m('showStatusBar', onOff)}{t('Show editor status bar')}</Check>
+      <label class="field"><span>{m('paperView', (v) => views[v] || v)}{t('Papers open in')}</span>
         <select data-setting="paperView" value={r.paperView} onChange={(e) => save({ paperView: e.currentTarget.value })}>
           <option value="pdf">{t('PDF')}</option>
           <option value="tex">{t('Source')}</option>
           <option value="split">{t('Split')}</option>
         </select>
       </label>
-      <label class="field"><span>{t('Markdown and HTML open in')}</span>
+      <label class="field"><span>{m('docView', (v) => views[v] || v)}{t('Markdown and HTML open in')}</span>
         <select data-setting="docView" value={r.docView} onChange={(e) => save({ docView: e.currentTarget.value })}>
           <option value="preview">{t('Preview')}</option>
           <option value="source">{t('Source')}</option>
           <option value="split">{t('Split')}</option>
         </select>
       </label>
-      <label class="field"><span>{t('Markdown zoom')}</span>
-        <select value={String(r.mdZoom)} onChange={(e) => save({ mdZoom: Number(e.currentTarget.value) })}>
+      <label class="field"><span>{m('mdZoom', (v) => `${Math.round(v * 100)}%`)}{t('Markdown zoom')}</span>
+        <select data-setting="mdZoom" value={String(r.mdZoom)} onChange={(e) => save({ mdZoom: Number(e.currentTarget.value) })}>
           {[0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map((z) => <option key={z} value={String(z)}>{Math.round(z * 100)}%</option>)}
         </select>
       </label>
@@ -228,23 +232,25 @@ function ReaderDefaults({ settings }) {
 }
 
 function EditorDefaults() {
-  const e = editorDefaults();
-  const save = (patch) => saveSettings({ editorDefaults: patch });
+  const { values, save: put } = useScope();
+  const e = { ...EDITOR_DEFAULTS, ...(values.editorDefaults || {}) };
+  const save = (patch) => put('editorDefaults', patch);
+  const m = (f, fmt) => <Mark path={`editorDefaults.${f}`} fmt={fmt} />;
   return (
     <section id="editor-defaults">
       <h4>{t('Editor defaults')}</h4>
-      <label class="field"><span>{t('Source font size')}</span>
-        <select value={String(e.fontSize)} onChange={(ev) => save({ fontSize: Number(ev.currentTarget.value) })}>
+      <label class="field"><span>{m('fontSize', (v) => `${v}px`)}{t('Source font size')}</span>
+        <select data-setting="fontSize" value={String(e.fontSize)} onChange={(ev) => save({ fontSize: Number(ev.currentTarget.value) })}>
           {[10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24].map((n) => <option key={n} value={String(n)}>{n}px</option>)}
         </select>
       </label>
-      <label class="field"><span>{t('Tab width')}</span>
-        <select value={String(e.tabWidth)} onChange={(ev) => save({ tabWidth: Number(ev.currentTarget.value) })}>
+      <label class="field"><span>{m('tabWidth')}{t('Tab width')}</span>
+        <select data-setting="tabWidth" value={String(e.tabWidth)} onChange={(ev) => save({ tabWidth: Number(ev.currentTarget.value) })}>
           {[2, 3, 4, 6, 8].map((n) => <option key={n} value={String(n)}>{n}</option>)}
         </select>
       </label>
-      <label class="field"><span>{t('Indentation')}</span>
-        <select value={e.indentWithTabs ? 'tabs' : 'spaces'} onChange={(ev) => save({ indentWithTabs: ev.currentTarget.value === 'tabs' })}>
+      <label class="field"><span>{m('indentWithTabs', (v) => (v ? t('Tab character') : t('Spaces')))}{t('Indentation')}</span>
+        <select data-setting="indentWithTabs" value={e.indentWithTabs ? 'tabs' : 'spaces'} onChange={(ev) => save({ indentWithTabs: ev.currentTarget.value === 'tabs' })}>
           <option value="spaces">{t('Spaces')}</option>
           <option value="tabs">{t('Tab character')}</option>
         </select>
@@ -480,42 +486,48 @@ function DisplaySettings({ settings }) {
 }
 
 function UiPage() {
-  const settings = useStore((s) => s.settings || {});
+  const scope = useSettingScope('ui');
+  const settings = scope.global;
+  const { values, save } = scope;
   const info = useStore((s) => s.serverInfo || {});
   return (
-    <>
-      <DisplaySettings settings={settings} />
-      {!desktop && (
-        <section id="this-device">
-          <h4>{t('This device')}</h4>
-          <p class="muted small">{t('Kept in this browser only.')}</p>
-          <BrowserNotificationSwitch />
+    <ScopeProvider scope={scope}>
+      <ScopeBar />
+      <GlobalOnly>
+        <DisplaySettings settings={settings} />
+        {!desktop && (
+          <section id="this-device">
+            <h4>{t('This device')}</h4>
+            <p class="muted small">{t('Kept in this browser only.')}</p>
+            <BrowserNotificationSwitch />
+          </section>
+        )}
+        <section>
+          <h4>{t('General')}</h4>
+          <div id="root-setting"><RootSetting settings={settings} info={info} /></div>
+          <AvatarSetting />
         </section>
-      )}
-      <section>
-        <h4>{t('General')}</h4>
-        <div id="root-setting"><RootSetting settings={settings} info={info} /></div>
-        <AvatarSetting />
-      </section>
+      </GlobalOnly>
+      <PanelLayout />
       <section id="layout-settings">
         <h4>{t('Layout defaults')}</h4>
-        <label class="field"><span>{t('Default sidebar side')}</span>
-          <select value={settings.swapPanels ? 'right' : 'left'} onChange={(e) => saveSettings({ swapPanels: e.currentTarget.value === 'right' })}>
+        <label class="field"><span><Mark path="swapPanels" fmt={(v) => (v ? t('Right') : t('Left'))} />{t('Default sidebar side')}</span>
+          <select data-setting="swapPanels" value={values.swapPanels ? 'right' : 'left'} onChange={(e) => save('swapPanels', e.currentTarget.value === 'right')}>
             <option value="left">{t('Left (document on the right)')}</option>
             <option value="right">{t('Right (document on the left)')}</option>
           </select>
         </label>
-        <label class="field"><span>{t('Default Split order')}</span>
-          <select value={settings.swapSplit ? 'preview-left' : 'source-left'} onChange={(e) => saveSettings({ swapSplit: e.currentTarget.value === 'preview-left' })}>
+        <label class="field"><span><Mark path="swapSplit" fmt={(v) => (v ? t('PDF or preview left, source right') : t('Source left, PDF or preview right'))} />{t('Default Split order')}</span>
+          <select data-setting="swapSplit" value={values.swapSplit ? 'preview-left' : 'source-left'} onChange={(e) => save('swapSplit', e.currentTarget.value === 'preview-left')}>
             <option value="source-left">{t('Source left, PDF or preview right')}</option>
             <option value="preview-left">{t('PDF or preview left, source right')}</option>
           </select>
         </label>
         <p class="muted small">{t('Dragging the sidebar to the other edge, or clicking Split again, swaps sides for the current session or tab only.')}</p>
       </section>
-      <ReaderDefaults settings={settings} />
+      <ReaderDefaults />
       <EditorDefaults />
-    </>
+    </ScopeProvider>
   );
 }
 
@@ -777,28 +789,47 @@ function TexEnvironment({ settings, tools }) {
 }
 
 function LatexPage() {
-  const settings = useStore((s) => s.settings || {});
+  const scope = useSettingScope('latex');
+  const settings = scope.global;
+  const { values, save } = scope;
   const info = useStore((s) => s.serverInfo || {});
   const encs = info.encodings || ['UTF-8'];
   const defs = info.templateDefaults || {};
-  const nt = { encoding: 'UTF-8', engine: 'project', ...(settings.newTexDefaults || {}) };
+  const nt = { encoding: 'UTF-8', engine: 'project', ...(values.newTexDefaults || {}) };
+  const engineName = (v) => t((ENGINES.find(([id]) => id === v) || [v, v])[1]);
   return (
-    <>
-      <TexEnvironment settings={settings} tools={info.texTools || {}} />
-      <section>
+    <ScopeProvider scope={scope}>
+      <ScopeBar />
+      <section id="build-review">
+        <h4>{t('Building and review')}</h4>
+        <label class="field"><span><Mark path="autoBuild" fmt={(v) => (v ? t('Automatic') : t('Manual'))} />{t('Build mode')}</span>
+          <select data-setting="autoBuild" value={values.autoBuild ? 'auto' : 'manual'} onChange={(e) => save('autoBuild', e.currentTarget.value === 'auto')}>
+            <option value="auto">{t('Automatic')}</option>
+            <option value="manual">{t('Manual')}</option>
+          </select>
+        </label>
+        <label class="field"><span><Mark path="reviewMode" fmt={(v) => (v === 'review' ? t('Review each change') : t('Direct edits'))} />{t('Review mode')}</span>
+          <select data-setting="reviewMode" value={values.reviewMode || 'direct'} onChange={(e) => save('reviewMode', e.currentTarget.value)}>
+            <option value="direct">{t('Direct edits')}</option>
+            <option value="review">{t('Review each change')}</option>
+          </select>
+        </label>
+      </section>
+      <GlobalOnly><TexEnvironment settings={settings} tools={info.texTools || {}} /></GlobalOnly>
+      <section id="build-paths">
         <h4>{t('Building')}</h4>
-        <TextSetting k="texmfHome" settings={settings} label={t('Personal texmf tree (TEXMFHOME)')} placeholder={t('inherit from the VPS TeX environment')} help={t('Optional. Used for builds, e.g. a tree with your packages and the Zotero-managed .bib file.')} />
-        <TextSetting k="bibInputs" settings={settings} label={t('Extra BibTeX directories (BIBINPUTS)')} placeholder={t('optional')} />
+        <TextSetting k="texmfHome" settings={values} save={(v) => save('texmfHome', v)} mark={<Mark path="texmfHome" />} label={t('Personal texmf tree (TEXMFHOME)')} placeholder={t('inherit from the VPS TeX environment')} help={t('Optional. Used for builds, e.g. a tree with your packages and the Zotero-managed .bib file.')} />
+        <TextSetting k="bibInputs" settings={values} save={(v) => save('bibInputs', v)} mark={<Mark path="bibInputs" />} label={t('Extra BibTeX directories (BIBINPUTS)')} placeholder={t('optional')} />
       </section>
       <section id="new-tex-defaults">
         <h4>{t('New TeX file defaults')}</h4>
-        <label class="field"><span>{t('Encoding')}</span>
-          <select value={nt.encoding} onChange={(e) => saveSettings({ newTexDefaults: { encoding: e.currentTarget.value } })}>
+        <label class="field"><span><Mark path="newTexDefaults.encoding" />{t('Encoding')}</span>
+          <select data-setting="newTexEncoding" value={nt.encoding} onChange={(e) => save('newTexDefaults', { encoding: e.currentTarget.value })}>
             {encs.map((x) => <option key={x} value={x}>{x}</option>)}
           </select>
         </label>
-        <label class="field"><span>{t('Engine')}</span>
-          <select value={nt.engine} onChange={(e) => saveSettings({ newTexDefaults: { engine: e.currentTarget.value } })}>
+        <label class="field"><span><Mark path="newTexDefaults.engine" fmt={engineName} />{t('Engine')}</span>
+          <select data-setting="newTexEngine" value={nt.engine} onChange={(e) => save('newTexDefaults', { engine: e.currentTarget.value })}>
             {ENGINES.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
           </select>
         </label>
@@ -806,16 +837,19 @@ function LatexPage() {
       </section>
       <section id="md-encoding">
         <h4>{t('Markdown encoding default')}</h4>
-        <label class="field"><span>{t('Encoding')}</span>
-          <select value={settings.mdEncoding || 'UTF-8'} onChange={(e) => saveSettings({ mdEncoding: e.currentTarget.value })}>
+        <label class="field"><span><Mark path="mdEncoding" />{t('Encoding')}</span>
+          <select data-setting="mdEncoding" value={values.mdEncoding || 'UTF-8'} onChange={(e) => save('mdEncoding', e.currentTarget.value)}>
             {encs.map((x) => <option key={x} value={x}>{x}</option>)}
           </select>
         </label>
         <p class="muted small">{t('Used for new Markdown files. Changing a default never converts existing files.')}</p>
       </section>
-      <TemplateSetting id="gitignore-template" k="gitignoreTemplate" def={defs.gitignore} title={t('Default .gitignore for new repositories')} help={t('The New Git Repository screen starts with this text, or with the folder’s existing .gitignore.')} />
-      <TemplateSetting id="latexmkrc-template" k="latexmkrcTemplate" def={defs.latexmkrc} title={t('Starter .latexmkrc')} help={t('Offered by “Create .latexmkrc” on the New Git Repository screen. An existing .latexmkrc is kept unless you edit it there.')} />
-    </>
+      <GlobalOnly>
+        <h4 class="settings-group-title">{t('Templates for new repositories')}</h4>
+        <TemplateSetting id="gitignore-template" k="gitignoreTemplate" def={defs.gitignore} title={t('Default .gitignore for new repositories')} help={t('The New Git Repository screen starts with this text, or with the folder’s existing .gitignore.')} />
+        <TemplateSetting id="latexmkrc-template" k="latexmkrcTemplate" def={defs.latexmkrc} title={t('Starter .latexmkrc')} help={t('Offered by “Create .latexmkrc” on the New Git Repository screen. An existing .latexmkrc is kept unless you edit it there.')} />
+      </GlobalOnly>
+    </ScopeProvider>
   );
 }
 
@@ -1003,90 +1037,51 @@ function SharingPage() {
   );
 }
 
-/** Settings → About: the server's version and, in a desktop app, the app's. */
 /**
- * About (0.4.0 §3). In a browser, this page: the versions, the configuration
- * directory and the latest version on GitHub. In the desktop app the menu
- * bar's About is the only one: this page opens it.
+ * Settings → About Server (update24), in browsers and in the desktop app: the
+ * connected server's address, its running version and configuration
+ * directory, and the latest version on GitHub with its release notes and
+ * update guide (the running version shows also without them). Linked to the
+ * desktop app's own About: in the app, its About window; in a browser, the
+ * webaitex:// handler, with a guide for those without the app.
  */
 function AboutPage() {
   const info = useStore((s) => s.serverInfo || {});
   const [latest, setLatest] = useState(null);
-  useEffect(() => { if (!desktop) api.get('/api/auth').then((a) => setLatest(a.latest || null), () => {}); }, []);
-  if (desktop) {
-    return (
-      <section class="about-page" data-about>
-        <button class="btn" data-action="show-about" onClick={() => desktop.showAbout && desktop.showAbout()}>{t('About WebAiTeX…')}</button>
-      </section>
-    );
-  }
+  const [handler, setHandler] = useState(false);
+  useEffect(() => { api.get('/api/auth').then((a) => setLatest(a.latest || null), () => {}); }, []);
   const lang = (getState().settings && getState().settings.language) || 'en';
-  const guide = `https://github.com/kirbyr2/webaitex/blob/main/docs/install/${['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de'].includes(lang) ? lang : 'en'}.md#update`;
+  const docLang = ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de'].includes(lang) ? lang : 'en';
+  const guide = `https://github.com/kirbyr2/webaitex/blob/main/docs/install/${docLang}.md#update`;
+  const appGuide = `https://github.com/kirbyr2/webaitex/blob/main/docs/install/${docLang}.md`;
+  const address = typeof location !== 'undefined' ? location.host : '';
   return (
     <section class="about-page" data-about>
       <h4>WebAiTeX</h4>
-      <div class="problem-path"><span class="muted small">{t('Server')}</span><code data-about-server>{info.version || '—'}</code></div>
+      <div class="problem-path"><span class="muted small">{t('Server')}</span><code data-about-address>{address || '—'}</code></div>
+      <div class="problem-path"><span class="muted small">{t('Running version')}</span><code data-about-server>{info.version || '—'}</code></div>
       {latest && (latest.newer ? (
         <div class="small" data-about-latest="new">{t('A new version {v} is available.', { v: latest.version })}{' '}
           <a href={latest.url} target="_blank" rel="noopener noreferrer">{t('Release notes')}</a>{' · '}
           <a href={guide} target="_blank" rel="noopener noreferrer">{t('How to update')}</a>
         </div>
       ) : <div class="muted small" data-about-latest="current">{t('Up to date')}</div>)}
-      <p class="muted small">{t('Each server release requires exactly one desktop app version, the one included in that release. The desktop app checks it when it connects; its About shows the result.')}</p>
       <div class="muted small">{t('Configuration')}: <code>{info.configDir}</code></div>
-    </section>
-  );
-}
-
-/**
- * This repository (0.4.0 §2): every setting of the open repository, the only
- * place Settings changes it. Restore defaults takes the defaults for new
- * repositories.
- */
-function RepoPage({ repo }) {
-  const own = repo.settings || {};
-  const defaults = useStore((s) => s.settings || {});
-  return (
-    <>
-      <section id="repo-settings">
-        <p class="muted small">{t('These settings belong to this repository and are kept in its .webaitex-local/settings.json.')}</p>
-        <Check checked={own.reviewMode === 'review'} onChange={(v) => saveRepoSettings({ reviewMode: v ? 'review' : 'direct' })}><span data-setting="repo-review-mode">{t('Review each change')}</span></Check>
-        <Check checked={!!own.autoBuild} onChange={(v) => saveRepoSettings({ autoBuild: v })}><span data-setting="repo-auto-build">{t('Automatic build')}</span></Check>
-      </section>
-      <PanelLayout scope="repo" />
-      <section>
-        <div class="row-actions">
-          <button class="btn small" data-action="restore-repo-defaults" title={t('Take the defaults for new repositories: build mode, review mode and toolbar icons')}
-            onClick={() => saveRepoSettings({ reviewMode: defaults.reviewMode, autoBuild: !!defaults.autoBuild, activityIcons: null })}>{t('Restore defaults')}</button>
-          <button class="btn small" data-action="discard-review-rounds" onClick={() => discardReviewRounds()}>{t('Discard review rounds…')}</button>
+      <p class="muted small">{t('Each server release requires exactly one desktop app version, the one included in that release. The desktop app checks it when it connects; its About shows the result.')}</p>
+      {desktop ? (
+        <div class="row-actions"><button class="btn" data-action="show-about" onClick={() => desktop.showAbout && desktop.showAbout()}>{t('About Desktop App')}</button></div>
+      ) : (
+        <div class="about-desktop" data-about-desktop>
+          <div class="row-actions">
+            <a class="btn" href="webaitex://about" data-action="view-in-desktop" onClick={() => setHandler(true)}>{t('View version in desktop app')}</a>
+          </div>
+          <p class="muted small">{handler
+            ? t('If nothing opened, the desktop app is not installed on this computer, or its webaitex:// link handler is not registered yet: install the app from the GitHub Release, open it once, then try again.')
+            : t('Opens the WebAiTeX desktop app on this computer and shows its installed version.')}{' '}
+            <a href={appGuide} target="_blank" rel="noopener noreferrer">{t('How to install the desktop app')}</a></p>
         </div>
-      </section>
-    </>
-  );
-}
-
-/** Defaults for new repositories: what a repository takes the first time it is opened; never the open one's. */
-function RepoDefaultsPage() {
-  const settings = useStore((s) => s.settings || {});
-  return (
-    <>
-      <section id="repo-defaults">
-        <p class="muted small">{t('A repository takes these values the first time it is opened. Repositories already opened keep their own: change the open one under This repository.')}</p>
-        <label class="field"><span>{t('Build mode')}</span>
-          <select data-setting="autoBuild" value={settings.autoBuild ? 'auto' : 'manual'} onChange={(e) => saveSettings({ autoBuild: e.currentTarget.value === 'auto' })}>
-            <option value="auto">{t('Automatic')}</option>
-            <option value="manual">{t('Manual')}</option>
-          </select>
-        </label>
-        <label class="field"><span>{t('Review mode')}</span>
-          <select data-setting="reviewMode" value={settings.reviewMode} onChange={(e) => saveSettings({ reviewMode: e.currentTarget.value })}>
-            <option value="direct">{t('Direct edits')}</option>
-            <option value="review">{t('Review each change')}</option>
-          </select>
-        </label>
-      </section>
-      <PanelLayout scope="defaults" />
-    </>
+      )}
+    </section>
   );
 }
 
@@ -1094,20 +1089,25 @@ export function SettingsPanel() {
   const page = useStore((s) => s.settingsPage || null);
   const anchor = useStore((s) => s.settingsAnchor);
   const body = useRef();
+  // Settings always opens on the global settings; repository mode ends with the page (update24).
+  useEffect(() => () => leaveRepoMode(), []);
+  useEffect(() => {
+    const m = getState().settingsRepoMode;
+    if (m && m.page !== page) leaveRepoMode();
+  }, [page]);
   useLayoutEffect(() => {
     if (!body.current) return;
     if (anchor) {
-      const el = body.current.querySelector(`#${anchor.id}`);
-      if (el) { el.scrollIntoView({ block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); }
+      // A section (id) or one setting (path: its dot, then its row).
+      const mark = anchor.path ? body.current.querySelector(`[data-setting-path="${anchor.path}"]`) : null;
+      const el = mark ? mark.closest('.field, .check, section') || mark : anchor.id ? body.current.querySelector(`#${anchor.id}`) : null;
+      if (el) { el.scrollIntoView({ block: anchor.path ? 'center' : 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); }
     } else body.current.scrollTop = 0;
   }, [page, anchor && anchor.at]);
   let title = t('Settings');
   let back = false;
   let content = <CategoryList />;
-  const repo = useStore(openRepoOf);
-  if (page === 'repo' && repo) { title = t('This repository: {name}', { name: repo.name }); back = null; content = <RepoPage repo={repo} />; }
-  else if (page === 'repo-defaults') { title = t('Defaults for new repositories'); back = null; content = <RepoDefaultsPage />; }
-  else if (page === 'ui') { title = t('UI'); back = null; content = <UiPage />; }
+  if (page === 'ui') { title = t('UI'); back = null; content = <UiPage />; }
   else if (page === 'shortcuts') { title = t('Shortcuts and gestures'); back = null; content = <ShortcutsPage />; }
   else if (page === 'agents') { title = t('Agents'); back = null; content = <AgentList />; }
   else if (page && page.startsWith('agent:')) { const a = page.slice(6); title = AGENT_NAME[a] || a; back = 'agents'; content = <AgentPage agent={a} />; }
@@ -1115,7 +1115,7 @@ export function SettingsPanel() {
   else if (page === 'login') { title = t('Login and Security'); back = null; content = <LoginPage />; }
   else if (page === 'notifications') { title = t('Notifications'); back = null; content = <NotificationSettings />; }
   else if (page === 'sharing' && !localMode()) { title = t('Sharing'); back = null; content = <SharingPage />; }
-  else if (page === 'about') { title = t('About'); back = null; content = <AboutPage />; }
+  else if (page === 'about') { title = t('About Server'); back = null; content = <AboutPage />; }
   return (
     <div class="panel settings-panel" data-page={page || 'root'}>
       <PageHead title={page ? title : t('Settings')} back={page ? back : false} />

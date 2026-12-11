@@ -1,6 +1,12 @@
 // Where a Note's popup goes (components/NotePopup.jsx): the side, and how far
 // it moves over its selection to be shown whole. Pure, for the unit tests.
 
+/**
+ * A popup's default width (update24): wide enough for a line of the quote and a
+ * short label such as “Lines 270–271” on one line. Never wider than the
+ * document pane less its margins, so the − and × of its title bar stay visible.
+ */
+export const POPUP_WIDTH = 580;
 const MARGIN = 8;
 export const GAP = 10;
 const MIN_ROOM = 240;
@@ -14,7 +20,7 @@ const NO_ROOM = 60; // less than this above and below (and no room beside): insi
  * client y of its top (below, left, right) or bottom (above, inside) next to
  * the selection, before fitNotePopup moves it.
  */
-export function placeNotePopup(sel, area, maxWidth = 440) {
+export function placeNotePopup(sel, area, maxWidth = POPUP_WIDTH) {
   const width0 = Math.max(0, Math.min(maxWidth, area.right - area.left - 2 * MARGIN));
   const below = area.bottom - MARGIN - (sel.bottom + GAP);
   const above = sel.top - GAP - (area.top + MARGIN);

@@ -35,6 +35,7 @@ test('a request for a place keeps its own view', () => {
 
 test('the reader defaults agree between the web app, the server and its validator', () => {
   assert.deepEqual(READER_DEFAULTS, SERVER_READER_DEFAULTS);
-  const v = fs.readFileSync(new URL('../server/settings.js', import.meta.url), 'utf8');
+  // The field checks shared by Settings and a repository's settings.json (server/reposettings.js, update24).
+  const v = fs.readFileSync(new URL('../server/reposettings.js', import.meta.url), 'utf8');
   for (const k of Object.keys(READER_DEFAULTS)) assert.match(v, new RegExp(`'${k}'`), `${k} is validated`);
 });

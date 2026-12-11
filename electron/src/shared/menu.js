@@ -245,14 +245,14 @@ function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInB
     { id: 'github', label: t('github'), click: actions.github },
   ];
   if (actions.showServerLog) helpItems.push(sep, { id: 'server-log', label: t('showServerLog'), enabled: !!serverLog, click: actions.showServerLog });
-  if (!mac) helpItems.push(sep, { id: 'about', label: t('about', app), click: actions.about });
+  if (!mac) helpItems.push(sep, { id: 'about', label: t('aboutDesktopApp'), click: actions.about });
 
   const template = [];
   if (mac) {
     template.push({
       label: appName,
       submenu: [
-        { id: 'about', label: t('about', app), click: actions.about },
+        { id: 'about', label: t('aboutDesktopApp'), click: actions.about },
         // macOS apps put their settings right below About.
         pageItem('openSettings'),
         sep,

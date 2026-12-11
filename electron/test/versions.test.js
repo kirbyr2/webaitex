@@ -114,7 +114,12 @@ test('About and the notice: one window per server; a mismatch names the server a
   // A window on the server list: only the app's version.
   const none = appDialog(en, { platform: 'darwin', arch: 'arm64', desktop: '0.2.9', status: 'none' });
   assert.equal(none.mismatch, false);
-  assert.ok(none.detail.startsWith('Desktop app: 0.2.9\nServer: none in this window'));
+  assert.ok(none.detail.startsWith('Desktop app: 0.2.9\nServer: No server connected'));
+  assert.deepEqual(none.actions, ['ok']);
+  // About Desktop App with a server: About Current Server opens that server's About page.
+  const about = appDialog(en, { platform: 'darwin', arch: 'arm64', desktop: '0.2.9', server: '0.2.10', required: '0.2.9', address: 'tex.example.org', about: true });
+  assert.deepEqual(about.actions, ['ok', 'server']);
+  assert.equal(about.buttons[1], 'About Current Server');
   assert.deepEqual(updateSteps({ platform: 'linux', arch: 'x64', server: '0.2.10', required: '0.2.9' }).lines, installLines({ platform: 'linux', arch: 'x64', version: '0.2.9' }).lines);
 });
 
@@ -194,7 +199,7 @@ test('switching servers ignores the old server’s late answer', async () => {
   assert.equal(v.snapshot().origin, 'https://new.example');
   assert.deepEqual(warnings, []);
   v.setOrigin(null);
-  assert.deepEqual(aboutLines(en, v.snapshot()), ['Desktop app: 0.2.7', 'Server: none in this window']);
+  assert.deepEqual(aboutLines(en, v.snapshot()), ['Desktop app: 0.2.7', 'Server: No server connected']);
 });
 
 test('About and the update dialog are translated in every language', () => {

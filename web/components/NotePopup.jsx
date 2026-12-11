@@ -36,7 +36,7 @@
 // only: a reload brings back automatic placement. Not on phones.
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { placeNotePopup, fitNotePopup, slideNotePopup, adjustNotePopup, GAP } from '../notepopup.js';
+import { placeNotePopup, fitNotePopup, slideNotePopup, adjustNotePopup, GAP, POPUP_WIDTH } from '../notepopup.js';
 import { useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { hint } from '../hint.js';
@@ -55,7 +55,7 @@ export { placeNotePopup, fitNotePopup };
  * coordinates of the element the popup is positioned in; areaRef: the
  * scrolling document area.
  */
-export function NotePopup({ sel, areaRef, maxWidth = 440, noteId = null, class: cls = '', children, onPointerDown, ...rest }) {
+export function NotePopup({ sel, areaRef, maxWidth = POPUP_WIDTH, noteId = null, class: cls = '', children, onPointerDown, ...rest }) {
   const ref = useRef(null);
   const bodyRef = useRef(null);
   const mobile = useStore((s) => !!s.mobile);

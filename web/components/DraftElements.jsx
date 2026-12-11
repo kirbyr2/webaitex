@@ -7,7 +7,7 @@ import { isMac } from '../prefs.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { openLightbox } from './Chrome.jsx';
 import { IconClose } from './icons.jsx';
-import { storeOf, activeDraftId, attachmentUrl, deleteElements, confirmDialog, draftView } from '../actions.js';
+import { storeOf, activeDraftId, attachmentUrl, deleteElements, deleteElementsSaved, confirmDialog, draftView } from '../actions.js';
 import { toggleElementSelection, currentSelection, effectiveSelection, moveElements, tabTitle, MAX_DRAFTS, locate } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 
@@ -49,8 +49,8 @@ export async function confirmDeleteElements(ids) {
   const n = targets().length;
   if (!n) return false;
   const ok = await confirmDialog(t('Delete'), t('Delete the selected items from this draft?'), { okLabel: t('Confirm deletion ({n} items)', { n }) });
-  if (ok) deleteElements(targets());
-  return ok;
+  if (!ok) return false;
+  return deleteElementsSaved(targets());
 }
 
 /**

@@ -10,6 +10,7 @@ import { HttpError } from './files.js';
 import { normalizeEncoding } from './encoding.js';
 import { checkTexBinDir } from './texenv.js';
 import { isLoopbackHost } from './localmode.js';
+import { FIELD_CHECKS } from './reposettings.js';
 
 /** Settings that web Settings may change. */
 export const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSplit', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'trimDefault', 'uiLanguage', 'uiAppearance', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
@@ -38,32 +39,19 @@ function checkPreferences(patch) {
     if (!plainObject(v) || !Object.entries(v).every(([k, x]) => ['codex', 'claude'].includes(k) && typeof x === 'boolean')) throw bad('Invalid prediction setting');
     patch.predictNext = { ...cur.predictNext, ...v };
   }
-  if ('readerDefaults' in patch) {
-    const v = patch.readerDefaults;
-    const ok = plainObject(v) && Object.entries(v).every(([k, x]) => {
-      if (k === 'pdfZoom') return ['fit-width', 'fit-page'].includes(x);
-      if (k === 'mdZoom') return typeof x === 'number' && x >= 0.5 && x <= 3;
-      if (k === 'paperView') return ['pdf', 'tex', 'split'].includes(x);
-      if (k === 'docView') return ['preview', 'source', 'split'].includes(x);
-      return ['showLineNumbers', 'wordWrap', 'showStatusBar', 'syncScroll'].includes(k) && typeof x === 'boolean';
-    });
-    if (!ok) throw bad('Invalid reader defaults');
-    patch.readerDefaults = { ...cur.readerDefaults, ...v };
-  }
-  if ('editorDefaults' in patch) {
-    const v = patch.editorDefaults;
-    const ok = plainObject(v) && Object.entries(v).every(([k, x]) => (k === 'fontSize' ? Number.isInteger(x) && x >= 8 && x <= 40
-      : k === 'tabWidth' ? Number.isInteger(x) && x >= 1 && x <= 16 : k === 'indentWithTabs' && typeof x === 'boolean'));
-    if (!ok) throw bad('Invalid editor defaults');
-    patch.editorDefaults = { ...cur.editorDefaults, ...v };
+  // The groups a repository may also set (reposettings.js): the same check for each field.
+  for (const [k, label] of [['readerDefaults', 'Invalid reader defaults'], ['editorDefaults', 'Invalid editor defaults']]) {
+    if (!(k in patch)) continue;
+    const v = patch[k];
+    if (!plainObject(v) || !Object.entries(v).every(([f, x]) => FIELD_CHECKS[k](f, x) !== undefined)) throw bad(label);
+    patch[k] = { ...cur[k], ...v };
   }
   for (const k of ['gitignoreTemplate', 'latexmkrcTemplate']) {
     if (k in patch && (typeof patch[k] !== 'string' || patch[k].length > 200000)) throw bad('Invalid template');
   }
   if ('newTexDefaults' in patch) {
     const v = patch.newTexDefaults;
-    const ok = plainObject(v) && Object.entries(v).every(([k, x]) => (k === 'encoding' ? !!normalizeEncoding(x) : k === 'engine' && ['project', 'pdflatex', 'xelatex', 'lualatex'].includes(x)));
-    if (!ok) throw bad('Invalid new TeX file defaults');
+    if (!plainObject(v) || !Object.entries(v).every(([f, x]) => FIELD_CHECKS.newTexDefaults(f, x) !== undefined)) throw bad('Invalid new TeX file defaults');
     patch.newTexDefaults = { ...cur.newTexDefaults, ...v, ...(v.encoding ? { encoding: normalizeEncoding(v.encoding) } : {}) };
   }
   if ('mdEncoding' in patch) {

@@ -1,7 +1,7 @@
 // A Note popup is shown whole (update18 §1) and quick hints (§4): web/notepopup.js, web/hint.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { placeNotePopup, fitNotePopup, slideNotePopup, adjustNotePopup, MIN_WIDTH, MIN_HEIGHT } from '../web/notepopup.js';
+import { placeNotePopup, fitNotePopup, slideNotePopup, adjustNotePopup, MIN_WIDTH, MIN_HEIGHT, POPUP_WIDTH } from '../web/notepopup.js';
 import { hintLines } from '../web/hint.js';
 import { clickTip } from '../web/prefs.js';
 
@@ -141,4 +141,13 @@ test('a popup covering its selection uncovers it as the selection scrolls toward
   // Beside or inside: unchanged.
   assert.equal(slideNotePopup({ side: 'inside', anchor: 500, maxHeight: 784 }, area, H, 7).dy, 7);
   assert.equal(slideNotePopup({ side: 'right', anchor: 500, maxHeight: 300 }, area, H, 0).dy, 0);
+});
+
+test('update24: a popup is wider by default, and never wider than the document pane less its margins', () => {
+  const wide = placeNotePopup({ left: 100, right: 200, top: 100, bottom: 120 }, { left: 0, right: 1200, top: 0, bottom: 800 });
+  assert.equal(wide.width, POPUP_WIDTH);
+  assert.ok(POPUP_WIDTH > 440);
+  const narrow = placeNotePopup({ left: 40, right: 120, top: 100, bottom: 120 }, { left: 0, right: 360, top: 0, bottom: 800 });
+  assert.equal(narrow.width, 360 - 16);
+  assert.ok(narrow.shiftX + 40 >= 8 && 40 + narrow.shiftX + narrow.width <= 360 - 8, 'inside the pane: its title bar buttons stay visible');
 });

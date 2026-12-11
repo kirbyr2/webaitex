@@ -125,7 +125,7 @@ export async function mathPreview(repo, paper, tex, { display = false } = {}) {
   if (!body || body.length > 20000) throw new HttpError(400, 'Nothing to preview');
   if (/\\(?:input|include|write|immediate|openout|special|directlua)\b/.test(body)) throw new HttpError(400, 'This formula cannot be previewed');
   const { preamble, engine, cwd } = preambleOf(paper);
-  const key = crypto.createHash('sha1').update(JSON.stringify([preamble, body, engine, display, loadConfig().texmfHome || ''])).digest('hex');
+  const key = crypto.createHash('sha1').update(JSON.stringify([preamble, body, engine, display, (paper && paper.texPaths ? paper.texPaths().texmfHome : loadConfig().texmfHome) || ''])).digest('hex');
   if (previewCache.has(key)) {
     const v = previewCache.get(key);
     previewCache.delete(key);

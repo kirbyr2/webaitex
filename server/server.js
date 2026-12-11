@@ -539,13 +539,16 @@ route('GET', '/api/settings', async () => ({ settings: settingsView(), root: eff
 route('PUT', '/api/settings', async ({ body }) => {
   const patch = await checkSettings(body, { local: LOCAL() });
   const prev = { ...loadConfig() };
+  const before = new Map(allContexts().map((ctx) => [ctx, ctx.settings]));
   saveConfig(patch);
+  // Repositories that follow a changed global setting change with it at once.
+  for (const [ctx, b] of before) ctx.settingsChanged(b);
   if ('userAvatar' in patch || 'agentAppearance' in patch) pruneIcons(loadConfig()).catch(() => {});
   broadcastAll({ type: 'settings', settings: settingsView(), root: effectiveRoot() });
   // A different TeX environment can change the output without any source
   // change: mark open papers stale and force latexmk to rerun.
   if ('texBinDir' in patch && patch.texBinDir !== prev.texBinDir) resetTexInstallRoot();
-  if (['texmfHome', 'bibInputs', 'latexmkPath', 'texBinDir'].some((k) => k in patch && patch[k] !== prev[k])) {
+  if (['latexmkPath', 'texBinDir'].some((k) => k in patch && patch[k] !== prev[k])) {
     for (const ctx of allContexts()) for (const p of ctx.papers.values()) if (fs.existsSync(p.mainAbs)) { p.forceNext = true; p.sourceChanged(p.mainAbs); }
   }
   return { settings: settingsView(), texTools: texStatus() };
@@ -567,7 +570,9 @@ route('POST', '/api/settings/restore-defaults', async () => {
   // The uploaded model icons go (the native ones show); the model names and their switches stay.
   const cur = loadConfig().agentAppearance;
   patch.agentAppearance = Object.fromEntries(Object.entries(cur).map(([a, v]) => [a, { ...v, icon: '' }]));
+  const before = new Map(allContexts().map((ctx) => [ctx, ctx.settings]));
   saveConfig(patch);
+  for (const [ctx, b] of before) ctx.settingsChanged(b);
   pruneIcons(loadConfig()).catch(() => {});
   broadcastAll({ type: 'settings', settings: settingsView(), root: effectiveRoot() });
   return { settings: settingsView(), keys: Object.keys(patch) };
@@ -952,10 +957,11 @@ route('POST', '/api/repo/open', async ({ body, session, req }) => {
   auth.touch(session, clientIp(req), `Opened ${path.basename(repo)}`);
   // In-flight drafts come back as tabs before unreferenced attachments are removed.
   const { workspace } = openWorkspace(localDir(repo, false), { queued: queues.queuedDrafts(repo), sent: queues.sentDrafts(repo) });
-  return { repo, name: path.basename(repo), workspace, settings: ctx.settings, papers: await listPapers(repo), ...rootRelation(repo) };
+  return { repo, name: path.basename(repo), workspace, settings: ctx.own, papers: await listPapers(repo), ...rootRelation(repo) };
 });
+// Settings → Set for repository (update24): { repo, set: { key: value }, unset: [path] }; the answer is the repository's own settings.
 route('PUT', '/api/repo/settings', async ({ body }) => ({
-  settings: getRepoContext(repoOf(body.repo)).updateSettings(Object.fromEntries(Object.entries(body || {}).filter(([k]) => k !== 'repo'))),
+  settings: getRepoContext(repoOf(body.repo)).updateSettings({ set: body.set || {}, unset: body.unset || [] }),
 }));
 route('GET', '/api/repo/tree', async ({ url }) => ({ entries: await files.listRepoDir(repoOf(q(url, 'repo')), q(url, 'dir') || '.') }));
 route('GET', '/api/repo/file', async ({ url }) => {
@@ -1152,7 +1158,7 @@ route('POST', '/api/repo/state/reset', async ({ body }) => {
   return { ok: true };
 });
 
-function contextSettings(repo) { return [...sockets].some((s) => s.repo === repo) ? getRepoContext(repo).settings : null; }
+function contextSettings(repo) { return [...sockets].some((s) => s.repo === repo) ? getRepoContext(repo).own : null; }
 
 /** What a reset would delete: { exists, drafts: unsent drafts, unreviewed: changes awaiting review }. */
 function repoStateSummary(repo) {
@@ -1928,7 +1934,9 @@ function startControlSocket() {
  * open pages receive it (web Settings update at once).
  */
 async function applyConfig(cmd) {
+  const before = new Map(allContexts().map((ctx) => [ctx, ctx.settings]));
   const r = await applySettings({ set: cmd.set || {}, unset: cmd.unset || [] }, { local: LOCAL() });
+  for (const [ctx, b] of before) ctx.settingsChanged(b);
   broadcastAll({ type: 'settings', settings: settingsView(), root: effectiveRoot() });
   return r;
 }

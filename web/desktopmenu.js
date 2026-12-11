@@ -36,6 +36,8 @@ extra.set('openLink', async () => {
 // Root… and Change Server Address… → Open the server root setting: web Settings at that field.
 // View → Language / Appearance → Open Settings… (the server fixes them): Settings → UI.
 extra.set('openDisplaySettings', () => setState({ activity: 'settings', settingsPage: 'ui', settingsAnchor: { id: 'display-settings', at: Date.now() } }));
+// About Desktop App → About Current Server (update24): this window's Settings → About Server.
+extra.set('openAboutServer', () => setState({ activity: 'settings', settingsPage: 'about', settingsAnchor: null }));
 extra.set('openRootSetting', () => setState({ activity: 'settings', settingsPage: 'ui', settingsAnchor: { id: 'root-setting', at: Date.now() } }));
 /** The page handled this action's key now. */
 export function noteKeyAction(id) { lastKey.set(id, Date.now()); }

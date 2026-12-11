@@ -391,7 +391,7 @@ test('a file link in Send preview opens the file and closes the preview', { skip
 test('Send to and the folder buttons follow the sidebar order; a hidden agent is left out there but stays in Settings', { skip }, async () => {
   // The global layout (the home page's) and the test repository's own (update19 §7).
   const put = async (icons) => {
-    for (const [url, body] of [['/api/settings', { activityIcons: icons }], ['/api/repo/settings', { repo, activityIcons: icons }]]) {
+    for (const [url, body] of [['/api/settings', { activityIcons: icons }], ['/api/repo/settings', { repo, set: { activityIcons: icons } }]]) {
       const r = await fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
       assert.ok(r.ok, `${url} ${r.status}`);
     }
@@ -1607,29 +1607,31 @@ test('a code Note\'s quote is edited in place (0.4.0 §7): the pencil; the TeX t
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
 });
 
-test('a Note popup has no send buttons and no BTW; Enter in its input is a new line and sends nothing (0.4.0 §8)', { skip: paperSkip }, async () => {
+test('a Note popup has no send buttons; Shift+Enter is a new line, Enter submits the whole draft of the prompt box once, the last words included; Esc hides it (update24)', { skip: paperSkip }, async () => {
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
+  fs.writeFileSync(scripts, JSON.stringify([{ blocks: [{ type: 'text', text: 'Answered.' }] }]));
   const page = await openNotePaper('text');
   await textNote(page, 'charlie', 'charlie', 'echo');
   assert.equal(await page.eval(`!!document.querySelector('.note-popup .note-send, .note-popup .note-actions, .note-popup [data-action=btw], .note-popup .send-btn')`), false);
-  await page.click('.note-popup .note-input');
-  await page.type('first');
-  await page.keyDown('Enter', 'Enter', 13, { text: '\r' });
-  await page.keyUp('Enter', 'Enter', 13);
-  await page.type('second');
-  assert.equal(await page.eval(`document.querySelector('.note-popup .note-input').value`), 'first\nsecond');
-  await page.key('Enter', 'Enter', 13, MOD);
-  await new Promise((r) => setTimeout(r, 500));
-  assert.ok(await page.eval(`!!document.querySelector('.note-popup .note-input')`), 'the popup stays');
-  const deadline = Date.now() + 5000;
-  while (!(await savedNotes()).some((n) => (n.comment || '').includes('second')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
-  assert.ok((await savedNotes()).some((n) => n.comment === 'first\nsecond'), 'the Note is still in the draft');
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
-  assert.equal(await page.eval(`[...document.querySelectorAll('.agent-panel .msg.user')].some((m) => m.textContent.includes('second'))`), false, 'nothing was sent');
-  // Esc still hides the popup.
+  // Esc hides the popup; the Note stays.
   await page.click('.note-popup .note-input');
   await page.key('Escape', 'Escape', 27);
   await page.waitFor(`!document.querySelector('.note-popup')`, 3000);
+  await page.eval(`document.querySelector('.pdf-marker').click()`);
+  await page.waitFor(`!!document.querySelector('.note-popup .note-input')`, 5000);
+  await page.click('.note-popup .note-input');
+  await page.type('first');
+  await page.keyDown('Enter', 'Enter', 13, { text: '\r', modifiers: 8 });
+  await page.keyUp('Enter', 'Enter', 13, { modifiers: 8 });
+  // The last words, and Enter at once.
+  await page.type('second words');
+  await page.keyDown('Enter', 'Enter', 13, { text: '\r' });
+  await page.keyUp('Enter', 'Enter', 13);
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel .msg.user')].some((m) => m.textContent.includes('second words'))`, 15000);
+  await idle(page);
+  assert.equal(await page.eval(`[...document.querySelectorAll('.agent-panel .msg.user')].filter((m) => m.textContent.includes('second words')).length`), 1, 'submitted once');
+  assert.ok(await page.eval(`[...document.querySelectorAll('.agent-panel .msg.user')].some((m) => m.textContent.includes('first') && m.textContent.includes('charlie'))`), 'the Note with its quote');
   assert.deepEqual(page.errors, []);
   await page.close();
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
@@ -3277,30 +3279,23 @@ test('Note cards: two rows as displayed until expanded; Expand / Collapse only w
   const state = (i) => page.eval(`(() => {
     const card = document.querySelectorAll(${q(cards)})[${i}]; const p = card.querySelector('.note-preview-text');
     const cs = getComputedStyle(p); const lh = parseFloat(cs.lineHeight); const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
-    const more = card.querySelector('.note-preview-more');
-    return { kind: p.dataset.kind, rows: Math.round((p.clientHeight - pad) / lh), cut: p.scrollHeight > p.clientHeight + 1, more: more ? more.dataset.action : null, text: p.textContent };
+    return { kind: p.dataset.kind, rows: Math.round((p.clientHeight - pad) / lh), cut: p.scrollHeight > p.clientHeight + 1, scrolls: cs.overflowY === 'auto', more: !!card.querySelector('.note-preview-more'), text: p.textContent };
   })()`);
   await page.waitFor(`document.querySelectorAll(${q(cards)})[2].querySelector('.note-preview-text') !== null`);
   const s0 = await state(0);
   const s1 = await state(1);
   const s2 = await state(2);
-  assert.deepEqual([s0.kind, s0.rows, s0.cut, s0.more], ['text', 2, true, 'expand-preview'], JSON.stringify(s0));
+  // update24: a block of about three lines that scrolls with the wheel; no Expand.
+  assert.ok(s0.kind === 'text' && s0.rows <= 3 && s0.scrolls && !s0.more, JSON.stringify(s0));
   assert.ok(!s0.text.includes('\n'), 'a single line of PDF text');
-  assert.deepEqual([s1.kind, s1.rows, s1.cut, s1.more], ['code', 2, true, 'expand-preview'], JSON.stringify(s1));
+  assert.ok(s1.kind === 'code' && s1.rows === 3 && s1.cut && s1.scrolls && !s1.more, JSON.stringify(s1));
   assert.ok(s1.text.split('\n').length >= 3, 'many source lines');
-  assert.deepEqual([s2.kind, s2.more], ['code', null], JSON.stringify(s2));
-  assert.equal(s2.rows, 1);
-  // Expand shows everything; Collapse folds it again.
-  for (const i of [0, 1]) {
-    await page.eval(`document.querySelectorAll(${q(cards)})[${i}].querySelector('.note-preview-more').click()`);
-    await page.waitFor(`document.querySelectorAll(${q(cards)})[${i}].querySelector('.note-preview-more').dataset.action === 'collapse-preview'`);
-    const open = await state(i);
-    assert.ok(open.rows > 2 && !open.cut, JSON.stringify(open));
-    await page.eval(`document.querySelectorAll(${q(cards)})[${i}].querySelector('.note-preview-more').click()`);
-    await page.waitFor(`document.querySelectorAll(${q(cards)})[${i}].querySelector('.note-preview-more').dataset.action === 'expand-preview'`);
-    const folded = await state(i);
-    assert.deepEqual([folded.rows, folded.cut], [2, true]);
-  }
+  assert.deepEqual([s2.kind, s2.more, s2.rows], ['code', false, 1], JSON.stringify(s2));
+  // Clicking the preview does not jump to the document.
+  const before = await page.eval(`document.querySelectorAll('.note-popup').length`);
+  await page.eval(`document.querySelectorAll(${q(cards)})[1].querySelector('.note-preview-text').click()`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await page.eval(`document.querySelectorAll('.note-popup').length`), before, 'no popup opened');
   assert.deepEqual(page.errors, []);
   await page.close();
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
@@ -3896,8 +3891,8 @@ test('Document ⋯ → Outline and pages: the menu closes, the chapters show at 
   assert.deepEqual(page.errors, []);
 });
 
-// update19 §7: the panel icon layout per repository.
-test('hiding Codex in repository A leaves it in repository B; it is still hidden on returning to A; Settings → This repository restores the defaults', { skip }, async () => {
+// update19 §7, update24: the toolbar icon layout per repository.
+test('hiding Codex for repository A (Set for repository) leaves it in repository B and globally; its blue dot follows global again', { skip }, async () => {
   const other = path.join(tmp, 'layout-b');
   fs.mkdirSync(other, { recursive: true });
   if (!fs.existsSync(path.join(other, '.git'))) execFileSync('git', ['init', '-q', other]);
@@ -3905,16 +3900,17 @@ test('hiding Codex in repository A leaves it in repository B; it is still hidden
   const all = ['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git'];
   const api = (url, body) => fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
   await api('/api/settings', { activityIcons: all });
-  await api('/api/repo/settings', { repo, activityIcons: all });
+  await api('/api/repo/settings', { repo, unset: ['activityIcons'] });
   const icons = (p) => p.eval(`[...document.querySelectorAll('[data-activity]')].map((e) => e.dataset.activity).filter((a) => a !== 'settings')`);
+  const own = () => { try { return JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8')); } catch { return {}; } };
   try {
     let page = await openPage([]);
     assert.ok((await icons(page)).includes('codex'));
-    // Hide Codex in A: Settings → Panel icon layout, dragged to Hidden.
-    await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
-    await page.click('.settings-cat[data-page="repo"]');
-    await page.waitFor(`!!document.querySelector('#activity-layout [data-activity-id=codex]')`);
-    assert.equal(await page.eval(`document.querySelector('#activity-layout [data-note=layout-scope]').textContent`), 'These apply to this repository only.');
+    // The toolbar's context menu: Settings → UI in repository mode, at the icon list.
+    await page.eval(`document.querySelector('.activity-bar').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40 }))`);
+    await page.waitFor(`[...document.querySelectorAll('.activity-context button, .activity-context [role=menuitem]')].length > 0`);
+    await page.eval(`[...document.querySelectorAll('.activity-context button, .activity-context [role=menuitem]')][0].click()`);
+    await page.waitFor(`!!document.querySelector('[data-scope-bar]') && !!document.querySelector('#activity-layout [data-activity-id=codex]')`);
     await page.eval(`(() => {
       const dt = new DataTransfer();
       const chip = document.querySelector('#activity-layout [data-activity-id=codex]');
@@ -3924,27 +3920,27 @@ test('hiding Codex in repository A leaves it in repository B; it is still hidden
       hidden.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
     })()`);
     await page.waitFor(`!document.querySelector('[data-activity=codex]')`);
-    const saved = JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8'));
-    assert.deepEqual(saved.activityIcons, all.filter((a) => a !== 'codex'));
+    assert.deepEqual(own().activityIcons, all.filter((a) => a !== 'codex'));
     assert.deepEqual((await (await fetch(`${base}/api/settings`)).json()).settings.activityIcons, all, 'the global layout is unchanged');
-    // Repository B (first opened now: the global layout).
+    // Repository B follows global.
     const b = await newPage(`${base}/?repo=${encodeURIComponent(other)}`);
     await b.waitFor('!!document.querySelector("[data-activity=files]")');
     assert.ok((await icons(b)).includes('codex'), 'B still has Codex');
-    // Back in A: still hidden.
+    // Back in A: still hidden; its blue dot (↺) follows global again.
     page = await openPage([]);
     assert.ok(!(await icons(page)).includes('codex'), 'A: still hidden');
-    // Restore defaults (This repository): the global layout again.
-    await page.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); })()`);
-    await page.click('.settings-cat[data-page="repo"]');
-    await page.waitFor(`!!document.querySelector('[data-action=restore-repo-defaults]')`);
-    await page.click('[data-action=restore-repo-defaults]');
+    await openSettings(page, 'ui');
+    await page.waitFor(`!!document.querySelector('[data-mark=global][data-setting-path=activityIcons]')`);
+    await page.click('[data-action=set-for-repository]');
+    await page.waitFor(`!!document.querySelector('[data-mark=repo][data-setting-path=activityIcons]')`);
+    await page.click('[data-mark=repo][data-setting-path=activityIcons]');
     await page.waitFor(`!!document.querySelector('[data-activity=codex]')`);
+    assert.equal('activityIcons' in own(), false, 'only that key is deleted');
     assert.deepEqual(page.errors, []);
     assert.deepEqual(b.errors, []);
   } finally {
     await api('/api/settings', { activityIcons: all });
-    await api('/api/repo/settings', { repo, activityIcons: all });
+    await api('/api/repo/settings', { repo, unset: ['activityIcons'] });
   }
 });
 
@@ -3973,65 +3969,58 @@ const openSettings = async (page, cat) => {
   await page.waitFor(`!!document.querySelector('.settings-cat')`, 5000);
   if (cat) await page.click(`.settings-cat[data-page="${cat}"]`);
 };
-test('Settings → This repository (top of the list, with its name): Automatic build off there saves autoBuild false; the paper\'s ⋯ menu has only "Repository settings…"; the defaults\' icon layout leaves this repository\'s icons alone; none from the home page (0.4.0 §2)', { skip: paperSkip }, async (t) => {
-  const repoSettings = () => JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8'));
+test('Set for repository (update24): Repository settings… opens LaTeX in repository mode; Build mode set there writes autoBuild even when equal to global; global mode shows ○; ↺ deletes only that key; global-only pages and the home page have no button', { skip: paperSkip }, async (t) => {
+  const own = () => { try { return JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'settings.json'), 'utf8')); } catch { return {}; } };
   const putRepo = (body) => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, ...body }) });
   const putGlobal = (body) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
-  const start = (await (await putRepo({})).json()).settings;
-  const all = ['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git'];
-  await putGlobal({ activityIcons: all });
-  await putRepo({ autoBuild: true, activityIcons: all });
-  t.after(async () => { await putRepo({ reviewMode: start.reviewMode, autoBuild: start.autoBuild, activityIcons: all }); await putGlobal({ activityIcons: all }); });
+  const until = async (fn) => { const d = Date.now() + 5000; while (!fn() && Date.now() < d) await new Promise((r) => setTimeout(r, 100)); return fn(); };
+  await putRepo({ unset: ['autoBuild', 'reviewMode', 'readerDefaults.pdfZoom'] });
+  await putGlobal({ autoBuild: true });
+  t.after(async () => { await putRepo({ unset: ['autoBuild', 'reviewMode', 'readerDefaults.pdfZoom'] }); await putGlobal({ autoBuild: true }); });
   const page = await openNotePaper('normal');
-  // The ⋯ menu: "Repository settings…" before File, no switches.
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] .menu-toggle');
   await page.waitFor(`!!document.querySelector('[data-action=repo-settings]')`);
-  assert.equal(await page.eval(`!!document.querySelector('.menu [data-action=repo-auto-build], .menu [data-action=repo-review-mode]') || /Current repository settings/.test(document.querySelector('.menu').textContent)`), false, 'no switches in the menu');
-  assert.equal(await page.eval(`document.querySelector('[data-action=repo-settings]').textContent.trim()`), 'Repository settings…');
   await page.click('[data-action=repo-settings]');
-  await page.waitFor(`!!document.querySelector('#repo-settings [data-setting=repo-auto-build]')`, 10000);
-  // Back to the list: This repository first, with the repository's name.
-  await page.click('.settings-back');
-  await page.waitFor(`!!document.querySelector('.settings-cat')`);
-  const cats = await page.eval(`[...document.querySelectorAll('.settings-cat')].map((c) => ({ page: c.dataset.page, text: c.querySelector('b').textContent.trim() }))`);
-  assert.equal(cats[0].page, 'repo', 'first in the list');
-  assert.equal(cats[0].text, `This repository: ${path.basename(repo)}`);
-  assert.ok(cats.some((c) => c.page === 'repo-defaults'), 'Defaults for new repositories is its own entry');
-  await page.click('.settings-cat[data-page="repo"]');
-  await page.waitFor(`!!document.querySelector('#repo-settings [data-setting=repo-auto-build]')`);
-  // Automatic build off.
-  assert.equal(await page.eval(`document.querySelector('#repo-settings [data-setting=repo-auto-build]').closest('label').querySelector('input').checked`), true);
-  await page.eval(`document.querySelector('#repo-settings [data-setting=repo-auto-build]').closest('label').querySelector('input').click()`);
-  const deadline = Date.now() + 5000;
-  while (repoSettings().autoBuild !== false && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-  assert.equal(repoSettings().autoBuild, false);
-  // Defaults for new repositories: hiding Codex there leaves this repository's icon row alone.
-  await page.click('.settings-back');
-  await page.waitFor(`!!document.querySelector('.settings-cat[data-page="repo-defaults"]')`);
-  await page.click('.settings-cat[data-page="repo-defaults"]');
-  await page.waitFor(`!!document.querySelector('#default-activity-layout [data-activity-id=codex]')`);
-  await page.eval(`(() => {
-    const dt = new DataTransfer();
-    const chip = document.querySelector('#default-activity-layout [data-activity-id=codex]');
-    chip.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
-    const hidden = document.querySelector('#default-activity-layout [data-area=hidden]');
-    hidden.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
-    hidden.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-  })()`);
-  const d2 = Date.now() + 5000;
-  while ((await (await fetch(`${base}/api/settings`)).json()).settings.activityIcons.includes('codex') && Date.now() < d2) await new Promise((r) => setTimeout(r, 100));
-  assert.ok(!(await (await fetch(`${base}/api/settings`)).json()).settings.activityIcons.includes('codex'), 'the default layout changed');
-  await new Promise((r) => setTimeout(r, 300));
-  assert.ok(await page.eval(`!!document.querySelector('[data-activity=codex]')`), 'this repository still shows Codex');
+  await page.waitFor(`!!document.querySelector('.settings-panel[data-page=latex] [data-scope-bar]')`, 10000);
+  assert.match(await page.eval(`document.querySelector('[data-scope-bar]').textContent`), new RegExp(`Setting for repository ${path.basename(repo)}`));
+  // Global-only settings are greyed out and disabled.
+  assert.ok(await page.eval(`!!document.querySelector('[data-global-only] fieldset[disabled] #tex-environment, [data-global-only] #tex-environment')`));
+  // Build mode: Automatic, equal to the global value, is still written.
+  await page.eval(`(() => { const e = document.querySelector('[data-setting=autoBuild]'); e.value = 'manual'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  assert.ok(await until(() => own().autoBuild === false));
+  await page.eval(`(() => { const e = document.querySelector('[data-setting=autoBuild]'); e.value = 'auto'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  assert.ok(await until(() => own().autoBuild === true), 'equal to global, still set for the repository');
+  await putGlobal({ autoBuild: false });
+  assert.equal(own().autoBuild, true, 'stays when global changes');
+  await page.waitFor(`document.querySelector('[data-scope-count]').dataset.scopeCount === '1'`);
+  // Back to global: the hollow dot, and the button counts the override.
+  await page.click('[data-action=back-to-global]');
+  await page.waitFor(`!!document.querySelector('[data-mark=global][data-setting-path=autoBuild]')`);
+  assert.match(await page.eval(`document.querySelector('[data-action=set-for-repository]').textContent`), /· 1/);
+  assert.equal(await page.eval(`document.querySelector('[data-setting=autoBuild]').value`), 'manual', 'the global value in the global mode');
+  // Its hollow dot enters repository mode; ↺ follows global, deleting only that key.
+  await putRepo({ set: { readerDefaults: { pdfZoom: 'fit-page' } } });
+  await page.click('[data-mark=global][data-setting-path=autoBuild]');
+  await page.waitFor(`!!document.querySelector('[data-mark=repo][data-setting-path=autoBuild]')`);
+  await page.click('[data-mark=repo][data-setting-path=autoBuild]');
+  assert.ok(await until(() => !('autoBuild' in own())));
+  assert.deepEqual(own().readerDefaults, { pdfZoom: 'fit-page' }, 'the other override stays');
+  // Settings home: no This repository or Defaults for new repositories; Agents has no button.
+  await openSettings(page);
+  const cats = await page.eval(`[...document.querySelectorAll('.settings-cat')].map((c) => c.dataset.page)`);
+  assert.deepEqual(cats.filter((c) => c === 'repo' || c === 'repo-defaults'), []);
+  await page.click('.settings-cat[data-page="agents"]');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await page.eval(`!!document.querySelector('[data-action=set-for-repository]')`), false);
   assert.deepEqual(page.errors, []);
   await page.close();
-  // From the home page: no "This repository".
+  // From the home page: no button.
   const home = await newPage(`${base}/`);
   await home.waitFor('!!document.querySelector("[data-activity=files], [data-activity=settings], [aria-label=Settings]")', 15000);
-  await openSettings(home);
-  assert.equal(await home.eval(`!!document.querySelector('.settings-cat[data-page="repo"]')`), false);
-  assert.ok(await home.eval(`!!document.querySelector('.settings-cat[data-page="repo-defaults"]')`));
+  await openSettings(home, 'latex');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await home.eval(`!!document.querySelector('[data-action=set-for-repository]')`), false);
   assert.deepEqual(home.errors, []);
   await home.close();
 });
@@ -4056,9 +4045,8 @@ test('the server\'s language fixed to German: a browser in English shows German;
 // 0.4.0 §4: Discard review rounds asks first.
 test('Discard review rounds…: a confirmation naming 1 pending change; Cancel keeps the round, Discard removes it (0.4.0 §4)', { skip: paperSkip }, async (t) => {
   const putRepo = (body) => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, ...body }) });
-  const start = (await (await putRepo({})).json()).settings;
-  t.after(() => putRepo({ reviewMode: start.reviewMode, autoBuild: start.autoBuild }));
-  await putRepo({ reviewMode: 'review', autoBuild: true });
+  t.after(() => putRepo({ unset: ['reviewMode', 'autoBuild'] }));
+  await putRepo({ set: { reviewMode: 'review', autoBuild: true } });
   await post('/api/review/clear-cache', { repo });
   const summary = async () => (await (await fetch(`${base}/api/review/summary?repo=${encodeURIComponent(repo)}`)).json());
   t.after(() => restorePaper('notepaper/paper.tex', NOTE_PAPER));

@@ -28,6 +28,7 @@ import { openNotificationSettings } from './Notifications.jsx';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
+import { registerPromptSend } from '../promptsend.js';
 import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';
 import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
@@ -798,6 +799,10 @@ export function AgentPanel({ agent }) {
     if (draftEmpty && convSuggestion) { dismissSuggestion(agent, sessionId); setPromptText(convSuggestion); }
     doSend();
   };
+  // Enter in a Note popup's question field submits this prompt box's draft (update24).
+  const onSendRef = useRef(onSend);
+  onSendRef.current = onSend;
+  useEffect(() => registerPromptSend(agent, () => onSendRef.current()), [agent]);
   const onBtw = () => {
     if (!btwMode || hasImage) return;
     const text = draftMessagePreview(activeDraftId()).text;

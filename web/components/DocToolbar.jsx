@@ -22,7 +22,7 @@ import { placeMenu, visibleView } from '../menuplace.js';
 import { noteToolClicked } from './GestureTip.jsx';
 import { flushPendingSaves } from './TextFilePane.jsx';
 import { useEditHistory, undoFile, redoFile } from '../edithistory.js';
-import { readerDefaults, editorDefaults, clickTip, pointerTooltip, editingTooltip, isMac, keyLabel, keyBinding } from '../prefs.js';
+import { readerDefaults, editorDefaults, clickTip, pointerTooltip, editingTooltip, isMac, keyLabel, keyBinding, settingsInUse } from '../prefs.js';
 import { pendingCount } from '../reviews.js';
 import { hint } from '../hint.js';
 
@@ -102,7 +102,7 @@ export function Splitter({ onDrag }) {
 
 /** Whether a tab's Split shows the preview (PDF) on the left: the default order, swapped for this tab. */
 export function splitSwapped(tab, s = getState()) {
-  return !!(s.settings && s.settings.swapSplit) !== !!tab.splitSwap;
+  return !!settingsInUse(s).swapSplit !== !!tab.splitSwap;
 }
 
 /**
@@ -301,7 +301,7 @@ function BuildButton({ tab, status }) {
  * source/preview/split.
  */
 export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, count = null }) {
-  const settings = useStore((s) => s.repo?.settings || {});
+  const settings = useStore((s) => settingsInUse(s));
   const swapped = useStore((s) => splitSwapped(tab, s));
   const reader = useStore((s) => readerDefaults(s));
   const ref = useRef();
@@ -533,10 +533,10 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
             </>
           )}
           {md && showRendered && <><MenuItem role="menuitem" onClick={() => updateTab(tab.id, { mdZoom: 1 })}>{t('Reset preview zoom')}</MenuItem><div class="menu-sep" /></>}
-          {/* This repository's settings live in Settings → This repository (0.4.0 §2): one item jumps there. */}
+          {/* Repository settings… opens Settings → LaTeX in repository mode (update24). */}
           {inRepo && (
             <>
-              <MenuItem role="menuitem" data-action="repo-settings" onClick={() => { setMenu(false); setState({ activity: 'settings', settingsPage: 'repo', settingsAnchor: null }); }}>{t('Repository settings…')}</MenuItem>
+              <MenuItem role="menuitem" data-action="repo-settings" onClick={() => { setMenu(false); setState({ activity: 'settings', settingsPage: 'latex', settingsAnchor: null, settingsRepoMode: { page: 'latex', repo: getState().repo.path } }); }}>{t('Repository settings…')}</MenuItem>
               {isPaper && <MenuItem role="menuitem" data-action="discard-review-rounds" disabled={!!roundInfo && !roundInfo.rounds} onClick={() => { setMenu(false); discardReviewRounds(); }}>{t('Discard review rounds…')}</MenuItem>}
               <div class="menu-sep" />
             </>

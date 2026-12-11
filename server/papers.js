@@ -399,18 +399,27 @@ export class Paper extends EventEmitter {
 
   key() { return this.root; }
 
+  /** TEXMFHOME and BIBINPUTS in effect: the repository's (update24), else the global ones. */
+  texPaths() {
+    const cfg = loadConfig();
+    const s = this.settings || {};
+    return { texmfHome: s.texmfHome ?? cfg.texmfHome, bibInputs: s.bibInputs ?? cfg.bibInputs };
+  }
+
   buildEnv() {
     const cfg = loadConfig();
     const env = texEnv(process.env, cfg);
-    if (cfg.texmfHome) env.TEXMFHOME = cfg.texmfHome;
-    if (cfg.bibInputs) env.BIBINPUTS = `${cfg.bibInputs}${path.delimiter}${env.BIBINPUTS || ''}`;
+    const { texmfHome, bibInputs } = this.texPaths();
+    if (texmfHome) env.TEXMFHOME = texmfHome;
+    if (bibInputs) env.BIBINPUTS = `${bibInputs}${path.delimiter}${env.BIBINPUTS || ''}`;
     return env;
   }
 
   /** Settings that change the build output without a source change. */
   envKey() {
     const cfg = loadConfig();
-    return JSON.stringify([cfg.texmfHome || '', cfg.bibInputs || '', cfg.latexmkPath || '', ...(cfg.texBinDir ? [cfg.texBinDir] : [])]);
+    const { texmfHome, bibInputs } = this.texPaths();
+    return JSON.stringify([texmfHome || '', bibInputs || '', cfg.latexmkPath || '', ...(cfg.texBinDir ? [cfg.texBinDir] : [])]);
   }
 
   envFile() { return path.join(this.repo, LOCAL_DIR, 'build-env.json'); }

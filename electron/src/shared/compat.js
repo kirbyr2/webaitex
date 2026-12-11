@@ -57,10 +57,11 @@ function aboutLines(t, s) {
  *   kind: the server's ('local': This computer, 'remote': Another server)
  *   exe: the running app's executable (process.execPath): the Windows update commands open it from there
  * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch, shell, releaseUrl, guide }
- * where actions[i] names what buttons[i] does: ok | copy | guide | release | later | ignore, and
+ * where actions[i] names what buttons[i] does: ok | copy | guide | release | later | ignore | server
+ * (About Current Server: `about`, the About window, with a server whose version is known), and
  * guide is the setup guide's tab Update Guide… opens ('local' or 'vps'), or null.
  */
-function appDialog(t, { platform, arch = null, run = false, checkout = null, kind = 'remote', appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null, exe = null, latest = null, configDir = null }) {
+function appDialog(t, { platform, arch = null, run = false, checkout = null, kind = 'remote', appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null, exe = null, latest = null, configDir = null, about = false }) {
   const lines = aboutLines(t, { desktop, server, status, address });
   const known = status === 'known';
   const mismatch = known && !matches({ desktop, required });
@@ -73,9 +74,12 @@ function appDialog(t, { platform, arch = null, run = false, checkout = null, kin
     const fresh = known && latest && latest.newer;
     if (known && latest) extra.push(fresh ? t('aboutLatestNew', { version: latest.version }) : t('aboutLatestCurrent'));
     const tab = kind === 'local' ? 'local' : 'vps';
+    // About Desktop App (update24): About Current Server opens Settings → About Server in the window it came from.
+    const toServer = about && known;
     return {
       title: t('about', { app: appName }), message: appName, detail: [...lines, ...extra, '', ...tail].join('\n'),
-      buttons: fresh ? [t('ok'), t('releaseNotes'), t('updateGuide')] : [t('ok')], actions: fresh ? ['ok', 'release', 'guide'] : ['ok'],
+      buttons: [t('ok'), ...(fresh ? [t('releaseNotes'), t('updateGuide')] : []), ...(toServer ? [t('aboutCurrentServer')] : [])],
+      actions: ['ok', ...(fresh ? ['release', 'guide'] : []), ...(toServer ? ['server'] : [])],
       defaultId: 0, cancelId: 0, commands: null, mismatch: false, guide: fresh ? tab : null, releaseUrl: fresh ? latest.url : null,
     };
   }

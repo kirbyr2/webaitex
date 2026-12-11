@@ -281,24 +281,31 @@ export async function restoreAllDefaultSettings() {
   } catch (e) { errorToast(e); return false; }
 }
 
-export async function saveRepoSettings(patch) {
-  const repo = getState().repo.path;
+/**
+ * Settings → Set for repository (update24): `set` { key: value } (a group: the
+ * fields to set) and `unset` [path] (Follow global: 'autoBuild',
+ * 'readerDefaults.pdfZoom'). Only those keys of the repository's
+ * settings.json change; s.repo.settings becomes its new contents.
+ */
+export async function saveRepoSettings({ set = {}, unset = [] } = {}) {
+  const repo = getState().repo && getState().repo.path;
+  if (!repo) return false;
   try {
-    const r = await api.put('/api/repo/settings', { repo, ...patch });
+    const r = await api.put('/api/repo/settings', { repo, set, unset });
     if (getState().repo?.path === repo) updateIn('repo', 'settings', () => r.settings);
-  } catch (e) { errorToast(e); }
+    return true;
+  } catch (e) { errorToast(e); return false; }
 }
 
 /**
- * Save the panel icon layout: in a repository, that repository's (its
- * settings.json; shown at once); on the home page, the global one that new
- * repositories copy. null in a repository: back to the global layout.
+ * Save the panel icon layout: in a repository (dragging its toolbar icons),
+ * that repository's activityIcons (shown at once); elsewhere the global one.
  */
 export function saveActivityLayout(next) {
   const s = getState();
-  if (!s.repo) return saveSettings({ activityIcons: next });
-  if (next) updateIn('repo', 'settings', (st) => ({ ...st, activityIcons: next }));
-  return saveRepoSettings({ activityIcons: next });
+  if (!s.repo || s.repo.directoryOnly) return saveSettings({ activityIcons: next });
+  updateIn('repo', 'settings', (st) => ({ ...st, activityIcons: next }));
+  return saveRepoSettings({ set: { activityIcons: next } });
 }
 
 export async function loadCapabilities() {
@@ -407,7 +414,7 @@ export function openPageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: Da
 export function closePageOutline(tabId) { setState({ [`pageOutline:${tabId}`]: null }); }
 
 /** The trim a PDF with nothing saved opens with: Settings → Reader defaults, for every repository (0.4.0 §1). */
-export const trimDefaultOf = (s) => (s.settings && s.settings.trimDefault) || 'whole';
+export { trimDefaultOf } from './prefs.js';
 
 /** Save what is set for one PDF (trim.js marginsRecord; null: nothing), here and on every device. */
 export async function savePdfMargins(rel, margins) {
@@ -1458,6 +1465,33 @@ export function deleteElements(ids) {
 }
 
 export function deleteNote(id) { deleteElements([id]); }
+
+/**
+ * Delete draft elements and wait until the server has the drafts without
+ * them (update24: a Note deleted with the red × goes from its popup, its mark
+ * in the document and its sidebar card together, and stays gone after a
+ * reload). When that fails nothing is deleted: the drafts, the popup and the
+ * active Note come back as they were, and the user is asked to try again.
+ * Returns whether the elements are gone.
+ */
+export async function deleteElementsSaved(ids) {
+  const s0 = getState();
+  const before = s0.draftStore;
+  const keep = { popupNoteId: s0.popupNoteId ?? null, activeNoteId: s0.activeNoteId ?? null };
+  deleteElements(ids);
+  const st = storeOf(getState());
+  const left = ids.some((id) => st.elements[id] || Object.values(st.drafts).some((d) => d.members.some((m) => m.uuid === id)));
+  try {
+    if (left) throw new Error('not deleted');
+    await saveWorkspaceAwait();
+    return true;
+  } catch {
+    setState({ draftStore: before, ...keep });
+    scheduleWorkspaceSave();
+    toast(ids.length > 1 ? t('The items could not be deleted. Try again.') : t('This could not be deleted. Try again.'), 'error', 6000);
+    return false;
+  }
+}
 
 /** Set the general Prompt text of a draft (the selected one by default). */
 export function setPromptText(text, draftId = activeDraftId()) {

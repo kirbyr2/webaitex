@@ -188,7 +188,7 @@ function createApp() {
       // The machine's architecture: an x64 app on arm64 hardware moves to the arm64 build.
       // The server's configuration directory, as a window on it reported it (signed in).
       const configDir = (liveEntries().filter((e) => e.serverId === id).map((e) => reports.get(e.id)).find((r) => r && r.configDir) || {}).configDir || null;
-      const d = appDialog(t, { configDir, platform: process.platform, arch: machineArch({ arch: process.arch, translated: !!app.runningUnderARM64Translation }), run: !!(s && s.run), kind: kindOf(s), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, exe: app.isPackaged ? process.execPath : null, ...state });
+      const d = appDialog(t, { configDir, platform: process.platform, arch: machineArch({ arch: process.arch, translated: !!app.runningUnderARM64Translation }), run: !!(s && s.run), kind: kindOf(s), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, exe: app.isPackaged ? process.execPath : null, about: kind === 'about', ...state });
       // The window: the focused one when it shows this server, else the last used one on it.
       const f = focusedEntry();
       const onServer = liveEntries().filter((e) => e.serverId === id).sort((a, b) => b.lastUsed - a.lastUsed);
@@ -208,6 +208,8 @@ function createApp() {
           if (c.actions[cr.response] === 'terminal') execFile('open', ['-a', 'Terminal'], () => {});
         } else if (action === 'guide' && d.guide) openManager({ guide: d.guide, update: true });
         else if (action === 'release' && d.releaseUrl) shell.openExternal(d.releaseUrl);
+        // About Current Server: Settings → About Server in the window About came from.
+        else if (action === 'server' && win && !win.isDestroyed()) { showEntry(entryOf(win)); win.webContents.send('desktop:menu-action', 'openAboutServer'); }
         return action;
       } finally { dialogParent = null; }
     };
@@ -838,6 +840,8 @@ function createApp() {
 
   /** Open a link (File → Open Link…, a drop, the protocol handler): { ok, reason? }. */
   async function openLink(text, { from = null } = {}) {
+    // webaitex://about (a browser's About Server → View version in desktop app): this app's About.
+    if (/^webaitex:\/\/about\/?$/i.test(String(text).trim())) { about(); return { ok: true }; }
     const p = parseLink(text);
     const parent = from && !from.isDestroyed() ? from : focusedWin();
     if (!p.ok) {

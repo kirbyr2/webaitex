@@ -14,11 +14,12 @@ import { SourceQuote } from './SourceQuote.jsx';
 import { sentText, sentLines, sentRange, rangeAdjusted } from '../../shared/texquote.js';
 import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
-import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconFile, IconEdit } from './icons.jsx';
+import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconFile, IconEdit, IconLocate, IconWarning } from './icons.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { openLightbox } from './Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
 import { hint } from '../hint.js';
+import { sendFromPromptBox } from '../promptsend.js';
 
 /** Images pasted into an input (clipboard files). */
 export const pastedImages = (e) => [...(e.clipboardData?.files || [])].filter((f) => (f.type || '').startsWith('image/'));
@@ -102,59 +103,39 @@ export function noteLocation(note) {
 }
 
 /**
- * Quotation text as word spans the keyboard can focus (a roving tab stop):
- * `base` is the text's offset within the quotation's textContent.
+ * A Note card's preview (update24): what the Note sends now, in the mode
+ * chosen in its popup (Code: the source between the handles; PDF or Preview:
+ * the text; Screenshot: the image), in a block of about three lines that
+ * scrolls with the wheel (past its top or bottom the prompt box scrolls).
+ * Clicking it does nothing, so its text can be selected.
  */
-// A Note card's preview folds past this many lines.
-/**
- * A Note card's preview of what it sends: the selected code (without its
- * context), the PDF text, or the screenshot, two rows as displayed (after
- * wrapping) until expanded; a screenshot as tall as two rows, its top part.
- * Expand / Collapse only when something is cut (measured, again when the
- * card's width changes). A click opens the Note's popup on the document,
- * where the range and the kind are changed.
- */
-function CardPreview({ note, code, usingCapture, onOpen }) {
-  const [open, setOpen] = useState(false);
-  const [cut, setCut] = useState(false);
-  const box = useRef();
-  const go = (e) => { e.stopPropagation(); onOpen(); };
-  const keys = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } };
-  // What is sent: the code, the PDF text (a point's with ▏ where it was clicked), or the region.
+function CardPreview({ note, code, usingCapture }) {
   const text = usingCapture ? '' : note.quoteDeleted && note.kind === 'point' && code ? t('(The quoted text was deleted)') : code ? sentText(note) : note.kind === 'rect' && !(note.quote || '').trim() ? t('Selected region') : note.kind === 'point' ? (note.quote || '') : (note.quote || '').replace('▏', '');
-  const shot = usingCapture ? attachmentUrl(note.capture.uuid) : null;
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el || open) return undefined; // expanded: Collapse stays until folded again
-    const measure = () => {
-      if (!el.isConnected) return;
-      if (el.tagName === 'IMG') {
-        if (!el.naturalWidth) return;
-        el.style.maxWidth = `${el.naturalWidth}px`;
-        setCut(el.clientWidth * (el.naturalHeight / el.naturalWidth) > el.clientHeight + 1);
-      } else setCut(el.scrollHeight > el.clientHeight + 1);
-    };
-    measure();
-    if (el.tagName === 'IMG') el.addEventListener('load', measure);
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-    if (ro) ro.observe(el);
-    return () => { if (ro) ro.disconnect(); el.removeEventListener('load', measure); };
-  }, [open, text, shot, code]);
-  const more = cut && <button class="linkish note-preview-more" data-action={open ? 'collapse-preview' : 'expand-preview'} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>{open ? t('Collapse') : t('Expand')}</button>;
   if (usingCapture) {
     return (
-      <div class={`note-preview shot${open ? '' : ' folded'}`} role="button" tabIndex={0} title={t('Show in the document')} onClick={go} onKeyDown={keys}>
-        <img ref={box} class="note-shot" src={shot} alt={t('Screenshot of the selected area')} draggable={false} />
-        {more}
+      <div class="note-preview shot" data-preview="screenshot">
+        <img class="note-shot" src={attachmentUrl(note.capture.uuid)} alt={t('Screenshot of the selected area')} draggable={false} />
       </div>
     );
   }
   return (
-    <div class="note-preview">
-      <div ref={box} class={`note-preview-text${code ? ' code' : ''}${open ? '' : ' folded'}`} data-kind={code ? 'code' : 'text'} role="button" tabIndex={0} title={t('Show in the document')} onClick={go} onKeyDown={keys}>{text}</div>
-      {more}
+    <div class="note-preview" data-preview={code ? 'code' : 'text'}>
+      <div class={`note-preview-text${code ? ' code' : ''}`} data-kind={code ? 'code' : 'text'}>{text}</div>
     </div>
   );
+}
+
+/**
+ * The notice a Note's popup shows (the PDF rebuilt, the quote deleted, the
+ * source still being looked up, the source not found), or null: the card
+ * shows it as a small ⚠ with the same text.
+ */
+export function noteNotice(note) {
+  if (note.pdfRebuilt) return t('The PDF was rebuilt');
+  if (note.quoteDeleted) return t('The quoted text was deleted');
+  if (note.mapping && !note.texSource && !note.texPoint) return t('Looking up the TeX source…');
+  if (note.sourceError) return note.sourceError;
+  return null;
 }
 
 function QuoteWords({ text, base, active, onFocusWord }) {
@@ -197,6 +178,16 @@ function QuoteTip({ rect, text }) {
   );
 }
 const QUOTE_TIP_DELAY = 350;
+
+/** Two lines of a card's question field (its line height and padding), in px. */
+function cardInputMax(el) {
+  const cs = getComputedStyle(el);
+  const line = parseFloat(cs.lineHeight) || 1.4 * (parseFloat(cs.fontSize) || 12);
+  return Math.ceil(2 * line + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0));
+}
+
+/** A Note on a Markdown document (its preview). */
+const isMarkdownNote = (note) => typeof note.doc === 'string' && note.doc.startsWith('md:');
 
 export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, onToggle, gapBefore = false }) {
   const focusNoteId = useStore((s) => s.focusNoteId);
@@ -252,7 +243,8 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
 
   useEffect(() => {
     const el = inputRef.current;
-    if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(220, el.scrollHeight)}px`; }
+    // A card's question grows to two lines, then scrolls (update24); a popup's to 220 px.
+    if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(mode === 'card' ? cardInputMax(el) : 220, el.scrollHeight)}px`; }
   }, [note.comment, collapsed]);
 
   const hidePopup = () => { if (getState().popupNoteId === note.id) setState({ popupNoteId: null }); };
@@ -288,7 +280,9 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
     if (as === 'pdf') return choices.pdf ? t('Send the text as it appears in the PDF') : t('No extractable text in the selection');
     return t('Send a screenshot of the selection');
   };
-  const CHOICES = [['code', t('Code'), IconCode], ['pdf', t('PDF'), IconFile], ['screenshot', t('Screenshot'), IconCamera]];
+  // A Markdown Note's second choice is its preview's text.
+  const CHOICES = [['code', t('Code'), IconCode], ['pdf', isMarkdownNote(note) ? t('Preview') : t('PDF'), IconFile], ['screenshot', t('Screenshot'), IconCamera]];
+  const notice = noteNotice(note);
 
   // The quote is edited in place (Code only, not on phones): the pencil, a right-click on a word, or the sync shortcut on it.
   const canEdit = !!note.source && !!note.sourceWritable;
@@ -404,7 +398,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       {...imageDropProps(owner)}
     >
       <div class="note-head" {...dragProps} {...hint(mode === 'popup' ? `${t('Click: {a}', { a: t('hide this Note') })}${mobile ? '' : `\n${t('Drag: {a}', { a: t('move this popup') })}`}` : `${t('Click: {a}', { a: t('collapse this Note') })}\n${t('Drag: {a}', { a: t('move or reorder it') })}`)} onClick={(e) => {
-        if (e.target.closest('button, .note-num, .note-head-loc, .note-head-actions')) return;
+        if (e.target.closest('button, .note-num, .note-head-loc, .note-head-actions, .note-notice')) return;
         // The card re-renders collapsed before the click bubbles on; its
         // "expand" handler must not see this click.
         e.stopPropagation();
@@ -412,6 +406,18 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       }}>
         <span class="note-num" role="button" tabIndex={0} title={t('Show in the document ({k}-click to select several)', { k: isMac ? '⌘' : 'Ctrl' })} style={{ background: color }} onClick={(e) => { e.stopPropagation(); onLocate(note, {}); }}>{note.num}</span>
         <span class="note-head-loc" role="button" tabIndex={0} title={t('Show in the document')} onClick={(e) => { e.stopPropagation(); onLocate(note, {}); }}>• {noteLocation(note)}</span>
+        {mode === 'card' && <button type="button" class="dot-btn plain note-locate" data-action="locate-note" title={t('Locate in document')} aria-label={t('Locate in document')} onClick={(e) => { e.stopPropagation(); onLocate(note, {}); }}><IconLocate size={14} /></button>}
+        {mode === 'card' && choices && (
+          <span class="quote-as card-quote-as" role="radiogroup" aria-label={t('What this Note sends')}>
+            {CHOICES.filter(([as]) => as in choices).map(([as, label, Icon]) => (
+              <button key={as} type="button" role="radio" class={`quote-as-${as}`} data-quote-as={as} aria-checked={String(quoteAs === as)}
+                disabled={!choices[as]} title={choices[as] ? label : `${label}: ${choiceTitle(as)}`} aria-label={label} onClick={(e) => choose(as, e)}>
+                <Icon size={13} />
+              </button>
+            ))}
+          </span>
+        )}
+        {mode === 'card' && notice && <span class="note-notice" data-notice role="img" aria-label={notice} title={notice}><IconWarning size={13} /></span>}
         {editable && (
           <button type="button" class={`btn ghost icon small edit-code${editing ? ' on' : ''}`} data-action="edit-code" aria-pressed={String(!!editing)} aria-label={t('Edit code')}
             disabled={!canEdit} title={canEdit ? undefined : editReason} {...(canEdit ? hint(t('Edit code')) : {})}
@@ -434,7 +440,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         <button class="dot-btn red" title={t('Delete note')} aria-label={t('Delete note')} onClick={async (e) => { e.stopPropagation(); if (await confirmDeleteElements([note.id])) onDelete?.(); }}><IconClose size={13} /></button>
       </div>
       {mode === 'card'
-        ? <CardPreview note={note} code={(sourceQuote && !!note.texSource) || pointCode} usingCapture={usingCapture} onOpen={() => onLocate(note, {})} />
+        ? <CardPreview note={note} code={(sourceQuote && !!note.texSource) || pointCode} usingCapture={usingCapture} />
         : sourceQuote && editing
         ? <QuoteEditor key={editing.at} note={note} caret={editing.caret} onClose={() => setEditing(null)} />
         : sourceQuote
@@ -456,8 +462,9 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         onFocus={() => { if (mode !== 'popup') onLocate(note, { keepFocus: true }); }}
         onInput={(e) => updateNote(note.id, { comment: e.currentTarget.value })}
         onKeyDown={(e) => {
-          // A popup only writes the Note (Enter: a new line; sending is the prompt box's); Esc hides it.
-          if (mode === 'popup') { if (e.key === 'Escape') { e.preventDefault(); hidePopup(); } return; }
+          // A popup: Enter submits the whole draft of the prompt box on the left, as Enter there does
+          // (Shift+Enter: a new line; an input method composing: only the composition); Esc hides it (update24).
+          if (mode === 'popup') { sendKeyHandler(() => sendFromPromptBox(), { onEscape: hidePopup })(e); return; }
           if (onSend) sendKeyHandler(() => onSend())(e);
         }}
         onPaste={(e) => pasteImagesInto(e, owner())}

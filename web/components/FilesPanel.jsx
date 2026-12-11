@@ -12,7 +12,7 @@ import { useStore, setState, getState } from '../store.js';
 import { visibleAgents, activityLayout } from '../../shared/activity.js';
 import { sendToAgent } from '../sendtoagent.js';
 import { t, fmtAgo } from '../i18n.js';
-import { isMac } from '../prefs.js';
+import { isMac, settingsInUse } from '../prefs.js';
 import { openRepo, openDirectoryWorkspace, closeRepo, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, REPO_FILES_MIME } from '../actions.js';
 import {
   IconFolder, IconFile, IconChevronRight, IconChevronDown, IconChevronLeft, IconUpload, IconSort, IconNewFolder, IconRefresh, IconRepo, IconPdf, IconLink, IconPlus, IconGpt, IconClaude, IconTrash,
@@ -208,7 +208,7 @@ async function openTreeMenu(ev, e) {
 }
 
 function fileDefaults() {
-  const st = getState().settings || {};
+  const st = settingsInUse();
   const nt = st.newTexDefaults || {};
   return { texEncoding: nt.encoding || 'UTF-8', engine: nt.engine || 'project', mdEncoding: st.mdEncoding || 'UTF-8' };
 }

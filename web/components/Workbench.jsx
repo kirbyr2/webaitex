@@ -9,7 +9,7 @@ import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath,
 import { IconFiles, IconSearch, IconWarning, IconGpt, IconClaude, IconGit, IconSettings, IconTerminal, IconTrash, IconRecent } from './icons.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { RecentPanel } from '../repository-browser/RecentPanel.jsx';
-import { matchesKey, keyBinding } from '../prefs.js';
+import { matchesKey, keyBinding, settingsInUse } from '../prefs.js';
 import { registerKeyAction, runKeyAction, availableActions } from '../keyactions.js';
 import { noteKeyAction } from '../desktopmenu.js';
 import { tabViewShortcut, returnSwapShortcut, undoShortcut } from '../shortcuts.js';
@@ -44,7 +44,7 @@ const ACTIVITY_MIME = 'application/x-webaitex-activity';
  */
 function SidebarEdgeStrip({ onMoveStart }) {
   const autoHide = useStore((s) => !!s.sidebarAutoHide);
-  const swapped = useStore((s) => (s.sessionSwap != null ? s.sessionSwap : !!s.settings?.swapPanels));
+  const swapped = useStore((s) => (s.sessionSwap != null ? s.sessionSwap : !!settingsInUse(s).swapPanels));
   const key = keyLabel(keyBinding('toggleSidebar'));
   const edge = swapped ? t('right') : t('left');
   const tip = autoHide
@@ -173,10 +173,10 @@ function ActivityBar({ onMoveStart }) {
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        // This repository's layout (Settings → This repository); with none open, the defaults for new repositories.
+        // Settings → UI at the toolbar icon layout: in a repository, in repository mode (update24).
         const s = getState();
         const inRepo = !!(s.repo && s.repo.path && !s.repo.directoryOnly);
-        openContextMenu(e, [{ label: t('Panel icon layout'), onClick: () => openSettingsAt(inRepo ? 'repo' : 'repo-defaults', inRepo ? 'activity-layout' : 'default-activity-layout') }], { className: 'activity-context' });
+        openContextMenu(e, [{ label: t('Panel icon layout'), onClick: () => openSettingsAt('ui', 'activity-layout', { repoMode: inRepo }) }], { className: 'activity-context' });
       }}>
       <div class={`activity-scroll ${overflow ? 'overflowing' : ''}`} ref={scrollRef}
         onDragOver={(e) => { if (!e.dataTransfer.types.includes(ACTIVITY_MIME)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; const at = insertionAt(e); setDrag((d) => (d && d.at === at && !d.trash ? d : { ...(d || {}), at, trash: false })); }}
@@ -206,8 +206,10 @@ function ActivityBar({ onMoveStart }) {
 }
 
 /** Open Settings at a page (and scroll to a section). */
-export function openSettingsAt(page, anchor = null) {
-  setState({ activity: 'settings', settingsPage: page, settingsAnchor: anchor ? { id: anchor, at: Date.now() } : null });
+export function openSettingsAt(page, anchor = null, { repoMode = false } = {}) {
+  const s = getState();
+  const repo = repoMode && s.repo && s.repo.path && !s.repo.directoryOnly ? s.repo.path : null;
+  setState({ activity: 'settings', settingsPage: page, settingsAnchor: anchor ? { id: anchor, at: Date.now() } : null, settingsRepoMode: repo ? { page, repo } : null });
 }
 
 function SidebarPanel() {
@@ -263,7 +265,7 @@ function HomeTools() {
 /** Cmd/Ctrl+Option/Alt+J: from the full source editor jump to the PDF; otherwise open the full source. */
 async function syncShortcut() {
   const tab = activeTab();
-  if (!tab || (tab.type !== 'paper' && tab.type !== 'markdown')) return;
+  if (!tab || (tab.type !== 'paper' && tab.type !== 'markdown' && tab.type !== 'html')) return;
   const el = document.activeElement;
   if (tab && tab.type === 'markdown') { syncMarkdown(tab); return; }
   if (tab && tab.type === 'html') { syncHtml(tab); return; }
@@ -300,7 +302,7 @@ export function Workbench() {
   const layout = useStore((s) => s.layout || { sidebarSize: 400 });
   const repo = useStore((s) => s.repo);
   // The saved default side, unless swapped for this workspace session by dragging the sidebar.
-  const swapped = useStore((s) => (s.sessionSwap != null ? s.sessionSwap : !!s.settings?.swapPanels));
+  const swapped = useStore((s) => (s.sessionSwap != null ? s.sessionSwap : !!settingsInUse(s).swapPanels));
   const activity = useStore((s) => s.activity || 'files');
   const rootRef = useRef();
   const [moving, setMoving] = useState(null); // { target: bool } while the sidebar is dragged

@@ -55,13 +55,19 @@ test('an unreadable workspace.json moves to discarded/ and starts fresh; setting
   ctx.dispose();
 });
 
-test('a settings.json that fails validation is discarded on its own and the defaults apply', () => {
+test('settings.json (update24): an invalid value is dropped on its own; a file that is not a JSON object is discarded and the repository follows global', () => {
   const repo = newRepo('bad-settings');
   fs.mkdirSync(local(repo));
   fs.writeFileSync(path.join(local(repo), 'settings.json'), JSON.stringify({ autoBuild: 'yes', reviewMode: 'review' }));
   writeWorkspace(local(repo), { activity: 'files' });
-  const ctx = new RepoContext(repo);
-  assert.equal(typeof ctx.settings.autoBuild, 'boolean');
+  let ctx = new RepoContext(repo);
+  assert.deepEqual(ctx.own, { reviewMode: 'review' });
+  assert.equal(typeof ctx.settings.autoBuild, 'boolean', 'autoBuild follows global');
+  ctx.dispose();
+  assert.deepEqual(discarded(repo), []);
+  fs.writeFileSync(path.join(local(repo), 'settings.json'), '[1, 2]');
+  ctx = new RepoContext(repo);
+  assert.deepEqual(ctx.own, {});
   ctx.dispose();
   assert.equal(discarded(repo).filter((f) => f.startsWith('settings.json-')).length, 1);
   assert.deepEqual(readWorkspace(local(repo)), { activity: 'files' }, 'the workspace is untouched');
@@ -77,49 +83,58 @@ test('unknown fields are ignored and dropped on the next save; missing fields ta
   writeWorkspace(local(repo), { ...ws, tabs: [] });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(local(repo), 'workspace.json'), 'utf8')), { tabs: [], activity: 'git' });
   const ctx = new RepoContext(repo);
+  assert.deepEqual(ctx.own, { reviewMode: 'direct' });
+  assert.equal(fs.readFileSync(path.join(local(repo), 'settings.json'), 'utf8'), JSON.stringify({ reviewMode: 'direct', oldFlag: true }), 'opening writes nothing');
+  ctx.updateSettings({ set: { autoBuild: false } });
   ctx.dispose();
   const saved = JSON.parse(fs.readFileSync(path.join(local(repo), 'settings.json'), 'utf8'));
-  assert.deepEqual(Object.keys(saved).sort(), ['activityIcons', 'autoBuild', 'reviewMode']);
-  assert.equal(saved.reviewMode, 'direct');
+  assert.deepEqual(saved, { reviewMode: 'direct', autoBuild: false }, 'the unknown key goes on the next save');
   assert.deepEqual(discarded(repo), []);
   assert.equal(readStateFile(path.join(local(repo), 'missing.json')), null);
 });
 
-test('panel icon layout per repository (update19 §7): a new repository copies the global layout; changing one writes only its settings.json; null restores the global one', async () => {
+test('toolbar icon layout per repository (update24): a repository follows the global layout until it sets its own; Follow global deletes the key', async () => {
   const { saveConfig, loadConfig } = await import('../server/config.js');
   saveConfig({ activityIcons: ['files', 'codex', 'git'] });
   const a = newRepo('layout-a');
   const b = newRepo('layout-b');
   const ca = new RepoContext(a);
   const cb = new RepoContext(b);
-  const read = (repo) => JSON.parse(fs.readFileSync(path.join(local(repo), 'settings.json'), 'utf8'));
-  assert.deepEqual(ca.settings.activityIcons, ['files', 'codex', 'git'], 'copied on first open');
-  assert.deepEqual(read(a).activityIcons, ['files', 'codex', 'git'], 'and written');
-  ca.updateSettings({ activityIcons: ['claude', 'files'] });
-  assert.deepEqual(read(a).activityIcons, ['claude', 'files']);
-  assert.deepEqual(read(b).activityIcons, ['files', 'codex', 'git'], 'the other repository is unchanged');
+  const read = (repo) => { try { return JSON.parse(fs.readFileSync(path.join(local(repo), 'settings.json'), 'utf8')); } catch { return null; } };
+  assert.deepEqual(ca.settings.activityIcons, ['files', 'codex', 'git'], 'follows global');
+  assert.equal(read(a), null, 'nothing copied into the repository file');
+  ca.updateSettings({ set: { activityIcons: ['claude', 'files'] } });
+  assert.deepEqual(read(a), { activityIcons: ['claude', 'files'] });
+  assert.equal(read(b), null, 'the other repository is unchanged');
   assert.deepEqual(loadConfig().activityIcons, ['files', 'codex', 'git'], 'the global layout is unchanged');
-  assert.throws(() => ca.updateSettings({ activityIcons: ['files', 'files'] }), /Invalid activity icon layout/);
-  // A changed global layout applies to repositories opened for the first time only.
+  assert.throws(() => ca.updateSettings({ set: { activityIcons: ['files', 'files'] } }), /Invalid value for activityIcons/);
+  // A global change applies at once to repositories that follow it, open ones too.
   saveConfig({ activityIcons: ['search'] });
+  assert.deepEqual(cb.settings.activityIcons, ['search']);
   ca.dispose();
   const again = new RepoContext(a);
   assert.deepEqual(again.settings.activityIcons, ['claude', 'files'], 'kept on reopening');
-  again.updateSettings({ activityIcons: null });
-  assert.deepEqual(read(a).activityIcons, ['search'], 'Restore the default layout: the global one');
+  again.updateSettings({ unset: ['activityIcons'] });
+  assert.deepEqual(read(a), {}, 'Follow global');
+  assert.deepEqual(again.settings.activityIcons, ['search']);
   again.dispose();
   cb.dispose();
 });
 
-test('the default trim for new PDFs is global only (0.4.0 §1): a repository does not take or accept trimDefault; Settings accepts whole, auto and none', async () => {
+test('the default trim for new PDFs (update24): global in Settings → Reader defaults, and a repository may set its own', async () => {
   const { checkSettings } = await import('../server/settings.js');
+  const { saveConfig } = await import('../server/config.js');
+  saveConfig({ trimDefault: 'whole' });
   const repo = newRepo('trim-default');
   fs.mkdirSync(local(repo));
-  fs.writeFileSync(path.join(local(repo), 'settings.json'), JSON.stringify({ autoBuild: true, reviewMode: 'direct', trimDefault: 'none' }));
+  fs.writeFileSync(path.join(local(repo), 'settings.json'), JSON.stringify({ trimDefault: 'none' }));
   const ctx = new RepoContext(repo);
-  assert.equal('trimDefault' in ctx.settings, false, 'a value left in settings.json is not read');
-  for (const v of ['whole', 'auto', 'none']) assert.throws(() => ctx.updateSettings({ trimDefault: v }), /Not a repository setting: trimDefault/);
-  assert.equal('trimDefault' in JSON.parse(fs.readFileSync(path.join(local(repo), 'settings.json'), 'utf8')), false);
+  assert.equal(ctx.settings.trimDefault, 'none');
+  ctx.updateSettings({ set: { trimDefault: 'auto' } });
+  assert.equal(ctx.settings.trimDefault, 'auto');
+  assert.throws(() => ctx.updateSettings({ set: { trimDefault: 'align' } }), /Invalid value for trimDefault/);
+  ctx.updateSettings({ unset: ['trimDefault'] });
+  assert.equal(ctx.settings.trimDefault, 'whole', 'follows global again');
   ctx.dispose();
   for (const v of ['whole', 'auto', 'none']) assert.deepEqual(await checkSettings({ trimDefault: v }, { local: true }), { trimDefault: v });
   for (const bad of ['align', 'x', 1]) await assert.rejects(async () => checkSettings({ trimDefault: bad }, { local: true }), /trimDefault must be one of/);
@@ -189,6 +204,6 @@ test('Reset WebAiTeX state deletes .webaitex-local/ and keeps files, .webaitex e
   assert.equal((await post('/api/repo/workspace/reset', { repo })).status, 404);
   // Opening it again starts fresh.
   const open = await (await post('/api/repo/open', { repo })).json();
-  assert.ok(open.settings && typeof open.settings.autoBuild === 'boolean');
+  assert.deepEqual(open.settings, {}, 'its own settings: none (it follows global)');
   assert.deepEqual(Object.keys(open.workspace), ['draftStore']);
 });

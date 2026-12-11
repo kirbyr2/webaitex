@@ -2413,3 +2413,48 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .info-toggle { border: 0; background: none; padding: 0 2px; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; }
 .info-toggle:hover, .info-toggle[aria-expanded="true"] { color: var(--accent); }
 .info-text { margin: -2px 0 0 22px; }
+
+/* Settings → UI and LaTeX: global mode and Set for repository (update24). */
+.scope-enter { display: flex; justify-content: flex-end; padding: 8px 14px 0; }
+.scope-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--accent-soft); border-bottom: 1px solid var(--accent); color: var(--text); }
+.scope-bar-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 12.5px; }
+.scope-bar-sep { color: var(--muted); }
+.scope-bar .link-btn { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.scope-bar .btn { flex: none; }
+.scope-mark { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-inline-end: 4px; padding: 0; border: 0; background: none; font-size: 10px; line-height: 1; vertical-align: middle; flex: none; }
+.scope-mark.none { visibility: hidden; }
+.scope-mark.set { color: var(--accent); cursor: pointer; }
+.scope-mark.set .dot-undo { display: none; font-size: 13px; }
+.scope-mark.set:hover .dot-on, .scope-mark.set:focus-visible .dot-on { display: none; }
+.scope-mark.set:hover .dot-undo, .scope-mark.set:focus-visible .dot-undo { display: inline; }
+.scope-mark.differs { color: var(--accent); cursor: pointer; font-size: 13px; }
+.field > span:first-child { display: inline-flex; align-items: center; }
+.settings .global-only { opacity: 0.5; }
+.settings .global-only-set { border: 0; margin: 0; padding: 0; min-width: 0; }
+.settings .global-only-set * { cursor: not-allowed; }
+.settings-group-title { padding: 0 14px; }
+.activity-line { display: flex; align-items: center; gap: 8px; }
+.activity-line-icons { display: inline-flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; color: var(--text); }
+.activity-line-icon { display: inline-flex; }
+#activity-layout h4 { display: flex; align-items: center; }
+.settings .field.flash, .settings .check.flash { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* Note cards in the prompt box (update24): a compact form of the popup. */
+.note-card.card > .note-head { min-width: 0; gap: 6px; }
+.note-card.card > .note-head > * { flex: none; }
+.note-card.card > .note-head > .note-head-loc { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-card.card > .note-head > .spacer { flex: 1 1 0; min-width: 0; }
+.note-card.card .note-locate { color: var(--muted); }
+.note-card.card .note-locate:hover { color: var(--accent); }
+.card-quote-as button { padding: 2px 5px; }
+.note-notice { display: inline-flex; color: var(--c-warning-diag-sev-text); cursor: help; }
+.note-card.card .note-preview-text { cursor: text; user-select: text; font-size: 12.5px; line-height: 1.4; max-height: calc(3 * 1.4em + 12px); overflow-y: auto; padding: 6px 10px; }
+.note-card.card .note-preview-text.code { font-size: 12px; line-height: 1.4; }
+.note-card.card .note-preview-text:hover { outline: none; }
+.note-card.card .note-preview.shot { cursor: default; max-height: calc(3 * 1.4 * 12.5px + 12px); overflow-y: auto; border-radius: 6px; }
+.note-card.card .note-preview.shot .note-shot { width: 100%; height: auto; }
+.note-card.card > .note-input { font-size: 12.5px; line-height: 1.4; min-height: 0; padding: 5px 8px; overflow-y: auto; }
+/* A popup no wider than the document pane keeps its − and × visible: its location shortens first. */
+.note-popup .note-head { min-width: 0; }
+.note-popup .note-head > .note-head-loc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.note-popup .note-head > :not(.note-head-loc):not(.spacer) { flex: none; }

@@ -3,6 +3,21 @@
 // left/right-click tooltips.
 import { getState } from './store.js';
 import { t } from './i18n.js';
+import { mergeSettings } from '../shared/reposettings.js';
+
+let inUse = { g: null, o: null, v: null };
+/**
+ * The settings in effect (update24): in a repository, its own settings
+ * (s.repo.settings, its settings.json) on top of the global ones; elsewhere
+ * the global ones. Computed on read, so a global change shows at once.
+ */
+export function settingsInUse(s = getState()) {
+  const g = s.settings || {};
+  const own = s.repo && s.repo.settings;
+  if (!own || !Object.keys(own).length) return g;
+  if (inUse.g !== g || inUse.o !== own) inUse = { g, o: own, v: mergeSettings(g, own) };
+  return inUse.v;
+}
 
 /**
  * Which set of custom keyboard shortcuts a client uses (settings.keyBindings
@@ -28,8 +43,11 @@ export const PAPER_VIEWS = ['pdf', 'tex', 'split'];
 export const DOC_VIEWS = ['preview', 'source', 'split'];
 export const EDITOR_DEFAULTS = { fontSize: 14, tabWidth: 4, indentWithTabs: false };
 
-export function readerDefaults(s = getState()) { return { ...READER_DEFAULTS, ...((s.settings || {}).readerDefaults || {}) }; }
-export function editorDefaults(s = getState()) { return { ...EDITOR_DEFAULTS, ...((s.settings || {}).editorDefaults || {}) }; }
+/** The trim a PDF with nothing saved opens with: Default trim for new PDFs in effect (the repository's, else the global one). */
+export const trimDefaultOf = (s) => settingsInUse(s).trimDefault || 'whole';
+
+export function readerDefaults(s = getState()) { return { ...READER_DEFAULTS, ...(settingsInUse(s).readerDefaults || {}) }; }
+export function editorDefaults(s = getState()) { return { ...EDITOR_DEFAULTS, ...(settingsInUse(s).editorDefaults || {}) }; }
 
 /** The per-view settings a newly opened view starts with. */
 export function newViewPrefs(kind, s = getState()) {
