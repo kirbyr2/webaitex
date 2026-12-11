@@ -13,11 +13,12 @@ import { visibleAgents, activityLayout } from '../../shared/activity.js';
 import { sendToAgent } from '../sendtoagent.js';
 import { t, fmtAgo } from '../i18n.js';
 import { isMac, settingsInUse } from '../prefs.js';
-import { openRepo, openDirectoryWorkspace, closeRepo, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, REPO_FILES_MIME } from '../actions.js';
+import { openRepo, openDirectoryWorkspace, closeRepo, openPath, promptText, confirmDialog, errorToast, toast, showDialog, scheduleWorkspaceSave, downloadRepoFile, copyText, REPO_FILES_MIME } from '../actions.js';
 import {
   IconFolder, IconFile, IconChevronRight, IconChevronDown, IconChevronLeft, IconUpload, IconSort, IconNewFolder, IconRefresh, IconRepo, IconPdf, IconLink, IconPlus, IconGpt, IconClaude, IconTrash,
 } from './icons.jsx';
 import { deleteWithUndo, openTrash } from '../trash.js';
+import { pathsText } from '../copypath.js';
 import { agentName, hasCustomName } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 
@@ -153,6 +154,21 @@ function sendItems(items) {
 }
 
 /**
+ * Copy relative path and Copy path for tree entries (update26), right below
+ * the Send to group: the paths relative to the repository root (what goes into
+ * prompts), then the absolute paths on the server, one per line.
+ */
+function copyPathItems(paths) {
+  const repo = getState().repo;
+  const n = paths.length;
+  return [
+    { label: n > 1 ? t('Copy {n} relative paths', { n }) : t('Copy relative path'), action: 'copy-relative-path', onClick: () => copyText(pathsText(paths)) },
+    { label: n > 1 ? t('Copy {n} paths', { n }) : t('Copy path'), action: 'copy-path', onClick: () => copyText(pathsText(paths, repo.path)) },
+    { sep: true },
+  ];
+}
+
+/**
  * Delete tree entries in one request (to the trash): one toast, one Undo for
  * all. An entry inside another one deleted with it is left out.
  */
@@ -174,6 +190,7 @@ async function openTreeMenu(ev, e) {
     const send = sendItems(picked);
     openContextMenu(ev, [
       ...send, ...(send.length ? [{ sep: true }] : []),
+      ...copyPathItems(picked.map((x) => x.path)),
       { label: t('Delete {n} items', { n: picked.length }), action: 'delete-picked', danger: true, onClick: () => deleteTreeEntries(picked.map((x) => x.path)) },
     ], { label: t('{n} items', { n: picked.length }), className: 'tree-menu' });
     return;
@@ -198,6 +215,7 @@ async function openTreeMenu(ev, e) {
     { label: t('New TeX File…'), onClick: () => newTexFile(dir) },
     { sep: true },
     ...(() => { const send = sendItems([{ path: e.path, isDir: !!e.isDir }]); return send.length ? [...send, { sep: true }] : []; })(),
+    ...copyPathItems([e.path]),
     !e.isDir && { label: t('Download to device'), onClick: () => downloadRepoFile(e.path) },
     ...linkItems(repo.path, e.path, { share: e.isDir ? null : () => openShareDialog({ repo: repo.path, path: e.path }), entry: entryItem }),
     !e.isDir && isEntryName(e.name) && { label: t('Open the project this entry names'), action: 'open-entry', onClick: () => openEntryFile(`${repo.path}/${e.path}`) },

@@ -24,7 +24,7 @@ import { captureRegion } from '../domshot.js';
 import { TextFilePane, flushPendingSaves } from './TextFilePane.jsx';
 import { useEditHistory, editFile, onFileEdit } from '../edithistory.js';
 import { usePreviewGestures, usePopupDismissOnPress, selectFromLink } from '../gestures.js';
-import { quoteInRect } from '../rectquote.js';
+import { quoteInRect, textBetween, lettersBefore } from '../rectquote.js';
 import { copyMathSource } from '../math.js';
 import { NoteEditor } from './NoteEditor.jsx';
 import { Toolbar, SplitBody } from './DocToolbar.jsx';
@@ -401,8 +401,15 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     const lastImg = images.length && images[images.length - 1].getBoundingClientRect();
     const firstText = chars.first && (() => { const r0 = document.createRange(); r0.setStart(chars.first.node, chars.first.offset); r0.setEnd(chars.first.node, chars.first.offset + 1); return r0.getBoundingClientRect(); })();
     const lastText = chars.last && (() => { const r0 = document.createRange(); r0.setStart(chars.last.node, chars.last.offset); r0.setEnd(chars.last.node, chars.last.offset + 1); return r0.getBoundingClientRect(); })();
+    // Code (update26): the box only sets a start and an end; the continuous visible text between them
+    // is found in the source, at the start's position in its block (the letters before it there).
+    const noMath = (el) => !!el.closest(`${skipped}, .katex`);
+    const span = textBetween(docRef.current, bare.first, bare.last, noMath);
+    const startBlock = lineEl(bare.first);
+    const before = startBlock ? lettersBefore(startBlock, bare.first, noMath) : -1;
     const md = buildMarkdownQuote({
-      file: tab.path, lines: String(text || '').split('\n'), from: startLine, to: endLine, quote: bare.text,
+      file: tab.path, lines: String(text || '').split('\n'), from: startLine, to: endLine, quote: span,
+      startAt: before >= 0 ? { line: range(startBlock).start, letters: before } : null,
       opaqueAtStart: inMath(chars.first) || (!!firstImg && (!firstText || firstImg.top < firstText.top)),
       opaqueAtEnd: inMath(chars.last) || (!!lastImg && (!lastText || lastImg.bottom > lastText.bottom)),
     });

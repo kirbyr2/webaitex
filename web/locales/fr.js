@@ -1873,4 +1873,7 @@ export default {
   "No text in the box": "Aucun texte dans le cadre",
   "Send a screenshot of the box as rendered": "Envoyer une capture du cadre tel qu’il est rendu",
   "Copy the text": "Copier le texte",
+  "Copy path": "Copier le chemin",
+  "Copy {n} paths": "Copier {n} chemins",
+  "Copy {n} relative paths": "Copier {n} chemins relatifs",
 };

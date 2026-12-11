@@ -1873,4 +1873,7 @@ export default {
   "No text in the box": "枠内にテキストがありません",
   "Send a screenshot of the box as rendered": "表示されたとおりの枠のスクリーンショットを送信",
   "Copy the text": "テキストをコピー",
+  "Copy path": "パスをコピー",
+  "Copy {n} paths": "{n} 件のパスをコピー",
+  "Copy {n} relative paths": "{n} 件の相対パスをコピー",
 };

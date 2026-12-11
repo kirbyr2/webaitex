@@ -21,6 +21,7 @@ import { openLightbox } from './Chrome.jsx';
 import { AGENT_NAMES, agentName } from '../agentnames.js';
 import { hint } from '../hint.js';
 import { sendFromPromptBox } from '../promptsend.js';
+import { fitCardInput, fitCardPreview } from '../cardtext.js';
 
 /** Images pasted into an input (clipboard files). */
 export const pastedImages = (e) => [...(e.clipboardData?.files || [])].filter((f) => (f.type || '').startsWith('image/'));
@@ -119,9 +120,28 @@ function CardPreview({ note, code, usingCapture }) {
       </div>
     );
   }
+  return <CardPreviewText text={text} code={code} />;
+}
+
+/**
+ * A card's quote preview text, its size chosen from its content (update26): the
+ * first step at which it fits in three lines, else the smallest, scrolling.
+ * Chosen again when its text, or the card's width, changes.
+ */
+function CardPreviewText({ text, code }) {
+  const ref = useRef();
+  useLayoutEffect(() => { if (ref.current) fitCardPreview(ref.current, code); }, [text, code]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fitCardPreview(el, code); } });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [code]);
   return (
     <div class="note-preview" data-preview={code ? 'code' : 'text'}>
-      <div class={`note-preview-text${code ? ' code' : ''}`} data-kind={code ? 'code' : 'text'}>{text}</div>
+      <div ref={ref} class={`note-preview-text${code ? ' code' : ''}`} data-kind={code ? 'code' : 'text'}>{text}</div>
     </div>
   );
 }
@@ -271,13 +291,15 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
     }
   }, [focusNoteId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     // A card's question grows to two lines, then scrolls (update24); a popup's to 220 px.
     // Measuring resets its scroll: kept, and at the end while the caret is there (update25).
     const top = el.scrollTop;
     const atEnd = el.selectionStart === el.value.length;
+    // A card's text shrinks before it wraps (update26); the text being composed counts (it is in the value).
+    if (mode === 'card') fitCardInput(el);
     el.style.height = 'auto';
     el.style.height = `${Math.min(mode === 'card' ? cardInputMax(el) : 220, el.scrollHeight)}px`;
     el.scrollTop = atEnd && document.activeElement === el ? el.scrollHeight : top;
@@ -293,6 +315,22 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       }
     }
   }, [note.comment, collapsed]);
+
+  // A card's question field chooses its size again when the sidebar's width changes (update26).
+  useEffect(() => {
+    const el = inputRef.current;
+    if (mode !== 'card' || !el || typeof ResizeObserver === 'undefined') return undefined;
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitCardInput(el);
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(cardInputMax(el), el.scrollHeight)}px`;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [collapsed]);
 
   // A Markdown box sending its screenshot without one (made, or the preview changed under it): taken again.
   useEffect(() => { if (markdown && quoteAs === 'screenshot' && !(note.capture && note.capture.uuid)) refreshCapture(note.id, note.preview.rect); }, [markdown, quoteAs, note.capture && note.capture.uuid, note.preview && note.preview.rect]);

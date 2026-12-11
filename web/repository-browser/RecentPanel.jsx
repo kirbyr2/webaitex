@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
 import { t } from '../i18n.js';
-import { resetRepoState } from '../actions.js';
+import { resetRepoState, copyText } from '../actions.js';
+import { pathsText } from '../copypath.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
 import { openGesture, directLink, crumbs } from './core.js';
 import { rootCheck, linkItems } from '../links.js';
@@ -91,7 +92,8 @@ function DirTree() {
     return (
       <div key={node.path} role="treeitem" aria-expanded={isOpen}>
         <div class={`dir-row tree-row ${current === node.path ? 'current' : ''}`} data-dir-path={node.path} style={{ paddingLeft: `${6 + depth * 14}px` }} title={node.path}
-          onClick={() => browse(node.path)} {...dropTargetProps(node.path)}>
+          onClick={() => browse(node.path)} {...dropTargetProps(node.path)}
+          onContextMenu={(ev) => { ev.preventDefault(); ev.stopPropagation(); openContextMenu(ev, [{ label: t('Copy path'), action: 'copy-path', onClick: () => copyText(pathsText([node.path])) }], { label: node.name }); }}>
           <button class="dir-twisty" aria-label={isOpen ? t('Collapse') : t('Expand')} onClick={(e) => { e.stopPropagation(); toggle(node.path); }}>
             {isOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
           </button>

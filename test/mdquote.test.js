@@ -151,3 +151,57 @@ test('a box follows edits of its source; deleting the quoted text leaves the box
   assert.equal(p.quoteDeleted, true);
   assert.deepEqual(noteQuoteChoices({ ...n, ...p }), { code: false, pdf: true, screenshot: true });
 });
+
+// Update 26: Code quotes from the box's start to its end, continuously; repeated text is found by position.
+const PARA = [
+  '# 章节', // 1
+  '',
+  '我们首先介绍**基本概念**，然后讨论[相关工作](docs/rel.md)的进展。这一段落', // 3
+  '跨越了多行源码，并且包含一些较长的句子，用于测试框选。', // 4
+  '',
+  '第二段从这里开始，包含 $x^2$ 公式和更多文字。', // 6
+];
+const zh = (quote, from, to = from, extra = {}) => buildMarkdownQuote({ file: 'zh.md', lines: PARA, from, to, quote, ...extra });
+
+test('a box whose side edges cut through lines: Code is the continuous source from its first character to its last', () => {
+  // The rectangle holds fragments of each line (Preview); Code gets the visible text between its first and last character.
+  const fragments = '基本概念，然后\n的进展。这一\n了多行源码';
+  assert.equal(zh(fragments, 3, 4).error, 'notfound', 'the fragments alone are not continuous in the source');
+  const continuous = '基本概念，然后讨论相关工作的进展。这一段落跨越了多行源码';
+  const r = zh(continuous, 3, 4);
+  assert.equal(quoteOf(r), '**基本概念**，然后讨论[相关工作](docs/rel.md)的进展。这一段落\n跨越了多行源码');
+  assert.deepEqual([r.startLine, r.endLine], [3, 4]);
+});
+
+test('a box across two paragraphs: Code runs across the paragraph break', () => {
+  const r = zh('相关工作的进展。这一段落跨越了多行源码，并且包含一些较长的句子，用于测试框选。第二段从这里开始', 3, 6);
+  assert.equal(quoteOf(r), '[相关工作](docs/rel.md)的进展。这一段落\n跨越了多行源码，并且包含一些较长的句子，用于测试框选。\n\n第二段从这里开始');
+  assert.deepEqual([r.startLine, r.endLine], [3, 6]);
+  // Starting on the inline formula: it joins the quote.
+  assert.equal(quoteOf(zh('公式和更多', 6, 6, { opaqueAtStart: true })), '$x^2$ 公式和更多');
+});
+
+test('a phrase repeated in one line is located by the start\'s position, not reported as ambiguous', () => {
+  const lines = ['Intro', '', 'the cat and **the cat** sat; the cat left.'];
+  const b = (quote, letters) => buildMarkdownQuote({ file: 'r.md', lines, from: 3, to: 3, quote, startAt: { line: 3, letters } });
+  const quoted = (r) => r.texSource.text.slice(r.texSource.qs, r.texSource.qe);
+  const at = (r) => r.texSource.qs - r.texSource.text.indexOf(lines[2]);
+  assert.equal(buildMarkdownQuote({ file: 'r.md', lines, from: 3, to: 3, quote: 'the cat' }).error, 'ambiguous', 'without a position');
+  // "thecat" occurrences start after 0, 9 and 18 visible letters of the block.
+  let r = b('the cat', 0);
+  assert.equal(quoted(r), 'the cat');
+  assert.equal(at(r), 0);
+  r = b('the cat', 9);
+  assert.equal(quoted(r), '**the cat**');
+  r = b('the cat', 18);
+  assert.equal(quoted(r), 'the cat');
+  assert.equal(at(r), lines[2].lastIndexOf('the cat'));
+  // A position counted from another block (a heading above): still in the box's blocks.
+  r = buildMarkdownQuote({ file: 'r.md', lines, from: 1, to: 3, quote: 'the cat left', startAt: { line: 3, letters: 18 } });
+  assert.equal(quoted(r), 'the cat left');
+  // The text at the position differs: the search decides; found once, it is used.
+  assert.equal(quoted(b('cat left', 3)), 'cat left');
+  // Found more than once by the search: Code is off.
+  assert.equal(b('the cat', 5).error, 'ambiguous');
+  assert.equal(b('the dog', 0).error, 'notfound');
+});

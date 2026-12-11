@@ -6,7 +6,8 @@ import { api } from '../api.js';
 import { visibleAgents, activityLayout } from '../../shared/activity.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { promptText, errorToast, closeRepo, openDirectoryWorkspace } from '../actions.js';
+import { promptText, errorToast, closeRepo, openDirectoryWorkspace, copyText } from '../actions.js';
+import { pathsText } from '../copypath.js';
 import { openTrash } from '../trash.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
 import { openShareDialog } from '../components/ShareDialog.jsx';
@@ -182,7 +183,7 @@ export function HomeBrowser({ workspace = null }) {
     // Links, sharing and entries need the repository inside the root (the server decides).
     await rootCheck([e.isRepo ? e.path : repoRoot].filter(Boolean));
     const fileOff = repoRoot && !linkable(repoRoot) ? { disabled: true, title: outsideTip() } : {};
-    if (!sel.includes(e.path)) select(e, null);
+    // The menu acts on the selection when the row is in it, else on the row alone; a right-click selects nothing (update26).
     const targets = sel.includes(e.path) ? sel : [e.path];
     const items = [];
     if (e.isRepo) {
@@ -199,6 +200,7 @@ export function HomeBrowser({ workspace = null }) {
     if (e.isDir) items.push({ label: t('Browse'), onClick: () => browse(e.path) });
     if (!e.isDir && previewable(e.name)) items.push({ label: t('Preview'), onClick: () => setPreview(e.path) });
     items.push({ label: targets.length > 1 ? t('Download {n} items', { n: targets.length }) : t('Download'), onClick: () => downloadPaths(targets) });
+    items.push({ label: targets.length > 1 ? t('Copy {n} paths', { n: targets.length }) : t('Copy path'), action: 'copy-path', onClick: () => copyText(pathsText(targets)) });
     if (!e.isDir && repoRoot && sharingAvailable()) items.push({ label: t('Share file…'), action: 'share-file', ...fileOff, onClick: () => openShareDialog({ absPath: e.path }) });
     if (!e.isDir && isArchive(e.name)) items.push({ label: t('Extract here'), onClick: () => doExtract(e.path) });
     items.push({ label: t('Rename…'), action: 'rename', onClick: () => doRename(e) });
@@ -226,7 +228,8 @@ export function HomeBrowser({ workspace = null }) {
         <button class="btn icon" disabled={!listing.parent} title={t('Go to the parent folder')} aria-label={t('Go to the parent folder')} onClick={() => browse(listing.parent)}><IconChevronLeft size={16} /></button>
         <code class="crumbs" title={listing.path}>
           {crumbs(listing.path).map((c, i) => (
-            <span key={c.path} class="crumb-wrap">{i > 1 && <span class="crumb-sep">/</span>}<button class={`crumb ${c.path === listing.path ? 'current' : ''}`} data-crumb={c.path} onClick={() => browse(c.path)} {...dropTargetProps(c.path)}>{c.name}</button></span>
+            <span key={c.path} class="crumb-wrap">{i > 1 && <span class="crumb-sep">/</span>}<button class={`crumb ${c.path === listing.path ? 'current' : ''}`} data-crumb={c.path} onClick={() => browse(c.path)}
+              onContextMenu={(ev) => { ev.preventDefault(); openContextMenu(ev, [{ label: t('Copy path'), action: 'copy-path', onClick: () => copyText(pathsText([c.path])) }], { label: c.path }); }} {...dropTargetProps(c.path)}>{c.name}</button></span>
           ))}
         </code>
         {listing.isRepo && <span class="hb-badge"><IconRepo size={13} /> {t('Git repository')}</span>}

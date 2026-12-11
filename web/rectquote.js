@@ -50,3 +50,44 @@ function between(prev, node, i) {
   if (prev.node === node) return node.nodeValue.slice(prev.index + 1, i);
   return `${prev.node.nodeValue.slice(prev.index + 1)}${node.nodeValue.slice(0, i)}` || ' ';
 }
+
+/**
+ * The text from `from` to `to` ({ node, offset }, both included) in document
+ * order, continuous as a text selection dragged between them would be, without
+ * the text of skipped elements (update26: a Markdown box's Code is the source
+ * from its start to its end). Blocks run together: only its letters are used.
+ */
+export function textBetween(root, from, to, skip = () => false) {
+  if (!from || !to) return '';
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  walker.currentNode = from.node;
+  let out = '';
+  for (let n = from.node; n; n = walker.nextNode()) {
+    const a = n === from.node ? from.offset : 0;
+    const b = n === to.node ? to.offset + 1 : n.nodeValue.length;
+    if (n.parentElement && !skip(n.parentElement)) out += n.nodeValue.slice(a, b);
+    if (n === to.node) break;
+  }
+  return out;
+}
+
+/** The number of letters and digits in `block` before `at` ({ node, offset }), skipped elements left out. */
+export function lettersBefore(block, at, skip = () => false) {
+  if (!block || !at || !block.contains(at.node)) return -1;
+  const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let count = 0;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const text = n === at.node ? n.nodeValue.slice(0, at.offset) : n.nodeValue;
+    if (n.parentElement && !skip(n.parentElement)) count += countLetters(text);
+    if (n === at.node) return count;
+  }
+  return -1;
+}
+
+// Letters counted one UTF-16 unit at a time, as shared/mdquote.js reads the source.
+const LETTER = /[\p{L}\p{N}]/u;
+export function countLetters(text) {
+  let n = 0;
+  for (let i = 0; i < text.length; i += 1) if (LETTER.test(text[i])) n += 1;
+  return n;
+}

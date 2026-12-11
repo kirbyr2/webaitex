@@ -1,8 +1,10 @@
 // The Markdown source quotation of a rectangle Note on a Markdown preview
-// (update25). The box's rendered characters (web/rectquote.js) are found in
-// the source of the blocks they come from: the visible letters and digits of
-// the source (markup, link targets, HTML tags, list markers, fence lines and
-// math left out) must contain the box's letters exactly once. The quotation
+// (update25, update26). The box only sets a start and an end: the visible
+// text from its first character to its last, continuous (web/rectquote.js
+// textBetween), is found in the source of the blocks it comes from: among the
+// visible letters and digits of the source (markup, link targets, HTML tags,
+// list markers, fence lines and math left out), at the position of the start
+// (the letters before it in its block), else exactly once. The quotation
 // runs from the first to the last of them, widened so that no emphasis, link,
 // code span, image or formula is cut; a formula or image at either edge of
 // the box joins it. Stored like a TeX quotation (shared/texquote.js), with
@@ -154,12 +156,16 @@ const offsetOfLine = (lines, n) => { let off = 0; for (let k = 1; k < n; k += 1)
  * Build a Markdown rectangle Note's source quotation.
  *   lines: the whole file's lines (line 1 first);
  *   from, to: the lines of the blocks holding the box's first and last characters;
- *   quote: the box's text without formulas (their rendering is not their source);
+ *   quote: the visible text from the box's start to its end, without formulas
+ *     (their rendering is not their source);
+ *   startAt: { line, letters }: where the start is, as the number of visible
+ *     letters before it from the start of the block beginning on source line
+ *     `line` (update26); repeated text is found by it;
  *   opaqueAtStart / opaqueAtEnd: the box starts / ends on a formula or image.
  * Returns { texSource, startLine, endLine }, or { error } when the box can't be
  * found in the source exactly (the source quote is then not offered).
  */
-export function buildMarkdownQuote({ file, lines, from, to, quote, opaqueAtStart = false, opaqueAtEnd = false }) {
+export function buildMarkdownQuote({ file, lines, from, to, quote, startAt = null, opaqueAtStart = false, opaqueAtEnd = false }) {
   if (!lines || !lines.length || !(from >= 1) || from > lines.length) return { error: 'nolines' };
   to = Math.min(lines.length, Math.max(from, to || from));
   const text = lines.join('\n');
@@ -177,9 +183,18 @@ export function buildMarkdownQuote({ file, lines, from, to, quote, opaqueAtStart
   } else {
     const letters = visibleLetters(text, hidden).filter((x) => x.off >= lo && x.off < hi);
     const hay = letters.map((x) => x.ch).join('');
-    const at = hay.indexOf(want);
-    if (at < 0) return { error: 'notfound' };
-    if (hay.indexOf(want, at + 1) >= 0) return { error: 'ambiguous' };
+    // At the start's position; searched for only when the text there differs.
+    let at = -1;
+    if (startAt && startAt.line >= 1 && startAt.line <= lines.length && startAt.letters >= 0) {
+      const base = offsetOfLine(lines, startAt.line);
+      const k0 = letters.findIndex((x) => x.off >= base);
+      if (k0 >= 0 && hay.startsWith(want, k0 + startAt.letters)) at = k0 + startAt.letters;
+    }
+    if (at < 0) {
+      at = hay.indexOf(want);
+      if (at < 0) return { error: 'notfound' };
+      if (hay.indexOf(want, at + 1) >= 0) return { error: 'ambiguous' };
+    }
     a = letters[at].off;
     b = letters[at + want.length - 1].off + 1;
     // A formula or image at an edge of the box joins the quotation (only markup and spaces between).

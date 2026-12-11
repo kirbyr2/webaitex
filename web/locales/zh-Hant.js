@@ -1873,4 +1873,7 @@ export default {
   "No text in the box": "框內沒有文字",
   "Send a screenshot of the box as rendered": "傳送此框呈現後的截圖",
   "Copy the text": "複製文字",
+  "Copy path": "複製路徑",
+  "Copy {n} paths": "複製 {n} 個路徑",
+  "Copy {n} relative paths": "複製 {n} 個相對路徑",
 };
