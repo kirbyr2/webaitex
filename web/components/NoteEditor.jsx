@@ -192,6 +192,19 @@ const QUOTE_TIP_DELAY = 350;
 
 /** Two lines of a card's question field (its line height and padding), in px. */
 /** A card's question field height in its state (update29): its text, at most the state's lines. */
+/** The question field of a Note (card or popup) took the focus: its card grows (update30). */
+export function noteQuestionFocus(id) {
+  if (getState().typingNoteId !== id) setState({ typingNoteId: id });
+}
+/** It lost the focus: the card goes back to compact unless the focus went to the same Note's other field. */
+export function noteQuestionBlur(id) {
+  setTimeout(() => {
+    const a = document.activeElement;
+    if (a && a.dataset && a.dataset.noteQuestion === id) return;
+    if (getState().typingNoteId === id) setState({ typingNoteId: null });
+  }, 0);
+}
+
 function cardInputPx(el, typing) {
   const cs = getComputedStyle(el);
   const line = parseFloat(cs.lineHeight) || 1.4 * (parseFloat(cs.fontSize) || 12);
@@ -245,8 +258,9 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
   const inputRef = useRef();
   const rootRef = useRef();
   const quoteRef = useRef();
-  // A sidebar card is in its typing state while its question field has the focus (update29).
-  const [typing, setTyping] = useState(false);
+  // A sidebar card is in its typing state while the question field of its Note has the focus, in the card
+  // or in the Note's popup (update29, shared between the two: update30); kept while the focus moves between them.
+  const typing = useStore((s) => s.typingNoteId === note.id);
   const [wordFocus, setWordFocus] = useState(null); // offset of the quotation word that holds the tab stop
   // What the Note sends (Code / PDF / Screenshot); the source quotation with its handles only for Code.
   const choices = noteQuoteChoices(note);
@@ -492,8 +506,6 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       {...bodyGestures}
       class={`note-card ${mode} ${mode === 'card' ? (typing ? 'typing' : 'compact') : ''} ${editing ? 'editing' : ''} ${picked ? 'picked el-selected' : ''} ${lifted ? 'lifted' : ''} ${gapBefore ? 'gap-before' : ''}`}
       onClick={(e) => { if (e.target === e.currentTarget) onLocate(note, {}); }}
-      // The typing state ends when the focus leaves the card (update29).
-      onFocusOut={mode === 'card' ? (e) => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) setTyping(false); } : undefined}
       // Image files (local or from the repository) attach to this Note.
       {...imageDropProps(owner)}
     >
@@ -565,7 +577,9 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         placeholder={t('Ask about this passage…')}
         value={note.comment}
         // A popup already sits at its Note; scrolling there on focus would move the prompt out from under the pointer.
-        onFocus={() => { if (mode === 'card') setTyping(true); if (mode !== 'popup') onLocate(note, { keepFocus: true }); }}
+        data-note-question={note.id}
+        onFocus={() => { noteQuestionFocus(note.id); if (mode !== 'popup') onLocate(note, { keepFocus: true }); }}
+        onBlur={() => noteQuestionBlur(note.id)}
         onInput={(e) => updateNote(note.id, { comment: e.currentTarget.value })}
         onKeyDown={(e) => {
           // A popup: Enter submits the whole draft of the prompt box on the left, as Enter there does and

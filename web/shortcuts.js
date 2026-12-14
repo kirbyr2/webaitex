@@ -12,7 +12,7 @@ import { matchesKey, keyBinding } from './prefs.js';
 import { lastZone } from './focuszone.js';
 import { stepDocumentTab, switchView, stepConversationTab } from './actions.js';
 import { hasReturn, swapReturn } from './returnpos.js';
-import { stepDraftTab } from './drafts.js';
+import { stepDraftTab, newDraftTab, reopenDraftTab } from './drafts.js';
 import { tabSourceFile, undoFile, redoFile } from './edithistory.js';
 import { noteKeyAction } from './desktopmenu.js';
 import { desktop } from './desktop.js';
@@ -29,6 +29,8 @@ const ACTIONS = [
   ['nextTab', () => stepDocumentTab(1)],
   ['prevPromptTab', () => stepDraftTab(-1)],
   ['nextPromptTab', () => stepDraftTab(1)],
+  ['newPromptTab', () => newDraftTab()],
+  ['reopenPromptTab', () => reopenDraftTab()],
   ['prevConvTab', () => stepConversationTab(-1)],
   ['nextConvTab', () => stepConversationTab(1)],
   ['viewSource', () => { const t = targetTab(); if (t) switchView(t.id, 'source'); }],

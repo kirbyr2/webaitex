@@ -20,7 +20,11 @@
 // user or sent to a model.
 //
 // A draft whose tab is not in `order` is in flight (being sent or queued);
-// opening the repository puts such drafts back into the strip.
+// opening the repository puts such drafts back into the strip. The exception
+// is a recently closed draft (update30): `closed: [{ id, pos }]`, newest
+// first, at most MAX_CLOSED, keeps a closed draft with content (its record,
+// elements and attachments) for Reopen closed tab; one dropping off the list
+// goes for good.
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const isUuid = (s) => typeof s === 'string' && UUID_RE.test(s);
@@ -41,6 +45,9 @@ export function uuid() {
 export const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 export const extForMime = (mime) => IMAGE_EXT[String(mime || '').toLowerCase()] || null;
 
+/** Recently closed drafts kept for reopening (update30). */
+export const MAX_CLOSED = 10;
+
 /** A store with one empty draft. */
 export function emptyStore() {
   const id = uuid();
@@ -56,7 +63,10 @@ export function normalizeStore(v) {
     drafts[id] = { ...d, members: d.members.filter((m) => m && isUuid(m.uuid) && v.elements[m.uuid] && ['note', 'prompt', 'image'].includes(m.type)) };
   }
   const order = (Array.isArray(v.order) ? v.order : []).filter((id, i, a) => drafts[id] && a.indexOf(id) === i);
-  const store = { v: 2, order, active: v.active, drafts, elements: v.elements };
+  const closed = (Array.isArray(v.closed) ? v.closed : [])
+    .filter((c, i, a) => c && drafts[c.id] && !order.includes(c.id) && a.findIndex((x) => x && x.id === c.id) === i)
+    .slice(0, MAX_CLOSED).map((c) => ({ id: c.id, pos: Number.isInteger(c.pos) && c.pos >= 0 ? c.pos : null }));
+  const store = { v: 2, order, active: v.active, drafts, elements: v.elements, ...(closed.length ? { closed } : {}) };
   if (!order.length) {
     const id = uuid();
     store.drafts = { ...drafts, [id]: { members: [] } };
@@ -72,12 +82,57 @@ export function normalizeStore(v) {
  * server's message queue (`queued`) stay there.
  */
 export function recoverPending(store, queued = []) {
-  const keep = new Set(queued);
+  const keep = new Set([...queued, ...(store.closed || []).map((c) => c.id)]);
   const pending = Object.keys(store.drafts).filter((id) => !store.order.includes(id) && !keep.has(id));
   if (!pending.length) return store;
   const drafts = { ...store.drafts };
   for (const id of pending) { const { queued, sending, ...rest } = drafts[id]; drafts[id] = rest; }
   return { ...store, drafts, order: [...store.order, ...pending] };
+}
+
+/**
+ * Close a draft tab (update30): it leaves the strip; one with content is kept
+ * at the head of `closed` with its place, the oldest past MAX_CLOSED going
+ * for good; an empty one goes at once. The last tab leaves a blank draft.
+ */
+export function closeDraftIn(store, id) {
+  const i = store.order.indexOf(id);
+  if (i < 0) return store;
+  const keep = !draftIsEmpty(store, id);
+  const drafts = { ...store.drafts };
+  let closed = (store.closed || []).filter((c) => c.id !== id);
+  if (keep) closed = [{ id, pos: i }, ...closed];
+  else delete drafts[id];
+  for (const c of closed.slice(MAX_CLOSED)) delete drafts[c.id];
+  closed = closed.slice(0, MAX_CLOSED);
+  let order = store.order.filter((x) => x !== id);
+  let active = store.active;
+  if (!order.length) { const nid = uuid(); drafts[nid] = { members: [] }; order = [nid]; active = nid; }
+  else if (active === id || !order.includes(active)) active = order[Math.min(i, order.length - 1)];
+  const { closed: _c, ...rest } = store;
+  return { ...rest, drafts, order, active, ...(closed.length ? { closed } : {}) };
+}
+
+/**
+ * Reopen the most recently closed draft (update30): back at its place (the
+ * end if that place is gone), selected; it leaves the list. `max`: the tab
+ * limit, after the selected empty draft gives way (as ＋ does). Returns
+ * { store, id } or { store, id: null, full } when nothing (or no room).
+ */
+export function reopenClosedIn(store, { max = Infinity } = {}) {
+  const head = (store.closed || [])[0];
+  if (!head || !store.drafts[head.id]) return { store, id: null };
+  let order = [...store.order];
+  const drafts = { ...store.drafts };
+  // The selected empty draft gives way (as when ＋ leaves it; also a lone blank one).
+  const cur = store.active;
+  if (order.includes(cur) && draftIsEmpty(store, cur)) { order = order.filter((x) => x !== cur); delete drafts[cur]; }
+  if (order.length >= max) return { store, id: null, full: true };
+  const pos = head.pos != null && head.pos <= order.length ? head.pos : order.length;
+  order.splice(pos, 0, head.id);
+  const closed = store.closed.slice(1);
+  const { closed: _c, ...rest } = store;
+  return { store: { ...rest, drafts, order, active: head.id, ...(closed.length ? { closed } : {}) }, id: head.id };
 }
 
 /** The element uuids a store still references (members, Note attachments and captures). */

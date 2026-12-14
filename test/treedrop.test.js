@@ -2,7 +2,7 @@
 // and why a drop isn't possible.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dropVerdict, canMoveInto, topLevel, dropTargetOf } from '../web/treedrop.js';
+import { dropVerdict, canMoveInto, topLevel, dropTargetOf, dropLabelTop, edgeScrollSpeed, LABEL_H, LABEL_GAP } from '../web/treedrop.js';
 
 test('a drop into a folder, or why not: already there, or into itself', () => {
   assert.deepEqual(dropVerdict('docs', ['a.md']), { ok: true, reason: null }, 'a root file onto docs/');
@@ -41,4 +41,16 @@ test('the folder under the pointer: a folder row is that folder, a file the fold
   assert.equal(dropTargetOf(fileInDocs), 'docs');
   assert.equal(dropTargetOf(rootFile), '.');
   assert.equal(dropTargetOf(tree), '.', 'the tree\'s empty space');
+});
+
+test('the hint stays in sight: at the box top, else the top of the visible tree, never past the box bottom (update30)', () => {
+  assert.equal(dropLabelTop({ top: 100, height: 400, scrollTop: 0 }), 100 + LABEL_GAP, 'box top visible');
+  assert.equal(dropLabelTop({ top: 0, height: 2000, scrollTop: 700 }), 700 + LABEL_GAP, 'root scrolled: the top of the viewport');
+  assert.equal(dropLabelTop({ top: 100, height: 120, scrollTop: 300 }), 100 + 120 - LABEL_H - LABEL_GAP, 'kept inside the box');
+});
+
+test('auto-scroll near the edges, faster closer to them, none in the middle (update30)', () => {
+  assert.equal(edgeScrollSpeed(300, 0, 600), 0);
+  assert.ok(edgeScrollSpeed(2, 0, 600) < 0 && edgeScrollSpeed(2, 0, 600) < edgeScrollSpeed(25, 0, 600));
+  assert.ok(edgeScrollSpeed(598, 0, 600) > 0 && edgeScrollSpeed(598, 0, 600) > edgeScrollSpeed(575, 0, 600));
 });

@@ -163,6 +163,9 @@ const KEY_ACTION_LIST = [
   // The document pair plus Shift on macOS (⌘⌃Q, ⌘⌃D and ⌘⌃F are the system's); Q / W elsewhere (no Ctrl+Alt: AltGr types characters).
   { id: 'prevPromptTab', label: 'Prompt: Previous tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Shift+A', other: 'Alt+Shift+Q' }, editable: true },
   { id: 'nextPromptTab', label: 'Prompt: Next tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Shift+S', other: 'Alt+Shift+W' }, editable: true },
+  // ⌘T / ⌘⇧T (update30): a browser opens a new tab or reopens a closed one with them, so they act in the desktop app.
+  { id: 'newPromptTab', label: 'Prompt: New tab', where: 'The current agent panel (the last-used one when another panel is shown), wherever the focus is', defs: { mac: 'Mod+T', other: 'Mod+T' }, editable: true, browserMayTake: 'newTab' },
+  { id: 'reopenPromptTab', label: 'Prompt: Reopen closed tab', where: 'The current agent panel (the last-used one when another panel is shown), wherever the focus is', defs: { mac: 'Mod+Shift+T', other: 'Mod+Shift+T' }, editable: true, browserMayTake: 'reopenTab' },
   // Conversation tabs (update29): the document pair plus Option on macOS; 1 / 2 above Q / W elsewhere (matched by physical key).
   { id: 'prevConvTab', label: 'Conversations: Previous tab', where: 'The current agent panel’s conversation tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Alt+A', other: 'Alt+Shift+1' }, editable: true },
   { id: 'nextConvTab', label: 'Conversations: Next tab', where: 'The current agent panel’s conversation tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Alt+S', other: 'Alt+Shift+2' }, editable: true },
@@ -173,7 +176,7 @@ const KEY_ACTION_LIST = [
   { id: 'docFullscreen', label: 'Toggle document full screen', where: 'Document workspace', defs: { mac: 'Mod+Ctrl+E', other: 'Alt+Shift+E' }, editable: true },
   { id: 'focusMode', label: 'Toggle Focus mode', where: 'Document workspace', defs: { mac: 'Mod+Ctrl+R', other: 'Alt+Shift+R' }, editable: true },
   // Chrome and Safari use Mod+, for their own settings: in a browser the key may never reach the page.
-  { id: 'openSettings', label: 'Open Settings', where: 'Everywhere (the server settings, in this window)', defs: { mac: 'Mod+,', other: 'Mod+,' }, editable: true, browserMayTake: true },
+  { id: 'openSettings', label: 'Open Settings', where: 'Everywhere (the server settings, in this window)', defs: { mac: 'Mod+,', other: 'Mod+,' }, editable: true, browserMayTake: 'settings' },
 ];
 /** The actions with their defaults for both sets (defs) and this client's (def). */
 export const KEY_ACTIONS = KEY_ACTION_LIST.map((a) => ({ ...a, def: a.defs[KEY_SET] }));

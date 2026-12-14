@@ -293,6 +293,8 @@ const STRINGS = {
     statusMismatch: "Wrong kind",
     prevConvTab: "Previous Conversation Tab",
     nextConvTab: "Next Conversation Tab",
+    newPromptTab: "New Prompt Tab",
+    reopenPromptTab: "Reopen Closed Prompt Tab",
   },
   zh: {
     about: "关于 {app}",
@@ -581,6 +583,8 @@ const STRINGS = {
     statusMismatch: "类型不符",
     prevConvTab: "上一个对话标签页",
     nextConvTab: "下一个对话标签页",
+    newPromptTab: "新建提示标签页",
+    reopenPromptTab: "重新打开已关闭的提示标签页",
   },
   "zh-Hant": {
     about: "關於 {app}",
@@ -869,6 +873,8 @@ const STRINGS = {
     statusMismatch: "類型不符",
     prevConvTab: "上一個對話分頁",
     nextConvTab: "下一個對話分頁",
+    newPromptTab: "新增提示分頁",
+    reopenPromptTab: "重新開啟已關閉的提示分頁",
   },
   ja: {
     about: "{app} について",
@@ -1157,6 +1163,8 @@ const STRINGS = {
     statusMismatch: "種類が一致しません",
     prevConvTab: "前の会話タブ",
     nextConvTab: "次の会話タブ",
+    newPromptTab: "新しいプロンプトタブ",
+    reopenPromptTab: "閉じたプロンプトタブを開き直す",
   },
   fr: {
     about: "À propos de {app}",
@@ -1445,6 +1453,8 @@ const STRINGS = {
     statusMismatch: "Type incorrect",
     prevConvTab: "Onglet de conversation précédent",
     nextConvTab: "Onglet de conversation suivant",
+    newPromptTab: "Nouvel onglet de prompt",
+    reopenPromptTab: "Rouvrir l’onglet de prompt fermé",
   },
   de: {
     about: "Über {app}",
@@ -1733,6 +1743,8 @@ const STRINGS = {
     statusMismatch: "Falsche Art",
     prevConvTab: "Vorheriger Unterhaltungs-Tab",
     nextConvTab: "Nächster Unterhaltungs-Tab",
+    newPromptTab: "Neuer Prompt-Tab",
+    reopenPromptTab: "Geschlossenen Prompt-Tab wieder öffnen",
   },
 };
 

@@ -111,6 +111,7 @@ Im Modus **Prüfen** listet **Weitere Änderungen** alle Änderungen der Runde a
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | Das Wort unter dem Zeiger in einem Notiz-Zitat | Den Code an diesem Wort direkt bearbeiten, auch wenn das Eingabefeld den Fokus hat |
 | ⌘⌃A / ⌘⌃S (Cmd+Control+A / S) | Alt+Shift+A / S | Dokument-Tabs, oder Entwurfs-Tabs, wenn der Agentenbereich den Fokus hat | Vorheriger / nächster Tab |
 | ⌘⌃⌥A / ⌘⌃⌥S (Cmd+Control+Option+A / S) | Alt+Shift+1 / 2 | Agentenbereich | Vorheriger / nächster Unterhaltungs-Tab (auch Strg+Tab / Strg+Shift+Tab, wenn die Unterhaltung den Fokus hat) |
+| ⌘T / ⌘⇧T (Cmd+T / Cmd+Shift+T) | Strg+T / Strg+Shift+T | Überall (der Agentenbereich öffnet sich bei Bedarf); in der Desktop-App, da Browser diese Tasten belegen | Neuer Entwurfs-Tab / zuletzt geschlossenen Entwurf wieder öffnen |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V (Cmd+Control+X / C / V) | Alt+Shift+X / C / V | TeX-, Markdown- und HTML-Tabs | Quelltext / Vorschau / geteilte Ansicht zeigen |
 | ⌘⌃Z (Cmd+Control+Z) | Alt+Shift+Z | Chatverlauf und Dokument-Reader | Mit der Rückkehrposition tauschen |
 | ⌘⌃E (Cmd+Control+E) | Alt+Shift+E | Dokumentbereich | Dokument-Vollbild ein/aus |

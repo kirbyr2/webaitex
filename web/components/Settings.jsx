@@ -35,6 +35,13 @@ const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
 const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
 const ENGINES = [['project', 'Use project engine'], ['pdflatex', 'pdfLaTeX'], ['xelatex', 'XeLaTeX'], ['lualatex', 'LuaLaTeX']];
 
+/** What a browser does with an action's key, for the note under it (update30: per shortcut). */
+function browserTakes(what) {
+  if (what === 'newTab') return t('May be taken by the browser: Chrome and Safari use this key to open a new tab. It always works in the desktop app.');
+  if (what === 'reopenTab') return t('May be taken by the browser: Chrome and Safari use this key to reopen a closed tab. It always works in the desktop app.');
+  return t('May be taken by the browser: Chrome and Safari use this key for their own settings. It always works in the desktop app.');
+}
+
 function fmt(ms) { return ms ? new Date(ms).toLocaleString() : '—'; }
 
 const go = (page) => setState({ settingsPage: page, settingsAnchor: null });
@@ -352,7 +359,7 @@ function ShortcutRow({ action }) {
       </button>
       <button class="btn small" data-action="key-none" disabled={cur === null && !pending} title={t('No keyboard shortcut for this action')} onClick={() => { setPending(null); save(''); }}>{t('None')}</button>
       <button class="btn small" disabled={cur === action.def && !pending} onClick={() => { setPending(null); save(null); }}>{t('Restore default')}</button>
-      {action.browserMayTake && !desktop && <div class="muted small" data-note="browser-may-take">{t('May be taken by the browser: Chrome and Safari use this key for their own settings. It always works in the desktop app.')}</div>}
+      {action.browserMayTake && !desktop && <div class="muted small" data-note="browser-may-take">{browserTakes(action.browserMayTake)}</div>}
       {conflict && <div class="warn-text small" role="alert">{t('{k} is already used for {a}. Choose another combination.', { k: keyLabel(pending), a: conflict })}</div>}
     </div>
   );

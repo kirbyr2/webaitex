@@ -2633,8 +2633,8 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .panel-body.tree { position: relative; }
 .tree-drop-box { position: absolute; left: 3px; right: 3px; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 9%, transparent); pointer-events: none; z-index: 3; }
 .tree-drop-box.no { border-color: var(--muted); background: color-mix(in srgb, var(--muted) 10%, transparent); }
-.tree-drop-label { position: absolute; top: 3px; right: 6px; max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 6px; background: var(--accent); color: var(--c-button-on-text); }
-.tree-drop-box.no .tree-drop-label { background: var(--muted); color: var(--bg); }
+.tree-drop-label { position: absolute; top: 3px; right: 9px; z-index: 4; pointer-events: none; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 6px; background: var(--accent); color: var(--c-button-on-text); }
+.tree-drop-label.no { background: var(--muted); color: var(--bg); }
 .tree-row.drag-src { opacity: .45; }
 /* Phones (update29): the page never zooms (double-tap: touch-action; pinch: mobile/viewport.js), fields use
    16px text so iOS doesn't zoom into them, and the interface takes the visible area above the keyboard. */
@@ -2673,3 +2673,24 @@ html.phone .mobile-app { top: var(--vv-top, 0px); bottom: auto; height: var(--vv
 ::highlight(md-note-dim) { background-color: color-mix(in srgb, var(--accent) 12%, transparent); }
 .cm-note-other { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .cm-note-num { display: inline-grid; place-items: center; min-width: 16px; height: 16px; margin-right: 4px; padding: 0 3px; border-radius: 8px; color: var(--c-button-on-text); font-size: 10.5px; font-weight: 700; cursor: pointer; vertical-align: 1px; }
+/* macOS full screen (update30): the title bar's room goes to the workspace; the pointer at the top edge brings it back over the page. */
+body.has-titlebar.titlebar-fullscreen #app { height: 100%; margin-top: 0; }
+body.has-titlebar.titlebar-fullscreen .notify-stack { top: 10px; }
+body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
+body.titlebar-fullscreen .app-titlebar { transform: translateY(-100%); transition: transform .16s ease; box-shadow: none; }
+body.titlebar-fullscreen .app-titlebar.revealed { transform: none; box-shadow: var(--shadow); }
+/* The chat's navigation rail (update30): floats on the right, beside the scroll bar; the messages keep their width. */
+.chat-nav-btn { position: absolute; right: 56px; bottom: 15px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); background: var(--bg-soft); color: var(--text); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 2px 8px var(--c-chat-arrow-shadow); z-index: 5; padding: 0; }
+.chat-nav-btn:hover { background: var(--bg-sunken); }
+.chat-nav-btn.on { background: var(--accent); border-color: var(--accent); color: var(--c-button-on-text); }
+.chat-rail-wrap { position: absolute; top: 10px; bottom: 56px; right: 12px; width: 18px; z-index: 6; pointer-events: none; }
+.chat-rail { position: absolute; inset: 0; pointer-events: auto; cursor: pointer; border-radius: 9px; background: color-mix(in srgb, var(--bg-soft) 82%, transparent); box-shadow: 0 1px 6px var(--c-chat-arrow-shadow); touch-action: none; }
+.chat-rail-mark { position: absolute; left: 5px; width: 8px; height: 2px; border-radius: 1px; transform: translateY(-50%); background: var(--muted); opacity: .65; pointer-events: none; }
+.chat-rail-mark.hover { opacity: 1; background: var(--text); }
+.chat-rail-mark.current { left: 3px; width: 12px; height: 3px; opacity: 1; background: var(--accent); }
+.chat-rail-pointer { position: absolute; left: 1px; right: 1px; height: 0; border-top: 1px solid var(--accent); pointer-events: none; }
+.chat-rail-preview { position: absolute; right: 26px; width: min(300px, calc(100vw - 80px)); transform: translateY(-50%); pointer-events: auto; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font: inherit; font-size: 12.5px; cursor: pointer; }
+.chat-rail-meta { color: var(--muted); font-size: 11.5px; }
+.chat-rail-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+.mobile-app .chat-rail-wrap { width: 14px; right: 4px; }
+.mobile-app .chat-rail-preview { right: 22px; }

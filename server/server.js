@@ -898,7 +898,23 @@ async function cleanTrashes() {
 }
 
 // Before deleting: the project configuration files among the paths (update29), to explain them first.
-route('POST', '/api/fs/delete-check', async ({ body }) => configFilesIn(pathList(body.paths)));
+// Retryable request failures a page saw (update30): one service-log line each, to find why first requests fail.
+const LOG_FIELD = (v, n = 120) => String(v == null ? '' : v).replace(/[\r\n\t]+/g, ' ').slice(0, n);
+route('POST', '/api/client-log/retries', async ({ body }) => {
+  const list = Array.isArray(body.entries) ? body.entries.slice(0, 200) : [];
+  for (const e of list) {
+    if (!e || typeof e !== 'object') continue;
+    const at = Number.isFinite(e.at) ? new Date(e.at).toISOString() : '?';
+    console.warn(`WebAiTeX client: retryable failure ${LOG_FIELD(e.method, 8)} ${LOG_FIELD(e.path, 200)} ${LOG_FIELD(e.status, 16)} on attempt ${LOG_FIELD(e.attempt, 2)} after ${Number.isFinite(e.ms) ? Math.round(e.ms) : '?'} ms at ${at} (${LOG_FIELD(e.client, 10)}): ${LOG_FIELD(e.outcome, 40)}`);
+  }
+  return { logged: list.length };
+});
+
+// The repository browser lists no .gitignore (it never deletes one on its own; update30): the other files are explained.
+route('POST', '/api/fs/delete-check', async ({ body }) => {
+  const r = await configFilesIn(pathList(body.paths));
+  return { ...r, found: r.found.filter((f) => f.kind !== 'gitignore') };
+});
 route('POST', '/api/fs/delete', async ({ body }) => {
   const r = await fsops.removeEntries(pathList(body.paths), (p) => trashOrRemove(p, { permanent: body.permanent === true }));
   for (const p of r.removed) shares.revokeForPath(p);
@@ -1260,7 +1276,8 @@ function repoStateSummary(repo) {
   const ws = exists && readJson(path.join(dir, 'workspace.json'));
   if (ws && ws.draftStore) {
     const store = normalizeStore(ws.draftStore);
-    drafts = Object.keys(store.drafts).filter((id) => !draftIsEmpty(store, id)).length;
+    const closed = new Set((store.closed || []).map((c) => c.id));
+    drafts = Object.keys(store.drafts).filter((id) => !closed.has(id) && !draftIsEmpty(store, id)).length;
   }
   let unreviewed = 0;
   let temDirs = [];
@@ -1532,13 +1549,13 @@ route('GET', '/api/agents/session', async ({ url }) => {
     around: page === 'around' ? q(url, 'target') : null,
     aroundSeq: page === 'around' && q(url, 'seq') ? q(url, 'seq') : null,
     limit: q(url, 'limit') || convpage.BATCH,
-    ...(q(url, 'context') ? { context: Math.max(1, Math.min(60, Number(q(url, 'context')) || 6)) } : {}),
   });
   const imageUrl = (seq) => (p) => `/api/agents/session/image?${new URLSearchParams({ agent, id, seq: String(seq), path: p })}`;
-  // Every message's estimated height (update29): the chat reserves the space of those not loaded.
-  const heights = convpage.estimatedHeights(full);
-  const { messages: _all, heights: _h, ...rest } = full;
-  return { ...rest, ...sl, heights, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
+  // The navigation rail's index (update30): sent unless the page already has this many entries (railHave).
+  const index = convpage.userIndex(full);
+  const rail = q(url, 'railHave') === String(index.length) ? {} : { rail: index };
+  const { messages: _all, userIndex: _u, userIndexOf: _o, ...rest } = full;
+  return { ...rest, ...sl, ...rail, railCount: index.length, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
 });
 // An image of a batch, on demand (cached by the browser).
 route('GET', '/api/agents/session/image', async ({ url, res }) => {

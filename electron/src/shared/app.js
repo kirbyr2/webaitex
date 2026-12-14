@@ -412,6 +412,8 @@ function createApp() {
     // The window list (macOS Window and Dock menus) shows the repository and server, not the page title.
     win.on('page-title-updated', (ev) => ev.preventDefault());
     win.on('focus', () => { registry.touch(id); rebuildMenu(); });
+    // macOS full screen hides the page's title bar until the pointer reaches the top edge (update30).
+    for (const ev of ['enter-full-screen', 'leave-full-screen']) win.on(ev, () => { try { win.webContents.send('desktop:title-changed'); } catch { /* loading */ } });
     background.attach(win);
     // A new page (reload, the server list) asks for pending opens again once it is ready.
     win.webContents.on('did-start-navigation', (e, _url, isSameDocument, isMainFrame) => {
@@ -725,10 +727,13 @@ function createApp() {
   // ---- the title bar the page draws (update28)
   const titleInfo = (e) => {
     const s = e && server(e.serverId);
+    let fullScreen = false;
+    try { fullScreen = !!(e && e.win && e.win.isFullScreen()); } catch { /* gone */ }
     const r = e && reports.get(e.id);
     const repo = r && r.repo && !r.repo.directoryOnly ? r.repo.name : null;
     return {
       platform: titleBarStyle(),
+      fullScreen,
       repo, appName: APP_NAME,
       server: s ? { id: s.id, display: display(s.id), kind: s.kind, run: !!s.run, phase: s.run ? runner.phase(s.id) : null, attached: s.run ? runner.attached(s.id) : false } : null,
       servers: servers.list().map((x) => ({ id: x.id, display: display(x.id), kind: x.kind, current: !!(s && x.id === s.id) })),

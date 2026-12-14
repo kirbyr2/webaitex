@@ -19,7 +19,7 @@ import { noteColor } from '../pdf/PdfViewer.jsx';
 import { renderMarkdown } from '../markdown.js';
 import { ChatHistory } from './ChatHistory.jsx';
 import { DraftStrip } from './DraftStrip.jsx';
-import { removeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
+import { closeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
 import { UserMessage, AssistantMessage, RetryDialog, messageImages, FileRefMarkdown } from './ChatMessages.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
 import { useReplyGestures, ReplyMarkers } from '../replynotes.jsx';
@@ -37,6 +37,7 @@ import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
 import { layoutTabs } from '../tabfit.js';
 import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
+import { railEntries } from '../chatrail.js';
 
 
 function timeAgo(ms) {
@@ -640,16 +641,6 @@ function replyModel(msgs, k, chat) {
   return (chat.native && chat.native.model) || null;
 }
 
-/**
- * Delete current draft (the menus and the preview window): asks first, and
- * deletes only after Delete; Cancel, Escape or a click outside keep the draft.
- */
-async function confirmRemoveDraft(id) {
-  const ok = await confirmDialog(t('Delete current draft'), t('Delete this draft and everything in it? This cannot be undone.'), { okLabel: t('Delete') });
-  if (ok !== true || !storeOf().order.includes(id)) return false;
-  removeDraft(id);
-  return true;
-}
 
 /**
  * The agent's conversation tabs (update28, update29): the only row at the top
@@ -739,7 +730,6 @@ export function AgentPanel({ agent }) {
   const draftId = useStore((s) => activeDraftId(s));
   const draft = useStore((s) => getDraft(s));
   const draftCount = useStore((s) => storeOf(s).order.length);
-  const closing = useStore((s) => s.draftClose || null);
   const auth = useStore((s) => s.agentAuth && s.agentAuth[agent]);
   const scope = useStore((s) => s.repo?.directoryOnly ? 'repo' : s.sessionScope || 'repo');
   const [sessions, setSessions] = useState(null);
@@ -916,7 +906,8 @@ export function AgentPanel({ agent }) {
       // The Goal submenu: the native goal's state and the agent's own operations (also during execution).
       { label: t('Goal'), action: 'goal', openAt: (at) => openGoalMenu(at, agent) },
       { label: t('Task notification settings…'), action: 'task-settings', disabled: !running, title: running ? undefined : t('Available while a task runs in this conversation'), onClick: () => openTaskSettings(agent, sessionId) },
-      { label: t('Delete current draft'), action: 'delete-draft', onClick: () => confirmRemoveDraft(activeDraftId()) },
+      // Closes at once, without asking (update30): Reopen in its notice, or Reopen closed tab, brings it back.
+      { label: t('Delete current draft'), action: 'delete-draft', onClick: () => closeDraft(activeDraftId()) },
     ];
     if (storeOf().order.length > 1) {
       items.push({ label: t('Merge into another draft'), action: 'merge', disabled: !targets.length, title: targets.length ? undefined : t('No other draft holds anything'),
@@ -948,12 +939,10 @@ export function AgentPanel({ agent }) {
   const paging = sessionId && chat ? {
     start: chat.start || 0, bottomCollapsed: !!chat.bottomCollapsed,
     loadingOlder: !!chat.loadingOlder, olderError: chat.olderError || null, loadingNewer: !!chat.loadingNewer, newerError: chat.newerError || null,
-    olderVersion: chat.olderVersion || 0, newerVersion: chat.newerVersion || 0, jumpVersion: chat.jumpVersion || 0,
-    // The whole conversation's scroll space (update29): its length, the window, every message's estimated height.
-    end: chat.end != null ? chat.end : (chat.total || 0), total: chat.total || 0, est: chat.est || null, chatKey: chatKey(agent, sessionId),
+    olderVersion: chat.olderVersion || 0, jumpVersion: chat.jumpVersion || 0,
+    // The navigation rail (update30): the server's index of user messages and those sent since; open per tab.
+    rail: railEntries(chat.rail, msgs), railKey: chatKey(agent, sessionId), sentCount: chat.sentCount || 0,
     onOlder: () => loadOlder(agent, sessionId), onNewer: () => loadNewer(agent, sessionId), onLatest: () => jumpToLatest(agent, sessionId),
-    // A place in the conversation away from the loaded part (a dragged scroll bar released, or a long scroll): the batch around it.
-    onSettle: (seq) => loadAround(agent, sessionId, { seq, context: 20 }),
     onTrim: () => trimChatTop(agent, sessionId),
     search: (q) => api.get('/api/agents/session/search', { agent, id: sessionId, q }),
     // A match: its message, loaded around it first when it is outside the window.
@@ -1097,11 +1086,7 @@ export function AgentPanel({ agent }) {
       </div>
       {preview && <PreviewDialog agent={agent} cwd={(chat && chat.cwd) || repo.path} onClose={() => setPreview(false)}
         onSend={() => { setPreview(false); doSend(); }}
-        onDelete={async (id) => { if (await confirmRemoveDraft(id)) setPreview(false); }} />}
-      {closing && closing.id === draftId && <PreviewDialog key={closing.at} agent={agent} cwd={(chat && chat.cwd) || repo.path} title={t('Close this draft?')}
-        onClose={() => setState({ draftClose: null })}
-        onDelete={(id) => removeDraft(id)}
-        onSend={(id) => { setState({ draftClose: null }); doSend(id); }} />}
+        onDelete={(id) => { closeDraft(id); setPreview(false); }} />}
       <RetryDialog />
       <ReleaseSessionDialog />
     </div>

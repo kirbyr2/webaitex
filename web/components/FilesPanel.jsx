@@ -8,6 +8,7 @@ import { uploadAll, MoveDialog } from '../repository-browser/transfer.jsx';
 import { downloadPaths } from '../repository-browser/core.js';
 import { isSystemFile } from '../../shared/sysfiles.js';
 import { TREE_MOVE_MIME, dragGroup, startTreeDrag, endTreeDrag, treeDropProps, topLevel, afterTreeMove, dropTargetOf, dropVerdict, draggedPaths, moveTreeEntries, ours as treeDrag } from '../treemove.js';
+import { dropLabelTop, edgeScrollSpeed } from '../treedrop.js';
 import { fmtTime, useSortRule, sortEntries, sortLabel, openSortMenu } from '../repository-browser/core.js';
 import { openShareDialog } from './ShareDialog.jsx';
 import { rootCheck, linkItems, rootState, outsideTip } from '../links.js';
@@ -164,7 +165,26 @@ const EXPAND_AFTER_MS = 700;
  */
 function useTreeDrop(treeRef) {
   const hover = useRef({ dir: null, timer: 0 });
-  const clear = () => { clearTimeout(hover.current.timer); hover.current = { dir: null, timer: 0 }; if (getState().treeDropBox) setState({ treeDropBox: null }); };
+  // Auto-scroll near the tree's top or bottom edge while dragging (update30): runs while dragover keeps
+  // coming with the pointer at an edge, and stops when it leaves the edge, on a drop or when the drag ends.
+  const edge = useRef({ speed: 0, raf: 0, seen: 0 });
+  const stopEdge = () => { cancelAnimationFrame(edge.current.raf); edge.current = { speed: 0, raf: 0, seen: 0 }; };
+  const runEdge = () => {
+    const tree = treeRef.current;
+    const ed = edge.current;
+    if (!tree || !ed.speed || performance.now() - ed.seen > 200 || !draggedPaths()) { stopEdge(); return; }
+    tree.scrollTop += ed.speed;
+    ed.raf = requestAnimationFrame(runEdge);
+  };
+  const clear = () => { stopEdge(); clearTimeout(hover.current.timer); hover.current = { dir: null, timer: 0 }; if (getState().treeDropBox) setState({ treeDropBox: null }); };
+  // The hint follows the tree's scrolling (by hand or by the edges).
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (!tree) return undefined;
+    const onScroll = () => { const b = getState().treeDropBox; if (b && draggedPaths()) place(b.dir); };
+    tree.addEventListener('scroll', onScroll, { passive: true });
+    return () => { tree.removeEventListener('scroll', onScroll); stopEdge(); };
+  }, []);
   const place = (dir) => {
     const tree = treeRef.current;
     if (!tree) return;
@@ -177,8 +197,10 @@ function useTreeDrop(treeRef) {
     const height = r ? r.height : Math.max(tree.scrollHeight, tree.clientHeight);
     const name = dir === '.' ? `${(getState().repo || {}).name || ''}/` : `${dir.split('/').pop()}/`;
     const label = v.ok ? t('Move to {f}', { f: name }) : v.reason === 'itself' ? t('Can’t move into itself') : v.reason === 'already' ? t('Already in this folder') : '';
+    // The hint at the box's right edge, at its top or at the top of the visible tree, wholly in sight (update30).
+    const labelTop = dropLabelTop({ top, height, scrollTop: tree.scrollTop });
     const cur = getState().treeDropBox;
-    if (!cur || cur.dir !== dir || cur.top !== top || cur.height !== height || cur.ok !== v.ok || cur.label !== label) setState({ treeDropBox: { dir, top, height, ok: v.ok, label } });
+    if (!cur || cur.dir !== dir || cur.top !== top || cur.height !== height || cur.ok !== v.ok || cur.label !== label || cur.labelTop !== labelTop) setState({ treeDropBox: { dir, top, height, ok: v.ok, label, labelTop } });
     return v;
   };
   const onDragOver = (e) => {
@@ -186,6 +208,12 @@ function useTreeDrop(treeRef) {
     e.stopPropagation();
     const dir = dropTargetOf(e.target);
     const v = place(dir) || { ok: false };
+    const tr = treeRef.current && treeRef.current.getBoundingClientRect();
+    const speed = tr ? edgeScrollSpeed(e.clientY, tr.top, tr.bottom) : 0;
+    edge.current.speed = speed;
+    edge.current.seen = performance.now();
+    if (speed && !edge.current.raf) edge.current.raf = requestAnimationFrame(runEdge);
+    if (!speed) stopEdge();
     if (v.ok) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } else { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; }
     // A collapsed folder under the pointer opens after a moment, so the drag can go deeper.
     if (hover.current.dir !== dir) {
@@ -218,9 +246,10 @@ function TreeDropBox() {
   const b = useStore((s) => s.treeDropBox || null);
   if (!b) return null;
   return (
-    <div class={`tree-drop-box${b.ok ? '' : ' no'}`} data-tree-drop-box={b.dir} data-drop-ok={b.ok ? 'yes' : 'no'} style={{ top: `${b.top}px`, height: `${b.height}px` }} aria-hidden="true">
-      {b.label && <span class="tree-drop-label" data-tree-drop-label>{b.label}</span>}
-    </div>
+    <>
+      <div class={`tree-drop-box${b.ok ? '' : ' no'}`} data-tree-drop-box={b.dir} data-drop-ok={b.ok ? 'yes' : 'no'} style={{ top: `${b.top}px`, height: `${b.height}px` }} aria-hidden="true" />
+      {b.label && <span class={`tree-drop-label${b.ok ? '' : ' no'}`} data-tree-drop-label style={{ top: `${b.labelTop}px` }} aria-hidden="true">{b.label}</span>}
+    </>
   );
 }
 

@@ -111,6 +111,7 @@ En mode **Relecture**, **Autres modifications** présente toutes les modificatio
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | Le mot sous le pointeur dans une citation de Note | Modifier le code sur place à ce mot, même si la zone de saisie a le focus |
 | ⌘⌃A / ⌘⌃S (Cmd+Control+A / S) | Alt+Maj+A / S | Onglets de documents, ou onglets de brouillons quand le panneau de l’agent a le focus | Onglet précédent / suivant |
 | ⌘⌃⌥A / ⌘⌃⌥S (Cmd+Control+Option+A / S) | Alt+Maj+1 / 2 | Panneau de l’agent | Onglet de conversation précédent / suivant (aussi Ctrl+Tab / Ctrl+Maj+Tab quand la conversation a le focus) |
+| ⌘T / ⌘⇧T (Cmd+T / Cmd+Maj+T) | Ctrl+T / Ctrl+Maj+T | Partout (le panneau de l’agent s’ouvre si besoin) ; dans l’application de bureau, les navigateurs gardant ces touches | Nouvel onglet de brouillon / rouvrir le dernier brouillon fermé |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V (Cmd+Control+X / C / V) | Alt+Maj+X / C / V | Onglets TeX, Markdown et HTML | Afficher la source / l’aperçu / la vue fractionnée |
 | ⌘⌃Z (Cmd+Control+Z) | Alt+Maj+Z | Historique du chat et lecteurs de documents | Échanger avec la position de retour |
 | ⌘⌃E (Cmd+Control+E) | Alt+Maj+E | Espace des documents | Activer / quitter le plein écran du document |

@@ -7,8 +7,10 @@ import { t } from '../i18n.js';
 import { keyBinding, matchesKey, keyLabel } from '../prefs.js';
 import { lastZone } from '../focuszone.js';
 import { findRanges, showHighlights, scrollRangeIntoView } from '../domfind.js';
-import { IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconClose } from './icons.jsx';
-import { measuredOf, spaceOf, seqAtOffset, viewPlace } from '../chatspace.js';
+import { IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconClose, IconOutline } from './icons.jsx';
+import { ChatRail } from './ChatRail.jsx';
+import { RAIL_MIN_USERS, currentEntry } from '../chatrail.js';
+import { useStore, setState, getState } from '../store.js';
 
 const BOTTOM_PX = 24;
 const UP_SHOW_MS = 8000;
@@ -86,25 +88,20 @@ function ChatFind({ listRef, onClose, focusAt, version, search, goTo }) {
   );
 }
 
-const GAP_PX = 10; // .messages' gap between messages
-const SETTLE_MS = 220; // a scroll deep into the placeholders settles
-const DRAG_PAUSE_MS = 350; // a dragged scroll bar that pauses
+const NEAR_TOP_PX = 300;
 
 /**
- * paging (update28): { start, end, total, est, chatKey, bottomCollapsed,
- * loadingOlder, olderError, loadingNewer, newerError, olderVersion,
- * newerVersion, jumpVersion, onOlder, onNewer, onLatest, onSettle, onTrim,
- * search, goTo }: the batch above loads near the top (the reading position
- * stays), the batch below near the bottom after a jump, and Jump to the
- * latest message goes straight to the latest batch.
+ * paging (update28): { start, bottomCollapsed, loadingOlder, olderError,
+ * loadingNewer, newerError, olderVersion, jumpVersion, onOlder, onNewer,
+ * onLatest, onTrim, search, goTo }: the batch above loads near the top (the
+ * reading position stays), the batch below near the bottom after a jump, and
+ * Jump to the latest message goes straight to the latest batch.
  *
- * The scroll bar stands for the whole conversation (update29): the messages
- * not loaded keep their space as light placeholders (measured heights where
- * known, else the server's estimates). The next batch loads about a screen
- * before the placeholders come into view; a place deep inside them (the
- * scroll bar dragged there and released or paused, or a long jump of the
- * view) loads the batch around it, the pages between skipped, and nothing
- * loads while the scroll bar is being dragged.
+ * The navigation rail (update30): paging.rail (the user messages, from the
+ * server's index) and paging.railKey (this conversation tab). Reading back in
+ * a conversation of more than RAIL_MIN_USERS user messages, a button beside
+ * Jump to the latest message opens it; it stays open in this tab until the
+ * button or Esc closes it, or a message is sent from the bottom.
  */
 export function ChatHistory({ agent, chatId, listRef, version, children, onCopy, paging = null }) {
   const atBottom = useRef(true);
@@ -114,6 +111,11 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const [phase, setPhase] = useState('shown'); // Up arrow: shown → fading → hidden
   const timers = useRef([]);
   const [find, setFind] = useState(null); // focusAt while the find bar is open
+  const rail = (paging && paging.rail) || [];
+  const railKey = paging && paging.railKey;
+  const railOpen = useStore((s) => !!(railKey && (s.chatRails || {})[railKey]));
+  const setRail = (on) => { if (railKey) setState((s) => ({ chatRails: { ...(s.chatRails || {}), [railKey]: on } })); };
+  const [readSeq, setReadSeq] = useState(null); // the message at the top of the view (the turn being read)
 
   const clearTimers = () => { timers.current.forEach(clearTimeout); timers.current = []; };
   const startUpTimers = () => {
@@ -157,89 +159,30 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     const first = [...el.querySelectorAll(':scope > .msg[data-seq]')].find((m) => m.getBoundingClientRect().bottom > top + 1);
     return first ? { seq: first.dataset.seq, offset: first.getBoundingClientRect().top - top } : null;
   };
-  const topSpace = useRef(null);
-  const bottomSpace = useRef(null);
-  const dragging = useRef(false); // the scroll bar is held
-  const settleTimer = useRef(0);
-  const pendingPlace = useRef(null); // { seq, into, offset }: where the view goes once its batch is loaded
-  const settling = useRef(false);
-  const place = (el) => {
-    const t0 = topSpace.current ? topSpace.current.offsetTop + topSpace.current.offsetHeight : 0;
-    const b0 = bottomSpace.current ? bottomSpace.current.offsetTop : el.scrollHeight;
-    return viewPlace({ top: el.scrollTop, bottom: el.scrollTop + el.clientHeight, loadedTop: t0, loadedBottom: b0, margin: el.clientHeight, hasTop: !!topSpace.current, hasBottom: !!bottomSpace.current });
-  };
-  // A place deep in the placeholders: the batch around the message there, which then shows where the placeholder was.
-  const settle = async () => {
-    clearTimeout(settleTimer.current);
-    const el = listRef.current;
-    if (!el || !paging || !paging.onSettle || settling.current) return;
-    const where = place(el);
-    if (where !== 'deep-top' && where !== 'deep-bottom') { edges(el); return; }
-    const probe = el.scrollTop + el.clientHeight * 0.3;
-    let conv;
-    if (where === 'deep-top') conv = probe - (topSpace.current ? topSpace.current.offsetTop : 0);
-    else conv = spaceOf(0, paging.end, paging.est, measuredOf(paging.chatKey)) + (probe - bottomSpace.current.offsetTop);
-    const at = seqAtOffset(Math.max(0, conv), paging.total, paging.est, measuredOf(paging.chatKey));
-    pendingPlace.current = { ...at, offset: probe - el.scrollTop };
-    settling.current = true;
-    try { await paging.onSettle(at.seq); } catch { pendingPlace.current = null; } finally { settling.current = false; }
-  };
   const edges = (el, dir = 0) => {
-    if (!paging || dragging.current) return;
-    const where = place(el);
-    if (where === 'deep-top' || where === 'deep-bottom') {
-      clearTimeout(settleTimer.current);
-      settleTimer.current = setTimeout(settle, SETTLE_MS);
-      return;
-    }
-    // The start of a list that doesn't scroll yet counts as near the top.
-    const nearTop = where === 'near-top' || el.scrollTop < 2;
-    const nearEnd = where === 'near-bottom' || el.scrollHeight - el.scrollTop - el.clientHeight < 2;
+    if (!paging) return;
+    const nearTop = el.scrollTop < NEAR_TOP_PX;
+    const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_TOP_PX;
     if (dir <= 0 && nearTop && paging.start > 0 && !paging.loadingOlder && !paging.olderError) {
       anchor.current = readAnchor(el);
       paging.onOlder();
     }
-    if (dir >= 0 && nearEnd && paging.bottomCollapsed && !paging.loadingNewer && !paging.newerError) {
-      anchor.current = readAnchor(el);
-      paging.onNewer();
-    }
+    if (dir >= 0 && nearEnd && paging.bottomCollapsed && !paging.loadingNewer && !paging.newerError) paging.onNewer();
   };
-  // The scroll bar held: nothing loads until it is released or pauses there.
-  const onBarDown = (e) => {
-    const el = listRef.current;
-    if (!el || e.target !== el) return;
-    markIntent();
-    if (e.offsetX < el.clientWidth) return;
-    dragging.current = true;
-    const up = () => {
-      window.removeEventListener('pointerup', up, true);
-      window.removeEventListener('pointercancel', up, true);
-      dragging.current = false;
-      markIntent();
-      clearTimeout(settleTimer.current);
-      if (listRef.current) edges(listRef.current);
-    };
-    window.addEventListener('pointerup', up, true);
-    window.addEventListener('pointercancel', up, true);
-  };
-  useEffect(() => () => clearTimeout(settleTimer.current), []);
   // A wheel turned at an edge (also where the list does not scroll yet).
   const onWheel = (e) => { markIntent(); const el = listRef.current; if (el) edges(el, Math.sign(e.deltaY)); };
   const onScroll = () => {
     const el = listRef.current;
     if (!el) return;
-    const user = dragging.current || Date.now() - intent.current < 1500;
-    if (!programmatic.current && dragging.current) {
-      // A pause while dragging loads the batch there; the layout doesn't change before.
-      clearTimeout(settleTimer.current);
-      settleTimer.current = setTimeout(() => { if (dragging.current) settle(); }, DRAG_PAUSE_MS);
-    } else if (!programmatic.current && user) edges(el);
+    const user = Date.now() - intent.current < 1500;
+    if (!programmatic.current && user) edges(el);
     // At the end, content that grows (a message settling at its height, the browser keeping its place)
     // does not leave it: only the reader's own scrolling, or a jump elsewhere, does.
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (atBottom.current && !user && !programmatic.current && gap < 300 && !(paging && paging.bottomCollapsed)) { scrollTo(el.scrollHeight); return; }
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_PX && !(paging && paging.bottomCollapsed);
     atBottom.current = bottom;
+    if (railOpen) { const a = readAnchor(el); setReadSeq(a ? Number(a.seq) : null); }
     setDown(!bottom);
     // Scrolling away by hand forgets the remembered position.
     if (!bottom && !programmatic.current) setSaved(null);
@@ -255,32 +198,12 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     programmatic.current = true;
     el.scrollTop += (m.getBoundingClientRect().top - el.getBoundingClientRect().top) - a.offset;
     requestAnimationFrame(() => { programmatic.current = false; });
-  }, [paging && paging.olderVersion, paging && paging.newerVersion]);
-  // Measured heights are remembered (update29): a part shown again, or left again, keeps its length.
-  const measure = (el) => {
-    if (!paging || !paging.chatKey) return;
-    const m = measuredOf(paging.chatKey);
-    for (const c of el.querySelectorAll(':scope > .msg[data-seq]')) { const h = c.offsetHeight; if (h) m.set(Number(c.dataset.seq), h + GAP_PX); }
-  };
-  useLayoutEffect(() => { if (listRef.current) measure(listRef.current); });
-  // After a settle load: the message that was at the place shows there.
-  useLayoutEffect(() => {
-    const el = listRef.current;
-    const p = pendingPlace.current;
-    if (!el || !p) return;
-    pendingPlace.current = null;
-    const m = el.querySelector(`:scope > .msg[data-seq="${p.seq}"]`);
-    if (!m) return;
-    programmatic.current = true;
-    el.scrollTop = Math.max(0, m.offsetTop + Math.min(p.into, m.offsetHeight) - p.offset);
-    requestAnimationFrame(() => { programmatic.current = false; });
-  }, [paging && paging.jumpVersion]);
+  }, [paging && paging.olderVersion]);
   // At the end, it stays there while what is shown grows without a scroll (a message settling at its height).
   useEffect(() => {
     const el = listRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(() => {
-      measure(el);
       if (!atBottom.current || (paging && paging.bottomCollapsed)) return;
       if (el.scrollHeight - el.scrollTop - el.clientHeight > 2) scrollTo(el.scrollHeight);
     });
@@ -296,6 +219,31 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     atBottom.current = false;
     setDown(true);
   }, [paging && paging.jumpVersion]);
+
+  // A message sent from the bottom closes the rail (until it is opened again while reading back).
+  const sent = paging ? paging.sentCount || 0 : 0;
+  const sentBefore = useRef(sent);
+  useEffect(() => { if (sent !== sentBefore.current) { sentBefore.current = sent; if (railOpen && atBottom.current) setRail(false); } }, [sent]);
+  useEffect(() => { if (railOpen && listRef.current) { const a = readAnchor(listRef.current); setReadSeq(a ? Number(a.seq) : null); } }, [railOpen, paging && paging.jumpVersion, paging && paging.olderVersion]);
+  // A mark: the batch around its message only (when not loaded), then the message, highlighted.
+  const railJump = async (i) => {
+    const e = rail[i];
+    const el = listRef.current;
+    if (!e || !el || !paging) return;
+    let m = e.seq != null ? el.querySelector(`:scope > .msg[data-seq="${e.seq}"]`) : e.id ? el.querySelector(`:scope > .msg[data-msg-id="${CSS.escape(e.id)}"]`) : null;
+    if (!m && e.seq != null) m = await paging.goTo({ seq: e.seq });
+    if (!m) return;
+    markIntent();
+    programmatic.current = true;
+    m.scrollIntoView({ block: 'start' });
+    requestAnimationFrame(() => { programmatic.current = false; });
+    const l = listRef.current;
+    atBottom.current = !!l && l.scrollHeight - l.scrollTop - l.clientHeight < BOTTOM_PX && !paging.bottomCollapsed;
+    setDown(!atBottom.current);
+    setReadSeq(e.seq != null ? e.seq : null);
+    m.classList.add('flash');
+    setTimeout(() => m.classList.remove('flash'), 1600);
+  };
 
   // A different conversation opens at its end.
   useEffect(() => {
@@ -367,29 +315,38 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   return (
     <div class={`messages-wrap agent-${agent}`} data-agent={agent}>
       {find && paging && <ChatFind listRef={listRef} focusAt={find} version={version} search={paging.search} goTo={paging.goTo} onClose={() => setFind(null)} />}
-      <div class="messages" ref={listRef} onCopy={onCopy} onScroll={onScroll} onWheel={onWheel} onTouchMove={markIntent} onPointerDown={onBarDown}
+      <div class="messages" ref={listRef} onCopy={onCopy} onScroll={onScroll} onWheel={onWheel} onTouchMove={markIntent} onPointerDown={(e) => { if (e.target === e.currentTarget) markIntent(); /* the scroll bar */ }}
         onKeyDown={(e) => { if (/^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(e.key)) markIntent(); }}>
         {paging && paging.start > 0 && (
-          <div class="history-edge history-space top" data-history-edge="top" ref={topSpace} aria-hidden={paging.olderError ? undefined : 'true'}
-            style={{ height: `${Math.max(40, spaceOf(0, paging.start, paging.est, measuredOf(paging.chatKey)) - GAP_PX)}px` }}>
+          <div class="history-edge top" data-history-edge="top">
             {paging.olderError
               ? <span class="small bad">{t('Earlier messages could not be loaded.')} <button class="linkish" data-action="retry-older" onClick={() => paging.onOlder()}>{t('Retry')}</button></span>
-              : paging.loadingOlder ? <span class="muted small">{t('Loading earlier messages…')}</span> : null}
+              : <span class="muted small">{paging.loadingOlder ? t('Loading earlier messages…') : t('Scroll up for earlier messages')}</span>}
           </div>
         )}
         {children}
         {paging && paging.bottomCollapsed && (
-          <div class="history-edge history-space bottom" data-history-edge="bottom" ref={bottomSpace} aria-hidden={paging.newerError ? undefined : 'true'}
-            style={{ height: `${Math.max(40, spaceOf(paging.end, paging.total, paging.est, measuredOf(paging.chatKey)) - GAP_PX)}px` }}>
+          <div class="history-edge bottom" data-history-edge="bottom">
             {paging.newerError
               ? <span class="small bad">{t('Later messages could not be loaded.')} <button class="linkish" onClick={() => paging.onNewer()}>{t('Retry')}</button></span>
-              : paging.loadingNewer ? <span class="muted small">{t('Loading later messages…')}</span> : null}
+              : <span class="muted small">{paging.loadingNewer ? t('Loading later messages…') : t('Scroll down for later messages')}</span>}
           </div>
         )}
       </div>
       {(down || (paging && paging.bottomCollapsed)) && (
         <button class="chat-arrow down" data-chat-arrow="down" title={t('Jump to the latest message ({k} swaps back)', { k: key })} aria-label={t('Jump to the latest message')} onClick={jumpDown}>
           <IconArrowDown size={16} />
+        </button>
+      )}
+      {railOpen && rail.length > RAIL_MIN_USERS && (
+        <ChatRail key={railKey} entries={rail} current={currentEntry(rail, readSeq)} onJump={railJump} onClose={() => setRail(false)} />
+      )}
+      {(down || (paging && paging.bottomCollapsed)) && rail.length > RAIL_MIN_USERS && (
+        <button class={`chat-nav-btn${railOpen ? ' on' : ''}`} data-action="chat-rail" aria-pressed={railOpen ? 'true' : 'false'}
+          title={railOpen ? t('Close the message navigation (Esc)') : t('Navigate the messages of this conversation')}
+          aria-label={railOpen ? t('Close the message navigation') : t('Navigate the messages of this conversation')}
+          onClick={() => setRail(!railOpen)}>
+          <IconOutline size={15} />
         </button>
       )}
       {showUp && (

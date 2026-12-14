@@ -7,7 +7,7 @@
 import { getState } from './store.js';
 import { targetTab } from './shortcuts.js';
 import { stepDocumentTab, switchView, stepConversationTab } from './actions.js';
-import { stepDraftTab } from './drafts.js';
+import { stepDraftTab, newDraftTab, reopenDraftTab, canReopenDraft } from './drafts.js';
 import { hasReturn, swapReturn } from './returnpos.js';
 import { printability } from './printdoc.js';
 import { printTab } from './print.js';
@@ -25,6 +25,8 @@ runners.set('prevTab', () => stepDocumentTab(-1));
 runners.set('nextTab', () => stepDocumentTab(1));
 runners.set('prevPromptTab', () => stepDraftTab(-1));
 runners.set('nextPromptTab', () => stepDraftTab(1));
+runners.set('newPromptTab', () => newDraftTab());
+runners.set('reopenPromptTab', () => reopenDraftTab());
 runners.set('prevConvTab', () => stepConversationTab(-1));
 runners.set('nextConvTab', () => stepConversationTab(1));
 for (const [id, view] of [['viewSource', 'source'], ['viewPreview', 'preview'], ['viewSplit', 'split']]) {
@@ -69,6 +71,9 @@ export function availableActions(s = getState()) {
     nextTab: signedIn && !!repo && tabs.length > 0,
     prevPromptTab: signedIn && !!repo && agentPanel,
     nextPromptTab: signedIn && !!repo && agentPanel,
+    // ⌘T / ⌘⇧T switch to an agent panel themselves (update30).
+    newPromptTab: signedIn && !!s.repo,
+    reopenPromptTab: signedIn && !!s.repo && canReopenDraft(s),
     prevConvTab: signedIn && !!repo && agentPanel,
     nextConvTab: signedIn && !!repo && agentPanel,
     save: signedIn && !!tab && ['paper', 'markdown'].includes(tab.type),

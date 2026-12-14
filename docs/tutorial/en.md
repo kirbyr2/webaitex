@@ -84,7 +84,7 @@ In **Review** mode, **Other changes** lists every change of the round as cards i
 
 ### Chat, history, files and the toolbar
 
-- **Send options:** right-click anywhere on **Send** (or click its chevron) for **Preview & edit message**, **Goal ›** (set, edit or clear the agent’s goal), **Task notification settings…** (while a task runs) and **Delete current draft**; with several drafts, also **Merge into another draft**. Opening the menu never sends.
+- **Send options:** right-click anywhere on **Send** (or click its chevron) for **Preview & edit message**, **Goal ›** (set, edit or clear the agent’s goal), **Task notification settings…** (while a task runs) and **Delete current draft** (closes it at once; **Reopen** in its notice or ⌘⇧T / Ctrl+Shift+T brings it back); with several drafts, also **Merge into another draft**. Opening the menu never sends.
 - **Full model list:** right-click the compact model control in the composer.
 - **Note popups** have no send buttons: **Enter** in a popup is a new line. Choosing **Text Note** or **Rectangle Note**, or starting a Note in a document, opens the leftmost visible agent of the icon row unless an agent panel is already open; send the Note from its prompt box on the left.
 - **While an agent is working:** **Send** (or Enter) queues the message: it appears above the composer as **Queued** and the composer clears. When the reply finishes, queued messages are sent in order, one per turn. **Steer** delivers a queued message to the running reply at once, so the agent can use it while it keeps working.
@@ -111,6 +111,7 @@ In **Review** mode, **Other changes** lists every change of the round as cards i
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | The word under the pointer in a Note quotation | Edit the code in place at that word, even while the prompt has focus |
 | ⌘⌃A / ⌘⌃S (Cmd+Control+A / S) | Alt+Shift+A / S | Document tabs, or draft tabs while the agent panel has focus | Previous / next tab |
 | ⌘⌃⌥A / ⌘⌃⌥S (Cmd+Control+Option+A / S) | Alt+Shift+1 / 2 | Agent panel | Previous / next conversation tab (also Ctrl+Tab / Ctrl+Shift+Tab while the conversation has focus) |
+| ⌘T / ⌘⇧T (Cmd+T / Cmd+Shift+T) | Ctrl+T / Ctrl+Shift+T | Anywhere (the agent panel opens if needed); the desktop app, as browsers keep these keys | New draft tab / reopen the last closed draft |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V (Cmd+Control+X / C / V) | Alt+Shift+X / C / V | TeX, Markdown and HTML tabs | Show source / preview / split view |
 | ⌘⌃Z (Cmd+Control+Z) | Alt+Shift+Z | Chat history and document readers | Swap with the return position |
 | ⌘⌃E (Cmd+Control+E) | Alt+Shift+E | Document workspace | Toggle document full screen |

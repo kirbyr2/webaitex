@@ -8,8 +8,9 @@
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
 import { skipEnterAnimation, cyclicIndex } from './tabstrip.js';
-import { uuid } from '../shared/draftmodel.js';
-import { storeOf, writeStore, activeDraftId, draftView, isDraftEmpty, toast, scheduleWorkspaceSave } from './actions.js';
+import { uuid, closeDraftIn, reopenClosedIn } from '../shared/draftmodel.js';
+import { storeOf, writeStore, activeDraftId, draftView, isDraftEmpty, toast, dismissToast, scheduleWorkspaceSave } from './actions.js';
+import { keyBinding, keyLabel } from './prefs.js';
 
 /** Drafts per workspace, including the selected one. */
 export const MAX_DRAFTS = 11;
@@ -74,6 +75,7 @@ export function selectDraft(id, { focus = false, keepNoteUi = false } = {}) {
 
 /** "+": keep the current draft and open a new empty one, immediately before +, with its input focused. */
 export function newBlankDraft({ focus = true } = {}) {
+  dropClosedNotice();
   const st = storeOf();
   if (st.order.length >= MAX_DRAFTS && !isDraftEmpty(activeDraftId())) return atCapacity();
   const id = uuid();
@@ -115,16 +117,79 @@ export function removeDraft(id) {
     else if (s.active === id || !order.includes(active)) active = order[Math.min(Math.max(0, i), order.length - 1)];
     return { ...s, drafts, order, active };
   });
-  setState((s) => ({ elementSelection: s.elementSelection && s.elementSelection.draftId === id ? null : s.elementSelection, draftClose: null }));
+  setState((s) => ({ elementSelection: s.elementSelection && s.elementSelection.draftId === id ? null : s.elementSelection }));
 }
 
-/** × or middle-click on a tab: an empty draft closes at once; otherwise its preview confirms. */
+// The "Draft closed" notice (update30): one at a time, gone after a few seconds or at the next draft action.
+let closedNotice = null;
+const dropClosedNotice = () => { if (closedNotice) { dismissToast(closedNotice); closedNotice = null; } };
+
+/**
+ * × or middle-click on a tab, and Delete current draft: the draft closes at
+ * once, without asking (update30). One with content goes to the recently
+ * closed drafts (kept with the store, reopened with Reopen closed tab) and a
+ * notice offers Reopen; an empty one simply goes.
+ */
 export function closeDraft(id) {
   if (!storeOf().order.includes(id)) return;
-  if (isDraftEmpty(id)) { removeDraft(id); return; }
-  selectDraft(id);
-  setState({ draftClose: { id, at: Date.now() } });
+  dropClosedNotice();
+  const kept = !isDraftEmpty(id);
+  writeStore((s) => closeDraftIn(s, id));
+  setState((s) => ({ elementSelection: s.elementSelection && s.elementSelection.draftId === id ? null : s.elementSelection, activeNoteId: null, popupNoteId: null }));
+  if (!kept) return;
+  const k = keyBinding('reopenPromptTab');
+  closedNotice = toast(k ? t('Draft closed ({k} reopens it)', { k: keyLabel(k) }) : t('Draft closed'), 'info', 5000,
+    { action: { name: 'reopen-draft', label: t('Reopen'), onClick: () => reopenClosedDraft() } });
 }
+
+/** Reopen closed tab (update30): the most recently closed draft, at its place, selected, its prompt focused. */
+export function reopenClosedDraft() {
+  dropClosedNotice();
+  const st = storeOf();
+  if (!(st.closed || []).length) return false;
+  const r = reopenClosedIn(st, { max: MAX_DRAFTS });
+  if (r.full) return atCapacity();
+  if (!r.id) return false;
+  writeStore(() => r.store);
+  resetNoteUi();
+  focusInput();
+  return r.id;
+}
+
+/**
+ * ⌘T / ⌘⇧T (update30): wherever the focus is, in the current agent panel;
+ * with another panel shown, the last-used agent's (else Claude's), and an
+ * auto-hidden sidebar shows itself. The new or reopened tab is selected
+ * and its prompt field takes the focus.
+ */
+function inAgentPanel() {
+  const s = getState();
+  if (s.activity !== 'claude' && s.activity !== 'codex') {
+    const agent = s.lastAgent === 'codex' ? 'codex' : 'claude';
+    setState({ activity: agent, lastAgent: agent });
+  }
+  if (getState().sidebarAutoHide) setState({ sidebarPeek: true });
+}
+/** The prompt field of the selected draft, once the panel shows it. */
+function focusPromptSoon(n = 12) {
+  requestAnimationFrame(() => {
+    const panel = document.querySelector(`.agent-panel[data-agent="${getState().activity}"]`);
+    const el = panel && panel.querySelector('.draft-editor:not(.big) .general-input, .general-input');
+    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } else if (n > 0) focusPromptSoon(n - 1);
+  });
+}
+export function newDraftTab() {
+  inAgentPanel();
+  if (newBlankDraft({ focus: false })) focusPromptSoon();
+}
+export function reopenDraftTab() {
+  if (!canReopenDraft(getState())) return;
+  inAgentPanel();
+  if (reopenClosedDraft()) focusPromptSoon();
+}
+
+/** Whether a closed draft can be reopened. */
+export const canReopenDraft = (s) => ((storeOf(s).closed || []).length > 0);
 
 /** Move a draft tab before another (null: to the end, before +). Only its position changes. */
 export function reorderDrafts(id, beforeId) {

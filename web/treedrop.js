@@ -37,3 +37,26 @@ export function dropTargetOf(el) {
   return box ? box.dataset.dirBox : '.';
 }
 
+
+/** The label's height (px) and the room above it inside the box (update30). */
+export const LABEL_H = 16;
+export const LABEL_GAP = 3;
+
+/**
+ * The top of the drop hint, in the tree's content coordinates (update30): at
+ * the top right of the box, or at the top of the visible tree when the box's
+ * top has scrolled above it, never below the box's bottom.
+ */
+export function dropLabelTop({ top, height, scrollTop }) {
+  const want = Math.max(top, scrollTop) + LABEL_GAP;
+  return Math.max(top + LABEL_GAP, Math.min(want, top + height - LABEL_H - LABEL_GAP));
+}
+
+/** Auto-scroll while dragging near the tree's top or bottom edge: px per frame, negative upwards (update30). */
+export const EDGE_PX = 32;
+export const EDGE_MAX_SPEED = 14;
+export function edgeScrollSpeed(y, top, bottom, { edge = EDGE_PX, max = EDGE_MAX_SPEED } = {}) {
+  if (y < top + edge) return -Math.ceil(max * Math.min(1, (top + edge - y) / edge));
+  if (y > bottom - edge) return Math.ceil(max * Math.min(1, (y - (bottom - edge)) / edge));
+  return 0;
+}

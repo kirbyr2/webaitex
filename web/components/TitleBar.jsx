@@ -52,6 +52,21 @@ export function TitleBar() {
   const [tip, setTip] = useState(false);
   const signedIn = useStore((s) => !!(s.auth && s.auth.authenticated));
   const barRef = useRef(null);
+  const [reveal, setReveal] = useState(false);
+  // macOS full screen (update30): the bar is hidden and its room goes to the workspace; the pointer at the
+  // top edge of the screen shows it over the page, and it hides again once the pointer leaves it.
+  const hidden = !!(info && info.fullScreen && desktop.titleBar === 'darwin');
+  useEffect(() => {
+    document.body.classList.toggle('titlebar-fullscreen', hidden);
+    if (!hidden) { setReveal(false); return undefined; }
+    const move = (e) => {
+      if (e.clientY <= 3) { setReveal(true); return; }
+      const bar = barRef.current;
+      if (bar && e.clientY > bar.getBoundingClientRect().bottom + 8) setReveal((r) => (r && !bar.querySelector('[data-titlebar-menu]') ? false : r));
+    };
+    document.addEventListener('mousemove', move, true);
+    return () => { document.removeEventListener('mousemove', move, true); document.body.classList.remove('titlebar-fullscreen'); };
+  }, [hidden]);
   useEffect(() => {
     let alive = true;
     const load = () => desktop.titleInfo().then((v) => { if (alive) setInfo(v); }).catch(() => {});
@@ -83,7 +98,7 @@ export function TitleBar() {
   const title = info.repo || info.appName || 'WebAiTeX';
   const showTip = () => { setTip(true); measure(); };
   return (
-    <div class="app-titlebar" ref={barRef} data-titlebar={desktop.titleBar} onDblClick={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}>
+    <div class={`app-titlebar${hidden && (reveal || menu) ? ' revealed' : ''}`} ref={barRef} data-titlebar={desktop.titleBar} onDblClick={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}>
       <div class="tb-main">
         <span class="tb-title">{title}</span>
         {s && (

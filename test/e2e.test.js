@@ -313,6 +313,26 @@ test('every Note keeps its mark in a Markdown preview and the source: the other 
   assert.deepEqual(page.errors, []);
 });
 
+test('typing in a Note\'s popup grows only its sidebar card; it stays grown while the focus moves to the card\'s field and goes compact when the focus leaves both (update30)', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  await writeNote(page, 'Third paragraph');
+  const id = await page.eval(`document.querySelector('.md-tab .md-marker').dataset.noteId`);
+  const card = `.agent-panel .note-card.card[data-note-id="${id}"]`;
+  await page.waitFor(`!!document.querySelector('.note-popup .note-input')`);
+  await page.eval(`document.querySelector('.note-popup .note-input').focus()`);
+  await page.waitFor(`document.querySelector('${card}')?.classList.contains('typing')`);
+  assert.equal(await page.eval(`document.querySelectorAll('.agent-panel .note-card.card.typing').length`), 1, 'only its card');
+  // To the card's own field: no compact moment in between.
+  await page.eval(`(() => { window.__compact = false; const c = document.querySelector('${card}'); new MutationObserver(() => { if (!c.classList.contains('typing')) window.__compact = true; }).observe(c, { attributes: true, attributeFilter: ['class'] }); document.querySelector('${card} .note-input').focus(); })()`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await page.eval(`window.__compact`), false, 'stays grown during the switch');
+  assert.ok(await page.eval(`document.querySelector('${card}').classList.contains('typing')`));
+  // Elsewhere: compact.
+  await page.eval(`document.activeElement.blur()`);
+  await page.waitFor(`document.querySelector('${card}')?.classList.contains('compact')`);
+  assert.deepEqual(page.errors, []);
+});
+
 test('picking files: Cmd/Ctrl+click and Shift+click pick, Ctrl+click on the Mac never does; Esc, a plain click or a right-click elsewhere clears', { skip }, async () => {
   const picked = (page) => page.eval(`[...document.querySelectorAll('.tree-row.picked')].map((r) => r.dataset.path).sort()`);
   const row = (f) => `.panel-body.tree .tree-row[data-path=${q(f)}]`;
@@ -2578,7 +2598,7 @@ test('pressing a handle moves nothing on screen: in a popup, near the top of the
 // ---------------------------------------------------------------------------
 // Ctrl+Tab: next / previous document tab in the desktop app (from the prompt box too); nothing in a browser.
 
-test('Ctrl+Tab and Ctrl+Shift+Tab: in the desktop app the document tabs, also from the prompt box; in a browser nothing', { skip }, async () => {
+test('Ctrl+Tab and Ctrl+Shift+Tab: in the desktop app the document tabs, and the prompt tabs from the prompt box (update29); in a browser nothing', { skip }, async () => {
   fs.writeFileSync(path.join(repo, 'tab-one.md'), '# One\n');
   fs.writeFileSync(path.join(repo, 'tab-two.md'), '# Two\n');
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
@@ -2625,11 +2645,12 @@ test('Ctrl+Tab and Ctrl+Shift+Tab: in the desktop app the document tabs, also fr
     const i1 = await selectedDoc();
     await page.key(...TAB, 2);
     if (inDesktop) {
-      await page.waitFor(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true') === ${(i1 + 1) % n}`);
-      assert.equal(await selectedDraft(page), d0, 'the prompt tabs stay');
-      assert.ok(await page.eval(`document.activeElement === document.querySelector('.agent-panel[data-agent=claude] textarea')`), 'the prompt keeps the focus');
+      // From a prompt field: the prompt tabs (update29), the document tab stays and a prompt field keeps the focus.
+      await page.waitFor(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos !== ${JSON.stringify(String(d0))}`);
+      assert.equal(await selectedDoc(), i1, 'the document tabs stay');
+      await page.waitFor(`!!document.activeElement && document.activeElement.matches('.agent-panel[data-agent=claude] .general-input')`);
       await page.key(...TAB, 2 | 8);
-      await page.waitFor(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true') === ${i1}`);
+      await page.waitFor(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos === ${JSON.stringify(String(d0))}`);
     } else {
       await new Promise((r) => setTimeout(r, 300));
       assert.equal(await selectedDraft(page), d0, 'a browser: nothing');
@@ -3805,6 +3826,82 @@ test('a retried write runs once: the same Idempotency-Key gets the first respons
   for (const n of fs.readdirSync(repo).filter((x) => /^retried( \(\d+\))?\.txt$/.test(x))) fs.rmSync(path.join(repo, n));
 });
 
+test('a first retry that succeeds is silent and logged once: no notice, one entry for the service log ending "first retry succeeded" (update30)', { skip }, async () => {
+  const page = await openPage([]);
+  await page.waitFor('!!document.querySelector(".panel-body.tree .tree-row[data-path]")');
+  // The next request of the app gets no response once (its first retry gets through); notices and log reports are watched.
+  await page.eval(`(() => {
+    const real = window.fetch;
+    window.__reports = []; window.__failed = null; window.__notices = [];
+    window.fetch = (url, opts) => {
+      const u = String(url);
+      if (u.includes('/api/client-log/retries')) window.__reports.push(JSON.parse(opts.body));
+      else if (window.__failed === null && u.startsWith('/api/')) { window.__failed = u; return Promise.reject(new TypeError('Failed to fetch')); }
+      return real(url, opts);
+    };
+    new MutationObserver(() => { for (const t of document.querySelectorAll('.toast')) window.__notices.push(t.textContent); }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  })()`);
+  await page.click('[aria-label="Refresh the file tree"]');
+  await page.waitFor(`window.__reports.length > 0`, 8000);
+  const entry = await page.eval(`window.__reports[0].entries[0]`);
+  assert.deepEqual([entry.status, entry.attempt, entry.outcome, entry.client, entry.path], ['no response', 1, 'first retry succeeded', 'browser', (await page.eval('window.__failed')).split('?')[0]]);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!(await page.eval(`window.__notices.some((x) => /retrying/i.test(x))`)), 'no notice');
+  // The server writes each entry to the service log.
+  const direct = await (await fetch(`${base}/api/client-log/retries`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ entries: [entry] }) })).json();
+  assert.deepEqual(direct, { logged: 1 });
+  assert.deepEqual(page.errors, []);
+});
+
+test('Mod+T makes a draft tab and Mod+Shift+T reopens a closed one, wherever the focus is; closing a draft with content asks nothing and offers Reopen; an empty one is not kept (update30)', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  await showClaudePanel(page);
+  const panel = '.agent-panel[data-agent=claude]';
+  const tabs = () => page.eval(`[...document.querySelectorAll('${panel} .draft-tab[data-draft-id]')].map((x) => x.dataset.draftId + (x.classList.contains('active') ? '*' : ''))`);
+  const MOD = process.platform === 'darwin' ? 4 : 2;
+  const n0 = (await tabs()).length;
+  // From the document: a new draft at the end, selected, its prompt focused.
+  await page.click('.md-tab .md-doc');
+  await page.key('t', 'KeyT', 84, MOD);
+  await page.waitFor(`document.querySelectorAll('${panel} .draft-tab[data-draft-id]').length === ${n0 + 1}`);
+  const row = await tabs();
+  assert.ok(row[row.length - 1].endsWith('*'), `the new tab is last and selected: ${row}`);
+  await page.waitFor(`document.activeElement && document.activeElement.matches('${panel} .general-input')`);
+  await page.type('A draft to close.');
+  const id = row[row.length - 1].slice(0, -1);
+  // × closes it at once (no dialog), with a notice offering Reopen (after the tab's opening animation).
+  await new Promise((r) => setTimeout(r, 500));
+  await page.click(`${panel} .draft-tab[data-draft-id="${id}"] .draft-tab-close`);
+  await page.waitFor(`!document.querySelector('${panel} .draft-tab[data-draft-id="${id}"]:not(.tab-closing)') && !!document.querySelector('.toast [data-action=reopen-draft]')`);
+  assert.ok(!(await page.eval(`!!document.querySelector('.modal, [role=dialog]:not(.note-popup)')`)), 'nothing asks');
+  // Kept with the drafts on the server.
+  await new Promise((r) => setTimeout(r, 1500));
+  const ws = JSON.parse(fs.readFileSync(path.join(repo, '.webaitex-local', 'workspace.json'), 'utf8'));
+  assert.equal(ws.draftStore.closed[0].id, id, 'recently closed, in the draft store');
+  // From the file tree: Mod+Shift+T switches to the agent panel and reopens it in its place, its text kept.
+  await page.click('[data-activity=files]');
+  await page.click('.panel-body.tree');
+  await page.key('T', 'KeyT', 84, MOD | 8);
+  await page.waitFor(`!!document.querySelector('${panel} .draft-tab[data-draft-id="${id}"].active')`);
+  assert.equal(await page.eval(`document.querySelector('${panel} .general-input').value`), 'A draft to close.');
+  await page.waitFor(`document.activeElement && document.activeElement.matches('${panel} .general-input')`);
+  // Nothing more to reopen; an empty draft closes without a notice and isn't kept.
+  await page.key('T', 'KeyT', 84, MOD | 8);
+  const before = (await tabs()).length;
+  await page.key('t', 'KeyT', 84, MOD);
+  await page.waitFor(`document.querySelectorAll('${panel} .draft-tab[data-draft-id]').length === ${before + 1}`);
+  await page.eval(`document.querySelectorAll('.toast [data-action=reopen-draft]').forEach((b) => b.closest('.toast').remove())`);
+  const empty = (await tabs()).find((x) => x.endsWith('*')).slice(0, -1);
+  await new Promise((r) => setTimeout(r, 500));
+  await page.click(`${panel} .draft-tab[data-draft-id="${empty}"] .draft-tab-close`);
+  await page.waitFor(`!document.querySelector('${panel} .draft-tab[data-draft-id="${empty}"]:not(.tab-closing)')`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!(await page.eval(`!!document.querySelector('.toast [data-action=reopen-draft]')`)), 'no notice for an empty draft');
+  // Clean up: the draft goes.
+  await page.click(`${panel} .draft-tab[data-draft-id="${id}"] .draft-tab-close`);
+  assert.deepEqual(page.errors, []);
+});
+
 // 0.3.4 §4: quick hints for hidden actions.
 test('quick hints: the Build button\'s within half a second, labels bold, no title; straight to Send at once; a press hides it; touch shows nothing; a plain button keeps its title', { skip: paperSkip }, async () => {
   const page = await openNotePaper('normal');
@@ -4925,17 +5022,32 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   await page.waitFor(`!document.querySelector('${list} [data-history-edge=top]')?.textContent.includes('Loading')`);
   const anchorSeq = await page.eval(`(() => { const l = document.querySelector('${list}').getBoundingClientRect(); const m = [...document.querySelectorAll('${list} .msg[data-seq]')].find((x) => x.getBoundingClientRect().bottom > l.top + 1); return +m.dataset.seq; })()`);
   assert.ok(anchorSeq >= 100, `the view stays on what was being read, not at the start of the new batch: ${anchorSeq}`);
-  // The scroll bar stands for the whole conversation (update29): the messages not loaded keep their space.
-  const space = await page.eval(`(() => { const t = document.querySelector('${list} [data-history-edge=top]'); return t ? t.offsetHeight : 0; })()`);
-  assert.ok(space > 40 * 30, `the 70 messages above keep their space: ${space}px`);
-  // The reader goes to the start at once (a wheel, then the view moved there, as a dragged thumb or Home does):
-  // a place deep in the placeholders loads only the batch there (the pages between skipped), shown at the top.
-  await page.wheel(lr.x, lr.y, 0, -20);
-  await page.eval(`document.querySelector('${list}').scrollTop = 0`);
+  // No estimated heights (update30): the scroll bar covers what is loaded; the rail's index instead.
+  assert.equal(latest.heights, undefined);
+  assert.deepEqual([latest.railCount, latest.rail.length, latest.rail[0].seq, latest.rail[0].text, latest.rail[74].seq], [75, 75, 0, 'Question 0 about the topic.', 148]);
+  const again = await (await fetch(`${base}/api/agents/session?agent=claude&id=${id}&page=before&before=110&railHave=75`)).json();
+  assert.deepEqual([again.rail, again.railCount], [undefined, 75], 'the index is sent only when the page lacks it');
+  // Reading back: the navigation button beside Jump to the latest message opens the rail (more than 10 user messages).
+  const panel = '.agent-panel[data-agent=claude]';
+  await page.waitFor(`!!document.querySelector('${panel} [data-action=chat-rail]')`);
+  const before = await page.eval(`document.querySelector('${list}').clientWidth`);
+  await page.click(`${panel} [data-action=chat-rail]`);
+  await page.waitFor(`!!document.querySelector('${panel} [data-chat-rail] .chat-rail-mark.current')`);
+  assert.equal(await page.eval(`document.querySelector('${list}').clientWidth`), before, 'the chat keeps its width');
+  const marks = await page.eval(`document.querySelectorAll('${panel} .chat-rail-mark').length`);
+  assert.ok(marks <= 50 && marks > 0, `at most 50 marks: ${marks}`);
+  // Hover the top: the first prompt previews; a click loads only the batch around it and jumps there.
+  const rr = await page.eval(`(() => { const r = document.querySelector('${panel} .chat-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);
+  await page.mouseMove(rr.x, rr.top + 1);
+  await page.waitFor(`/Question 0 about the topic/.test(document.querySelector('${panel} .chat-rail-preview')?.textContent || '')`);
+  await page.clickAt(rr.x, rr.top + 1);
   await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="0"]')`);
-  assert.ok(await page.eval(`!document.querySelector('${list} .msg[data-seq="60"]') && !document.querySelector('${list} .msg[data-seq="149"]')`), 'only the batch at the start is loaded');
-  assert.ok(await page.eval(`!document.querySelector('${list} [data-history-edge=top]') && !!document.querySelector('${list} [data-history-edge=bottom]')`), 'the rest keeps its space below');
-  assert.ok(await page.eval(`document.querySelector('${list}').scrollTop < 200`), 'the view is at the start');
+  assert.ok(await page.eval(`!document.querySelector('${list} .msg[data-seq="60"]') && !document.querySelector('${list} .msg[data-seq="149"]')`), 'only the batch near the beginning');
+  await page.waitFor(`document.querySelector('${panel} .chat-rail-mark.current')?.dataset.railMark === '0'`);
+  // Esc closes the rail.
+  await page.mouseMove(rr.x - 200, rr.top + rr.h / 2);
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('${panel} [data-chat-rail]')`);
   assert.deepEqual(page.errors, []);
 });
 
@@ -5085,6 +5197,24 @@ test('Beamer: Notes use only PDF and Screenshot; Code is grayed out with its rea
   let n = null;
   while (Date.now() < deadline && !(n && n.frame)) { n = (await savedNotes()).find((x) => x.beamer); if (!(n && n.frame)) await new Promise((r) => setTimeout(r, 200)); }
   assert.deepEqual([n.beamer, n.frame && n.frame.startLine, n.frame && n.frame.endLine, n.texSource], [true, 3, 8, null]);
+  assert.deepEqual(page.errors, []);
+});
+
+test('macOS full screen hides the title bar and gives its room to the workspace; the pointer at the top edge shows it, moving away hides it (update30)', { skip }, async () => {
+  const init = `window.webaitexDesktop = new Proxy({
+    version: '0.4.6', titleBar: 'darwin',
+    titleInfo: async () => ({ appName: 'WebAiTeX', repo: 'paper', fullScreen: true, server: { id: 'a', display: 'vps.example.org', kind: 'remote', run: false, phase: null }, servers: [{ id: 'a', display: 'vps.example.org', current: true }] }),
+    onTitleChanged: () => () => {},
+  }, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' && /^on[A-Z]/.test(k) ? () => () => {} : typeof k === 'string' ? () => Promise.resolve(null) : undefined) });`;
+  const page = await newPage(workbench(), { init });
+  await page.waitFor('document.body.classList.contains("titlebar-fullscreen")');
+  assert.equal(await page.eval(`Math.round(document.querySelector('#app').getBoundingClientRect().top)`), 0, 'the workspace takes the room');
+  await page.waitFor(`document.querySelector('.app-titlebar').getBoundingClientRect().bottom <= 1`);
+  await page.mouseMove(400, 1);
+  await page.waitFor(`document.querySelector('.app-titlebar').classList.contains('revealed')`);
+  await page.waitFor(`document.querySelector('.app-titlebar').getBoundingClientRect().top >= 0`);
+  await page.mouseMove(400, 300);
+  await page.waitFor(`!document.querySelector('.app-titlebar').classList.contains('revealed')`);
   assert.deepEqual(page.errors, []);
 });
 
