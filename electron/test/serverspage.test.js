@@ -1,7 +1,7 @@
 // The server list page (src/pages/servers.html), in headless Chrome with the
 // main process stubbed (window.webaitexServers records what the page asks):
 // the list first, each row's Connect and ⋯ menu, "This window", the server
-// form's kind and port, the root section, and the setup guide (× and Esc,
+// form's port (no kind choice), the root section, and the setup guide (× and Esc,
 // its kept tab, Update the Server from the notice). Skips without Chrome.
 'use strict';
 const test = require('node:test');
@@ -26,7 +26,7 @@ const server = (o) => ({
   display: o.display, label: o.display,
 });
 const VPS = server({ id: 'v', kind: 'remote', address: { protocol: 'https', host: 'tex.example.org', port: 443 }, display: 'tex.example.org', isDefault: true, serverRoot: '/srv/papers' });
-const HERE = server({ id: 'h', kind: 'local', address: { protocol: 'http', host: '127.0.0.1', port: 9328 }, display: '127.0.0.1', run: true, checkout: '~/.local/share/webaitex' });
+const HERE = server({ id: 'h', kind: 'local', mode: 'local', address: { protocol: 'http', host: '127.0.0.1', port: 9328 }, display: '127.0.0.1:9328', run: true, checkout: '~/.local/share/webaitex' });
 
 /** The stub of the main process: state(), the calls the page made (window.__calls), previews by the kind's default port. */
 function stub(state) {
@@ -40,16 +40,18 @@ function stub(state) {
     const st = ${JSON.stringify(full)};
     window.__calls = [];
     const rec = (name) => (...a) => { window.__calls.push([name, ...a]); return Promise.resolve({ ok: true }); };
-    const def = (protocol, kind) => (kind === 'local' ? st.defaultPorts.local : st.defaultPorts[protocol]);
+    const def = (protocol) => st.defaultPorts[protocol];
     window.webaitexServers = {
       state: () => Promise.resolve(JSON.parse(JSON.stringify(st))),
-      preview: (a, exceptId, kind) => {
-        window.__calls.push(['preview', a, exceptId, kind]);
+      preview: (a, exceptId) => {
+        window.__calls.push(['preview', a, exceptId]);
         if (!a.host) return Promise.resolve({ ok: false, field: 'host', message: 'Enter the address' });
-        const port = a.port === '' || a.port == null ? def(a.protocol, kind) : Number(a.port);
-        const shown = port === def(a.protocol, kind) ? a.host : a.host + ':' + port;
+        const port = a.port === '' || a.port == null ? def(a.protocol) : Number(a.port);
+        const shown = port === def(a.protocol) ? a.host : a.host + ':' + port;
         return Promise.resolve({ ok: true, url: a.protocol + '://' + a.host + ':' + port + '/', display: shown, insecure: false });
       },
+      probe: (id) => { window.__calls.push(['probe', id]); return Promise.resolve(id === 'down' ? { ok: false, message: 'refused' } : { ok: true, version: '0.4.4', ms: 86 }); },
+      checkUpdates: rec('checkUpdates'), restart: rec('restart'),
       add: rec('add'), update: rec('update'), remove: rec('remove'), setDefault: rec('setDefault'), reorder: rec('reorder'),
       clearCookies: rec('clearCookies'), connect: rec('connect'), cancel: rec('cancel'), changeRoot: rec('changeRoot'),
       chooseFolder: (purpose) => { window.__calls.push(['chooseFolder', purpose]); return Promise.resolve('/Users/mei/Sync'); },
@@ -95,10 +97,10 @@ test('the rows: Connect and a ⋯ menu each, a click on the address edits, "This
     // Connect acts on its row.
     await page.click('li[data-id="h"] [data-action="connect"]');
     assert.deepEqual((await calls(page)).at(-1), ['connect', 'h']);
-    // ⋯: Edit…, No Default (it is the default), Clear Cookies…, Remove…, acting on that row.
+    // ⋯: No Default (it is the default), Edit…, Check for updates, Restart backend, Clear Cookies…, Remove…, acting on that row.
     await page.click('li[data-id="v"] .more');
-    assert.deepEqual(await page.eval('[...document.querySelectorAll(\'li[data-id="v"] .pop button\')].map((b) => b.textContent)'), [S.editServer, S.noDefault, S.clearCookies, S.removeMenu]);
-    assert.equal(await page.eval('document.activeElement.textContent'), S.editServer, 'the keyboard focus in the menu');
+    assert.deepEqual(await page.eval('[...document.querySelectorAll(\'li[data-id="v"] .pop button\')].map((b) => b.textContent)'), [S.noDefault, S.editServer, S.checkUpdates, S.restartBackend, S.clearCookies, S.removeMenu]);
+    assert.equal(await page.eval('document.activeElement.textContent'), S.noDefault, 'the keyboard focus in the menu');
     await page.click('li[data-id="v"] [data-action="no-default"]');
     assert.deepEqual((await calls(page)).at(-1), ['setDefault', null]);
     await page.click('li[data-id="h"] .more');
@@ -135,7 +137,7 @@ test('the ⋯ menu is inside the window and every item can be clicked; in a shor
   try {
     await page.click('li[data-id="v"] .more');
     const items = await menuItems(page);
-    assert.deepEqual(items.map((i) => i.text), [S.editServer, S.noDefault, S.clearCookies, S.removeMenu]);
+    assert.deepEqual(items.map((i) => i.text), [S.noDefault, S.editServer, S.checkUpdates, S.restartBackend, S.clearCookies, S.removeMenu]);
     for (const i of items) assert.ok(i.inside && i.hit, `${i.text}: ${JSON.stringify(i)}`);
     assert.equal(await page.eval(`document.querySelector('.pop').classList.contains('up')`), false, 'below, where it fits');
     // A click on the last item reaches it.
@@ -174,7 +176,7 @@ test('double-click on a row connects', { skip }, async () => {
   } finally { await page.close(); }
 });
 
-test('the port field: empty for the kind\'s default, a grey placeholder that follows the protocol and the kind', { skip }, async () => {
+test('the port field: empty for the protocol\'s default, a grey placeholder that follows the protocol; no kind choice', { skip }, async () => {
   const page = await open({ servers: [VPS, server({ id: 'o', kind: 'remote', address: { protocol: 'https', host: 'other.example', port: 8443 }, display: 'other.example:8443' })] });
   try {
     // A saved 443 is shown as an empty field with 443 in grey.
@@ -189,23 +191,26 @@ test('the port field: empty for the kind\'s default, a grey placeholder that fol
     await page.click('li[data-id="o"] .addr');
     assert.equal(await page.eval('document.getElementById("port").value'), '8443');
     await page.key('Escape', 'Escape', 27);
-    // This computer: a new one has an empty field with 9328; Another server turns it into 443.
+    // This computer's entry fills in 127.0.0.1, port 9328 and Run with the app; the form has no kind choice.
     await page.click('#add-server');
     await page.click('.pop [data-kind="local"]');
-    assert.deepEqual(await page.eval('[document.getElementById("port").value, document.getElementById("port").placeholder, document.getElementById("host").value]'), ['', '9328', '127.0.0.1']);
-    await page.waitFor('document.getElementById("url").textContent === "127.0.0.1"');
-    assert.equal(await page.eval('!!document.getElementById("run-section")'), true);
-    await page.click('label.kind[data-kind="remote"] input');
-    assert.equal(await page.eval('document.getElementById("port").placeholder'), '443');
-    assert.equal(await page.eval('!!document.getElementById("run-section")'), false, 'Run with the app only for This computer');
-    await page.click('label.kind[data-kind="local"] input');
-    assert.equal(await page.eval('document.getElementById("port").placeholder'), '9328');
-    assert.equal(await page.eval('document.getElementById("run").checked'), false, 'turned off by Another server, until ticked again');
+    assert.deepEqual(await page.eval('[document.getElementById("port").value, document.getElementById("port").placeholder, document.getElementById("host").value, document.getElementById("run").checked]'), ['9328', '80', '127.0.0.1', true]);
+    await page.waitFor('document.getElementById("url").textContent === "127.0.0.1:9328"');
+    assert.equal(await page.eval('document.querySelectorAll(".kinds, label.kind, input[name=kind]").length'), 0, 'no kind choice');
+    assert.equal(await page.eval('!!document.getElementById("local-root")'), false, 'run with the app: local mode, no local root');
+    // Run with the app off: the local root comes back (the mode will tell the kind).
+    await page.click('#run');
+    assert.equal(await page.eval('!!document.getElementById("local-root")'), true);
     await page.click('#run');
     await page.click('#save');
     await page.waitFor('window.__calls.some((c) => c[0] === "add")');
     const add = (await calls(page)).find((c) => c[0] === 'add')[1];
-    assert.deepEqual([add.kind, add.address.port, add.run, add.localRoot], ['local', '', true, null], 'saved empty: the main process stores 9328');
+    assert.deepEqual([add.kind, add.address.port, add.run, add.localRoot], [undefined, '9328', true, null], 'no kind is sent');
+    await page.waitFor('!document.getElementById("port")');
+    // Another server's entry: HTTPS, an empty address and port (443).
+    await page.click('#add-server');
+    await page.click('.pop [data-kind="remote"]');
+    assert.deepEqual(await page.eval('[document.getElementById("port").value, document.getElementById("port").placeholder, document.getElementById("host").value, document.getElementById("run").checked, document.getElementById("protocol").value]'), ['', '443', '', false, 'https']);
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 });
@@ -230,12 +235,13 @@ test('the roots: the server root read-only with Change on the Server…; Another
     assert.equal(await page.eval('!!document.getElementById("local-root")'), false);
     assert.equal(await text(page, '#server-root'), S.rootUnknown);
     assert.equal(S.rootUnknown, 'Read after signing in');
-    // Changing the kind on Edit: Another server drops Run with the app; the save sends the kind.
-    await page.click('label.kind[data-kind="remote"] input');
+    // Edit has no kind choice; turning Run with the app off is saved, without a kind.
+    assert.equal(await page.eval('document.querySelectorAll("label.kind").length'), 0);
+    await page.click('#run');
     await page.click('#save');
     await page.waitFor('window.__calls.some((c) => c[0] === "update")');
     const [, id, patch] = (await calls(page)).find((c) => c[0] === 'update');
-    assert.deepEqual([id, patch.kind, patch.run, patch.checkout], ['h', 'remote', false, null]);
+    assert.deepEqual([id, patch.kind, patch.run, patch.checkout], ['h', undefined, false, null]);
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 });
@@ -294,4 +300,35 @@ test('no server badge anywhere in the desktop app', () => {
   };
   walk(path.join(__dirname, '..'));
   assert.deepEqual(hits, []);
+});
+
+test('the status of each server: probed once when the list opens (version and probe time), run with the app from its phase; Retry and Start and connect', { skip }, async () => {
+  const DOWN = server({ id: 'down', kind: 'remote', address: { protocol: 'https', host: 'other.example.com', port: 443 }, display: 'other.example.com' });
+  const RUNNING = server({ id: 'r', kind: 'local', mode: 'local', address: { protocol: 'http', host: '127.0.0.1', port: 9400 }, display: '127.0.0.1:9400', run: true, phase: 'running' });
+  const page = await open({ servers: [VPS, HERE, DOWN, RUNNING] });
+  try {
+    await page.waitFor(`document.querySelector('li[data-id="v"] .status').dataset.status === 'green'`);
+    await page.waitFor(`document.querySelector('li[data-id="down"] .status').dataset.status === 'red'`);
+    const row = (id) => page.eval(`(() => { const li = document.querySelector('li[data-id="${id}"]'); return { dot: li.querySelector('.status').dataset.status, text: li.querySelector('.status').textContent, button: li.querySelector('[data-action="connect"], [data-action="retry"]').textContent }; })()`);
+    assert.deepEqual(await row('v'), { dot: 'green', text: `v0.4.4 · ${S.probeTime.replace('{ms}', '86')}`, button: S.connect });
+    assert.deepEqual(await row('h'), { dot: 'gray', text: S.statusNotStarted, button: S.startAndConnect }, 'not started: gray, not red; no probe time');
+    assert.deepEqual(await row('down'), { dot: 'red', text: S.statusUnreachable, button: S.retry });
+    await page.waitFor(`document.querySelector('li[data-id="r"] .status').textContent.startsWith('v0.4.4')`);
+    assert.deepEqual(await row('r'), { dot: 'green', text: `v0.4.4 · ${S.statusRunning}`, button: S.connect }, 'a running backend: its version, no probe time');
+    // One probe per server not run with the app, and the running one's version; none for the stopped one.
+    const probes = (await page.eval('window.__calls.filter((c) => c[0] === "probe").map((c) => c[1])')).sort();
+    assert.deepEqual(probes, ['down', 'r', 'v']);
+    // Retry probes that server again.
+    await page.click('li[data-id="down"] [data-action="retry"]');
+    await page.waitFor(`window.__calls.filter((c) => c[0] === 'probe' && c[1] === 'down').length === 2`);
+    // Restart backend and Check for updates act on their row.
+    await page.click('li[data-id="v"] .more');
+    await page.click('li[data-id="v"] [data-action="restart-backend"]');
+    assert.deepEqual((await calls(page)).filter((c) => c[0] !== 'probe').at(-1), ['restart', 'v']);
+    await page.waitFor(`window.__calls.filter((c) => c[0] === 'probe' && c[1] === 'v').length === 2`); // probed again once back
+    await page.click('li[data-id="v"] .more');
+    await page.click('li[data-id="v"] [data-action="check-updates"]');
+    assert.deepEqual((await calls(page)).at(-1), ['checkUpdates', 'v']);
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
 });

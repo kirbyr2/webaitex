@@ -34,6 +34,7 @@ import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } fr
 import { ReturnControl } from './ReturnControl.jsx';
 import { IconReturn } from './icons.jsx';
 import { NotePopup } from './NotePopup.jsx';
+import { useNoTouchPan } from '../touchpan.js';
 
 const PREVIEW_STYLE = `
 html { overflow-y: hidden !important; }
@@ -141,6 +142,7 @@ export function HtmlPreview({ tab, text }) {
   const start = useRef(null);
   const zoom = tab.mdZoom || 1;
   const tool = tab.tool || 'normal';
+  useNoTouchPan(scrollRef, tool === 'rect');
   const numbered = notes.map((n, i) => ({ ...n, num: i + 1 }));
   const active = numbered.find((n) => n.id === activeId && n.origin === 'source' && n.source?.file === tab.path) || null;
 

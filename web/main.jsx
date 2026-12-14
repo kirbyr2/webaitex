@@ -13,6 +13,7 @@ import { watchScheme } from './colorscheme.js';
 import { loadSettings, loadCapabilities, openFromUrl, handleLive, scheduleWorkspaceSave } from './actions.js';
 import { Workbench } from './components/Workbench.jsx';
 import { Login, Dialog, Toasts, Lightbox, pageOutboundIp } from './components/Chrome.jsx';
+import { CodeViewer } from './components/ChatMessages.jsx';
 import { TrashDialog } from './components/TrashDialog.jsx';
 import { rememberLoadedVersion } from './serverupdate.js';
 import { UpdateBar } from './components/UpdateBar.jsx';
@@ -22,7 +23,9 @@ import { MobileApp, watchMobile } from './mobile/MobileApp.jsx';
 import { NotificationPopups, PauseLinkDialog, handleNotification, handleNotifyLink, loadNotifications } from './components/Notifications.jsx';
 import { TaskSettingsDialog } from './components/GoalTask.jsx';
 import { DesktopProjects, startDesktopProjects } from './components/Projects.jsx';
-import { PasskeyHandoffPage } from './components/Passkeys.jsx';
+import { TitleBar, hasTitleBar } from './components/TitleBar.jsx';
+import { UpdateNoticesDialog, checkUpdateNotices } from './components/Updates.jsx';
+import { PasskeyHandoffPage, PasskeyReminder, checkPasskeyReminder, openPasskeySettingsFromUrl } from './components/Passkeys.jsx';
 import { startDesktopMenu } from './desktopmenu.js';
 import { startDraftFieldMemory } from './sendtoagent.js';
 import { followNoteSources } from './notes.js';
@@ -58,6 +61,11 @@ async function boot() {
   await openFromUrl();
   // A link from a Telegram or email notification (after sign-in, if it was needed).
   handleNotifyLink();
+  // The desktop app's Add a passkey opens /?settings=passkeys in the browser; then the reminder after a sign-in.
+  openPasskeySettingsFromUrl();
+  if (mode.mode !== 'local') checkPasskeyReminder();
+  // The update notices of this sign-in, once the passkey reminder has closed.
+  checkUpdateNotices();
   // Desktop apps: folders and project entries opened from the system (pending ones arrive now).
   startDesktopProjects().catch((e) => console.error(e));
 }
@@ -109,16 +117,21 @@ function App() {
   const mobile = useStore((s) => !!s.mobile);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
-  if (!auth) return <div class="boot">WebAiTeX</div>;
-  if (!auth.authenticated) return <><Login onDone={() => { setState({ revoked: false }); boot(); }} /><Toasts /><OpenInAppPrompt /></>;
+  const bar = hasTitleBar() ? <TitleBar /> : null;
+  if (!auth) return <>{bar}<div class="boot">WebAiTeX</div></>;
+  if (!auth.authenticated) return <>{bar}<Login onDone={() => { setState({ revoked: false }); boot(); }} /><Toasts /><OpenInAppPrompt /></>;
   return (
     <>
+      {bar}
       <UpdateBar />
       {mobile ? <MobileApp /> : <Workbench />}
       <TrashDialog />
       <Dialog />
       <Toasts />
       <Lightbox />
+      <CodeViewer />
+      <PasskeyReminder />
+      <UpdateNoticesDialog />
       <NotificationPopups />
       <PauseLinkDialog />
       <TaskSettingsDialog />

@@ -191,7 +191,7 @@ scripts/install.sh                      # a server the desktop app runs (Add Ser
 scripts/install.sh --service            # or: a background service in authenticated mode, for a VPS or a browser
 ```
 
-Add `--local` to `--service` only for a personal computer that you use from its own browser, without sign-in (see [Operating modes](#operating-modes)). With a service, open <http://127.0.0.1:9328>.
+A service always runs in authenticated mode (see [Operating modes](#operating-modes)); the installer ends by printing its address, by default <http://127.0.0.1:9328>. It can run alongside the server the desktop app starts, on another port.
 
 The installer:
 
@@ -202,7 +202,7 @@ The installer:
    - **Linux and WSL 2:** the systemd **user** unit `~/.config/systemd/user/webaitex.service`, with `NoNewPrivileges=yes`. It also enables lingering, so the service runs without a login session and starts at boot. Use `--no-linger` to skip that.
    - **macOS:** the LaunchAgent `~/Library/LaunchAgents/io.github.kirbyr2.webaitex.plist`. It starts at login, restarts after a crash, and logs to `~/Library/Logs/WebAiTeX/webaitex.log`.
 
-`--port N` sets another port. Without `--local` or `--auth`, reinstalling keeps the mode and port of the existing service. A new service uses authenticated mode.
+`--port N` sets another port. Reinstalling without `--port` keeps the port of the existing service. `--local` and `--auth` are not options: a service always runs in authenticated mode.
 
 The service copies your shell's `PATH`, so it finds `latexmk`, `claude` and `codex` the same way your shell does. On macOS it also adds `/Library/TeX/texbin` (MacTeX), and under WSL it leaves out the Windows directories (`/mnt/c/...`). Run the installer again after installing a new CLI somewhere else. For TeX alone, setting the TeX bin directory in **Settings → LaTeX → LaTeX environment** is enough.
 
@@ -222,10 +222,10 @@ Which one: on Windows, Settings → System → About → System type says *x64-b
 
 None is signed by a developer ID: after a browser download, run `xattr -cr ~/Applications/WebAiTeX.app` on macOS, or choose *More info → Run anyway* in Windows SmartScreen. The commands use `curl` and `Invoke-WebRequest`, which need neither. The app keeps its settings in `~/.config/webaitex-desktop` (`%APPDATA%\webaitex-desktop` on Windows).
 
-**Servers.** The app keeps a list of servers. Each has a **kind**, chosen when it is added with **+ Add Server** and changeable in its form; the address can't tell, since an SSH tunnel to a VPS is `127.0.0.1` too:
+**Servers.** The app keeps a list of servers. Each has a **kind**, which follows the mode the server reports (`mode` in `GET /api/auth`), not the address: `127.0.0.1`, `localhost` and a hosts-file name for them are all the same, and an SSH tunnel to a VPS is `127.0.0.1` too. Before connecting, the app uses the mode of the last connection; a server never connected is Another server, unless it is run with the app. When a server's mode changes, its windows reopen as the new kind. **+ Add Server** offers This computer (run with the app, `127.0.0.1`, port 9328) and Another server (HTTPS, empty address); they only fill in the form. An empty port is the protocol's default (443 or 80):
 
-- **This computer** (🖥): the server runs here, or in WSL here. One folder: its projects are this computer's files, so the home screen and **File → Open Repository or Folder…** use Finder or Explorer. It can be run with the app (below). Its default port is 9328.
-- **Another server** (🌐): the server runs elsewhere. Its projects are opened on the server, in the repository browser, as in a browser. It can't be run with the app. Its default port is the protocol's (443 or 80). Optionally it has **this computer's root**, a folder here with the same tree as the server root (synced with Syncthing, say), used only for links: opening WebAiTeX links and project entries (`.webaitex`) found here, and Copy Link. WebAiTeX doesn't sync files.
+- **This computer** (🖥): a server in local mode, the one the app runs here, or in WSL here (below). One folder: its projects are this computer's files, so the home screen and **File → Open Repository or Folder…** use Finder or Explorer.
+- **Another server** (🌐): a server in authenticated mode: a VPS, a computer on the LAN, a server through an SSH tunnel or WireGuard, or a service on this computer. Sign-in is required, and its projects are opened on the server, in the repository browser, as in a browser. Optionally it has **this computer's root**, a folder here with the same tree as the server root (synced with Syncthing, say), used only for links: opening WebAiTeX links and project entries (`.webaitex`) found here, and Copy Link. WebAiTeX doesn't sync files.
 
 Both show the **server root** read-only (the server's Settings → Root, read after signing in), with **Change on the Server…**. An empty port field means the default port, and addresses are shown without it. The Servers window opens on the list, even with no server; each row has **Connect** and a **⋯** menu (Edit…, Set as Default or No Default, Clear Cookies…, Remove…), a click on the address edits it, a double-click connects, and rows reorder by drag. **Set Up a Server…** under the list opens the setup guide, with a prompt for a coding agent (**Copy Prompt**) for this computer and for a VPS; × or Esc closes it. Each server has its own sign-in, cookies and storage (a separate session partition) and its own *Ignore This Version*. One server can be the **default**: opening the app and **File → New Window** connect to it; without one, they show the list. **File → Servers ▸** switches the focused window to another server, **File → New Window on Server ▸** opens one there, and **Manage Servers…** opens the list. The title bar shows each window's server.
 
@@ -259,7 +259,7 @@ For development, `npm run start` in `electron/` runs the app from source and `np
 scripts/service.sh status               # service manager state, version, mode and address
 scripts/service.sh restart | stop | start
 scripts/service.sh logs [-f]            # journalctl (Linux, WSL) or the log file (macOS)
-scripts/service.sh install --local      # switch the mode (or --auth, --port N)
+scripts/service.sh install [--port N]   # rewrite the service definition and restart it
 scripts/service.sh uninstall
 ```
 
@@ -326,11 +326,11 @@ webaitex --version
 
 ## Operating modes
 
-The same code runs in two modes. The mode is chosen when the server starts, on the service's command line (`--local`) or with `WEBAITEX_MODE=local`. It cannot be changed from the browser.
+The same code runs in two modes. The mode is chosen when the server starts: `webaitex serve --local` or `WEBAITEX_MODE=local` for local mode, which the desktop app uses for a server it runs; a service always runs in authenticated mode. It cannot be changed from the browser. The desktop app tells **This computer** from **Another server** by the mode the server reports.
 
 | | Authenticated mode (default) | Local mode (`--local`) |
 | --- | --- | --- |
-| For | Servers, VPSs, shared machines, any remote access, browsers and the desktop app alike | A personal computer used only from its own browser, and a server the desktop app runs |
+| For | Services, VPSs, shared machines, any remote access, browsers and the desktop app alike (Another server) | A server the desktop app runs on this computer (This computer) |
 | Sign-in | Browser sign-in approved from a terminal ([below](#signing-in)) | None |
 | Reachable from | Wherever you expose it (SSH tunnel, HTTPS reverse proxy) | This computer only |
 | Share links | Yes | No (nobody else could open them); direct and WebAiTeX links work |
@@ -580,7 +580,7 @@ WEBAITEX_DESKTOP_CONFIG_DIR=/tmp/wtx-desktop npm run start   # with separate set
 To try the service scripts without touching your own service, give the instance another name and configuration directory. Keep the directory path short, because the control socket inside it must fit the Unix socket path limit:
 
 ```sh
-WEBAITEX_SERVICE_NAME=webaitex-dev WEBAITEX_CONFIG_DIR=~/.cache/wtx-dev scripts/service.sh install --local --port 9400 --no-linger
+WEBAITEX_SERVICE_NAME=webaitex-dev WEBAITEX_CONFIG_DIR=~/.cache/wtx-dev scripts/service.sh install --port 9400 --no-linger
 WEBAITEX_SERVICE_NAME=webaitex-dev scripts/service.sh uninstall
 ```
 

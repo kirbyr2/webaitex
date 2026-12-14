@@ -22,11 +22,14 @@ import {
 } from '../prefs.js';
 import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
+import { CheckForUpdatesButton } from './Updates.jsx';
+import { RestartBackend } from './RestartBackend.jsx';
 import { confirmRisky, cliText, cliValue } from './risky.jsx';
 import { desktop } from '../desktop.js';
 import { pickAndUploadIcon } from '../iconupload.js';
 import { NATIVE_NAMES, agentListParts } from '../agentnames.js';
 import { AgentIcon, UserMark, userAvatar } from './AgentIcon.jsx';
+import { ipPairValue } from '../../shared/ip.js';
 
 const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
 const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
@@ -723,6 +726,10 @@ function AgentPage({ agent }) {
   return (
     <>
       <SignIn agent={agent} />
+      <section id="cli-version" data-agent={agent}>
+        <h4>{t('CLI version')}</h4>
+        <CheckForUpdatesButton target={agent} />
+      </section>
       <AppearanceSetting agent={agent} settings={settings} />
       <section id="agent-defaults" data-agent={agent}>
         <h4>{t('Defaults for new conversations')}</h4>
@@ -748,6 +755,15 @@ function AgentPage({ agent }) {
             {!speeds.length && <span class="help">{t('This model has no speed options.')}</span>}
           </div>
         )}
+      </section>
+      <section id="context-reminder" data-agent={agent}>
+        <h4>{t('Context reminder')}</h4>
+        <label class="field inline"><span>{t('Remind me when context usage exceeds')}</span>
+          <input type="number" min="1" max="100" step="1" style={{ width: '5em' }} data-context-threshold
+            value={((settings.contextReminder || {})[agent]) || 80}
+            onChange={(e) => { const v = Math.round(Number(e.currentTarget.value)); if (v >= 1 && v <= 100) saveSettings({ contextReminder: { [agent]: v } }); else e.currentTarget.value = String(((settings.contextReminder || {})[agent]) || 80); }} /> %
+        </label>
+        <p class="muted small">{t('Measured by the agent itself; without its figures there is no reminder. The reminder offers Compact now or another reminder after a number of your messages; it never compacts by itself.')}</p>
       </section>
       <section id="predict-next">
         <h4>{t('Predict next message')}</h4>
@@ -962,8 +978,8 @@ function SignInPage() {
                 {s.loginMethod && <div class="muted small" data-login-method>{t('Signed in with: {m}', { m: t(s.loginMethod) })}</div>}
                 <div class="muted small">{t('Last visit {d}', { d: fmt(s.lastVisit || s.lastSeen) })} · {t('last active {d}', { d: fmt(s.lastSeen) })} · {t('expires {d}', { d: fmt(s.expiresAt) })}</div>
                 <div class="muted small session-ips">
-                  <span data-ip="first">{t('First source IP')}: <b>{s.browserIp || t('Unavailable')}</b></span>
-                  <span data-ip="current">{t('Current source IP')}: <b>{s.currentIp || t('Unavailable')}</b></span>
+                  <span data-ip="first">{t('First visit')} — {t('Browser outbound IP (Cloudflare)')}/{t('Request source IP')} : <b>{ipPairValue(s.browserIp, s.peerIp, t('Unavailable'))}</b></span>
+                  <span data-ip="current">{t('Current visit')} — {t('Browser outbound IP (Cloudflare)')}/{t('Request source IP')} : <b>{ipPairValue(s.currentIp, s.currentPeerIp, t('Unavailable'))}</b></span>
                 </div>
                 {s.activity && s.activity.length > 0 && <div class="muted small">{s.activity.slice(0, 3).map((a) => `${new Date(a.at).toLocaleTimeString()} ${a.what}`).join(' · ')}</div>}
               </div>
@@ -1059,7 +1075,7 @@ function AboutPage() {
     <section class="about-page" data-about>
       <h4>WebAiTeX</h4>
       <div class="problem-path"><span class="muted small">{t('Server')}</span><code data-about-address>{address || '—'}</code></div>
-      <div class="problem-path"><span class="muted small">{t('Running version')}</span><code data-about-server>{info.version || '—'}</code></div>
+      <div class="problem-path"><span class="muted small">{t('Running version')}</span><code data-about-server>{info.version || '—'}</code> <CheckForUpdatesButton target="webaitex" /></div>
       {latest && (latest.newer ? (
         <div class="small" data-about-latest="new">{t('A new version {v} is available.', { v: latest.version })}{' '}
           <a href={latest.url} target="_blank" rel="noopener noreferrer">{t('Release notes')}</a>{' · '}
@@ -1067,6 +1083,7 @@ function AboutPage() {
         </div>
       ) : <div class="muted small" data-about-latest="current">{t('Up to date')}</div>)}
       <div class="muted small">{t('Configuration')}: <code>{info.configDir}</code></div>
+      <RestartBackend />
       <p class="muted small">{t('Each server release requires exactly one desktop app version, the one included in that release. The desktop app checks it when it connects; its About shows the result.')}</p>
       {desktop ? (
         <div class="row-actions"><button class="btn" data-action="show-about" onClick={() => desktop.showAbout && desktop.showAbout()}>{t('About Desktop App')}</button></div>

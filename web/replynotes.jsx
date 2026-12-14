@@ -337,15 +337,30 @@ export function openNoteCard(id) {
 
 /** The draft card's location label: open the original conversation at the annotation. */
 export async function openReplyAnnotation(note) {
-  const { selectConversation, activeTab } = await import('./actions.js');
+  const { selectConversation, activeTab, loadAround, chatKey } = await import('./actions.js');
   const r = note.reply;
   setState({ activity: r.agent, lastAgent: r.agent, activeNoteId: note.id });
   selectConversation(r.agent, activeTab(), r.sessionId);
+  // The reply's native id (Claude Code: the message; Codex: the item): a window around it when it isn't loaded (update28).
+  const ids = String(r.base || '').split('/').slice(2).map(decodeURIComponent);
+  const target = ids[ids.length - 1] || null;
+  let around = false;
   // Wait for the conversation to render, then bring the passage into view.
-  for (let i = 0; i < 40; i += 1) {
+  for (let i = 0; i < 60; i += 1) {
     await new Promise((res) => setTimeout(res, 100));
     const list = document.querySelector('.agent-panel .messages');
-    const blocks = list ? replyBlocks(list, r.base) : [];
+    let blocks = list ? replyBlocks(list, r.base) : [];
+    const chat = getState().chats[chatKey(r.agent, r.sessionId)];
+    if (!blocks.length && !around && target && chat && !chat.loading) {
+      around = true;
+      try { await loadAround(r.agent, r.sessionId, { target }); } catch { /* the passage stays unresolved */ }
+      continue;
+    }
+    // Sections that hide it (tool output, folded quotes) open.
+    if (!blocks.length && list) {
+      const msg = [...list.querySelectorAll('.msg')].find((m) => m.querySelector(`[data-reply-ref="${CSS.escape(r.base)}"]`));
+      if (msg) { for (const d of msg.querySelectorAll('details:not([open])')) d.open = true; blocks = replyBlocks(list, r.base); }
+    }
     if (!blocks.length) continue;
     const map = replyText(blocks);
     const res = resolveReply(map, r, note.kind);

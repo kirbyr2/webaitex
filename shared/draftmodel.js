@@ -216,7 +216,8 @@ export function noteQuoteAs(n) {
   if (n.pdfRebuilt) return c.code ? 'code' : null;
   // A box with no text: a screenshot (SyncTeX still names a nearby line, which is not what was selected).
   if (n.kind === 'rect' && !c.pdf) return 'screenshot';
-  if (c.code) return 'code';
+  // Part of a displayed formula that could not be isolated in the source: the PDF text (update28).
+  if (c.code && !(n.quoteDefault === 'pdf' && c.pdf)) return 'code';
   if (c.pdf) return 'pdf';
   return 'screenshot';
 }

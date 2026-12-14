@@ -498,7 +498,42 @@ export class CodexSession extends EventEmitter {
    * Start a turn. The session is busy from the start until turn/start has
    * returned or failed, so nothing releases the thread in between.
    */
+  /** Context usage: { used, max, percent } (tokens of the model's window), reported to the conversation. */
+  setContext({ used, max }) {
+    this.context = { used, max, percent: Math.round((used / max) * 1000) / 10, at: Date.now() };
+    this.emit('event', { type: 'context', context: this.context });
+  }
+
+  /**
+   * Native compaction in the same conversation (thread/compact/start): Codex
+   * runs it as a turn and reports new context usage; resolves when that turn
+   * has completed.
+   */
+  async compact() {
+    if (this.running || this.turnOpen) throw new Error('Codex is working; wait until it finishes');
+    if (this.compacting) throw new Error('The conversation is already being compacted');
+    if (!this.sessionId) throw new Error('This conversation has no messages yet');
+    this.compacting = true;
+    this.emit('event', { type: 'compacting', active: true });
+    try {
+      await this.hold(async () => {
+        await this.ensureThread();
+        const done = new Promise((resolve, reject) => { this.compactWait = { resolve, reject }; });
+        await this.call('thread/compact/start', { threadId: this.sessionId });
+        let timer;
+        await Promise.race([done, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('Codex did not finish compacting within 15 minutes')), 15 * 60_000); })]).finally(() => clearTimeout(timer));
+      });
+    } finally {
+      this.compactWait = null;
+      this.compacting = false;
+      this.emit('event', { type: 'compacting', active: false, context: this.context || null });
+      if (!this.running) this.release();
+    }
+    return this.context || null;
+  }
+
   async send(parts) {
+    if (this.compacting) throw new Error('The conversation is being compacted; send when it finishes');
     if (this.running) throw new Error('A task is already running in this conversation');
     try {
       return await this.hold(() => this.sendLoaded(parts));
@@ -715,7 +750,8 @@ export class CodexSession extends EventEmitter {
         this.turnWork = false;
         this.turnLimitError = false;
         // send() opens its own turn before turn/start; any other turn is Codex continuing a goal.
-        const auto = !this.turnOpen;
+        // A compaction (compact()) runs as a turn of its own: not a reply.
+        const auto = !this.turnOpen && !this.compacting;
         this.turnOpen = true;
         this.endGoalGap();
         if (this.stopState) {
@@ -736,6 +772,8 @@ export class CodexSession extends EventEmitter {
         const delta = this.usageTotal != null && total >= this.usageTotal ? total - this.usageTotal : codexTokens(u.last);
         this.usageTotal = total;
         if (delta > 0) this.emit('event', { type: 'usage', tokens: delta });
+        // Context usage (update28): the last request's tokens in the model's window, as Codex reports them.
+        if (u.modelContextWindow > 0 && u.last && u.last.totalTokens >= 0) this.setContext({ used: u.last.totalTokens, max: u.modelContextWindow });
         break;
       }
       case 'item/agentMessage/delta': this.emit('event', { type: 'text_delta', itemId: p.itemId, text: p.delta }); break;
@@ -753,6 +791,13 @@ export class CodexSession extends EventEmitter {
       case 'turn/completed': {
         const t = p.turn || {};
         this.turnOpen = false;
+        if (this.compactWait) {
+          const w = this.compactWait;
+          this.compactWait = null;
+          if (t.status === 'failed' || t.error) w.reject(new Error((t.error && t.error.message) || 'Codex could not compact the conversation'));
+          else w.resolve();
+          break;
+        }
         const status = t.status === 'completed' ? 'completed' : (t.status || 'completed');
         // An active goal continues in Codex's next turn: the task goes on.
         // A usage limit ends the run here (WebAiTeX holds the queue until the reset).

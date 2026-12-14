@@ -50,7 +50,11 @@ if (location.protocol === 'file:' && /\/pages\/servers\.html$/.test(location.pat
   const plain = (v) => (v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
   contextBridge.exposeInMainWorld('webaitexServers', {
     state: () => ipcRenderer.invoke('servers:state'),
-    preview: (address, exceptId, kind) => ipcRenderer.invoke('servers:preview', plain(address), exceptId || null, kind === 'local' ? 'local' : 'remote'),
+    preview: (address, exceptId) => ipcRenderer.invoke('servers:preview', plain(address), exceptId || null),
+    // The picker's status (update28): one probe per server when it opens; Check for updates; Restart backend.
+    probe: (id) => ipcRenderer.invoke('servers:probe', String(id)),
+    checkUpdates: (id) => ipcRenderer.invoke('servers:check-updates', String(id)),
+    restart: (id) => ipcRenderer.invoke('servers:restart', String(id)),
     add: (input) => ipcRenderer.invoke('servers:add', plain(input)),
     update: (id, patch) => ipcRenderer.invoke('servers:update', String(id), plain(patch)),
     remove: (id) => ipcRenderer.invoke('servers:remove', String(id)),
@@ -93,6 +97,10 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
   ipcRenderer.on('desktop:browser-passkey', (_e, ev) => { for (const fn of passkeyHandlers) fn(ev && typeof ev === 'object' ? { state: String(ev.state || ''), code: ev.code ? String(ev.code) : undefined, reason: ev.reason ? String(ev.reason) : undefined, message: ev.message ? String(ev.message) : undefined } : null); });
   const str = (v) => (typeof v === 'string' ? v.slice(0, 4096) : undefined);
   const bool = (v) => v === true;
+  // The title bar the page draws (update28): its information changes with the repository, the server list and the backend.
+  const titleHandlers = new Set();
+  ipcRenderer.on('desktop:title-changed', () => { for (const fn of titleHandlers) fn(); });
+  const titleBarArg = arg('webaitex-titlebar');
   /** The menu report, as plain data (the main process checks it again). */
   const report = (r) => {
     if (!r || typeof r !== 'object') return null;
@@ -107,6 +115,14 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
     version,
     platform: process.platform,
     files,
+    // 'darwin' | 'win32' when the page draws the title bar, else null.
+    titleBar: titleBarArg === 'darwin' || titleBarArg === 'win32' ? titleBarArg : null,
+    titleInfo: () => ipcRenderer.invoke('desktop:title-info'),
+    serverUpdateShown: () => ipcRenderer.invoke('desktop:server-update-shown'),
+    onTitleChanged: (fn) => { if (typeof fn !== 'function') return () => {}; titleHandlers.add(fn); return () => titleHandlers.delete(fn); },
+    switchServer: (id) => ipcRenderer.invoke('desktop:switch-server', String(id)),
+    manageServers: () => ipcRenderer.invoke('desktop:manage-servers'),
+    restartBackend: () => ipcRenderer.invoke('desktop:restart-backend'),
     ...languageApi,
     state: () => ipcRenderer.invoke('desktop:state'),
     notify: (n) => ipcRenderer.invoke('desktop:notify', n && { id: n.id, title: n.title, body: n.body, silent: n.silent, repo: str(n.repo) || null, event: n.event && typeof n.event === 'object' ? JSON.parse(JSON.stringify(n.event)) : null }),
@@ -124,6 +140,16 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
     openPdf: (r) => ipcRenderer.invoke('desktop:open-pdf', { url: str(r && r.url), name: str(r && r.name) }),
     /** Open a local folder or entry by its path. */
     openPath: (p) => ipcRenderer.invoke('desktop:open-native', [str(p)]),
+    /**
+     * Copy text with the app's clipboard, when the page's own ways failed
+     * (update28): only a write the user just started (a click), only text;
+     * nothing reads the clipboard through it.
+     */
+    writeClipboard: (text) => {
+      const ua = typeof navigator !== 'undefined' ? navigator.userActivation : null;
+      if (ua && !ua.isActive) return Promise.resolve(false);
+      return ipcRenderer.invoke('desktop:write-clipboard', typeof text === 'string' ? text : String(text ?? ''));
+    },
     /** The File menu's dialogs, from the page: openFolder, openEntry, newRepo. */
     run: (action) => ipcRenderer.invoke('desktop:run', String(action)),
     setRecent: (list) => ipcRenderer.invoke('desktop:set-recent', Array.isArray(list) ? list.map(String) : []),
@@ -144,6 +170,8 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
     // Passkey sign-in through the system browser (offered when the server offers the hand-off).
     browserPasskeyStart: () => ipcRenderer.invoke('desktop:browser-passkey-start'),
     browserPasskeyCancel: () => ipcRenderer.invoke('desktop:browser-passkey-cancel'),
+    // Add a passkey (0.4.4): this server's passkey settings in the system browser.
+    openPasskeySettings: () => ipcRenderer.invoke('desktop:open-passkey-settings'),
     onBrowserPasskey: (fn) => { if (typeof fn !== 'function') return () => {}; passkeyHandlers.add(fn); return () => passkeyHandlers.delete(fn); },
   });
 }

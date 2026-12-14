@@ -2,15 +2,18 @@
 // history, images, hover actions: Edit message, Copy message, Message
 // details) and replies (Markdown with annotation targets, copy buttons on
 // tables and formulas, wrap toggles on code, Copy, Retry and Branch).
-import { useState } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
+import { h, render as renderInto } from 'preact';
+import { writeClipboard } from '../clipboard.js';
+import { CopyHelp } from './CopyHelp.jsx';
 import { getState, setState, useStore } from '../store.js';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { copyText, editSentMessage, retryReply, branchAtReply } from '../actions.js';
+import { copyText, editSentMessage, retryReply, branchAtReply, toast } from '../actions.js';
 import { copyMathSource } from '../math.js';
 import { redact } from '../../shared/message.js';
 import { openLightbox } from './Chrome.jsx';
-import { renderMarkdown, codeBlockText } from '../markdown.js';
+import { renderMarkdown, codeBlockText, toggleQuoteFold } from '../markdown.js';
 import { fileRefClick } from '../filerefs.js';
 import { isMac } from '../prefs.js';
 import { replyBase } from '../replynotes.jsx';
@@ -58,14 +61,25 @@ export function messageImages(msg) {
  * against the repository and the conversation's working directory.
  * onOpen: called after a left click opened a link in the foreground.
  */
-export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null }) {
+export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, foldKey = null }) {
   const repo = getState().repo && getState().repo.path;
+  // Long quotes fold (update28): "… N more lines" expands and collapses them; copying takes the full text.
+  const fold = (e) => {
+    const btn = e.target.closest && e.target.closest('[data-quote-toggle]');
+    if (!btn) return false;
+    const q = btn.closest('.quote-fold');
+    const open = toggleQuoteFold(q.dataset.foldKey);
+    q.classList.toggle('expanded', open);
+    btn.setAttribute('aria-expanded', String(open));
+    return true;
+  };
   return (
     <div class={className} data-chat-cwd={cwd || repo || undefined}
-      onClick={(e) => { if (fileRefClick(e) && onOpen && e.button === 0 && !(isMac ? e.metaKey : e.ctrlKey)) onOpen(); }}
+      onClick={(e) => { if (fold(e)) return; if (fileRefClick(e) && onOpen && e.button === 0 && !(isMac ? e.metaKey : e.ctrlKey)) onOpen(); }}
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
       onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref')) e.preventDefault(); }}
-      dangerouslySetInnerHTML={{ __html: renderMarkdown(text, { roots: [repo, cwd] }) }} />
+      onCopy={copyMathSource}
+      dangerouslySetInnerHTML={{ __html: renderMarkdown(text, { roots: [repo, cwd], foldQuotes: true, foldKey: foldKey || text.length + ':' + text.slice(0, 64) }) }} />
   );
 }
 
@@ -73,16 +87,17 @@ export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null }) 
  * A user message as Markdown with its images below (an image-only message
  * shows just the images, with no text container).
  */
-export function UserMessageBody({ text, images, cwd = null }) {
+export function UserMessageBody({ text, images, cwd = null, foldKey = null }) {
   const gallery = images.map((im) => ({ src: imageSrc(im), name: im.name })).filter((x) => x.src);
   return (
     <>
-      {(text || '').trim() && <FileRefMarkdown className="md user-md" text={text} cwd={cwd} />}
+      {(text || '').trim() && <FileRefMarkdown className="md user-md" text={text} cwd={cwd} foldKey={foldKey} />}
       {images.length > 0 && (
         <div class="msg-images">
           {images.map((im, i) => {
             const src = imageSrc(im);
-            return src ? <img key={i} src={src} alt={im.name || ''} onClick={() => openLightbox(gallery, gallery.findIndex((g) => g.src === src))} /> : <span key={i} class="attach-chip">{im.name || im.path || t('image')}</span>;
+            // A reopened conversation's images load as they come into view, in space reserved by their size (update28).
+            return src ? <img key={i} src={src} alt={im.name || ''} loading={im.lazy ? 'lazy' : undefined} width={im.w || undefined} height={im.h || undefined} style={im.w && im.h ? { aspectRatio: `${im.w} / ${im.h}` } : undefined} onClick={() => openLightbox(gallery, gallery.findIndex((g) => g.src === src))} /> : <span key={i} class="attach-chip">{im.name || im.path || t('image')}</span>;
           })}
         </div>
       )}
@@ -95,9 +110,9 @@ export function UserMessage({ msg, agent, sessionId, cwd = null }) {
   const images = messageImages(msg);
   const copy = () => copyText(msg.text || '');
   return (
-    <div class={`msg user ${msg.pending ? 'pending' : ''} ${images.length && !(msg.text || '').trim() ? 'image-only' : ''}`} data-msg-id={msg.id}>
+    <div class={`msg user ${msg.pending ? 'pending' : ''} ${images.length && !(msg.text || '').trim() ? 'image-only' : ''}`} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined}>
       <UserMark />
-      <UserMessageBody text={msg.text} images={images} cwd={cwd} />
+      <UserMessageBody text={msg.text} images={images} cwd={cwd} foldKey={msg.id} />
       <div class="msg-actions" data-ui>
         {sessionId && !msg.pending && (
           <button class="btn icon tiny" data-action="edit-message" title={t('Edit message')} aria-label={t('Edit message')}
@@ -140,15 +155,15 @@ function ToolItem({ item }) {
 /** An image the agent output as native image content: inline data, or a file it generated on the VPS. */
 function AgentImage({ agent, sessionId, cwd, item }) {
   const [failed, setFailed] = useState(false);
-  const src = item.data ? imageSrc(item) : (item.path && !item.unavailable ? api.url('/api/agents/image', { agent, sessionId, cwd, path: item.path }) : null);
+  const src = item.data || (item.lazy && item.url) ? imageSrc(item) : (item.path && !item.unavailable ? api.url('/api/agents/image', { agent, sessionId, cwd, path: item.path }) : null);
   const name = item.path ? item.path.split('/').pop() : 'image.png';
-  const download = item.data ? src : (src ? `${src}&download=1` : null);
+  const download = item.data || item.lazy ? src : (src ? `${src}&download=1` : null);
   if (!src || failed) {
     return <div class="agent-image unavailable"><IconImage size={15} /> {t('Image preview unavailable')}{item.path ? <code>{item.path}</code> : null}</div>;
   }
   return (
     <figure class="agent-image">
-      <img src={src} alt={name} loading="lazy" onError={() => setFailed(true)} onClick={() => openLightbox([{ src, name, download }])} title={t('Click to enlarge')} />
+      <img src={src} alt={name} loading="lazy" width={item.w || undefined} height={item.h || undefined} style={item.w && item.h ? { aspectRatio: `${item.w} / ${item.h}` } : undefined} onError={() => setFailed(true)} onClick={() => openLightbox([{ src, name, download }])} title={t('Click to enlarge')} />
       <figcaption>
         <span class="ellipsis">{item.path || name}</span>
         <a class="btn tiny" href={download} download={name}>{t('Download')}</a>
@@ -162,7 +177,7 @@ const visibleItem = (it) => it.kind !== 'tool' || it.status === 'running';
 
 /** Clicks on the controls inside rendered Markdown: code copy and wrap, table and formula copy. */
 function markdownControls(e) {
-  const btn = e.target.closest && e.target.closest('[data-copy-code], [data-wrap-code], [data-copy-md]');
+  const btn = e.target.closest && e.target.closest('[data-copy-code], [data-wrap-code], [data-copy-md], [data-expand-code]');
   if (!btn) return false;
   e.preventDefault();
   e.stopPropagation();
@@ -172,19 +187,92 @@ function markdownControls(e) {
     btn.setAttribute('aria-pressed', off ? 'false' : 'true');
     return true;
   }
-  if (btn.hasAttribute('data-copy-code')) copyText(codeBlockText(btn.closest('pre')), t('Code copied'));
+  if (btn.hasAttribute('data-expand-code')) { openCodeViewer(btn.closest('pre')); return true; }
+  if (btn.hasAttribute('data-copy-code')) copyCodeBlock(btn.closest('pre'));
   else copyText(btn.dataset.copyMd || '', t('Copied'));
   btn.classList.add('copied');
   setTimeout(() => btn.classList.remove('copied'), 1200);
   return true;
 }
 
+/**
+ * A code block's Copy (update28): the shared helper; when every method fails,
+ * the inline help below the block (no dialog), gone after a copy that works.
+ */
+async function copyCodeBlock(pre) {
+  if (!pre) return;
+  const r = await writeClipboard(codeBlockText(pre));
+  let host = pre.nextElementSibling && pre.nextElementSibling.classList.contains('copy-help-host') ? pre.nextElementSibling : null;
+  if (r.ok) {
+    if (host) { renderInto(null, host); host.remove(); }
+    toast(t('Code copied'));
+    return;
+  }
+  if (!host) {
+    host = document.createElement('div');
+    host.className = 'copy-help-host';
+    host.setAttribute('data-ui', '');
+    pre.after(host);
+  }
+  renderInto(h(CopyHelp, { key: Date.now() }), host);
+}
+
+/** Expand code: the large window with this block alone (the same text Copy copies). */
+function openCodeViewer(pre) {
+  if (!pre) return;
+  const code = pre.querySelector('code');
+  const scroller = pre.closest('.chat-scroll, .messages, [data-chat-scroll]');
+  setState({ codeViewer: { text: codeBlockText(pre), lang: (code && code.dataset.lang) || '', scroll: scroller ? { el: scroller, top: scroller.scrollTop } : null, at: Date.now() } });
+}
+
+/** The large code window: read, select or copy one block; Esc or Close restores the reading position. */
+export function CodeViewer() {
+  const v = useStore((s) => s.codeViewer);
+  const [wrap, setWrap] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const box = useRef();
+  const close = () => {
+    const sc = v && v.scroll;
+    setState({ codeViewer: null });
+    setFailed(false);
+    if (sc && sc.el && sc.el.isConnected) requestAnimationFrame(() => { sc.el.scrollTop = sc.top; });
+  };
+  useEffect(() => {
+    if (!v) return undefined;
+    const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    window.addEventListener('keydown', esc, true);
+    if (box.current) box.current.focus({ preventScroll: true });
+    return () => window.removeEventListener('keydown', esc, true);
+  }, [v && v.at]);
+  if (!v) return null;
+  const copy = async () => {
+    const r = await writeClipboard(v.text);
+    setFailed(!r.ok);
+    if (r.ok) toast(t('Code copied'));
+  };
+  return (
+    <div class="modal-back code-viewer-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+      <div class="modal code-viewer" role="dialog" aria-label={t('Expand code')} data-code-viewer>
+        <div class="modal-title code-viewer-title">
+          <span>{v.lang || t('Code')}</span>
+          <span class="spacer" />
+          <button type="button" class={`btn small ${wrap ? 'on' : ''}`} aria-pressed={String(wrap)} data-action="viewer-wrap" onClick={() => setWrap((x) => !x)}>{t('Wrap long lines')}</button>
+          <button type="button" class="btn small" data-action="viewer-copy" onClick={copy}>{t('Copy')}</button>
+          <button type="button" class="btn small" data-action="viewer-close" onClick={close}>{t('Close')}</button>
+        </div>
+        {failed && <CopyHelp />}
+        <pre class={`code-viewer-body ${wrap ? '' : 'nowrap'}`} tabIndex={0} ref={box}><code>{v.text}</code></pre>
+      </div>
+    </div>
+  );
+}
+
 /** Tooltips of the Markdown controls (translated on first hover). */
 function titleControls(e) {
-  const btn = e.target.closest && e.target.closest('[data-copy-code], [data-wrap-code]');
+  const btn = e.target.closest && e.target.closest('[data-copy-code], [data-wrap-code], [data-expand-code]');
   if (btn && !btn.dataset.titled) {
     btn.dataset.titled = '1';
-    const label = btn.hasAttribute('data-wrap-code') ? t('Wrap long lines') : t('Copy code');
+    const label = btn.hasAttribute('data-wrap-code') ? t('Wrap long lines') : btn.hasAttribute('data-expand-code') ? t('Expand code') : t('Copy code');
     btn.title = label;
     btn.setAttribute('aria-label', label);
   }
@@ -281,7 +369,7 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
   const mdOpts = { roots: [getState().repo && getState().repo.path, cwd] };
   const done = !msg.live && !msg.items.some((it) => it.streaming);
   return (
-    <div class="msg assistant" data-chat-cwd={cwd || undefined} data-msg-id={msg.id} onCopy={copyMathSource}
+    <div class="msg assistant" data-chat-cwd={cwd || undefined} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined} onCopy={copyMathSource}
       onClick={(e) => { if (!fileRefClick(e)) markdownControls(e); }}
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
       onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref')) e.preventDefault(); }}

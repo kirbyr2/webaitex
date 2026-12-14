@@ -358,3 +358,35 @@ test('local mode has no passkeys', async () => {
   }
   assert.equal((await b.get('/api/passkeys')).status, 400);
 });
+
+test('the passkey reminder: once per sign-in while no passkey exists; Don\'t ask again is kept on the server', async () => {
+  const server = await startServer();
+  const a = new Browser(server.base);
+  await sshSignIn(server, a);
+  // The first ask after the sign-in shows it; asking again (a reload, another repository) does not.
+  assert.deepEqual((await a.get('/api/passkeys/reminder')).data, { show: true });
+  assert.deepEqual((await a.get('/api/passkeys/reminder')).data, { show: false });
+  // Later: the next sign-in asks again.
+  const b = new Browser(server.base);
+  await sshSignIn(server, b);
+  // Don't ask again: no later sign-in shows it, in any browser.
+  assert.equal((await b.post('/api/passkeys/reminder', { never: true })).status, 200);
+  const c = new Browser(server.base);
+  await sshSignIn(server, c);
+  assert.deepEqual((await c.get('/api/passkeys/reminder')).data, { show: false });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(server.cfg, 'config.json'), 'utf8')).passkeyReminder, false);
+  // Signed out: no reminder (the API needs a session).
+  assert.equal((await new Browser(server.base).get('/api/passkeys/reminder')).status, 401);
+});
+
+test('the passkey reminder is not shown once a passkey is registered', async () => {
+  const server = await startServer();
+  const a = new Browser(server.base);
+  await sshSignIn(server, a);
+  const cfg = await a.put('/api/passkeys/config', { rpId: 'localhost', origins: [server.base] });
+  assert.equal(cfg.status, 200, JSON.stringify(cfg.data));
+  assert.equal((await register(a, new Authenticator(), 'Mac')).status, 200);
+  const b = new Browser(server.base);
+  await sshSignIn(server, b);
+  assert.deepEqual((await b.get('/api/passkeys/reminder')).data, { show: false });
+});

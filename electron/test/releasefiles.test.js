@@ -172,7 +172,7 @@ function runSh(script, { running = 0, checkout = false } = {}) {
       fs.writeFileSync(path.join(home, '.local', 'share', 'webaitex', 'scripts', 'install.sh'), `#!/bin/sh\necho "install.sh" >> "${log}"\n`, { mode: 0o755 });
     }
     fs.mkdirSync(path.join(home, 'Applications', 'WebAiTeX.app'), { recursive: true });
-    const r = spawnSync('bash', ['-c', `${stubs}\n${script}`], { env: { ...process.env, HOME: home }, encoding: 'utf8' });
+    const r = spawnSync('bash', ['-c', `${stubs}\n${script}\nwait`], { env: { ...process.env, HOME: home }, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     const tidy = (c) => c.split(home).join('~');
     const launcher = path.join(home, '.local', 'share', 'applications', 'webaitex-desktop.desktop');

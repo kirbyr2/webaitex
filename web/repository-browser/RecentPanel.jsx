@@ -5,17 +5,17 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
-import { t } from '../i18n.js';
-import { resetRepoState, copyText } from '../actions.js';
+import { t, fmtOpened } from '../i18n.js';
+import { resetRepoState, copyText, errorToast } from '../actions.js';
 import { pathsText } from '../copypath.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
-import { openGesture, directLink, crumbs } from './core.js';
+import { openGesture, directLink, crumbs, refreshBrowser } from './core.js';
 import { rootCheck, linkItems } from '../links.js';
 import { dropTargetProps } from './dragmove.js';
-import { IconRepo, IconFolder, IconChevronRight, IconChevronDown } from '../components/icons.jsx';
+import { IconRepo, IconFolder, IconChevronRight, IconChevronDown, IconMore } from '../components/icons.jsx';
 import { hint } from '../hint.js';
 import { clickTip } from '../prefs.js';
-import { nativeProjects, openEntryDialog } from '../components/Projects.jsx';
+import { nativeProjects, openEntryDialog, syncRecent } from '../components/Projects.jsx';
 
 const browse = (p) => setState({ browserPath: p });
 
@@ -29,21 +29,37 @@ async function recentMenu(ev, r) {
     { sep: true },
     ...linkItems(r, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: r }) } }),
     { sep: true },
+    { label: t('Remove from recently opened'), action: 'remove-recent', title: t('Only this history entry goes; the repository and its WebAiTeX state stay'), onClick: () => removeRecent(r) },
     { label: t('Reset WebAiTeX state…'), action: 'reset-state', danger: true, title: t('Delete its .webaitex-local/: tabs, reading positions, unsent drafts, its settings, review snapshots and build caches'), onClick: () => resetRepoState(r) },
   ], { label: r.split('/').pop() });
 }
 
+/** Remove one repository from the recent list (the server's; the repository is untouched). */
+async function removeRecent(r) {
+  try {
+    const res = await api.post('/api/fs/recent/remove', { path: r });
+    setState({ browserRecent: res.recent.slice(0, 8), browserRecentOpened: res.opened || {} });
+    if (nativeProjects) syncRecent(); else refreshBrowser();
+  } catch (e) { errorToast(e); }
+}
+
 export function RecentPanel() {
   const recent = useStore((s) => (nativeProjects ? (s.desktopRecent || []).slice(0, 8) : s.browserRecent || []));
+  const opened = useStore((s) => (nativeProjects ? s.desktopRecentOpened : s.browserRecentOpened) || {});
   return (
     <div class="panel recent-panel" data-panel="recent">
       <div class="panel-title">{t('Recently opened Git repositories')}</div>
       <div class="recent-list" aria-label={t('Recently opened Git repositories')}>
         {!recent.length && <p class="muted small pad">{t('No repositories opened yet.')}</p>}
         {recent.map((r) => (
-          <button key={r} class="hb-recent-row tree-row" data-repo={r} {...hint(`${r}\n${clickTip(t('open the workbench'), t('open the repository menu'), t('open it in a new window'))}`)} onContextMenu={(ev) => recentMenu(ev, r)} {...openGesture(r)}>
-            <IconRepo size={16} /><span class="tree-name">{r.split('/').pop()}</span><span class="muted small ellipsis">{r}</span>
-          </button>
+          // The name opens the workbench; the time is when it was last opened; ⋯ is its menu.
+          <div key={r} class="hb-recent-row tree-row" data-repo={r} onContextMenu={(ev) => recentMenu(ev, r)}>
+            <button class="hb-recent-open" {...hint(`${r}\n${clickTip(t('open the workbench'), t('open the repository menu'), t('open it in a new window'))}`)} {...openGesture(r)}>
+              <IconRepo size={16} /><span class="tree-name">{r.split('/').pop()}</span>
+            </button>
+            <span class="muted small recent-time" data-recent-time title={opened[r] ? new Date(opened[r]).toLocaleString() : ''}>{fmtOpened(opened[r])}</span>
+            <button class="btn icon tiny" data-action="recent-more" aria-label={t('More actions for {n}', { n: r.split('/').pop() })} onClick={(ev) => { ev.stopPropagation(); recentMenu(ev, r); }}><IconMore size={15} /></button>
+          </div>
         ))}
       </div>
       {/* The desktop app opens folders with the system's dialogs: no folder tree of its own. */}
@@ -98,7 +114,10 @@ function DirTree() {
             {isOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
           </button>
           {node.isRepo ? <IconRepo size={15} /> : <IconFolder size={15} class="folder-icon" />}
-          <span class="tree-name">{node.name}</span>
+          {/* A repository's name opens its workbench; a folder's browses it (the row). */}
+          {node.isRepo
+            ? <span class="tree-name dir-open-repo" data-action="open-repo" role="button" {...openGesture(node.path)}>{node.name}</span>
+            : <span class="tree-name">{node.name}</span>}
         </div>
         {isOpen && Array.isArray(kids) && <div role="group">{kids.map((k) => row(k, depth + 1))}</div>}
         {isOpen && kids === 'loading' && <div class="muted small" style={{ paddingLeft: `${26 + depth * 14}px` }}>{t('Loading…')}</div>}

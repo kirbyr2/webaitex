@@ -11,9 +11,25 @@ import { errorToast, toast, confirmDialog, promptText, copyText } from '../actio
 import { pageOutboundIp } from './Chrome.jsx';
 import { confirmRisky, cliValue } from './risky.jsx';
 import { desktop } from '../desktop.js';
+import { setState, useStore } from '../store.js';
 
-/** Whether this browser can use passkeys on this page (a secure context with WebAuthn). */
-export const passkeysSupported = () => typeof window !== 'undefined' && !!window.isSecureContext && browserSupportsWebAuthn();
+/**
+ * Whether this page's address can have passkeys at all: HTTPS on a domain
+ * name. Not HTTP, an IP address, localhost or *.localhost (a hosts-file name
+ * for 127.0.0.1 through a tunnel is HTTP, so it is out too). Elsewhere the
+ * passkey interface is hidden and sign-in goes through command approval.
+ */
+export function passkeyAddress(loc = typeof location !== 'undefined' ? location : null) {
+  if (!loc || loc.protocol !== 'https:') return false;
+  const h = String(loc.hostname || '').toLowerCase().replace(/\.$/, '');
+  if (!h || h.startsWith('[') || h.includes(':')) return false; // IPv6
+  if (/^\d+(\.\d+){3}$/.test(h)) return false; // IPv4
+  if (h === 'localhost' || h.endsWith('.localhost')) return false;
+  return h.includes('.');
+}
+
+/** Whether this browser can use passkeys on this page (HTTPS on a domain, with WebAuthn). */
+export const passkeysSupported = () => typeof window !== 'undefined' && !!window.isSecureContext && passkeyAddress() && browserSupportsWebAuthn();
 
 /** A readable message for a failed WebAuthn ceremony (cancelled, timed out, unsupported…). */
 function ceremonyError(e) {
@@ -71,7 +87,7 @@ export function PasskeySignIn({ onDone, blocked = false }) {
  * with a passkey" is not shown: Electron can't reach the system's passkeys.
  */
 export function useBrowserPasskey(info) {
-  const offered = !!(desktop && info && info.passkeyHandoff && location.protocol === 'https:');
+  const offered = !!(desktop && info && info.passkeyHandoff && passkeyAddress());
   const [available, setAvailable] = useState(null);
   useEffect(() => {
     if (!offered) return;
@@ -342,6 +358,16 @@ export function PasskeySettings() {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [view && view.authorizedUntil]);
+  if (!passkeyAddress()) {
+    // HTTP, an IP address or localhost: no passkeys here (the domain and origins can still be set for the HTTPS address).
+    return (
+      <section id="passkeys" data-passkeys="unavailable">
+        <h4>{t('Passkeys')}</h4>
+        <p class="muted small" data-passkeys-unavailable>{t('Passkeys work only at an HTTPS address with a domain name. At this address, sign in by approving the webaitex login command shown on the sign-in page.')}</p>
+        {view && <RpConfig view={view} onSaved={(v) => setView(v)} />}
+      </section>
+    );
+  }
   if (!view) return <section id="passkeys"><h4>{t('Passkeys')}</h4><div class="muted small">{t('Loading…')}</div></section>;
   // A fresh view keeps this page's origin check (the server sees no Origin on GET).
   const update = (v) => setView({ ...v, available: v.config && v.config.origins.includes(location.origin) });
@@ -394,8 +420,9 @@ export function PasskeySettings() {
               </div>
             ))}
           </div>
-          {!supported && <div class="muted small">{t('This browser cannot create passkeys on this page (it needs HTTPS and WebAuthn support).')}</div>}
-          {supported && view.available && (authorized ? (
+          {desktop && view.available && <DesktopAddPasskey count={view.passkeys.length} onAdded={update} reload={load} />}
+          {!desktop && !supported && <div class="muted small">{t('This browser cannot create passkeys on this page (it needs HTTPS and WebAuthn support).')}</div>}
+          {!desktop && supported && view.available && (authorized ? (
             <div class="passkey-add" data-passkey-add>
               <label class="field"><span>{t('Name')}</span><input type="text" data-field="passkey-name" maxLength={64} value={name} onInput={(e) => setName(e.currentTarget.value)} /></label>
               <div class="row-actions">
@@ -408,5 +435,116 @@ export function PasskeySettings() {
         </>
       )}
     </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The desktop app: passkeys are created in the system browser.
+
+/** How long the desktop window watches for the new passkey after opening the browser. */
+const DESKTOP_ADD_WAIT_MS = 10 * 60_000;
+
+/** The browser page that opens Settings → Login and Security → Passkeys after sign-in. */
+export const passkeySettingsUrl = () => `${location.origin}/?settings=passkeys`;
+
+/**
+ * Add in the desktop app: opens this server's passkey settings in the system
+ * browser (which signs in there if needed and authorizes as usual), then
+ * watches the list and shows the new passkey here. Cancel, or a timeout,
+ * allows another try.
+ */
+function DesktopAddPasskey({ count, onAdded, reload }) {
+  const [phase, setPhase] = useState(null); // null | 'waiting' | 'timeout'
+  const base = useRef(count);
+  useEffect(() => {
+    if (phase !== 'waiting') return undefined;
+    let stop = false;
+    let timer;
+    const started = Date.now();
+    const poll = async () => {
+      if (stop) return;
+      try {
+        const v = await api.get('/api/passkeys', { origin: location.origin });
+        if (stop) return;
+        if (v.passkeys.length > base.current) {
+          onAdded(v);
+          const added = v.passkeys.reduce((a, p) => (!a || p.createdAt > a.createdAt ? p : a), null);
+          toast(t('Passkey “{n}” added', { n: added ? added.name : '' }));
+          setPhase(null);
+          return;
+        }
+      } catch { /* try again */ }
+      if (Date.now() - started > DESKTOP_ADD_WAIT_MS) { setPhase('timeout'); return; }
+      timer = setTimeout(poll, 2500);
+    };
+    timer = setTimeout(poll, 2500);
+    // Coming back to the app: look at once.
+    const onFocus = () => { clearTimeout(timer); poll(); };
+    window.addEventListener('focus', onFocus);
+    return () => { stop = true; clearTimeout(timer); window.removeEventListener('focus', onFocus); };
+  }, [phase]);
+  const open = () => {
+    base.current = count;
+    // The system browser, at this server's passkey settings (the app's own windows can't create passkeys).
+    if (desktop.openPasskeySettings) desktop.openPasskeySettings();
+    else window.open(passkeySettingsUrl(), '_blank', 'noopener');
+    setPhase('waiting');
+  };
+  return (
+    <div class="passkey-add desktop" data-desktop-add-passkey={phase || 'idle'}>
+      {phase === 'waiting' ? (
+        <div class="row-actions" role="status">
+          <span class="spin" aria-hidden="true" />
+          <span class="small">{t('Create the passkey in your browser. This list shows it once it is added.')}</span>
+          <button class="btn small" data-action="desktop-add-passkey-cancel" onClick={() => { setPhase(null); reload(); }}>{t('Cancel')}</button>
+        </div>
+      ) : (
+        <div class="row-actions">
+          <button class="btn small primary" data-action="desktop-add-passkey" onClick={open}>{phase === 'timeout' ? t('Try again') : t('Add a passkey')}</button>
+          <span class="muted small">{phase === 'timeout' ? t('No new passkey arrived. Add it in the browser, or try again.') : t('Opens this server in your browser, where the passkey is created.')}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Settings → Login and Security, scrolled to Passkeys. */
+export function openPasskeySettings() {
+  setState({ activity: 'settings', settingsPage: 'login', settingsAnchor: { id: 'passkeys', at: Date.now() } });
+}
+
+/** /?settings=passkeys (the desktop app's Add, in the browser): opens the passkey settings once signed in. */
+export function openPasskeySettingsFromUrl() {
+  const params = new URLSearchParams(location.search);
+  if (params.get('settings') !== 'passkeys') return;
+  params.delete('settings');
+  const rest = params.toString();
+  history.replaceState(history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
+  openPasskeySettings();
+}
+
+/** After a sign-in: ask the server once whether to show the reminder (it counts as shown when asked). */
+export async function checkPasskeyReminder() {
+  if (!passkeyAddress()) return;
+  try {
+    const r = await api.get('/api/passkeys/reminder');
+    if (r && r.show) setState({ passkeyReminder: true });
+  } catch { /* no reminder */ }
+}
+
+/** “Set up a passkey for easier sign-in next time”: Set up now, Later (this sign-in), Don't ask again (this server). */
+export function PasskeyReminder() {
+  const show = useStore((s) => !!s.passkeyReminder);
+  if (!show) return null;
+  const close = () => setState({ passkeyReminder: false });
+  return (
+    <div class="passkey-reminder" role="dialog" aria-label={t('Set up a passkey')} data-passkey-reminder>
+      <div class="passkey-reminder-text">{t('Set up a passkey for easier sign-in next time')}</div>
+      <div class="row-actions">
+        <button class="btn small primary" data-action="passkey-reminder-setup" onClick={() => { close(); openPasskeySettings(); }}>{t('Set up now')}</button>
+        <button class="btn small" data-action="passkey-reminder-later" onClick={close}>{t('Later')}</button>
+        <button class="btn small" data-action="passkey-reminder-never" onClick={() => { close(); api.post('/api/passkeys/reminder', { never: true }).catch(errorToast); }}>{t('Don’t ask again')}</button>
+      </div>
+    </div>
   );
 }

@@ -187,7 +187,8 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const { createdAt, userAgent, browserIp } = request;
+    const { createdAt, userAgent, browserIp, peerIp } = request;
+    const { ipPairLine } = await import('../shared/ip.js');
     const ago = Math.max(0, Math.round((Date.now() - createdAt) / 1000));
     const forPasskey = request.purpose === 'passkey';
     console.error([
@@ -195,7 +196,7 @@ async function main() {
       ...(forPasskey ? [`  Purpose:       allow the signed-in session ${String(request.sessionId || '').replace(/[^0-9a-f]/g, '')} to register a new passkey`] : []),
       `  Request code:  ${id}`,
       `  Requested at:  ${new Date(createdAt).toLocaleString()} (${ago} s ago)`,
-      `  Browser outbound IP (browser-reported): ${browserIp || 'Unavailable'}`,
+      `  ${ipPairLine(browserIp, peerIp)}`,
       `  Browser/OS:    ${describeUserAgent(userAgent)}  (reported by the browser)`,
       `  User agent:    ${userAgent || '(not reported)'}`,
     ].join('\n'));
@@ -222,13 +223,14 @@ async function main() {
     let list = (await control({ op: 'list' }))?.sessions;
     if (!list) { const auth = await import('../server/auth.js'); list = auth.listSessions(); }
     if (!list.length) { console.log('No signed-in sessions.'); return; }
+    const { ipPairLine } = await import('../shared/ip.js');
     for (const s of list) {
       const when = (ms) => (ms ? new Date(ms).toISOString() : 'Unavailable');
       console.log([
         `${s.id}  ${s.userAgent || '(no user agent)'}`,
         `  Last visit: ${when(s.lastVisit || s.lastSeen)}   Recent activity: ${when(s.lastSeen)}   Expires: ${when(s.expiresAt)}`,
-        `  First source IP: ${s.browserIp || 'Unavailable'}`,
-        `  Current source IP: ${s.currentIp || 'Unavailable'}`,
+        `  ${ipPairLine(s.browserIp, s.peerIp, { prefix: 'First visit — ' })}`,
+        `  ${ipPairLine(s.currentIp, s.currentPeerIp, { prefix: 'Current visit — ' })}`,
       ].join('\n'));
     }
     return;

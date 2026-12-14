@@ -5,6 +5,7 @@
 // paths of the repository become workbench links handled by filerefs.js.
 import { replaceMath, displayBlock } from './math.js';
 import { tableAt } from './mdrender.js';
+import { t } from './i18n.js';
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -55,6 +56,7 @@ function inline(src) {
 }
 
 const COPY_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+const EXPAND_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 20H4v-6"/><path d="M20 4l-7 7"/><path d="M4 20l7-7"/></svg>';
 const WRAP_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h15a3 3 0 0 1 0 6h-4"/><path d="m16 16-2 2 2 2"/><path d="M3 18h7"/></svg>';
 
 /** The text a code block's copy button copies: its body, without fences or language tag. */
@@ -63,10 +65,84 @@ export function codeBlockText(pre) {
   return code ? code.textContent : '';
 }
 
-/** opts.roots: folders whose absolute paths are linked (the repository, the chat's working folder). */
+// ---------------------------------------------------------------------------
+// Quotes (update28). A quote's lines are Markdown of their own, so display
+// math ($$…$$, \[…\], \begin{align} …) typesets inside it as in a reply.
+// In user messages (opts.foldQuotes) a quote of more than 5 source lines
+// shows its first two and last two lines with "… N more lines" between them;
+// a formula or code block that a shown line falls in is shown whole. The
+// expanded quotes are remembered for this page only (by message and quote).
+
+const QUOTE_FOLD_MIN = 6;
+const expandedQuotes = new Set();
+/** Expand or collapse a folded quote (its key: data-fold-key); returns whether it is expanded. */
+export function toggleQuoteFold(key) {
+  if (expandedQuotes.has(key)) expandedQuotes.delete(key); else expandedQuotes.add(key);
+  return expandedQuotes.has(key);
+}
+
+/** The quote's lines in units that are never cut: a display formula or a code block, else one line. */
+function quoteUnits(lines) {
+  const units = [];
+  let i = 0;
+  while (i < lines.length) {
+    const fence = /^( {0,3})(`{3,}|~{3,})/.exec(lines[i]);
+    if (fence) {
+      const close = new RegExp(`^ {0,3}${fence[2][0] === '`' ? '`' : '~'}{${fence[2].length},}\\s*$`);
+      let k = i + 1;
+      while (k < lines.length && !close.test(lines[k])) k += 1;
+      const next = Math.min(lines.length, k + 1);
+      units.push([i, next]);
+      i = next;
+      continue;
+    }
+    const dm = displayBlock(lines, i);
+    if (dm) { units.push([i, dm.next]); i = dm.next; continue; }
+    units.push([i, i + 1]);
+    i += 1;
+  }
+  return units;
+}
+
+/** Where a long quote folds: { head, tail } line counts, or null to show it whole. */
+export function quoteFold(lines) {
+  if (lines.length < QUOTE_FOLD_MIN) return null;
+  const units = quoteUnits(lines);
+  let a = 0; let head = 0;
+  while (a < units.length && head < 2) { head = units[a][1]; a += 1; }
+  let b = units.length; let tail = 0;
+  while (b > a && tail < 2) { b -= 1; tail = lines.length - units[b][0]; }
+  const hidden = lines.length - head - tail;
+  return hidden > 0 ? { head, tail, hidden } : null;
+}
+
+function renderQuote(buf, opts, state) {
+  const inner = (ls) => renderBlocks(ls, opts, state);
+  const fold = opts.foldQuotes ? quoteFold(buf) : null;
+  state.quotes += 1;
+  if (!fold) return `<blockquote>${inner(buf)}</blockquote>`;
+  const key = `${opts.foldKey || ''}#${state.quotes}`;
+  const open = expandedQuotes.has(key);
+  const src = buf.map((l) => `> ${l}`).join('\n');
+  return `<blockquote class="quote-fold${open ? ' expanded' : ''}" data-fold-key="${esc(key)}" data-quote-src="${esc(src)}">`
+    + `<div class="qf-head">${inner(buf.slice(0, fold.head))}</div>`
+    + `<button type="button" class="quote-more" data-quote-toggle data-ui aria-expanded="${open}"><span class="qf-more">${esc(t('… {n} more lines', { n: fold.hidden }))}</span><span class="qf-less">${esc(t('Show fewer lines'))}</span></button>`
+    + `<div class="qf-mid">${inner(buf.slice(fold.head, buf.length - fold.tail))}</div>`
+    + `<div class="qf-tail">${inner(buf.slice(buf.length - fold.tail))}</div></blockquote>`;
+}
+
+/**
+ * opts.roots: folders whose absolute paths are linked (the repository, the
+ * chat's working folder); opts.foldQuotes: fold long quotes (user messages),
+ * opts.foldKey: what remembers their expansion (the message).
+ */
 export function renderMarkdown(src, opts = {}) {
   roots = opts.roots || [];
   const lines = String(src || '').replace(/\r\n/g, '\n').split('\n');
+  return renderBlocks(lines, opts, { quotes: 0 });
+}
+
+function renderBlocks(lines, opts, state) {
   const html = [];
   let i = 0;
   let para = [];
@@ -85,7 +161,7 @@ export function renderMarkdown(src, opts = {}) {
       while (i < lines.length && !close.test(lines[i])) { buf.push(indent ? lines[i].replace(new RegExp(`^ {0,${indent}}`), '') : lines[i]); i += 1; }
       i += 1;
       const lang = fence[3] ? `<span class="code-lang">${esc(fence[3])}</span>` : '';
-      html.push(`<pre class="code-block">${lang}<span class="code-corner" data-ui><button type="button" class="code-wrap" data-wrap-code aria-pressed="true" title="Wrap long lines" aria-label="Wrap long lines">${WRAP_SVG}</button><button type="button" class="code-copy" data-copy-code title="Copy code" aria-label="Copy code">${COPY_SVG}</button></span><code${fence[3] ? ` data-lang="${esc(fence[3])}"` : ''}>${esc(buf.join('\n'))}</code></pre>`);
+      html.push(`<pre class="code-block">${lang}<span class="code-corner" data-ui><button type="button" class="code-wrap" data-wrap-code aria-pressed="true" title="Wrap long lines" aria-label="Wrap long lines">${WRAP_SVG}</button><button type="button" class="code-copy" data-copy-code title="Copy code" aria-label="Copy code">${COPY_SVG}</button><button type="button" class="code-expand" data-expand-code title="Expand code" aria-label="Expand code">${EXPAND_SVG}</button></span><code${fence[3] ? ` data-lang="${esc(fence[3])}"` : ''}>${esc(buf.join('\n'))}</code></pre>`);
       continue;
     }
     const dm = displayBlock(lines, i);
@@ -118,7 +194,7 @@ export function renderMarkdown(src, opts = {}) {
       flush();
       const buf = [];
       while (i < lines.length && /^>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^>\s?/, '')); i += 1; }
-      html.push(`<blockquote>${buf.map(inline).join('<br>')}</blockquote>`);
+      html.push(renderQuote(buf, opts, state));
       continue;
     }
     if (/^\s*$/.test(l)) { flush(); i += 1; continue; }

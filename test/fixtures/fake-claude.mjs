@@ -19,6 +19,9 @@
 // also appended to the session's transcript there, as Claude Code does, so the
 // conversation reloads with it. FAKE_CLAUDE_SESSION=unique: each new
 // conversation gets its own id.
+// Context usage: $FAKE_CLAUDE_CONTEXT names a JSON file { used, max }; while
+// it exists, get_context_usage answers from it (else: unsupported), and a
+// /compact message brings `used` down to a tenth of `max`.
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -53,6 +56,7 @@ function record(entry) {
   lastUuid = uuid;
 }
 const open = new Map(); // request id -> tool
+const contextFile = () => { try { return process.env.FAKE_CLAUDE_CONTEXT ? JSON.parse(fs.readFileSync(process.env.FAKE_CLAUDE_CONTEXT, 'utf8')) : null; } catch { return null; } };
 let turn = 0;
 
 /** The next scripted turn (consumed), or null. */
@@ -110,7 +114,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (m.type === 'control_request') {
     const r = m.request || {};
     const ok = (response) => out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } });
-    if (r.subtype === 'initialize') ok({ current_permission_mode: mode });
+    if (r.subtype === 'initialize') ok({ current_permission_mode: mode, commands: [{ name: 'compact' }, { name: 'goal' }] });
+    else if (r.subtype === 'get_context_usage' && contextFile()) {
+      const c = contextFile();
+      ok({ totalTokens: c.used, maxTokens: c.max, rawMaxTokens: c.max, percentage: Math.round((c.used / c.max) * 100), categories: [] });
+    }
     else if (r.subtype === 'get_settings') ok({ effective: {}, applied: {} });
     else if (r.subtype === 'set_permission_mode') {
       if (r.mode === 'bypassPermissions' && !launchedBypass) {
@@ -131,6 +139,14 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     turn += 1;
     out({ type: 'system', subtype: 'init', session_id: sessionId, permissionMode: mode });
     const text = (m.message.content || []).map((c) => c.text || '').join(' ');
+    if (text.trim() === '/compact') {
+      const c = contextFile();
+      if (c) fs.writeFileSync(process.env.FAKE_CLAUDE_CONTEXT, JSON.stringify({ ...c, used: Math.round(c.max / 10) }));
+      log({ compacted: true });
+      out({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, compact_metadata: { trigger: 'manual' } });
+      out({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: sessionId });
+      return;
+    }
     record({ type: 'user', message: { role: 'user', content: m.message.content } });
     const script = nextScript();
     if (script && script.write) {

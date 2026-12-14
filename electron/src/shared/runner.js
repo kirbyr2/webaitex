@@ -17,13 +17,42 @@ const STOP_AFTER_MS = 30000;
  *   onExit(serverId, code, tail)               a started server stopped by itself
  *   timers                                     { setTimeout, clearTimeout } (tests)
  */
-function createRunner({ probe, prepare, start, onExit = () => {}, timers = { setTimeout, clearTimeout }, stopAfterMs = STOP_AFTER_MS }) {
-  const runs = new Map(); // server id -> { users: Set, ready: Promise, backend, attached, timer, stopping }
+function createRunner({ probe, prepare, start, onExit = () => {}, onState = () => {}, timers = { setTimeout, clearTimeout }, stopAfterMs = STOP_AFTER_MS }) {
+  // server id -> { users: Set, ready: Promise, backend, attached, timer, stopping, phase }
+  // phase (update28): 'stopped' | 'starting' | 'running' | 'restarting' | 'failed'
+  const runs = new Map();
 
   const runOf = (id) => {
-    if (!runs.has(id)) runs.set(id, { users: new Set(), ready: null, backend: null, attached: false, timer: null, stopping: null });
+    if (!runs.has(id)) runs.set(id, { users: new Set(), ready: null, backend: null, attached: false, timer: null, stopping: null, phase: 'stopped' });
     return runs.get(id);
   };
+  const setPhase = (id, r, phase) => { if (r.phase === phase) return; r.phase = phase; onState(id, phase); };
+
+  /** Start the server (or attach to one already answering), once; resolves { url, attached }. */
+  function ensure(server, url, r) {
+    if (!r.ready) {
+      if (r.phase !== 'restarting') setPhase(server.id, r, 'starting');
+      r.ready = (async () => {
+        if (await probe(url)) { r.attached = true; setPhase(server.id, r, 'running'); return { url, attached: true }; }
+        const cfg = await prepare(server);
+        const backend = await start(server, cfg, {
+          onExit: (code, tail) => {
+            if (runs.get(server.id) !== r || r.backend !== backend) return;
+            r.backend = null;
+            r.ready = null;
+            setPhase(server.id, r, 'failed');
+            onExit(server.id, code, tail);
+          },
+        });
+        r.backend = backend;
+        r.attached = false;
+        setPhase(server.id, r, 'running');
+        return { url, attached: false };
+      })();
+      r.ready.catch(() => { if (runs.get(server.id) === r) { r.ready = null; setPhase(server.id, r, 'failed'); } });
+    }
+    return r.ready;
+  }
 
   /** A window (user) needs the server: resolves { url, attached } once it answers. */
   async function acquire(server, user, url) {
@@ -31,25 +60,21 @@ function createRunner({ probe, prepare, start, onExit = () => {}, timers = { set
     r.users.add(user);
     if (r.timer) { timers.clearTimeout(r.timer); r.timer = null; }
     if (r.stopping) await r.stopping;
-    if (!r.ready) {
-      r.ready = (async () => {
-        if (await probe(url)) { r.attached = true; return { url, attached: true }; }
-        const cfg = await prepare(server);
-        const backend = await start(server, cfg, {
-          onExit: (code, tail) => {
-            if (runs.get(server.id) !== r || r.backend !== backend) return;
-            r.backend = null;
-            r.ready = null;
-            onExit(server.id, code, tail);
-          },
-        });
-        r.backend = backend;
-        r.attached = false;
-        return { url, attached: false };
-      })();
-      r.ready.catch(() => { if (runs.get(server.id) === r) r.ready = null; });
-    }
-    return r.ready;
+    return ensure(server, url, r);
+  }
+
+  /**
+   * Restart backend: stop the server the app started and start it again for
+   * the windows that use it. An attached server (a service) is not the app's
+   * to restart: false.
+   */
+  async function restart(server, url) {
+    const r = runs.get(server.id);
+    if (!r || !r.backend || r.attached) return false;
+    setPhase(server.id, r, 'restarting');
+    await stop(server.id, { keepPhase: true });
+    try { await ensure(server, url, r); } catch (e) { setPhase(server.id, r, 'failed'); throw e; }
+    return true;
   }
 
   /** A window no longer uses the server: the last one schedules the stop. */
@@ -62,9 +87,10 @@ function createRunner({ probe, prepare, start, onExit = () => {}, timers = { set
   }
 
   /** Stop a server the app started (an attached one is only forgotten). */
-  function stop(serverId) {
+  function stop(serverId, { keepPhase = false } = {}) {
     const r = runs.get(serverId);
     if (!r) return Promise.resolve();
+    if (!keepPhase) setPhase(serverId, r, 'stopped');
     if (r.timer) { timers.clearTimeout(r.timer); r.timer = null; }
     const backend = r.backend;
     r.backend = null;
@@ -79,6 +105,9 @@ function createRunner({ probe, prepare, start, onExit = () => {}, timers = { set
     acquire,
     release,
     stop,
+    restart,
+    /** The backend's phase: stopped, starting, running, restarting or failed. */
+    phase: (serverId) => (runs.get(serverId) ? runs.get(serverId).phase : 'stopped'),
     /** Quitting: stop every server the app started. */
     stopAll: () => Promise.all([...runs.keys()].map(stop)),
     /** Whether the app started this server (and it still runs). */

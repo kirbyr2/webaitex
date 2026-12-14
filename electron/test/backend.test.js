@@ -21,7 +21,7 @@ test('the backend command on Linux / macOS and on Windows (WSL 2): always local 
   assert.equal(posix.options.cwd, '/home/u');
   const spec = JSON.parse(Buffer.from(posix.args[3], 'base64').toString());
   assert.deepEqual(spec.argv, ['/home/u/.local/share/webaitex/bin/webaitex.js', 'serve', '--port', '9400', '--local']);
-  assert.deepEqual(spec.env, { PATH: '/usr/bin:/bin', HTTPS_PROXY: 'http://proxy:3128', WEBAITEX_MODE: 'local' }, 'the login shell\'s PATH and proxies');
+  assert.deepEqual(spec.env, { PATH: '/usr/bin:/bin', HTTPS_PROXY: 'http://proxy:3128', WEBAITEX_MODE: 'local', WEBAITEX_MANAGED_BY: 'desktop' }, 'the login shell\'s PATH and proxies; the app restarts it');
   const win = backendCommand(cfg, { platform: 'win32', env: {} });
   assert.equal(win.command, 'wsl.exe');
   assert.deepEqual(win.args.slice(0, 4), ['--cd', '~', '--exec', '/usr/bin/node'], 'the default WSL distribution');

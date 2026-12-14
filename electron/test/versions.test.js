@@ -118,8 +118,9 @@ test('About and the notice: one window per server; a mismatch names the server a
   assert.deepEqual(none.actions, ['ok']);
   // About Desktop App with a server: About Current Server opens that server's About page.
   const about = appDialog(en, { platform: 'darwin', arch: 'arm64', desktop: '0.2.9', server: '0.2.10', required: '0.2.9', address: 'tex.example.org', about: true });
-  assert.deepEqual(about.actions, ['ok', 'server']);
+  assert.deepEqual(about.actions, ['ok', 'server', 'check']);
   assert.equal(about.buttons[1], 'About Current Server');
+  assert.equal(about.buttons[2], 'Check for Updates Now');
   assert.deepEqual(updateSteps({ platform: 'linux', arch: 'x64', server: '0.2.10', required: '0.2.9' }).lines, installLines({ platform: 'linux', arch: 'x64', version: '0.2.9' }).lines);
 });
 

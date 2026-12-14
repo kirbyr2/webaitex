@@ -3,8 +3,7 @@
 #
 #   scripts/install.sh                      install dependencies, build, link `webaitex`
 #   scripts/install.sh --service            also install and (re)start the background service
-#   scripts/install.sh --service --local    ... in local mode (no sign-in, this computer only)
-#   scripts/install.sh --service --auth     ... in authenticated mode (browser sign-in)
+#                                           (always authenticated mode: browser sign-in)
 #   scripts/install.sh --service --port N   ... listening on port N
 #   scripts/install.sh --check              report the platform and dependencies only
 #
@@ -23,7 +22,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --service) service=1 ;;
     --check) check_only=1 ;;
-    --local|--auth|--no-linger) service_args="$service_args $1" ;;
+    --no-linger) service_args="$service_args $1" ;;
     --port)
       case "${2:-}" in ""|*[!0-9]*) echo "--port needs a numeric value" >&2; exit 2 ;; esac
       service_args="$service_args --port $2"; shift ;;
@@ -33,7 +32,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -n "$service_args" ] && [ "$service" = 0 ] && [ "$check_only" = 0 ]; then
-  echo "--local, --auth, --port and --no-linger apply to the service; add --service." >&2
+  echo "--port and --no-linger apply to the service; add --service." >&2
   exit 2
 fi
 
@@ -146,12 +145,20 @@ fi
 
 echo
 if [ "$service" = 1 ]; then
-  echo "Done. Open http://127.0.0.1:${WEBAITEX_PORT:-9328} (or the port above) in your browser."
-  echo "In authenticated mode, copy the sign-in command shown there to a terminal on this machine."
+  # The address the running service actually listens on (webaitex status).
+  live="$(node "$here/bin/webaitex.js" status 2>/dev/null | sed -n 's/^Currently listening on \([^ ]*\).*$/\1/p' | head -n 1)"
+  live_port="${live##*:}"
+  case "$live" in
+    0.0.0.0:*|"[::]:"*|"") open_addr="http://127.0.0.1:${live_port:-${WEBAITEX_PORT:-9328}}" ;;
+    *) open_addr="http://$live" ;;
+  esac
+  echo "Done. The service runs in authenticated mode (browser sign-in) at $open_addr"
+  echo "Open it in a browser, or add it to the desktop app at that address (it is used as Another server)."
+  echo "Sign in by approving the command shown on the sign-in page (webaitex login <request ID>) in a terminal on this machine."
   echo "Manage the service with: scripts/service.sh status | restart | stop | logs"
 else
-  echo "Done. Start it in the foreground with: webaitex serve [--local]"
-  echo "Or install the background service:   scripts/install.sh --service [--local|--auth]"
+  echo "Done. Start it in the foreground with: webaitex serve"
+  echo "Or install the background service:   scripts/install.sh --service"
 fi
 if [ -n "$tex_missing" ]; then
   case "$plat-$arch" in

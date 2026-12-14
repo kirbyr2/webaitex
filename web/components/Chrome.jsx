@@ -7,6 +7,8 @@ import { t } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
 import { PasskeyChoice } from './Passkeys.jsx';
 import { compareHost } from '../../shared/hostcheck.js';
+import { writeClipboard } from '../clipboard.js';
+import { CopyHelp } from './CopyHelp.jsx';
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 /** A plausible IPv4 or IPv6 address (the server validates it again). */
@@ -46,6 +48,7 @@ function SshApproval({ onDone, compact = false, blocked = false }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const timer = useRef();
   async function begin() {
     setBusy(true);
@@ -53,6 +56,7 @@ function SshApproval({ onDone, compact = false, blocked = false }) {
     setCode('');
     setRequest(null);
     setCopied(false);
+    setCopyFailed(false);
     try {
       // One Cloudflare lookup per new sign-in request; the server keeps it for the approval and the session.
       const browserIp = await pageOutboundIp();
@@ -80,13 +84,14 @@ function SshApproval({ onDone, compact = false, blocked = false }) {
     return () => { stop = true; clearTimeout(timer2); };
   }, [request && request.requestId]);
   const command = request ? `webaitex login ${request.requestId}` : '';
+  // The shared copy helper; a failure shows the inline help beside the command (the code typed so far stays).
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 1500);
-    } catch { setError(t('Select the command and copy it manually.')); }
+    const r = await writeClipboard(command);
+    if (!r.ok) { setCopied(false); setCopyFailed(true); return; }
+    setCopyFailed(false);
+    setCopied(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), 1500);
   }
   const submit = async (e) => {
     e.preventDefault();
@@ -104,6 +109,7 @@ function SshApproval({ onDone, compact = false, blocked = false }) {
         <code>{command}</code>
         <button type="button" class="btn small copy-btn" onClick={copy}>{t(copied ? 'Copied' : 'Copy')}</button>
       </div>}
+      {request && copyFailed && <CopyHelp compact />}
       <p class="muted small">{t('Check the browser details in the terminal. After approval, paste the response code here within 60 seconds.')}</p>
       {state === 'approved' && <div class="login-state ok" role="status">{t('Approved in the terminal. Enter the response code it printed.')}</div>}
       {state === 'denied' && <div class="login-state bad" role="alert">{t('This sign-in request was denied in the terminal.')} <button type="button" class="linkish" onClick={begin}>{t('New sign-in request')}</button></div>}
@@ -337,6 +343,22 @@ export function Dialog() {
 // pointer events of their own).
 const pointer = { x: -1, y: -1 };
 
+/**
+ * A copy that failed where no inline place shows it (a menu's Copy path, a
+ * share link, Copy message): the message, the circled exclamation button and
+ * the text to select, until closed or a later copy succeeds. Not a dialog.
+ */
+function CopyFailure() {
+  const f = useStore((s) => s.copyFailure);
+  if (!f) return null;
+  return (
+    <div class="toast copy-failure" data-copy-failure key={f.at}>
+      <CopyHelp text={f.text} />
+      <button type="button" class="btn icon tiny copy-failure-close" aria-label={t('Close')} onClick={() => setState({ copyFailure: null })}>×</button>
+    </div>
+  );
+}
+
 export function Toasts() {
   const toasts = useStore((s) => s.toasts || []);
   const ref = useRef();
@@ -368,6 +390,7 @@ export function Toasts() {
           {x.action && <button type="button" class="btn tiny toast-action" data-action={x.action.name || undefined} onClick={x.action.onClick}>{x.action.label}</button>}
         </div>
       ))}
+      <CopyFailure />
     </div>
   );
 }
@@ -380,7 +403,6 @@ export function openLightbox(images, index = 0) {
 
 export function Lightbox() {
   const lb = useStore((s) => s.lightbox);
-  const copy = useStore((s) => s.copyFallback);
   const gallery = lb == null ? null : typeof lb === 'string' ? { images: [{ src: lb }], index: 0 } : lb;
   const count = gallery ? gallery.images.length : 0;
   const go = (d) => setState((s) => (s.lightbox && typeof s.lightbox === 'object' ? { lightbox: { ...s.lightbox, index: (s.lightbox.index + d + count) % count } } : null));
@@ -394,17 +416,6 @@ export function Lightbox() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [!!gallery, count]);
-  if (copy != null) {
-    return (
-      <div class="modal-back" onMouseDown={() => setState({ copyFallback: null })}>
-        <div class="modal" onMouseDown={(e) => e.stopPropagation()}>
-          <div class="modal-title">{t('Copy')}</div>
-          <textarea class="preview-text" rows={12} readOnly value={copy} onFocus={(e) => e.currentTarget.select()} />
-          <div class="modal-actions"><button class="btn" onClick={() => setState({ copyFallback: null })}>{t('Close')}</button></div>
-        </div>
-      </div>
-    );
-  }
   if (!gallery) return null;
   const cur = gallery.images[gallery.index] || gallery.images[0];
   const stop = (e) => e.stopPropagation();

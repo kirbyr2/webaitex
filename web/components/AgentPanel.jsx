@@ -4,9 +4,10 @@ import { createPortal } from 'preact/compat';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useStore, getState, setState, updateIn } from '../store.js';
 import { api } from '../api.js';
+import { ContextReminder } from './ContextReminder.jsx';
 import { t } from '../i18n.js';
 import {
-  CONV_KEY, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
+  CONV_KEY, convTabs, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
   steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState, holdLineState,
@@ -19,12 +20,13 @@ import { renderMarkdown } from '../markdown.js';
 import { ChatHistory } from './ChatHistory.jsx';
 import { DraftStrip } from './DraftStrip.jsx';
 import { removeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
-import { UserMessage, AssistantMessage, RetryDialog, messageImages } from './ChatMessages.jsx';
+import { UserMessage, AssistantMessage, RetryDialog, messageImages, FileRefMarkdown } from './ChatMessages.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
 import { useReplyGestures, ReplyMarkers } from '../replynotes.jsx';
 import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
+import { ModelListUpdateCheck } from './Updates.jsx';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
@@ -33,6 +35,7 @@ import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccess
 import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
+import { layoutTabs } from '../tabfit.js';
 
 
 function timeAgo(ms) {
@@ -339,7 +342,10 @@ function ModelSelector({ agent, sessionId }) {
           </div>
         ) : (
           <div class="model-list-view">
-            <div class="pop-title"><button class="linkish" onClick={() => setList(false)}>‹ {t('Back')}</button><span>{t('Model')}</span></div>
+            <div class="pop-title"><button class="linkish" onClick={() => setList(false)}>‹ {t('Back')}</button><span>{t('Model')}</span><ModelListUpdateCheck agent={agent} /></div>
+            {c.error && r.models.length > 0 && (
+              <div class="model-list-stale muted small" data-models-stale>{t('The model list could not be refreshed; this is the previous list.')} <button class="linkish" onClick={() => refreshModels(agent)}>{t('Retry')}</button></div>
+            )}
             <div class="model-list" role="listbox" aria-label={t('Model')}>
               <button role="option" aria-selected={!settings.model} class={`pop-item ${!settings.model ? 'sel' : ''}`} onClick={() => chooseModel(null)}>
                 <span class="menu-check">{!settings.model && <IconCheck size={14} />}</span>{t('Use CLI default')}{nd.modelName ? <span class="muted small"> ({nd.modelName})</span> : ''}
@@ -644,6 +650,49 @@ async function confirmRemoveDraft(id) {
   return true;
 }
 
+/**
+ * The agent's conversation tabs (update28): the conversations opened in this
+ * repository, in the order opened; a click shows one, × closes it. The row
+ * fits its width (web/tabfit.js): long titles narrow first, down to their
+ * shortest form, before it scrolls; the shown tab scrolls into view.
+ */
+function ConvTabs({ agent, sessionId, titleOf }) {
+  const ids = useStore((s) => convTabs(s, agent));
+  const titles = useStore((s) => JSON.stringify(ids.map((id) => titleOf(id, s))));
+  const strip = useRef();
+  const list = JSON.parse(titles);
+  const showNew = !sessionId && ids.length > 0;
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!el) return undefined;
+    layoutTabs(el);
+    const ro = new ResizeObserver(() => layoutTabs(el));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [titles, showNew]);
+  useEffect(() => {
+    const el = strip.current && strip.current.querySelector('.conv-tab.active');
+    if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [sessionId, ids.length]);
+  if (!ids.length) return null;
+  return (
+    <div class="conv-tabs" role="tablist" aria-label={t('Open conversations')} ref={strip}
+      onWheel={(e) => { const el = strip.current; if (el && el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; } }}>
+      {ids.map((id, i) => (
+        <div key={id} role="tab" aria-selected={id === sessionId} class={`conv-tab ${id === sessionId ? 'active' : ''}`} data-conv-tab={id} data-title={list[i]} title={list[i]}
+          onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+          onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeConversationTab(agent, id); } }}
+          onClick={() => { if (id !== sessionId) selectConversation(agent, null, id); }}>
+          <span class="conv-tab-title">{list[i]}</span>
+          <button type="button" class="conv-tab-close" aria-label={t('Close this conversation tab')} title={t('Close this conversation tab')}
+            onClick={(e) => { e.stopPropagation(); closeConversationTab(agent, id); }}><IconClose size={11} /></button>
+        </div>
+      ))}
+      {showNew && <div role="tab" aria-selected="true" class="conv-tab active new" data-conv-tab="new" data-title={t('New conversation')}><span class="conv-tab-title">{t('New conversation')}</span></div>}
+    </div>
+  );
+}
+
 export function AgentPanel({ agent }) {
   const repo = useStore((s) => s.repo);
   const tab = useStore((s) => (s.tabs || []).find((x) => x.id === s.activeTabId) || null);
@@ -850,7 +899,24 @@ export function AgentPanel({ agent }) {
   useEffect(() => { setTitleMeta(null); }, [sessionId]);
   const sessionTitle = sessionId ? ((titleMeta && titleMeta.title) || (known && known.title) || (chat && chat.title) || (chat && chat.messages && chat.messages.find((m) => m.role === 'user')?.text) || sessionId) : (chat && chat.branchOf ? t('Branch of a conversation') : t('New conversation'));
   const current = sessionId ? { ...(known || { id: sessionId, cwd: chat && chat.cwd, updatedAt: 0 }), ...(titleMeta || {}), id: sessionId, title: String(sessionTitle).replace(/\s+/g, ' ') } : null;
-  const msgs = (chat && chat.messages) || [];
+  // After a jump the newer messages are unloaded: live ones arriving meanwhile wait below (update28).
+  const msgs = ((chat && chat.messages) || []).filter((m) => !(chat.bottomCollapsed && m.seq == null));
+  const paging = sessionId && chat ? {
+    start: chat.start || 0, bottomCollapsed: !!chat.bottomCollapsed,
+    loadingOlder: !!chat.loadingOlder, olderError: chat.olderError || null, loadingNewer: !!chat.loadingNewer, newerError: chat.newerError || null,
+    olderVersion: chat.olderVersion || 0, jumpVersion: chat.jumpVersion || 0,
+    onOlder: () => loadOlder(agent, sessionId), onNewer: () => loadNewer(agent, sessionId), onLatest: () => jumpToLatest(agent, sessionId),
+    onTrim: () => trimChatTop(agent, sessionId),
+    search: (q) => api.get('/api/agents/session/search', { agent, id: sessionId, q }),
+    // A match: its message, loaded around it first when it is outside the window.
+    goTo: async (m) => {
+      if (!seqLoaded(agent, sessionId, m.seq)) {
+        await loadAround(agent, sessionId, { seq: m.seq });
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }
+      return listRef.current ? listRef.current.querySelector(`[data-seq="${m.seq}"]`) : null;
+    },
+  } : null;
   const lastAssistant = (() => { for (let k = msgs.length - 1; k >= 0; k -= 1) if (msgs[k].role === 'assistant') return k; return -1; })();
 
   return (
@@ -891,13 +957,19 @@ export function AgentPanel({ agent }) {
           </div>
         </Popover>
       </div>
+      <ConvTabs agent={agent} sessionId={sessionId} titleOf={(id, s) => {
+        const k = (sessions || []).find((x) => x.id === id) || (recent || []).find((x) => x.id === id);
+        const c = (s.chats || {})[chatKey(agent, id)];
+        const first = c && c.messages && c.messages.find((m) => m.role === 'user');
+        return String((k && k.title) || (c && c.title) || (first && first.text) || (id === sessionId && sessionTitle) || id).replace(/\s+/g, ' ').slice(0, 200);
+      }} />
       {auth && !auth.signedIn && (
         <div class="signin-banner">
           <b>{t('{a} is not signed in.', { a: NATIVE_NAMES[agent] })}</b> {t('Sign in on the VPS over SSH:')} <code>{auth.signInCommand}</code>
           <button class="btn small" onClick={async () => { const r = await api.get('/api/agents/capabilities'); setState({ caps: r.capabilities, agentAuth: r.auth }); }}>{t('Check again')}</button>
         </div>
       )}
-      <ChatHistory agent={agent} chatId={chatKey(agent, sessionId)} listRef={listRef} version={historyVersion} onCopy={copyMathSource}>
+      <ChatHistory agent={agent} chatId={chatKey(agent, sessionId)} listRef={listRef} version={historyVersion} onCopy={copyMathSource} paging={paging}>
         {chat && chat.loading && <div class="muted small pad">{t('Loading conversation…')}</div>}
         {chat && chat.error && <div class="msg-error">{chat.error}</div>}
         {!sessionId && !(chat && chat.messages && chat.messages.length) && (
@@ -935,6 +1007,7 @@ export function AgentPanel({ agent }) {
         {sessionId && <ReplyMarkers listRef={listRef} agent={agent} sessionId={sessionId} version={historyVersion} />}
       </ChatHistory>
       <GoalIndicator agent={agent} sessionId={sessionId} />
+      {sessionId && <ContextReminder agent={agent} sessionId={sessionId} />}
       {foreign && <div class="file-banner warn">{t('This conversation belongs to {p}. Open that repository to continue it.', { p: chat.cwd })}</div>}
       {chat && chat.btw && (
         <div class={`btw-view ${chat.btw.status}`} role="status" data-btw>
@@ -956,7 +1029,11 @@ export function AgentPanel({ agent }) {
             {queue.map((q) => (
               <div key={q.id} class={`queued-msg ${q.status}`} data-queue-id={q.id}>
                 <span class="queued-label">{q.status === 'steering' ? t('Steering…') : q.status === 'failed' ? t('Not sent') : t('Queued')}</span>
-                <span class="queued-text" title={q.text || ''}>{(q.text || '').replace(/\s+/g, ' ').slice(0, 160) || t('(image)')}{(q.images || []).length ? ` · ${t('{n} image(s)', { n: q.images.length })}` : ''}</span>
+                {/* The queued text as the chat shows it (quotes typeset and folded), clamped to a few lines. */}
+                <span class="queued-text" title={q.text || ''}>
+                  {(q.text || '').trim() ? <FileRefMarkdown className="md user-md queued-md" text={q.text} foldKey={`queue:${q.id}`} /> : t('(image)')}
+                  {(q.images || []).length ? <span class="muted small">{t('{n} image(s)', { n: q.images.length })}</span> : null}
+                </span>
                 {running && q.status !== 'steering' && q.status !== 'failed' && <button class="btn small steer-btn" title={t('Deliver this message to the running reply now; the agent takes it into account while it keeps working')} onClick={() => steerQueued(agent, cKey, q.id)}>{t('Steer')}</button>}
                 {!running && q.status === 'failed' && <button class="btn small" onClick={() => retryQueued(agent, cKey, q.id)}>{t('Send')}</button>}
                 {q.status !== 'steering' && <button class="btn icon tiny" data-action="unqueue" title={t('Back to the composer for editing')} aria-label={t('Back to the composer for editing')} onClick={() => unqueueToDraft(cKey, q.id)}><IconBack size={12} /></button>}

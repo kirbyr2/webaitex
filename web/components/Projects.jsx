@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
-import { t } from '../i18n.js';
+import { t, fmtOpened } from '../i18n.js';
 import { openRepo, openResolved, openTarget, openDirectoryWorkspace, closeRepo, flushWorkspaceSave, errorToast, toast } from '../actions.js';
 import { MoveDialog } from '../repository-browser/transfer.jsx';
 import { NewRepoScreen } from '../repository-browser/NewRepo.jsx';
@@ -288,7 +288,7 @@ function NewRepoDialog() {
 export async function syncRecent() {
   try {
     const r = await api.get('/api/fs/recent');
-    setState({ desktopRecent: r.recent });
+    setState({ desktopRecent: r.recent, desktopRecentOpened: r.opened || {} });
     if (bridge && nativeProjects) bridge.setRecent(r.recent);
     return r.recent;
   } catch { return null; }
@@ -316,6 +316,7 @@ async function openRecent(p) {
 /** The desktop app's home screen: the system's folder dialogs instead of the repository browser. */
 export function DesktopHome() {
   const recent = useStore((s) => s.desktopRecent || null);
+  const opened = useStore((s) => s.desktopRecentOpened || {});
   const linkError = useStore((s) => s.deepLinkError || null);
   useEffect(() => { syncRecent(); }, []);
   const run = (action) => bridge.run(action);
@@ -325,7 +326,7 @@ export function DesktopHome() {
       { label: t('Open'), onClick: () => openRecent(p) },
       { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: p }) },
       { sep: true },
-      { label: t('Remove from Recent'), action: 'remove-recent', onClick: () => removeRecent(p) },
+      { label: t('Remove from recently opened'), action: 'remove-recent', onClick: () => removeRecent(p) },
     ], { label: base(p) });
   };
   return (
@@ -333,7 +334,10 @@ export function DesktopHome() {
       <div class="desktop-home-inner">
         <h2>{t('Open a project')}</h2>
         <div class="desktop-actions" role="toolbar" aria-label={t('Projects')}>
-          <button class="btn primary" data-action="open-folder" onClick={() => run('openFolder')}><IconFolder size={16} /> {t('Open Repository or Folder…')}</button>
+          <span class="open-folder-group">
+            <button class="btn primary" data-action="open-folder" onClick={() => run('openFolder')}><IconFolder size={16} /> {t('Open Repository or Folder…')}</button>
+            <span class="muted small open-folder-hint" data-open-folder-hint>{t('Choose or drop the entire folder to open a project. Individual documents can’t be opened directly.')}</span>
+          </span>
           <button class="btn" data-action="open-entry" onClick={() => run('openEntry')}><IconFile size={16} /> {t('Open Project Entry…')}</button>
           <button class="btn" data-action="new-repo" onClick={() => run('newRepo')}><IconPlus size={16} /> {t('New Git Repository…')}</button>
           <button class="btn" data-action="create-entry" onClick={() => openEntryDialog()}><IconRepo size={16} /> {t('Create Project Entry…')}</button>
@@ -344,7 +348,8 @@ export function DesktopHome() {
           {recent && !recent.length && <p class="muted small">{t('No repositories opened yet.')}</p>}
           {(recent || []).map((p) => (
             <div key={p} class="desktop-recent-row" data-repo={p} onContextMenu={(ev) => menu(ev, p)}>
-              <button class="desktop-recent-main" title={p} onClick={() => openRecent(p)}><IconRepo size={16} /><span class="tree-name">{base(p)}</span><span class="muted small ellipsis">{p}</span></button>
+              <button class="desktop-recent-main" title={p} onClick={() => openRecent(p)}><IconRepo size={16} /><span class="tree-name">{base(p)}</span></button>
+              <span class="muted small recent-time" data-recent-time title={opened[p] ? new Date(opened[p]).toLocaleString() : ''}>{fmtOpened(opened[p])}</span>
               <button class="btn icon" aria-label={t('More actions for {n}', { n: base(p) })} onClick={(ev) => menu(ev, p)}><IconMore size={16} /></button>
             </div>
           ))}
@@ -462,7 +467,8 @@ function setupDrops() {
     const entry = item && item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
     const f = e.dataTransfer.files[0];
     if (!f || !(entry ? entry.isDirectory || isEntryName(entry.name) : isEntryName(f.name))) {
-      toast(t('Drop a folder or a .webaitex project entry to open it.'));
+      // A document (a .tex, .pdf, .md, …): its folder is what opens; the view stays as it is.
+      toast(f ? t('Drop the folder containing this file') : t('Drop a folder or a .webaitex project entry to open it.'), 'info', 6000);
       return;
     }
     bridge.openDropped([f]);

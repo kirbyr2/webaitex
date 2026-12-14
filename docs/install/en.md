@@ -106,7 +106,7 @@ The app starts this server when you open a window on it and stops it when you cl
 Open Claude Code, Codex or another coding agent in a terminal on this computer and paste this prompt (the app's **Set Up a Server → On this computer** has it too, with **Copy Prompt**):
 
 ```text
-Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). When you're done, tell me what to enter in the app.
+Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). Before installing the backend, check for Node.js and Git, install whichever is missing, and verify both with `node --version` and `git --version`. On macOS, if Git reports missing developer tools, follow INSTALL_AGENT.md: run `xcode-select --install`, ask me to confirm the system dialog, and continue only once `git --version` works. When you're done, tell me what to enter in the app.
 ```
 
 The agent installs everything and tells you what to enter in the app.
@@ -152,7 +152,7 @@ The agent installs the server, the HTTPS certificate and the passkey settings. W
 1. Install the prerequisites as in section 2 (Linux), then:
 
    ```sh
-   git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service --auth
+   git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service
    ```
 
 2. **A domain with HTTPS that ends on the VPS.** Create a DNS record for your domain (for example `latex.example.org`) pointing at the VPS. With Cloudflare and similar providers, set it to **DNS only**, not proxied. Then put a reverse proxy with a Let's Encrypt certificate in front of WebAiTeX, forwarding to `127.0.0.1:9328` with WebSocket on. With [Caddy](https://caddyserver.com/), this is the whole configuration:

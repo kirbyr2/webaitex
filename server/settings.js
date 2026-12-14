@@ -14,7 +14,7 @@ import { FIELD_CHECKS } from './reposettings.js';
 
 /** Settings that web Settings may change. */
 export const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSplit', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'trimDefault', 'uiLanguage', 'uiAppearance', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
-  'predictNext', 'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings',
+  'predictNext', 'contextReminder', 'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings',
   'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar', 'agentAppearance']);
 
 /** Settings only the command line (or config.json) changes. */
@@ -38,6 +38,11 @@ function checkPreferences(patch) {
     const v = patch.predictNext;
     if (!plainObject(v) || !Object.entries(v).every(([k, x]) => ['codex', 'claude'].includes(k) && typeof x === 'boolean')) throw bad('Invalid prediction setting');
     patch.predictNext = { ...cur.predictNext, ...v };
+  }
+  if ('contextReminder' in patch) {
+    const v = patch.contextReminder;
+    if (!plainObject(v) || !Object.entries(v).every(([k, x]) => ['codex', 'claude'].includes(k) && Number.isInteger(x) && x >= 1 && x <= 100)) throw bad('The context reminder threshold is a whole percentage from 1 to 100');
+    patch.contextReminder = { ...cur.contextReminder, ...v };
   }
   // The groups a repository may also set (reposettings.js): the same check for each field.
   for (const [k, label] of [['readerDefaults', 'Invalid reader defaults'], ['editorDefaults', 'Invalid editor defaults']]) {

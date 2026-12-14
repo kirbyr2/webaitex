@@ -71,3 +71,22 @@ export function expandDisplayMath(lines, from, to, { base = 1, limit = 80 } = {}
   }
   return { from: a, to: b };
 }
+
+/** Every outermost display-math environment of a file, in one pass: [{ from, to }] (lines); longer than `limit` lines: left out. */
+export function allDisplays(lines, { base = 1, limit = 80 } = {}) {
+  const stack = [];
+  const spans = [];
+  for (let n = base; n < base + lines.length; n += 1) {
+    for (const tk of tokens(lines[n - base])) {
+      if (tk.type === 'open') stack.push({ kind: tk.kind, line: n });
+      else if (tk.type === 'close') {
+        const i = stack.map((x) => x.kind).lastIndexOf(tk.kind);
+        if (i >= 0) { const [o] = stack.splice(i); if (!stack.length) spans.push({ from: o.line, to: n }); }
+      } else {
+        const top = stack.length ? stack[stack.length - 1] : null;
+        if (top && top.kind === '$$') { stack.pop(); if (!stack.length) spans.push({ from: top.line, to: n }); } else stack.push({ kind: '$$', line: n });
+      }
+    }
+  }
+  return spans.filter((sp) => sp.to - sp.from <= limit);
+}

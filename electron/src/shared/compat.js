@@ -78,8 +78,9 @@ function appDialog(t, { platform, arch = null, run = false, checkout = null, kin
     const toServer = about && known;
     return {
       title: t('about', { app: appName }), message: appName, detail: [...lines, ...extra, '', ...tail].join('\n'),
-      buttons: [t('ok'), ...(fresh ? [t('releaseNotes'), t('updateGuide')] : []), ...(toServer ? [t('aboutCurrentServer')] : [])],
-      actions: ['ok', ...(fresh ? ['release', 'guide'] : []), ...(toServer ? ['server'] : [])],
+      // Check for Updates Now (update28): with a server connected, asks GitHub at once and checks the required version again.
+      buttons: [t('ok'), ...(fresh ? [t('releaseNotes'), t('updateGuide')] : []), ...(toServer ? [t('aboutCurrentServer')] : []), ...(toServer ? [t('checkUpdatesNow')] : [])],
+      actions: ['ok', ...(fresh ? ['release', 'guide'] : []), ...(toServer ? ['server'] : []), ...(toServer ? ['check'] : [])],
       defaultId: 0, cancelId: 0, commands: null, mismatch: false, guide: fresh ? tab : null, releaseUrl: fresh ? latest.url : null,
     };
   }

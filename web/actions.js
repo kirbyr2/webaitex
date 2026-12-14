@@ -1,5 +1,6 @@
 // Application actions: repository/tab management, workspace persistence,
 // live server events, drafts and agent conversations.
+import { writeClipboard } from './clipboard.js';
 import { newDraftWithText, newBlankDraft, releaseDraft, restoreDraftTab, takeOutDraft, focusInput } from './drafts.js';
 import { filesChanged, everythingChanged, releaseClosedTabs } from './doccache.js';
 import { filesChanged as historyFilesChanged, tabSourceFile } from './edithistory.js';
@@ -226,8 +227,16 @@ export function downloadRepoFile(rel) {
   downloadUrl(api.url('/api/repo/download', { repo: s.repo.path, path: rel }), rel.split('/').pop());
 }
 
+/**
+ * Copy text with the shared helper (web/clipboard.js). Success: the toast
+ * `done`, and any earlier failure note goes. Failure: no dialog; a note with
+ * the text to select and the manual instructions (CopyFailure in Chrome.jsx).
+ */
 export async function copyText(text, done = t('Copied')) {
-  try { await navigator.clipboard.writeText(text); toast(done); return true; } catch { setState({ copyFallback: text }); return false; }
+  const r = await writeClipboard(text);
+  if (r.ok) { setState({ copyFailure: null }); toast(done); return true; }
+  setState({ copyFailure: { text: String(text ?? ''), at: Date.now() } });
+  return false;
 }
 
 export async function saveSettings(patch) {
@@ -917,6 +926,51 @@ export function setDeleted(map) {
     }
     return changed ? { deletedFiles: d } : {};
   });
+}
+
+/**
+ * Files or folders moved inside the open repository ([{ from, to }],
+ * repository-relative): open tabs, their reading positions and the tree's
+ * selection follow to the new paths. A paper reopens at its new root.
+ */
+export function retargetTabs(map) {
+  if (!map || !map.length) return;
+  const move = (p) => {
+    if (!p) return p;
+    for (const { from, to } of map) {
+      if (p === from) return to;
+      if (p.startsWith(`${from}/`)) return to + p.slice(from.length);
+    }
+    return p;
+  };
+  const papers = [];
+  setState((s) => {
+    const tabs = (s.tabs || []).map((tab) => {
+      if (tab.guest || tab.type === 'compare') return tab;
+      if (tab.type === 'paper') {
+        const root = move(tab.root); const texFile = move(tab.texFile);
+        if (root === tab.root && texFile === tab.texFile) return tab;
+        papers.push(texFile || root);
+        return { ...tab, root, texFile, title: basename(root) };
+      }
+      const p = move(tab.path);
+      if (p === tab.path) return tab;
+      return { ...tab, path: p, ...(tab.independent ? {} : { title: basename(p) }) };
+    });
+    const positions = s.readingPositions ? Object.fromEntries(Object.entries(s.readingPositions).map(([k, v]) => { const i = k.indexOf(':'); return [`${k.slice(0, i)}:${move(k.slice(i + 1))}`, v]; })) : s.readingPositions;
+    const deletedFiles = s.deletedFiles ? Object.fromEntries(Object.entries(s.deletedFiles).filter(([p]) => move(p) === p)) : s.deletedFiles;
+    return {
+      tabs, readingPositions: positions, deletedFiles,
+      selectedFile: s.selectedFile ? move(s.selectedFile) : s.selectedFile,
+      selectedDir: s.selectedDir && s.selectedDir !== '.' ? move(s.selectedDir) : s.selectedDir,
+    };
+  });
+  scheduleWorkspaceSave();
+  const repo = getState().repo;
+  for (const file of papers) {
+    if (!repo) break;
+    api.post('/api/paper/open', { repo: repo.path, file }).then((r) => applyPaperStatus(r.root, r.status)).catch(() => {});
+  }
 }
 
 export function closeTab(id) {
@@ -1609,10 +1663,44 @@ export function currentConversation(agent, _tab) {
   return c[agent] || null;
 }
 
-/** The saved selection of each agent's conversation ({ repo: { agent: sessionId } }); anything else is dropped. */
+/**
+ * The saved selection of each agent's conversation ({ repo: { agent:
+ * sessionId } }) and its open conversation tabs ({ tabs: { agent: [ids] } });
+ * anything else is dropped.
+ */
 function savedConversations(c) {
   const sel = c && typeof c === 'object' && c[CONV_KEY] && typeof c[CONV_KEY] === 'object' ? c[CONV_KEY] : null;
-  return sel ? { [CONV_KEY]: sel } : {};
+  const tabs = c && typeof c === 'object' && c.tabs && typeof c.tabs === 'object' ? c.tabs : null;
+  const cleanTabs = tabs ? Object.fromEntries(Object.entries(tabs).filter(([, v]) => Array.isArray(v)).map(([a, v]) => [a, [...new Set(v.filter((x) => typeof x === 'string' && x))].slice(0, MAX_CONV_TABS)])) : null;
+  return { ...(sel ? { [CONV_KEY]: sel } : {}), ...(cleanTabs ? { tabs: cleanTabs } : {}) };
+}
+
+// ---- Conversation tabs (update28): each agent's opened conversations, in
+// the order opened, above its chat. Selecting a conversation opens its tab.
+export const MAX_CONV_TABS = 30;
+/** The open conversation tabs of an agent. */
+export const convTabs = (s, agent) => (((s.conversations || {}).tabs || {})[agent]) || [];
+/** conversations with `id` selected for `agent` and its tab open (added at the end). */
+function withConversation(conversations, agent, id) {
+  const c = conversations || {};
+  const tabs = { ...(c.tabs || {}) };
+  if (id && !(tabs[agent] || []).includes(id)) tabs[agent] = [...(tabs[agent] || []), id].slice(-MAX_CONV_TABS);
+  return { ...c, [CONV_KEY]: { ...(c[CONV_KEY] || {}), [agent]: id }, tabs };
+}
+/** Close a conversation tab; closing the shown one shows its neighbour (right, else left), else a new conversation. */
+export function closeConversationTab(agent, id) {
+  const s = getState();
+  const list = convTabs(s, agent);
+  const i = list.indexOf(id);
+  if (i < 0) return;
+  const rest = list.filter((x) => x !== id);
+  const shown = ((s.conversations || {})[CONV_KEY] || {})[agent] || null;
+  setState((st) => ({ conversations: { ...st.conversations, tabs: { ...((st.conversations || {}).tabs || {}), [agent]: rest } } }));
+  if (shown === id) {
+    const next = rest[Math.min(i, rest.length - 1)] || null;
+    if (next) selectConversation(agent, null, next); else newConversation(agent, null);
+  }
+  scheduleWorkspaceSave();
 }
 
 /**
@@ -1668,9 +1756,170 @@ export function appendToDraft(agent, tab, text) {
 
 export function selectConversation(agent, _tab, sessionId) {
   const k = CONV_KEY;
-  setState((s) => ({ conversations: { ...s.conversations, [k]: { ...(s.conversations[k] || {}), [agent]: sessionId } } }));
+  void k;
+  setState((s) => ({ conversations: withConversation(s.conversations, agent, sessionId) }));
   scheduleWorkspaceSave();
   if (sessionId) loadChat(agent, sessionId);
+}
+
+// ---------------------------------------------------------------------------
+// Long conversations in batches (update28): a window of the conversation
+// [start, end) of total messages, each with its position (seq). The latest
+// batch opens; scrolling to the top loads the one before; a jump (search, a
+// reply Note) loads a window around its target and leaves the newer messages
+// unloaded (bottomCollapsed) until the reader reaches them or jumps to the
+// bottom. The view keeps at most MAX_WINDOW messages.
+
+export const CHAT_BATCH = 40;
+export const MAX_WINDOW = 240;
+const withDetails = (msgs, details) => msgs.map((m) => (m.role === 'user' && details[m.text] ? { ...m, details: details[m.text] } : m));
+
+/** The batch before the window, above it (the view keeps the reading position). */
+export async function loadOlder(agent, sessionId) {
+  const key = chatKey(agent, sessionId);
+  const c = getState().chats[key];
+  if (!c || !(c.start > 0) || c.loadingOlder) return;
+  updateIn('chats', key, { loadingOlder: true, olderError: null });
+  try {
+    const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'before', before: c.start, limit: CHAT_BATCH });
+    updateIn('chats', key, (cur) => {
+      if (!cur || cur.start !== c.start) return { ...(cur || {}), loadingOlder: false };
+      let messages = [...withDetails(r.messages, cur.details || {}), ...(cur.messages || [])];
+      let end = cur.end;
+      let collapsed = !!cur.bottomCollapsed;
+      // Too many: the newest loaded ones go (loaded again when the reader comes back down).
+      if (messages.length > MAX_WINDOW) {
+        const keep = messages.filter((m) => m.seq != null).slice(0, MAX_WINDOW);
+        messages = keep;
+        end = keep.length ? keep[keep.length - 1].seq + 1 : r.start;
+        collapsed = end < Math.max(r.total, cur.total || 0) || collapsed;
+      }
+      return { ...cur, loadingOlder: false, messages, start: r.start, end, total: r.total, bottomCollapsed: collapsed, olderVersion: (cur.olderVersion || 0) + 1 };
+    });
+  } catch (e) {
+    updateIn('chats', key, { loadingOlder: false, olderError: e.message });
+  }
+}
+
+/** The batch after the window (only after a jump left the newer messages unloaded). */
+export async function loadNewer(agent, sessionId) {
+  const key = chatKey(agent, sessionId);
+  const c = getState().chats[key];
+  if (!c || !c.bottomCollapsed || c.loadingNewer) return;
+  updateIn('chats', key, { loadingNewer: true, newerError: null });
+  try {
+    const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'after', after: c.end, limit: CHAT_BATCH });
+    updateIn('chats', key, (cur) => {
+      if (!cur || cur.end !== c.end) return { ...(cur || {}), loadingNewer: false };
+      let messages = [...(cur.messages || []).filter((m) => m.seq != null), ...withDetails(r.messages, cur.details || {})];
+      let start = cur.start;
+      if (messages.length > MAX_WINDOW) { messages = messages.slice(messages.length - MAX_WINDOW); start = messages[0].seq; }
+      const collapsed = r.end < r.total;
+      // Back at the end: the live messages (sent or streamed meanwhile) come back with a fresh read.
+      if (!collapsed) setTimeout(() => loadChat(agent, sessionId, { silent: true }), 0);
+      return { ...cur, loadingNewer: false, messages, start, end: r.end, total: r.total, bottomCollapsed: collapsed };
+    });
+  } catch (e) {
+    updateIn('chats', key, { loadingNewer: false, newerError: e.message });
+  }
+}
+
+/** A window around a message (a native id) or a position: the target, a few messages on either side. */
+export async function loadAround(agent, sessionId, { target = null, seq = null } = {}) {
+  const key = chatKey(agent, sessionId);
+  const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'around', ...(target ? { target } : {}), ...(seq != null ? { seq } : {}) });
+  updateIn('chats', key, (cur) => ({
+    ...(cur || {}), loading: false, error: null, cwd: r.cwd || (cur && cur.cwd) || null,
+    messages: withDetails(r.messages, (cur && cur.details) || {}), start: r.start, end: r.end, total: r.total,
+    bottomCollapsed: r.end < r.total, olderError: null, newerError: null, jumpVersion: ((cur && cur.jumpVersion) || 0) + 1,
+  }));
+  return r;
+}
+
+/** Whether a position is in the loaded window. */
+export function seqLoaded(agent, sessionId, seq) {
+  const c = getState().chats[chatKey(agent, sessionId)];
+  return !!(c && (c.messages || []).some((m) => m.seq === seq));
+}
+
+/** The view keeps at most MAX_WINDOW messages: the oldest go from the top (the reader is at the bottom). */
+export function trimChatTop(agent, sessionId) {
+  const key = chatKey(agent, sessionId);
+  const c = getState().chats[key];
+  if (!c || !c.messages || c.messages.length <= MAX_WINDOW || c.bottomCollapsed) return false;
+  const drop = c.messages.length - MAX_WINDOW;
+  const head = c.messages.slice(0, drop);
+  if (head.some((m) => m.seq == null)) return false;
+  const messages = c.messages.slice(drop);
+  const first = messages.find((m) => m.seq != null);
+  updateIn('chats', key, { messages, start: first ? first.seq : c.start });
+  return true;
+}
+
+/** Jump to the bottom: after a jump, straight to the latest batch (the pages between are skipped). */
+export async function jumpToLatest(agent, sessionId) {
+  const c = getState().chats[chatKey(agent, sessionId)];
+  if (c && c.bottomCollapsed) {
+    updateIn('chats', chatKey(agent, sessionId), { bottomCollapsed: false, messages: [], start: null, end: null });
+    await loadChat(agent, sessionId, { silent: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Context reminders (update28): the agent's own context usage; above the
+// agent's threshold (Settings → Agents, default 80%) a reminder offers
+// Compact now or Remind me after N more messages (counting the user's
+// messages in this conversation). At or below the threshold the count clears.
+
+export const contextThreshold = (agent, s = getState()) => {
+  const v = ((s.settings || {}).contextReminder || {})[agent];
+  return Number.isFinite(v) && v >= 1 && v <= 100 ? v : 80;
+};
+
+function setChatContext(key, agent, context) {
+  if (!context || !(context.max > 0)) return;
+  const below = context.percent <= contextThreshold(agent);
+  updateIn('chats', key, (cur) => ({ ...(cur || {}), context, ...(below ? { ctxSnooze: null } : {}) }));
+}
+
+/** The context usage a live conversation last reported (none: no reminder). */
+export async function refreshChatContext(agent, sessionId) {
+  if (!sessionId) return;
+  try {
+    const r = await api.get('/api/agents/context', { agent, sessionId });
+    if (r.context) setChatContext(chatKey(agent, sessionId), agent, r.context);
+  } catch { /* unavailable */ }
+}
+
+/** Whether the reminder shows now. */
+export function contextReminderDue(agent, chat, s = getState()) {
+  const c = chat && chat.context;
+  if (!c || !(c.percent > contextThreshold(agent, s)) || chat.compacting) return false;
+  const z = chat.ctxSnooze;
+  return !(z && ((chat.sentCount || 0) - z.at) < z.n);
+}
+
+/** Remind me after N more messages. */
+export function snoozeContextReminder(agent, sessionId, n) {
+  updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), ctxSnooze: { at: (c && c.sentCount) || 0, n } }));
+}
+
+/** Compact now: the agent's native compaction of this conversation; usage is reported again after it. */
+export async function compactConversation(agent, sessionId) {
+  const key = chatKey(agent, sessionId);
+  const s = getState();
+  updateIn('chats', key, (c) => ({ ...(c || {}), compacting: true, compactError: null }));
+  try {
+    const r = await api.post('/api/agents/compact', { agent, sessionId, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, settings: agentSettingsFor(agent, sessionId) });
+    updateIn('chats', key, (c) => ({ ...(c || {}), compacting: false }));
+    if (r.context) setChatContext(key, agent, r.context);
+    toast(t('Conversation compacted'), 'success');
+    // The record gains the compaction; earlier messages stay readable.
+    loadChat(agent, sessionId, { silent: true });
+  } catch (e) {
+    updateIn('chats', key, (c) => ({ ...(c || {}), compacting: false, compactError: e.message }));
+    errorToast(e);
+  }
 }
 
 export async function loadChat(agent, sessionId, { silent = false } = {}) {
@@ -1678,20 +1927,29 @@ export async function loadChat(agent, sessionId, { silent = false } = {}) {
   const prev = getState().chats[key];
   if (!silent) updateIn('chats', key, { loading: true });
   try {
-    const r = await api.get('/api/agents/session', { agent, id: sessionId });
+    const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'latest', limit: CHAT_BATCH });
     const details = (prev && prev.details) || {};
-    updateIn('chats', key, (cur) => ({
-      ...(cur || {}), loading: false, error: null, cwd: r.cwd || null,
+    updateIn('chats', key, (cur) => {
+      // After a jump the window stays (the newer messages stay unloaded); only the total follows.
+      if (cur && cur.bottomCollapsed) return { ...cur, loading: false, error: null, total: r.total };
       // A turn running here (a queued message may have started it meanwhile, or the
       // conversation is opened again mid-turn): keep its live view until it ends;
       // native history may not hold its message yet.
-      messages: cur && cur.running && (silent || (cur.messages || []).length) ? cur.messages : r.messages.map((m) => (m.role === 'user' && details[m.text] ? { ...m, details: details[m.text] } : m)),
+      const keepLive = cur && cur.running && (silent || (cur.messages || []).length);
+      // The window: the latest batch, joined to the older ones still loaded above it.
+      const older = cur && cur.start != null && cur.start < r.start && (cur.end == null || cur.end >= r.start)
+        ? (cur.messages || []).filter((m) => m.seq != null && m.seq < r.start) : [];
+      const win = keepLive ? {} : { start: older.length ? older[0].seq : r.start, end: r.end, total: r.total };
+      return {
+        ...(cur || {}), loading: false, error: null, cwd: r.cwd || null, ...win,
+        messages: keepLive ? cur.messages : [...older, ...withDetails(r.messages, details)],
       live: cur && cur.running ? cur.live : null,
       autoNotes: mergeNotes((cur && cur.autoNotes) || [], r.autoNotes || []),
       permState: r.permState || (cur && cur.permState) || null,
       // The goal as the native record holds it (live goal events update it).
       goal: r.goal !== undefined && !(cur && cur.running && cur.goal !== undefined) ? r.goal : cur && cur.goal,
-    }));
+      };
+    });
   } catch (e) {
     updateIn('chats', key, { loading: false, error: e.message });
   }
@@ -1847,6 +2105,13 @@ function onAgentEvent(msg) {
     }
     case 'goal':
       updateIn('chats', key, (cur) => ({ ...(cur || {}), goal: msg.goal || null }));
+      break;
+    case 'context':
+      setChatContext(key, msg.agent, msg.context);
+      break;
+    case 'compacting':
+      updateIn('chats', key, (cur) => ({ ...(cur || {}), compacting: !!msg.active }));
+      if (msg.context) setChatContext(key, msg.agent, msg.context);
       break;
     case 'turn_started':
       // A turn the agent started by itself (the next turn of its goal).
@@ -2093,6 +2358,8 @@ export async function sendDraft({ agent, tab, draftId = null }) {
         action: 'add', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, taskId: sessionId ? null : runningTaskOf(key),
         draftId: did, item: { id: item.id, text: item.text, images: item.images, paper: item.paper, locations: item.locations },
       });
+      // A queued message is one the user sent in this conversation (the context reminder counts it).
+      updateIn('chats', key, (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1 }));
     } catch (e) {
       updateIn('chats', key, (c) => ({ ...(c || {}), queue: ((c && c.queue) || []).filter((q) => q.id !== item.id) }));
       if (getState().repo?.path === s.repo.path) restoreDraftTab(did, pos);
@@ -2117,7 +2384,9 @@ async function deliver(agent, key, item) {
   const userMsg = { id: newId('u'), role: 'user', text: item.text || '', images: item.images || [], pending: true, at: new Date().toISOString() };
   updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), userMsg], running: true, suggestion: null, typedSince: true }));
   if ((getState().suggestions || {})[key] && !getState().suggestions[key].handled) { setState((st) => ({ suggestions: { ...st.suggestions, [key]: { ...st.suggestions[key], handled: true } } })); scheduleWorkspaceSave(); }
-  taskChats.set(clientTaskId, { key, agent, tabKey: item.convKey });
+  // Kept here too: a quick turn can end (and drop it from taskChats) before the request returns.
+  const info = { key, agent, tabKey: item.convKey };
+  taskChats.set(clientTaskId, info);
   try {
     await saveWorkspaceAwait();
     const pendingKey = !sessionId ? ((getState().chats[key] || {}).pendingKey || null) : null;
@@ -2129,12 +2398,12 @@ async function deliver(agent, key, item) {
     // The agent took the message: the draft and its attachments are released.
     if (item.draftId) releaseDraft(item.draftId);
     if (getState().repo?.path !== s.repo.path || getState().repo?.directoryOnly !== s.repo.directoryOnly) { taskChats.delete(clientTaskId); return true; }
-    const info = taskChats.get(clientTaskId);
+    const live = taskChats.has(clientTaskId);
     taskChats.delete(clientTaskId);
-    if (r.task) taskChats.set(r.task.id, info);
+    if (r.task && live) taskChats.set(r.task.id, info);
     const details = { ...r.details, text: item.text, images: (item.images || []).map((p) => p.name), locations: item.locations || [] };
     updateIn('chats', info.key, (c) => ({
-      ...(c || {}),
+      ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1,
       details: { ...((c && c.details) || {}), [item.text || '']: details },
       messages: ((c && c.messages) || []).map((m) => (m.id === userMsg.id ? { ...m, pending: false, details } : m)),
     }));
@@ -2265,6 +2534,7 @@ export async function steerQueued(agent, key, id) {
   try {
     await saveWorkspaceAwait();
     await api.post('/api/agents/steer', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, draftId: item.draftId, clientId: id });
+    updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1 }));
   } catch (e) {
     const k = chatKey(agent, sessionId);
     const still = ((getState().chats[k] || {}).queue || []).some((q) => q.id === id);
@@ -2286,7 +2556,10 @@ async function nativeMessage(agent, sessionId, msg) {
   const r = await api.get('/api/agents/session', { agent, id: sessionId });
   const users = (r.messages || []).filter((m) => m.role === 'user' && !m.steered);
   const byText = users.filter((m) => (m.text || '') === (msg.text || ''));
-  const found = (idx >= 0 && users[idx] && (users[idx].text || '') === (msg.text || '')) ? users[idx] : byText.length ? byText[byText.length - 1] : null;
+  // A message of a batch knows its position in the whole conversation.
+  const bySeq = msg.seq != null ? (r.messages || [])[msg.seq] : null;
+  const found = bySeq && bySeq.role === 'user' && (bySeq.text || '') === (msg.text || '') ? bySeq
+    : (idx >= 0 && users[idx] && (users[idx].text || '') === (msg.text || '')) ? users[idx] : byText.length ? byText[byText.length - 1] : null;
   return { msg: found, history: r };
 }
 
@@ -2316,7 +2589,7 @@ export async function editSentMessage({ agent, sessionId, msg }) {
     const bin = Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0));
     files.push(new File([bin], p.name || `image.${(p.mime || 'image/png').split('/')[1]}`, { type: p.mime || 'image/png' }));
   }
-  for (const img of (m.images || []).filter((x) => x.url && !x.data)) {
+  for (const img of [...(m.images || []), ...(m.parts || []).filter((x) => x.type === 'image')].filter((x) => x.url && !x.data)) {
     try { const b = await (await fetch(img.url)).blob(); files.push(new File([b], img.name || 'image.png', { type: b.type || img.mime || 'image/png' })); } catch { /* unavailable */ }
   }
   if (files.length) await addImages({ draftId: did }, { files });
@@ -2396,7 +2669,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
   truncateChat(key, binding.target.turnId || binding.msgId);
   updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), userMsg], running: true, suggestion: null }));
   if (res.task) { taskChats.set(res.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
-  setState((st) => ({ conversations: { ...st.conversations, [CONV_KEY]: { ...(st.conversations[CONV_KEY] || {}), [agent]: binding.sessionId } } }));
+  setState((st) => ({ conversations: withConversation(st.conversations, agent, binding.sessionId) }));
   return true;
 }
 

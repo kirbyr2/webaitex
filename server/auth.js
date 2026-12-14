@@ -53,7 +53,7 @@ function sweepRequests(now) {
  * with purpose 'passkey' it re-authorizes the signed-in session `sessionId`
  * to add a passkey (and issues no session).
  */
-export function startLogin({ ip, userAgent, browserIp = null, purpose = null, sessionId = null }, previousBinding) {
+export function startLogin({ ip, userAgent, browserIp = null, peerIp = null, purpose = null, sessionId = null }, previousBinding) {
   fs.mkdirSync(requestDir, { mode: 0o700, recursive: true });
   const createdAt = Date.now();
   sweepRequests(createdAt);
@@ -71,7 +71,7 @@ export function startLogin({ ip, userAgent, browserIp = null, purpose = null, se
   const expiresAt = createdAt + REQUEST_TTL_MS;
   // Terminal metadata is untrusted. Do not allow control sequences in it.
   const agent = String(userAgent || '').slice(0, 300).replace(/[^ -~]/g, '?');
-  const record = { id, ip, browserIp: browserIp || null, userAgent: agent, createdAt, expiresAt, ...(purpose ? { purpose, sessionId } : {}) };
+  const record = { id, ip, browserIp: browserIp || null, peerIp: peerIp || null, userAgent: agent, createdAt, expiresAt, ...(purpose ? { purpose, sessionId } : {}) };
   writeJsonAtomic(path.join(requestDir, id, 'request.json'), record);
   requests.set(id, { ...record, bindingHash: sha256(binding) });
   return { id, binding, expiresAt };
@@ -175,6 +175,20 @@ export const AUTHORIZE_TTL_MS = 5 * 60_000;
 export function authorize(s) { s.authorizedAt = now0(); persist(); }
 export const authorizedRecently = (s) => !!s && !s.local && Number.isFinite(s.authorizedAt) && now0() - s.authorizedAt >= 0 && now0() - s.authorizedAt < AUTHORIZE_TTL_MS;
 export function consumeAuthorization(s) { delete s.authorizedAt; persist(); }
+/** Whether this sign-in still owes the update notices (asking consumes them). */
+export function takeUpdateNotices(s) {
+  if (!s || s.local || !s.updateNotices) return false;
+  delete s.updateNotices;
+  persist();
+  return true;
+}
+/** Whether this sign-in still owes the passkey reminder; asking consumes it (one showing per sign-in, not per page load). */
+export function takePasskeyReminder(s) {
+  if (!s || s.local || !s.passkeyReminder) return false;
+  delete s.passkeyReminder;
+  persist();
+  return true;
+}
 
 /** Revoke the sessions signed in with these passkeys. */
 export function revokeByPasskey(passkeyIds, reason = 'passkey removed') {
@@ -236,20 +250,25 @@ export const sessionDays = () => Number(loadConfig().sessionDays) || 180;
 
 /**
  * A new browser session. browserIp is the browser-reported (Cloudflare)
- * address looked up once for the sign-in request; ip is the request source
- * address the server observed.
+ * address looked up once for the sign-in request; ip is the client address
+ * (a trusted proxy's forwarded one); peerIp is the request source address,
+ * the direct peer of the request that started the sign-in. The first pair
+ * stays; visits update the current pair (currentIp, currentPeerIp).
  */
-export function issueSession({ ip, userAgent, browserIp = null }, method = 'SSH approval', { passkeyId = null } = {}) {
+export function issueSession({ ip, userAgent, browserIp = null, peerIp = null }, method = 'SSH approval', { passkeyId = null } = {}) {
   const token = crypto.randomBytes(32).toString('base64url');
   const id = crypto.randomBytes(6).toString('hex');
   const now = now0();
   const s = {
     id, tokenHash: sha256(token), createdAt: now, lastSeen: now, lastVisit: now, expiresAt: now + sessionDays() * DAY_MS,
-    ip, browserIp: browserIp || null, currentIp: browserIp || null, userAgent: String(userAgent || '').slice(0, 300), loginMethod: method,
+    ip, browserIp: browserIp || null, currentIp: browserIp || null, peerIp: peerIp || null, currentPeerIp: peerIp || null, userAgent: String(userAgent || '').slice(0, 300), loginMethod: method,
     // The page load right after sign-in restores nothing new: no second login event.
     freshSignIn: true,
     // Signing in is a fresh authorization (adding a passkey right away needs no second approval).
     authorizedAt: now,
+    // The passkey setup reminder and the update notices may be shown once for this sign-in (consumed when shown).
+    passkeyReminder: true,
+    updateNotices: true,
     ...(passkeyId ? { passkeyId } : {}),
     activity: [{ at: now, what: 'Signed in', ip }],
   };
@@ -307,8 +326,9 @@ export const VISIT_MERGE_MS = 12 * 3600_000;
  * of the device's record, whose time is updated. The load right after a
  * sign-in reports nothing (that sign-in already did).
  */
-export function restoreVisit(s, ip, currentIp = undefined) {
+export function restoreVisit(s, ip, currentIp = undefined, peerIp = undefined) {
   const now = now0();
+  if (peerIp !== undefined) s.currentPeerIp = peerIp || null;
   const away = now - lastVisitOf(s) > VISIT_MERGE_MS;
   const ipChanged = currentIp !== undefined && (currentIp || null) !== (s.currentIp || null);
   if (currentIp !== undefined) s.currentIp = currentIp || null;

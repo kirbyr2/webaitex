@@ -6,7 +6,8 @@ import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNote
 import { onFileEdit, holdFile, releaseHold } from './edithistory.js';
 import { loadDocument, renderRegion } from './pdf/pdf.js';
 import { noteBounds, noteColor } from './pdf/PdfViewer.jsx';
-import { buildSourceQuote, locatePoint } from '../shared/texquote.js';
+import { locatePoint } from '../shared/texquote.js';
+import { noteSourceQuote } from '../shared/mathquote.js';
 import { followEdit } from '../shared/notefollow.js';
 import { uuid, noteQuoteAs, isMarkdownRect } from '../shared/draftmodel.js';
 import { viewerApis, previewApis } from './panes.js';
@@ -28,7 +29,7 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
   const geometry = {
     kind: info.kind, page: info.page, rects: info.rects, point: info.point, rect: info.rect, quote: info.quote || '', pointLine: info.pointLine || null,
     pdfVersion: version, pdfUrl, pdfPath, tabId: tab.id, selection: info.selection,
-    source: null, sourceError: null, sourceWritable: false, texFragment: '', texSource: null, texRange: null, texPoint: null, mapping: tab.type === 'paper',
+    source: null, sourceError: null, sourceWritable: false, texFragment: '', texSource: null, texRange: null, texPoint: null, quoteDefault: null, mapping: tab.type === 'paper',
   };
   const id = existingId || addNote(doc, geometry);
   if (!existingId) toolActionDone(tab.id); // a temporary tool did its one action
@@ -104,13 +105,17 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
   const patch = { mapping: false, source: { file, startLine, endLine }, sourceWritable: writable, texSource: null, texRange: null };
   if (info.kind === 'rect' || info.kind === 'text') {
     // The quotation is the TeX source of the selected words (shared/texquote.js);
-    // a rectangle also completes a displayed formula it touches.
+    // a Beamer frame is searched for them, and displayed math is quoted as Code
+    // only when exactly the selection is found (shared/mathquote.js, update28).
     try {
       const sn = await api.post('/api/paper/snippet', { repo, file, from: startLine, to: endLine, context: 1e7 });
-      const q = buildSourceQuote({ file, lines: sn.lines, base: sn.from, from: startLine, to: endLine, quote: info.quote || '', rect: info.kind === 'rect' });
-      if (q) {
+      const q = noteSourceQuote({ file, lines: sn.lines, base: sn.from, from: startLine, to: endLine, quote: info.quote || '', rect: info.kind === 'rect' });
+      if (q && q.imprecise) {
+        patch.sourceError = t('SyncTeX only located the slide (its frame), not the selection, so Code is off. The PDF text and Screenshot still work.');
+      } else if (q) {
         patch.texSource = q.texSource;
         patch.source = { file, startLine: q.startLine, endLine: q.endLine };
+        patch.quoteDefault = q.quoteDefault === 'pdf' ? 'pdf' : null;
       }
     } catch { /* keep the PDF text */ }
   }

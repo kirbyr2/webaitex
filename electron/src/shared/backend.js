@@ -51,7 +51,8 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 function backendCommand(cfg, { platform = process.platform, env = process.env, home = os.homedir() } = {}) {
   const spec = {
     argv: [path.posix.join(cfg.checkout, 'bin', 'webaitex.js'), 'serve', '--port', String(cfg.port), '--local'],
-    env: { ...(cfg.env || {}), WEBAITEX_MODE: 'local' },
+    // WEBAITEX_MANAGED_BY: the app restarts this backend itself (Restart backend), never the server.
+    env: { ...(cfg.env || {}), WEBAITEX_MODE: 'local', WEBAITEX_MANAGED_BY: 'desktop' },
   };
   const nodeArgs = ['-e', BOOT, b64(SUPERVISOR), b64(JSON.stringify(spec))];
   const stdio = ['pipe', 'pipe', 'pipe'];

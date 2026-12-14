@@ -106,7 +106,7 @@ L’app démarre ce serveur quand vous ouvrez une fenêtre dessus et l’arrête
 Ouvrez Claude Code, Codex ou un autre agent de programmation dans un terminal de cet ordinateur et collez ce prompt (il est aussi dans **Installer un serveur → Sur cet ordinateur** de l’app, avec **Copier le prompt**) :
 
 ```text
-Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). When you're done, tell me what to enter in the app.
+Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). Before installing the backend, check for Node.js and Git, install whichever is missing, and verify both with `node --version` and `git --version`. On macOS, if Git reports missing developer tools, follow INSTALL_AGENT.md: run `xcode-select --install`, ask me to confirm the system dialog, and continue only once `git --version` works. When you're done, tell me what to enter in the app.
 ```
 
 L’agent installe tout et vous dit quoi saisir dans l’app.
@@ -152,7 +152,7 @@ L’agent installe le serveur, le certificat HTTPS et les réglages des clés d�
 1. Installez les prérequis comme à la section 2 (Linux), puis :
 
    ```sh
-   git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service --auth
+   git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service
    ```
 
 2. **Un domaine en HTTPS qui aboutit au VPS.** Créez pour votre domaine (par exemple `latex.example.org`) un enregistrement DNS qui pointe vers le VPS. Avec Cloudflare et des fournisseurs semblables, réglez-le sur **DNS uniquement**, sans proxy. Placez ensuite devant WebAiTeX un reverse proxy avec un certificat Let’s Encrypt, qui transmet à `127.0.0.1:9328` avec WebSocket activé. Avec [Caddy](https://caddyserver.com/), voici toute la configuration :

@@ -1,9 +1,11 @@
 // The server list bundled with the app: the saved servers (each known by its
-// address, with its kind: This computer or Another server), each with its own
-// Connect and ⋯ menu (Edit…, Set as Default / No Default, Clear Cookies…,
-// Remove…), Add Server (the kind first), the server form (kind, address with
-// an empty port for the kind's default, Run this server with the app and its
-// checkout or the local root, the server root read-only with Change on the
+// address, with its kind: This computer or Another server, from the mode the
+// server reports), each with its own Connect and ⋯ menu (Edit…, Set as
+// Default / No Default, Clear Cookies…, Remove…), Add Server (This computer
+// or Another server, which only fill in the form), the server form (address
+// with an empty port for the protocol's default, Run this server with the app
+// and its checkout, the local root unless the server runs in local mode, the
+// server root read-only with Change on the
 // Server…), a reorder by drag, and the setup guide (Set Up a Server…, or
 // Update the Server from the version notice) with the prompts for a coding
 // agent, closed with × or Esc. In a window it also shows that window's
@@ -17,7 +19,7 @@
   let st = null; // the main process's state
   let S = {};
   let view = 'list'; // list | form | setup
-  let form = null; // { id | null, kind, address, run, checkout, localRoot, preview, checkoutStatus, error }
+  let form = null; // { id | null, mode, address, run, checkout, localRoot, preview, checkoutStatus, error }
   // The guide's tab, kept while the window is open (the page reloads in a server window).
   let setupTab = (() => { try { return sessionStorage.getItem('setupTab') === 'vps' ? 'vps' : 'local'; } catch { return 'local'; } })();
   let setupUpdate = false; // opened from the version notice: Update the Server
@@ -51,10 +53,12 @@
     st = await api.state();
     S = st.strings;
     document.documentElement.lang = st.lang;
+    // A window without the native title bar (macOS, Windows): a strip to drag it by, clear of the window controls.
+    document.body.classList.toggle(`titlebar-${st.platform}`, st.mode === 'window' && (st.platform === 'darwin' || st.platform === 'win32'));
     if (rowMenu && !server(rowMenu)) rowMenu = null;
   }
-  /** The default port of the kind (an empty port field means it). */
-  const defaultPort = (protocol, kind) => String(kind === 'local' ? st.defaultPorts.local : st.defaultPorts[protocol] || st.defaultPorts.https);
+  /** The protocol's default port (an empty port field means it, whatever the kind). */
+  const defaultPort = (protocol) => String(st.defaultPorts[protocol] || st.defaultPorts.https);
 
   // ---- the views
 
@@ -85,6 +89,59 @@
         e.guide ? h('button', { class: 'link', onClick: () => api.openGuide(e.guide) }, S.openInstallGuide) : null));
   }
 
+  // ---- each server's status: run with the app from its phase; the others probed once each time the list opens
+  const probes = new Map(); // id -> { state: 'checking' | 'ok' | 'down', version, ms, message }
+  function probeAll() {
+    for (const s of st.servers) {
+      if (s.run) { if (s.phase === 'running') probeOne(s.id); continue; }
+      probeOne(s.id);
+    }
+  }
+  async function probeOne(id) {
+    probes.set(id, { state: 'checking' });
+    renderRowStatus(id);
+    let r;
+    try { r = await api.probe(id); } catch { r = { ok: false, message: '' }; }
+    probes.set(id, r && r.ok ? { state: 'ok', version: r.version, ms: r.ms } : { state: 'down', message: (r && r.message) || '' });
+    renderRowStatus(id);
+  }
+  /** The dot and the text of a row: green, yellow, red, or gray for a backend run with the app that isn't started. */
+  function statusOf(s) {
+    const p = probes.get(s.id);
+    if (s.phase === 'restarting') return { dot: 'yellow', text: S.statusRestarting };
+    if (s.run) {
+      if (s.phase === 'starting') return { dot: 'yellow', text: S.statusStarting };
+      if (s.phase === 'failed') return { dot: 'red', text: S.statusFailedStart };
+      if (s.phase !== 'running') return { dot: 'gray', text: S.statusNotStarted };
+      return { dot: 'green', text: p && p.state === 'ok' && p.version ? `v${p.version} · ${S.statusRunning}` : S.statusRunning };
+    }
+    if (!p || p.state === 'checking') return { dot: 'yellow', text: S.statusChecking };
+    if (p.state === 'down') return { dot: 'red', text: S.statusUnreachable, title: p.message };
+    return { dot: 'green', text: `v${p.version}`, ms: p.ms };
+  }
+  function statusCell(s) {
+    const x = statusOf(s);
+    return h('span', { class: 'status', 'data-status': x.dot, title: x.title || null },
+      h('span', { class: `dot ${x.dot}`, 'aria-hidden': 'true' }),
+      h('span', { class: 'status-text' }, x.text),
+      x.ms != null ? h('span', { class: 'probe-time' }, ` · ${fill('probeTime', { ms: x.ms })}`) : null);
+  }
+  function actionButton(s) {
+    const x = statusOf(s);
+    if (s.run && x.dot === 'gray') return h('button', { 'data-action': 'connect', onClick: (ev) => { ev.stopPropagation(); api.connect(s.id); } }, S.startAndConnect);
+    if (!s.run && x.dot === 'red') return h('button', { 'data-action': 'retry', onClick: (ev) => { ev.stopPropagation(); probeOne(s.id); } }, S.retry);
+    return h('button', { 'data-action': 'connect', onClick: (ev) => { ev.stopPropagation(); api.connect(s.id); } }, S.connect);
+  }
+  function renderRowStatus(id) {
+    const s = server(id);
+    const li = root.querySelector(`li[data-id="${CSS.escape(id)}"]`);
+    if (!s || !li) return;
+    const old = li.querySelector('.status');
+    if (old) old.replaceWith(statusCell(s));
+    const btn = li.querySelector('[data-action="connect"], [data-action="retry"]');
+    if (btn) btn.replaceWith(actionButton(s));
+  }
+
   function listView() {
     const rows = st.servers.map((s) => {
       const open = rowMenu === s.id;
@@ -102,14 +159,21 @@
       s.id === st.windowServer ? h('span', { class: 'tag this-window' }, S.thisWindow) : null,
       s.isDefault ? h('span', { class: 'tag' }, S.defaultTag) : null,
       s.run ? h('span', { class: 'tag' }, S.runsWithApp) : null,
-      h('button', { 'data-action': 'connect', onClick: (ev) => { ev.stopPropagation(); api.connect(s.id); } }, S.connect),
+      statusCell(s),
+      actionButton(s),
       h('div', { class: 'menu row-menu' },
         h('button', { class: 'more', 'data-action': 'more', title: fill('moreActions', { address: s.display }), 'aria-label': fill('moreActions', { address: s.display }), 'aria-haspopup': 'menu', 'aria-expanded': String(open), onClick: (ev) => { ev.stopPropagation(); if (open) { rowMenu = null; render(); } else openRowMenu(s.id); } }, '⋯'),
         open ? h('div', { class: 'pop right', role: 'menu', onKeydown: menuKeys },
-          h('button', { role: 'menuitem', 'data-action': 'edit', onClick: () => { rowMenu = null; openForm(s.id); } }, S.editServer),
           s.isDefault
             ? h('button', { role: 'menuitem', 'data-action': 'no-default', onClick: () => { rowMenu = null; render(); api.setDefault(null); } }, S.noDefault)
             : h('button', { role: 'menuitem', 'data-action': 'set-default', onClick: () => { rowMenu = null; render(); api.setDefault(s.id); } }, S.setDefault),
+          h('button', { role: 'menuitem', 'data-action': 'edit', onClick: () => { rowMenu = null; openForm(s.id); } }, S.editServer),
+          h('button', { role: 'menuitem', 'data-action': 'check-updates', onClick: () => { rowMenu = null; render(); api.checkUpdates(s.id); } }, S.checkUpdates),
+          h('button', { role: 'menuitem', 'data-action': 'restart-backend', disabled: s.canRestart === false, title: s.canRestart === false ? S.restartNotStarted : null, onClick: async () => {
+            rowMenu = null; render();
+            const r = await api.restart(s.id);
+            if (r && r.unreachable) { probes.set(s.id, { state: 'down', message: '' }); renderRowStatus(s.id); } else if (r && r.ok && !s.run) probeOne(s.id);
+          } }, S.restartBackend),
           h('button', { role: 'menuitem', 'data-action': 'clear-cookies', onClick: () => { rowMenu = null; render(); api.clearCookies(s.id); } }, S.clearCookies),
           h('button', { role: 'menuitem', 'data-action': 'remove', onClick: () => { rowMenu = null; render(); api.remove(s.id); } }, S.removeMenu)) : null));
       dragRow(li);
@@ -166,25 +230,26 @@
 
   // ---- the form
 
-  /** The port field: empty when it is the kind's default port. */
-  const portField = (address, kind) => (String(address.port || '') === defaultPort(address.protocol, kind) ? '' : String(address.port || ''));
+  /** The port field: empty when it is the protocol's default port. */
+  const portField = (address) => (String(address.port || '') === defaultPort(address.protocol) ? '' : String(address.port || ''));
 
+  /** Add Server's entries (This computer, Another server) only fill in the form; there is no kind to choose. */
   function openForm(id, start = null) {
     const s = id ? server(id) : null;
     form = s
-      ? { id: s.id, kind: s.kind, address: { ...s.address, port: portField(s.address, s.kind) }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, preview: null, checkoutStatus: null, error: null }
-      : { id: null, kind: start.kind, address: { ...start.address, port: start.address.port ? portField(start.address, start.kind) : '' }, run: !!start.run, checkout: '', localRoot: null, preview: null, checkoutStatus: null, error: null };
+      ? { id: s.id, mode: s.mode || null, address: { ...s.address, port: portField(s.address) }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, preview: null, checkoutStatus: null, error: null }
+      : { id: null, mode: null, address: { ...start.address, port: start.address.port ? portField(start.address) : '' }, run: !!start.run, checkout: '', localRoot: null, preview: null, checkoutStatus: null, error: null };
     view = 'form';
     addMenu = false;
     rowMenu = null;
     render();
     preview(false);
-    if (form.kind === 'local' && form.run) checkCheckout();
+    if (form.run) checkCheckout();
   }
 
   async function preview(showErrors) {
     if (!form) return null;
-    const r = await api.preview({ protocol: form.address.protocol, host: form.address.host, port: form.address.port }, form.id, form.kind);
+    const r = await api.preview({ protocol: form.address.protocol, host: form.address.host, port: form.address.port }, form.id);
     form.preview = r;
     form.showErrors = showErrors || form.showErrors;
     renderPreview();
@@ -227,42 +292,23 @@
         h('button', { class: 'link', onClick: () => api.openGuide('this-computer') }, S.openInstallGuide)));
   }
 
-  /**
-   * The kind changes: Another server turns off Run with the app; This computer
-   * drops the local root. A new server takes the kind's usual protocol
-   * (http on This computer, https elsewhere), so an empty port is its default.
-   */
-  function setKind(kind) {
-    if (!form || form.kind === kind) return;
-    form.kind = kind;
-    if (!form.id) form.address.protocol = st.starts[kind].address.protocol;
-    if (kind === 'remote') form.run = false;
-    else form.localRoot = null;
-    render();
-    preview(false);
-  }
-
   function formView() {
     const f = form;
     const s = f.id ? server(f.id) : null;
-    const local = f.kind === 'local';
-    const kindChoice = h('div', { class: 'kinds', role: 'radiogroup', 'aria-label': S.serverKind },
-      ...['local', 'remote'].map((k) => h('label', { class: `kind${f.kind === k ? ' on' : ''}`, 'data-kind': k },
-        h('input', { type: 'radio', name: 'kind', value: k, checked: f.kind === k, onChange: () => setKind(k) }),
-        icon(k),
-        h('span', {}, h('strong', {}, k === 'local' ? S.thisComputer : S.anotherServer), h('span', { class: 'sub muted small' }, k === 'local' ? S.thisComputerSub : S.anotherServerSub)))));
+    // Local mode (run with the app, or the mode it reported): no local root; the kind is not chosen here.
+    const local = !!f.run || f.mode === 'local';
     const protocol = h('select', { id: 'protocol', 'aria-label': S.protocol, onChange: (ev) => {
       // An empty port stays empty: its placeholder shows the new default.
       f.address.protocol = ev.target.value;
       const portEl = root.querySelector('#port');
-      if (portEl) portEl.placeholder = defaultPort(f.address.protocol, f.kind);
+      if (portEl) portEl.placeholder = defaultPort(f.address.protocol);
       preview(false);
     } }, h('option', { value: 'https' }, 'HTTPS'), h('option', { value: 'http' }, 'HTTP'));
     protocol.value = f.address.protocol === 'http' ? 'http' : 'https';
     const host = h('input', { id: 'host', type: 'text', value: f.address.host, placeholder: S.hostPlaceholder, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'address-error', onInput: (ev) => { f.address.host = ev.target.value; preview(false); }, onBlur: () => { if (f.address.host.trim()) preview(true); } });
-    const port = h('input', { id: 'port', type: 'number', min: '1', max: '65535', value: String(f.address.port || ''), placeholder: defaultPort(f.address.protocol, f.kind), onInput: (ev) => { f.address.port = ev.target.value; preview(false); } });
+    const port = h('input', { id: 'port', type: 'number', min: '1', max: '65535', value: String(f.address.port || ''), placeholder: defaultPort(f.address.protocol), onInput: (ev) => { f.address.port = ev.target.value; preview(false); } });
 
-    const runSection = local ? h('div', { id: 'run-section', class: 'section' },
+    const runSection = h('div', { id: 'run-section', class: 'section' },
       h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'run', checked: f.run, onChange: (ev) => { f.run = ev.target.checked; render(); if (f.run) checkCheckout(); } }), h('strong', {}, S.runWithApp)),
       h('p', { class: 'muted small' }, S.runWithAppHelp, ' ', h('button', { class: 'link', onClick: () => api.openGuide('this-computer') }, S.openInstallGuide)),
       f.run ? h('div', { class: 'field' }, h('span', {}, S.checkoutLabel),
@@ -274,7 +320,7 @@
             if (p.error) { f.checkoutStatus = { ok: false, message: p.error, command: '' }; renderCheckout(); return; }
             f.checkout = p; root.querySelector('#checkout').value = p; checkCheckout();
           } }, S.chooseFolder)),
-        h('div', { id: 'checkout-status', class: 'small', 'aria-live': 'polite' })) : null) : null;
+        h('div', { id: 'checkout-status', class: 'small', 'aria-live': 'polite' })) : null);
 
     // The roots: the server root (read-only, changed on the server) for both kinds; Another server's optional local root.
     const rootSection = h('div', { id: 'root-section', class: 'section' },
@@ -295,11 +341,10 @@
       const r = await preview(true);
       if (!r || !r.ok) { (r && r.field === 'port' ? root.querySelector('#port') : root.querySelector('#host')).focus(); return; }
       const input = {
-        kind: f.kind,
         address: { protocol: f.address.protocol, host: f.address.host, port: f.address.port },
-        run: local && !!f.run,
-        checkout: local && f.run ? f.checkout || null : null,
-        localRoot: local ? null : f.localRoot,
+        run: !!f.run,
+        checkout: f.run ? f.checkout || null : null,
+        localRoot: local ? (s ? s.localRoot : null) : f.localRoot,
       };
       const res = f.id ? await api.update(f.id, input) : await api.add(input);
       if (!res.ok) { f.preview = { ...res, ok: false }; f.showErrors = true; renderPreview(); return; }
@@ -311,7 +356,6 @@
 
     return h('section', { class: 'card' },
       h('h1', { class: 'mb' }, f.id ? fill('editTitle', { address: s ? s.display : '' }) : S.addServer),
-      kindChoice,
       h('div', { class: 'row mt' },
         h('label', { class: 'field' }, h('span', {}, S.protocol), protocol),
         h('label', { class: 'field host' }, h('span', {}, S.host), host),
@@ -434,8 +478,13 @@
     }
   }
 
-  api.onChanged(async () => { await load(); render(); });
-  api.onShow(async (state) => { await load(); view = 'list'; render(); apply(state); });
+  api.onChanged(async () => {
+    const before = new Map((st.servers || []).map((x) => [x.id, x.phase]));
+    await load(); render();
+    // A backend run with the app (or a service after a restart) that is running now: read its version once.
+    for (const x of st.servers) if (x.phase !== before.get(x.id) && (x.phase === 'running' || (!x.run && before.get(x.id) === 'restarting'))) probeOne(x.id);
+  });
+  api.onShow(async (state) => { await load(); view = 'list'; render(); apply(state); probeAll(); });
   api.onLanguage(async () => { await load(); render(); });
 
   (async () => {
@@ -443,5 +492,7 @@
     // The list comes first, also with no server (the guide opens from Set Up a Server…).
     render();
     apply(st);
+    // Each time the list opens: every server once (run with the app: only a running backend's version).
+    probeAll();
   })();
 })();

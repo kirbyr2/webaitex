@@ -191,7 +191,8 @@ function setupProjects(electron, shell) {
   const filters = () => [{ name: t('entryFilter'), extensions: ['webaitex'] }, { name: t('allFiles'), extensions: ['*'] }];
   async function pick({ title, files = false, defaultPath, win = parent() }) {
     const r = await dialog.showOpenDialog(win, {
-      title, buttonLabel: files ? t('open') : t('choose'),
+      // Folders only: projects open as a whole folder, never as one of its documents.
+      title, buttonLabel: files ? t('open') : t('selectFolder'),
       ...(defaultPath && typeof defaultPath === 'string' && path.isAbsolute(defaultPath) ? { defaultPath } : {}),
       properties: files ? ['openFile', 'showHiddenFiles'] : ['openDirectory', 'createDirectory'],
       ...(files ? { filters: filters() } : {}),

@@ -16,7 +16,7 @@ What there is:
 - Before you run anything that needs administrator rights (system packages, WSL installation, MacTeX, a reverse proxy, the Electron sandbox fix on Linux), tell the user what it does and get their consent. If you cannot answer a password prompt, give the user the exact command to run, or ask them to run it with `! <command>` in your session.
 - **Never handle credentials.** The user signs in to Claude Code, Codex and WebAiTeX. Do not read, copy or print tokens or cookies, and never put credentials in the WebAiTeX checkout. Proxy URLs may contain passwords: do not echo them back.
 - **Do not choose the configuration for the user.** Ask, and wait for the answer.
-- **Do not ask about the authentication mode for a VPS or a background service.** It is authenticated mode. Use local mode only for a server on this computer that the desktop app runs, or when the user explicitly asks for it.
+- **Do not ask about the authentication mode for a VPS or a background service.** It is authenticated mode. Local mode is only for a server on this computer that the desktop app runs; a service never uses it.
 - **Do not install the desktop app unless the user asks.** The user has it already, as a rule. Never build it from source: it is downloaded.
 - **Keep Electron in `electron/`.** Electron and its build tools are dependencies of `electron/package.json` only. Never add them to the root `package.json`, and never run `npm install` in `electron/` for an installation. Do not commit build output or `node_modules`.
 - **Keep the security defaults.** Never start Electron with `--no-sandbox`, never disable TLS certificate checks (`--ignore-certificate-errors`, `NODE_TLS_REJECT_UNAUTHORIZED=0`), and never change the app's web preferences. Do not change WebAiTeX's branding.
@@ -44,7 +44,7 @@ Ask before you install. Give the user the options and what each means; do not an
 
 | | On this computer | On a VPS |
 | --- | --- | --- |
-| What you install | The checkout at `~/.local/share/webaitex` with `scripts/install.sh`, and its prerequisites | The same, plus `scripts/install.sh --service --auth`, HTTPS for a domain and the passkey domain |
+| What you install | The checkout at `~/.local/share/webaitex` with `scripts/install.sh`, and its prerequisites | The same, plus `scripts/install.sh --service`, HTTPS for a domain and the passkey domain |
 | Who starts the server | The app (*Run this server with the app*): it starts when a window connects and stops 30 seconds after the last one closes | A background service (systemd), always |
 | Authentication | Local mode (the app starts it with `--local`; only this computer) | Authenticated mode: a passkey, or a one-time code approved over SSH |
 | What the user enters in the app | `http://127.0.0.1:<port>`, *Run this server with the app* on, and the checkout | The `https://` address |
@@ -64,9 +64,8 @@ A headless server or VPS has no desktop: the desktop app is never installed ther
 
 - **A VPS or a background service: authenticated mode.** A browser, phone or the desktop app signs in with a one-time code that the user approves in a terminal (`webaitex login <code>`), or with a passkey once passkeys are set up (README, *Passkeys*).
 - **A server the desktop app runs on this computer: local mode**, started by the app with `--local`. There is no sign-in, and only this computer can connect.
-- **Local mode for a service** only when the user explicitly asks for it, for a personal computer used from its own browser. Anyone who can use a browser on this computer as this user gets the same power as a shell, because the Terminal panel is a real shell. It never works behind a reverse proxy or port forwarding (WebAiTeX refuses such requests). If the user asks for it, explain this before you install.
 
-The mode of a service can be changed later without reinstalling (see [section 7](#7-switch-the-authentication-mode)).
+The desktop app tells the two apart by the mode the server reports: a local-mode server is **This computer**, an authenticated-mode server is **Another server**, whatever its address (`127.0.0.1` through a tunnel included). A service always runs in authenticated mode. To use WebAiTeX from a browser or a phone on this computer, install a service and add it to the desktop app at `127.0.0.1:<its port>`: it is Another server, signs in by command approval, and runs alongside the server the app starts on another port.
 
 **Other choices.**
 
@@ -172,7 +171,7 @@ Another option is the official [TeX Live installer](https://tug.org/texlive/quic
 
 ### macOS (Intel and Apple Silicon)
 
-1. Install the Command Line Tools if `git --version` asks for them: `xcode-select --install`. They provide Git and Python 3.
+1. Check `git --version`. If it reports missing developer tools, run `xcode-select --install`, ask the user to confirm the system dialog that opens, wait for the installation to finish, and check `git --version` again before you continue. The Command Line Tools provide Git and Python 3.
 2. Install Node.js with [Homebrew](https://brew.sh/) (`brew install node`) or the official installer from <https://nodejs.org/>. Homebrew lives in `/opt/homebrew` on Apple Silicon and in `/usr/local` on Intel. Make sure the right `brew shellenv` runs in `~/.zprofile`, so that a login shell finds it.
 3. TeX: [MacTeX](https://tug.org/mactex/) (`brew install --cask mactex-no-gui`, which needs an administrator password and about 5 GB), or TinyTeX as above (in `~/Library/TinyTeX`). MacTeX puts its programs in `/Library/TeX/texbin` and adds it to the login shell's `PATH` (`/etc/paths.d/TeX`). A service adds that directory to WebAiTeX's `PATH`.
 4. bubblewrap does not exist on macOS. Claude Code then runs without WebAiTeX's write confinement. Codex uses its own macOS sandbox. Tell the user about this.
@@ -264,10 +263,10 @@ scripts/install.sh                          # npm ci, npm run build, the webaite
 For a VPS, or a server that should run without the app. Install it in authenticated mode; do not ask the user about the mode:
 
 ```sh
-scripts/install.sh --service --auth         # authenticated mode; add --port 9400 to use another port
+scripts/install.sh --service               # authenticated mode; add --port 9400 to use another port
 ```
 
-Only if the user explicitly asked for local mode, use `scripts/install.sh --service --local` instead. On an existing installation (an update or a reinstall), pass neither flag: the installer keeps the configured mode (see [section 9](#9-update)).
+A service always runs in authenticated mode. On an existing installation (an update or a reinstall), `--port` may be left out: the installer keeps the port. It ends by printing the address the service listens on.
 
 `--service` runs `scripts/service.sh install`, which writes the service definition, enables it, (re)starts it and waits until `webaitex status` answers:
 
@@ -285,7 +284,6 @@ The service records the absolute path of `node`, the checkout path, the mode, th
 | Stop | `scripts/service.sh stop` | `systemctl --user stop webaitex` | `launchctl bootout gui/$(id -u)/io.github.kirbyr2.webaitex` |
 | Restart | `scripts/service.sh restart` | `systemctl --user restart webaitex` | `launchctl kickstart -k gui/$(id -u)/io.github.kirbyr2.webaitex` |
 | Logs | `scripts/service.sh logs [-f]` | `journalctl --user -u webaitex` | `~/Library/Logs/WebAiTeX/webaitex.log` |
-| Switch mode | [section 7](#7-switch-the-authentication-mode) | | |
 | Remove | `scripts/service.sh uninstall` | | |
 
 Run `scripts/service.sh` from the installed checkout. `webaitex status` shows the running version, the mode and the listening address.
@@ -427,7 +425,7 @@ The app starts the server with `--local` when a window connects to it, with the 
 
 ### 6D. A server on a VPS
 
-After [6A](#6a-the-service) (`scripts/install.sh --service --auth`), the server listens on `127.0.0.1:9328`. Make it reachable over HTTPS, then set up the passkey domain. Do on the VPS what can be done there, with the user's consent; list the rest in the final report.
+After [6A](#6a-the-service) (`scripts/install.sh --service`), the server listens on `127.0.0.1:9328`. Make it reachable over HTTPS, then set up the passkey domain. Do on the VPS what can be done there, with the user's consent; list the rest in the final report.
 
 1. **A domain with HTTPS that ends on the VPS.** Ask the user for the domain (for example `latex.example.org`). Its DNS record (A or AAAA, the VPS's address) is created by the user at the domain's provider; with Cloudflare and similar providers, it must be **DNS only**, not proxied, so that the certificate and the WebSocket connection end on the VPS. Check it with `dig +short latex.example.org`.
 2. **A reverse proxy with a Let's Encrypt certificate**, forwarding to `127.0.0.1:9328` with WebSocket upgrades on. Caddy does both with one block (`/etc/caddy/Caddyfile`, then `sudo systemctl reload caddy`):
@@ -467,22 +465,6 @@ After [6A](#6a-the-service) (`scripts/install.sh --service --auth`), the server 
 **Tailscale** is an alternative when every device is the user's: with HTTPS certificates enabled for the tailnet, `tailscale serve --bg 9328` serves the server at `https://<machine>.<tailnet>.ts.net`, which is then the address and the passkey domain. No DNS record or public port is needed.
 
 Tell the user what to enter in the app: **Add Server → Another server**, the `https://` address. The first sign-in in the app uses **Use a passkey in your browser** once a passkey exists, or the one-time code (`webaitex login <code>` over SSH) until then; passkeys are added in Settings → Login and Security → Passkeys after that first sign-in.
-
-## 7. Switch the authentication mode
-
-Switching never needs a reinstall, an `npm ci` or a rebuild. Settings, repositories, notification channels and share links are kept. Sign-in sessions from authenticated mode stay stored: they are not used in local mode, and they are valid again when the user switches back (subject to their normal expiry).
-
-**A service.** Rewrite the service's command line and restart it. Run this from the installed checkout:
-
-```sh
-scripts/service.sh install --local          # switch to local mode
-scripts/service.sh install --auth           # switch to authenticated mode
-node bin/webaitex.js status                 # shows "Mode: local" or "Mode: authenticated"
-```
-
-`scripts/service.sh install` only rewrites the systemd unit or LaunchAgent and restarts the service. It keeps the port and does not touch the build. A server started by hand takes the mode from its command line: `webaitex serve --local` for local mode, or `webaitex serve` for authenticated mode. `WEBAITEX_MODE=local` does the same as `--local`.
-
-**A server the app runs** is always in local mode. For sign-in on this computer, install a service in authenticated mode instead and turn *Run this server with the app* off.
 
 ## 8. Verify
 
@@ -530,7 +512,7 @@ The server and the desktop app have separate versions, and each server requires 
 
 WebAiTeX doesn't migrate data from older versions. If something left by an older version misbehaves after an update, reinstall and delete the `.webaitex-local/` folder in each repository (the user's tabs, drafts and per-repository settings start fresh). `.webaitex` project entries are the user's own files: leave them.
 
-Updates keep the authentication mode and all settings. Do not pass `--local` or `--auth` unless the user asks for a different mode.
+Updates keep all settings.
 
 **A server the app runs (this computer).** The app and the checkout may disagree either way; bring both to the latest release:
 
@@ -583,7 +565,7 @@ Repositories keep WebAiTeX's state in `.webaitex-local/`, which Git ignores. Rem
 | --- | --- |
 | `systemctl --user` fails under WSL | systemd is not enabled. See [Windows](#windows), step 4. |
 | `systemctl --user` fails over SSH on Linux | There is no user manager without a login session. Run `loginctl enable-linger "$USER"` (`sudo` may be needed), then log in again. |
-| The service starts and stops at once | Read `scripts/service.sh logs`. Common causes: the port is in use (use `--port`); local mode with `--host` set to a non-loopback address; `dist/` was not built (rerun the installer). |
+| The service starts and stops at once | Read `scripts/service.sh logs`. Common causes: the port is in use (use `--port`); `dist/` was not built (rerun the installer). |
 | `webaitex status` says "Not running" while the page works | The configuration directory path is too long for a Unix socket (about 100 characters), or the status command used a different `WEBAITEX_CONFIG_DIR` than the server. |
 | Local mode answers 403 | The request came from another computer, through a proxy, with a foreign `Host` name, or from another user account (Linux). Open `http://127.0.0.1:<port>` on the same computer. For remote access, use authenticated mode. |
 | WSL: Windows cannot connect to the server | Check `wsl -l -v` (version 2, running), and test `curl.exe http://127.0.0.1:9328/api/auth` in PowerShell. If localhost forwarding is disabled in `%UserProfile%\.wslconfig` (`localhostForwarding=false`), re-enable it. |
@@ -595,7 +577,7 @@ Repositories keep WebAiTeX's state in `.webaitex-local/`, which Git ignores. Rem
 | Electron aborts on Linux: "SUID sandbox helper … not configured correctly" | Add the AppArmor profile from [6B](#6b-the-desktop-app). Do not use `--no-sandbox`. |
 | Electron on Linux: "error while loading shared libraries" | Install the libraries that `ldd ~/.local/share/webaitex-desktop/app/webaitex-desktop \| grep "not found"` lists. |
 | The app: "certificate is not trusted" | The server's certificate is self-signed, expired, or for another name. Fix the certificate, or add the private certificate authority to the system trust store. Do not disable certificate checks. |
-| The app: "runs in local mode" | That server accepts only its own computer. Switch it to authenticated mode, or use an SSH tunnel and connect to `127.0.0.1`, added as **Another server** (the kind says where the server runs, not the address). |
+| The app: "runs in local mode" | That server accepts only its own computer. Switch that server to authenticated mode, then add it to the desktop app. |
 | The app: "not a WebAiTeX server (HTTP 301/302/404)" | The address points to something else, such as a reverse proxy that redirects HTTP to HTTPS (use `https://` and port 443), or another site on that port. |
 | 403 `Cross-origin request rejected` when signing in or saving, behind a proxy on a port other than 443 | The proxy drops the port from `Host` (nginx's `$host` does). Use `proxy_set_header Host $http_host;` and reload the proxy. The sign-in page names the mismatch. |
 | Passkeys are not offered on the VPS | The page is not opened at an origin listed in the passkey settings, or not over HTTPS. Check `webaitex config get passkey` against the address. |

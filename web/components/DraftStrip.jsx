@@ -38,6 +38,37 @@ export function DraftStrip({ onTabMenu }) {
   const draggingTab = useRef(null);
   const { list, busy } = useAnimatedTabs(d.items, (x) => x.id, strip);
 
+  // The hover area (single draft): only real pointer movement opens or closes
+  // the strip. Opening and closing change the layout, and the browser's
+  // boundary events that follow (with the pointer standing still) must not
+  // toggle it again. It opens once the pointer moves inside the gap and
+  // closes once it moves outside both the open strip and the gap it entered.
+  const wrap = useRef(null);
+  const multiNow = d.items.length >= 2 || busy;
+  useEffect(() => {
+    if (multiNow) { setHover(false); return undefined; }
+    let last = null;
+    let entered = null;
+    const inside = (r, e) => !!r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    const move = (e) => {
+      if (e.pointerType === 'touch') return;
+      if (last && last.x === e.clientX && last.y === e.clientY) return; // no movement: a layout change
+      last = { x: e.clientX, y: e.clientY };
+      const el = wrap.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      setHover((h) => {
+        if (!h && inside(r, e)) { entered = r; return true; }
+        if (h && !inside(r, e) && !inside(entered, e)) { entered = null; return false; }
+        return h;
+      });
+    };
+    const out = (e) => { if (!e.relatedTarget) { entered = null; setHover(false); } };
+    document.addEventListener('pointermove', move, { passive: true });
+    document.documentElement.addEventListener('mouseleave', out);
+    return () => { document.removeEventListener('pointermove', move); document.documentElement.removeEventListener('mouseleave', out); };
+  }, [multiNow]);
+
   useStripGestures(strip, stepDraftTab, []);
   useEffect(() => { requestAnimationFrame(() => revealSelected(strip.current)); }, [d.selected, d.items.length]);
   useEffect(() => {
@@ -102,8 +133,7 @@ export function DraftStrip({ onTabMenu }) {
 
   let live = 0;
   return (
-    <div class={`draft-strip-wrap ${open ? 'open' : 'collapsed'} ${multi ? 'multi' : 'single'} ${drag ? 'el-drag' : ''}`}
-      onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+    <div ref={wrap} class={`draft-strip-wrap ${open ? 'open' : 'collapsed'} ${multi ? 'multi' : 'single'} ${drag ? 'el-drag' : ''}`}>
       <div class="draft-strip" role="tablist" aria-label={t('Prompt drafts')} tabIndex={0} ref={strip}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;

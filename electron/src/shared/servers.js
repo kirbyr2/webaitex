@@ -1,12 +1,17 @@
 // The saved servers (servers.json in the app's config directory). Each is
-// known by its address and has a kind, chosen when it's added:
-//   - This computer ('local'): the server runs here (or in WSL here). One
-//     folder: projects are this computer's folders, opened with the system's
-//     dialogs; the app may run it (from a checkout).
-//   - Another server ('remote'): the server runs elsewhere; its projects are
-//     opened in the repository browser. It may have a local root, a synced
-//     copy of its root on this computer, used only for links.
-// The address never decides the kind (an SSH tunnel is 127.0.0.1 too). A
+// known by its address. Its kind follows the mode the server reports
+// (update28); the user does not choose it:
+//   - This computer ('local'): a server in local mode, the one the app runs
+//     here (or in WSL here). Projects are this computer's folders, opened
+//     with the system's dialogs. A server run with the app is This computer
+//     from the moment it is added.
+//   - Another server ('remote'): a server in authenticated mode, anywhere
+//     (a VPS, the LAN, a tunnel, a service on this computer). Its projects
+//     are opened in the repository browser. It may have a local root, a
+//     synced copy of its root on this computer, used only for links.
+// Before connecting, the mode of the last connection decides; a server
+// never connected (and not run with the app) is Another server. The address
+// never decides the kind (an SSH tunnel is 127.0.0.1 too). A
 // server holds its own records (keyed by its id, so editing the address keeps
 // them): the cached server root, Ignore This Version, the local root (Another
 // server) and whether the app runs it, and from which checkout (This
@@ -22,14 +27,16 @@ const { normalizeConnection, buildUrl, defaultPort, isLoopbackHost } = require('
 const KINDS = ['local', 'remote'];
 /** The kind icon: this computer or another one. */
 const KIND_ICONS = { local: '🖥', remote: '🌐' };
-/** A saved server's kind ('local' or 'remote'). */
-const kindOf = (server) => (server && server.kind === 'local' ? 'local' : 'remote');
+/** The modes a server reports (GET /api/auth): local mode, or authenticated mode. */
+const MODES = ['local', 'auth'];
+/** A saved server's kind ('local' or 'remote'): run with the app, else the mode it reported last. */
+const kindOf = (server) => (server && (server.run === true || server.mode === 'local') ? 'local' : 'remote');
 
-/** host:port as the app shows it everywhere: no protocol, no default port (of the kind), IPv6 in brackets. */
-function displayAddress(address, kind = 'remote') {
+/** host:port as the app shows it everywhere: no protocol, no default port of the protocol, IPv6 in brackets. */
+function displayAddress(address) {
   if (!address || !address.host) return '';
   const h = String(address.host).includes(':') ? `[${address.host}]` : address.host;
-  return Number(address.port) === defaultPort(address.protocol, kind) ? h : `${h}:${Number(address.port)}`;
+  return Number(address.port) === defaultPort(address.protocol) ? h : `${h}:${Number(address.port)}`;
 }
 const originOf = (address) => new URL(buildUrl(address)).origin;
 const urlOf = (address) => buildUrl(address);
@@ -41,22 +48,25 @@ const partitionOf = (id) => `persist:server-${id}`;
 /** The checkout the app looks for first (on Windows: inside the default WSL distribution). */
 const DEFAULT_CHECKOUT = '~/.local/share/webaitex';
 
-/** A server as stored, checked; null when unusable. */
+/**
+ * A server as stored, checked; null when unusable. `kind` is derived (a kind
+ * saved by an older version is not read); `mode` is what it reported last.
+ */
 function clean(s) {
   if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !/^[\w-]{4,64}$/.test(s.id)) return null;
-  const kind = KINDS.includes(s.kind) ? s.kind : null;
-  if (!kind) return null;
-  const r = normalizeConnection(s.address || {}, kind);
+  const r = normalizeConnection(s.address || {});
   if (!r.ok) return null;
-  const local = kind === 'local';
   const str = (v) => (typeof v === 'string' && v.length < 4096 ? v : null);
+  const run = s.run === true;
+  const mode = run ? 'local' : MODES.includes(s.mode) ? s.mode : null;
   return {
     id: s.id,
-    kind,
+    kind: kindOf({ run, mode }),
+    mode,
     address: r.connection,
-    run: local && s.run === true,
-    checkout: local ? str(s.checkout) : null,
-    localRoot: local ? null : str(s.localRoot),
+    run,
+    checkout: run ? str(s.checkout) : null,
+    localRoot: str(s.localRoot),
     serverRoot: str(s.serverRoot) && s.serverRoot.startsWith('/') ? s.serverRoot : null,
     rootFetchedAt: Number.isFinite(s.rootFetchedAt) ? s.rootFetchedAt : null,
     ignoredRequired: str(s.ignoredRequired),
@@ -85,11 +95,11 @@ function createServerList(file, { onChange = () => {}, newId = () => crypto.rand
   const find = (id) => data.servers.find((s) => s.id === id) || null;
   const duplicate = (address, except = null) => data.servers.find((s) => s.id !== except && sameHostPort(s.address, address));
 
-  /** Check an address from the form (an empty port: the kind's default): { ok, connection, url } or { ok: false, field, error, vars }. */
-  function check(input, except = null, kind = 'remote') {
-    const r = normalizeConnection(input || {}, kind);
+  /** Check an address from the form (an empty port: the protocol's default): { ok, connection, url } or { ok: false, field, error, vars }. */
+  function check(input, except = null) {
+    const r = normalizeConnection(input || {});
     if (!r.ok) return r;
-    if (duplicate(r.connection, except)) return { ok: false, field: 'host', error: 'serverDuplicate', vars: { address: displayAddress(r.connection, kind) } };
+    if (duplicate(r.connection, except)) return { ok: false, field: 'host', error: 'serverDuplicate', vars: { address: displayAddress(r.connection) } };
     return r;
   }
 
@@ -101,36 +111,48 @@ function createServerList(file, { onChange = () => {}, newId = () => crypto.rand
     check,
     /** A server with this host and port, if saved. */
     byAddress: (address) => { const s = data.servers.find((x) => sameHostPort(x.address, address)); return s ? { ...s } : null; },
-    /** Add a server: { kind, address, run?, checkout?, localRoot? }. The first one becomes the default. */
+    /** Add a server: { address, run?, checkout?, localRoot? }. The first one becomes the default. */
     add(input) {
-      const kind = input && KINDS.includes(input.kind) ? input.kind : null;
-      if (!kind) return { ok: false, field: 'kind', error: 'serverKindMissing' };
-      const r = check(input.address, null, kind);
+      const r = check(input && input.address, null);
       if (!r.ok) return r;
-      const s = clean({ ...input, id: newId(), kind, address: r.connection });
+      const s = clean({ ...input, id: newId(), mode: null, address: r.connection });
       data.servers.push(s);
       if (data.servers.length === 1) data.defaultId = s.id;
       save();
       return { ok: true, server: { ...s } };
     },
-    /**
-     * Edit a server (its records stay, since they follow its id). A new kind:
-     * Another server turns off Run with the app; This computer drops the local root.
-     */
+    /** Edit a server (its records stay, since they follow its id). A new address forgets the mode it reported. */
     update(id, patch) {
       const s = find(id);
       if (!s) return { ok: false, error: 'serverMissing' };
-      const kind = patch && KINDS.includes(patch.kind) ? patch.kind : s.kind;
       let address = s.address;
+      let mode = s.mode;
       if (patch && patch.address) {
-        const r = check(patch.address, id, kind);
+        const r = check(patch.address, id);
         if (!r.ok) return r;
+        if (!sameHostPort(r.connection, s.address) || r.connection.protocol !== s.address.protocol) mode = null;
         address = r.connection;
       }
-      const next = clean({ ...s, ...patch, id, kind, address });
+      // Run with the app turned off: the next connection tells the mode.
+      if (s.run && patch && patch.run === false) mode = null;
+      const { kind: _k, mode: _m, ...rest } = patch || {};
+      const next = clean({ ...s, ...rest, id, mode, address });
       Object.assign(s, next);
       save();
       return { ok: true, server: { ...s } };
+    },
+    /**
+     * The mode the server reported on connecting ('local' | 'auth'). Returns
+     * { changed, kindChanged }: a new kind reopens the server's windows.
+     */
+    setMode(id, mode) {
+      const s = find(id);
+      if (!s || !MODES.includes(mode) || s.run) return { changed: false, kindChanged: false };
+      if (s.mode === mode) return { changed: false, kindChanged: false };
+      const before = s.kind;
+      Object.assign(s, clean({ ...s, mode }));
+      save();
+      return { changed: true, kindChanged: before !== s.kind };
     },
     /** Remove a server and its records; removing the default leaves none. */
     remove(id) {
@@ -176,9 +198,9 @@ function linkRoot(server, { platform = process.platform } = {}) {
 }
 
 /** The server's label in lists and menus: its kind icon and address. */
-const serverLabel = (server) => `${KIND_ICONS[kindOf(server)]} ${displayAddress(server.address, kindOf(server))}`;
+const serverLabel = (server) => `${KIND_ICONS[kindOf(server)]} ${displayAddress(server.address)}`;
 
 module.exports = {
-  KINDS, KIND_ICONS, kindOf, displayAddress, originOf, urlOf, sameHostPort, partitionOf, DEFAULT_CHECKOUT,
+  KINDS, MODES, KIND_ICONS, kindOf, displayAddress, originOf, urlOf, sameHostPort, partitionOf, DEFAULT_CHECKOUT,
   createServerList, linkRoot, serverLabel, isLoopbackHost,
 };

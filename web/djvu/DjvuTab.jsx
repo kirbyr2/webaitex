@@ -25,6 +25,7 @@ import { keyBinding, keyLabel, matchesKey, isMac } from '../prefs.js';
 import { toggleElementSelection } from '../drafts.js';
 import { IconReturn, IconChevronLeft, IconChevronRight, IconClose } from '../components/icons.jsx';
 import { NotePopup } from '../components/NotePopup.jsx';
+import { useNoTouchPan } from '../touchpan.js';
 
 const GUTTER = 44;
 const GAP = 12;
@@ -136,6 +137,7 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
   const mouse = useRef(null);
   const pageRef = useRef(tab.page || 1);
   const tool = tab.tool || 'normal';
+  useNoTouchPan(scrollRef, tool === 'rect');
   const rot = normRotation(tab.rotation);
   const dsize = (sz) => (rot % 180 ? { w: sz.h, h: sz.w } : sz);
 

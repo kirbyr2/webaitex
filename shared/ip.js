@@ -69,3 +69,31 @@ export function publicIp(v) {
   if (s.includes(':') && /^[0-9a-fA-F:.]+$/.test(s)) return publicV6(s) ? s : null;
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// The two addresses of a visit, shown together on one line (update28): the
+// browser-reported outbound IP (Cloudflare) and the request source IP, the
+// direct peer the WebAiTeX backend observed (req.socket.remoteAddress, never
+// a forwarding header). Both labels, one colon, both addresses in the same
+// order separated by " / ", "Unavailable" for a missing one.
+
+/** The labels before the colon. */
+export const IP_PAIR_LABEL = 'Browser outbound IP (Cloudflare)/Request source IP';
+
+/** A socket's peer address as shown: IPv4-mapped IPv6 as IPv4, native IPv6 in full, else null. */
+export function peerAddress(v) {
+  if (typeof v !== 'string' || !v) return null;
+  const s = v.trim();
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(s);
+  if (mapped && IPV4.test(mapped[1])) return mapped[1];
+  if (IPV4.test(s)) return s;
+  const bare = s.replace(/%[\w.-]+$/, '');
+  if (bare.includes(':') && groups6(bare)) return s.slice(0, 64);
+  return null;
+}
+
+/** "A / B": the outbound and the source address, each or `unavailable`. */
+export const ipPairValue = (outbound, source, unavailable = 'Unavailable') => `${outbound || unavailable} / ${source || unavailable}`;
+
+/** The whole line: "Browser outbound IP (Cloudflare)/Request source IP : A / B" (a prefix such as "First visit, " before it). */
+export const ipPairLine = (outbound, source, { prefix = '', label = IP_PAIR_LABEL, unavailable = 'Unavailable' } = {}) => `${prefix}${label} : ${ipPairValue(outbound, source, unavailable)}`;

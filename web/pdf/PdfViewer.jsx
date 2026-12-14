@@ -2,6 +2,7 @@
 // rectangle tools, note anchors, highlights, zoom and position preservation.
 import { toggleElementSelection } from '../drafts.js';
 import { isMac } from '../prefs.js';
+import { getState } from '../store.js';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { handledRequests } from '../readpos.js';
 import { textInBoxes } from './recttext.js';
@@ -12,6 +13,7 @@ import { followTrim, pageBox, dragEdge, withMargins, marginsRecord, shouldAutoAl
 import { hintAt, clearHint } from '../hint.js';
 import { t } from '../i18n.js';
 import { usePreviewGestures, usePopupDismissOnPress } from '../gestures.js';
+import { useNoTouchPan } from '../touchpan.js';
 
 const GUTTER = 44; // left margin for note markers
 const PAGE_GAP = 12;
@@ -795,6 +797,22 @@ export function PdfViewer({
     return null;
   }
 
+  /**
+   * An edge or corner of the selected rectangle Note (its popup open, or the
+   * active Note) under a page point: draggable with any tool (update28).
+   */
+  function selectedRectHandle(pt) {
+    if (!pt) return null;
+    const active = getState().activeNoteId;
+    for (const note of notes) {
+      if (note.kind !== 'rect' || note.page !== pt.page || note.pdfVersion !== version) continue;
+      if (note.id !== popupNoteId && note.id !== active) continue;
+      const handle = rectangleHandle(note.rect, pt, 6 / scale);
+      if (handle && handle !== 'move') return { note, handle };
+    }
+    return null;
+  }
+
   function rectForEvent(start, e) {
     const bounds = start.el.getBoundingClientRect();
     const end = undisp(start.pt.page, (e.clientX - bounds.left) / scale, (e.clientY - bounds.top) / scale);
@@ -1199,6 +1217,9 @@ export function PdfViewer({
     pagesEl.style.transform = d.shift ? `translateX(${d.shift}px)` : '';
   });
 
+  // The Rectangle Note tool: a one-finger drag draws, it never pans.
+  useNoTouchPan(scrollRef, tool === 'rect');
+
   // A phone's drag on an edge must not scroll the page.
   useEffect(() => {
     const el = scrollRef.current;
@@ -1228,6 +1249,12 @@ export function PdfViewer({
     }
     if (start.mod) {
       if (!moved && start.pt) onReverse?.(start.pt);
+      return;
+    }
+    // A resized rectangle Note: the same Note takes the new area.
+    if (start.resize) {
+      if (moved) await createRectNote(start, e);
+      else onNoteClick?.(start.hit.note.id);
       return;
     }
     if (tool === 'normal') return;
@@ -1260,6 +1287,18 @@ export function PdfViewer({
     if (e.ctrlKey && !e.metaKey && /Mac/.test(navigator.platform)) return;
     if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && edgePress(e)) return;
     const rectTool = tool === 'rect' && !(e.ctrlKey || e.metaKey);
+    // The selected rectangle's edges and corners resize it whatever tool is active.
+    if (!rectTool && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+      const p0 = pointFromClient(e.clientX, e.clientY);
+      const rh = p0 && p0.x >= 0 ? selectedRectHandle(p0) : null;
+      if (rh) {
+        e.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        scrollRef.current.setPointerCapture(e.pointerId);
+        mouseRef.current = { pt: p0, x: e.clientX, y: e.clientY, pointer: e.pointerId, hit: rh, resize: true, captured: true, el: scrollRef.current.querySelector(`.pdf-page[data-page="${p0.page}"]`) };
+        return;
+      }
+    }
     if (!rectTool && e.target.closest('.pdf-note-anchor')) return;
     const pt = pointFromClient(e.clientX, e.clientY);
     if (!pt || pt.x < 0) return;
@@ -1332,7 +1371,13 @@ export function PdfViewer({
     // Crossing the drag threshold turns a press on a link into a drag on the content: no preview.
     if (press && !press.dragged && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) press.dragged = true;
     setHoverLink(press || e.altKey || e.buttons ? null : linkAt(e.clientX, e.clientY));
-    if (tool !== 'rect') return;
+    if (press && press.resize) { setDrag({ page: press.pt.page, rect: rectForEvent(press, e) }); return; }
+    if (tool !== 'rect') {
+      const rh = !e.buttons ? selectedRectHandle(pointFromClient(e.clientX, e.clientY)) : null;
+      scrollRef.current?.classList.toggle('rect-resize-hover', !!rh);
+      if (rh) scrollRef.current?.style.setProperty('--rect-cursor', `${rh.handle}-resize`);
+      return;
+    }
     const start = mouseRef.current;
     if (start && start.pointer === e.pointerId && start.el) {
       setDrag({ page: start.pt.page, rect: rectForEvent(start, e) });

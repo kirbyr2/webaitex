@@ -57,6 +57,7 @@ export const DEFAULTS = {
   sessionDays: 180,
   fileBrowserRoot: '', // empty = service user's home directory
   recentRepositories: [],
+  recentOpened: {}, // repository path -> when it was last opened (ms), for the Recent lists
   autoBuild: true,
   reviewMode: 'direct', // 'direct' | 'review'
   trimDefault: 'whole', // TRIM_DEFAULTS: what a PDF with no margins saved opens with (every repository)
@@ -79,6 +80,8 @@ export const DEFAULTS = {
   agentDefaults: { codex: { model: null, effort: null, speed: null }, claude: { model: null, effort: null, speed: null } },
   // Next-message suggestions after each assistant turn, per agent.
   predictNext: { codex: true, claude: true },
+  // Remind about a long conversation when its context usage exceeds this percentage (update28).
+  contextReminder: { codex: 80, claude: 80 },
   // Per harness: a display name and icon (an uploaded image's name, icons.js) for a third-party model behind it (appearance only; off by default, values kept when off).
   agentAppearance: { codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' } },
   // Defaults for newly opened views (each view's … menu can override them).
@@ -101,6 +104,8 @@ export const DEFAULTS = {
   reverseWheelTabs: false,
   // The avatar at the upper right of your chat messages: 'default' (branding/user-avatar.svg), null (none) or an uploaded image's name (icons.js).
   userAvatar: 'default',
+  // The reminder to set up a passkey after a sign-in (false: Don't ask again, for every browser and the desktop app).
+  passkeyReminder: true,
 };
 
 let cache = null;
@@ -122,6 +127,8 @@ export function loadConfig() {
   cache.readerDefaults = { ...READER_DEFAULTS, ...(data.readerDefaults || {}) };
   cache.editorDefaults = { ...EDITOR_DEFAULTS, ...(data.editorDefaults || {}) };
   cache.predictNext = { ...DEFAULTS.predictNext, ...(data.predictNext || {}) };
+  const pct = (v, d) => (Number.isFinite(v) && v >= 1 && v <= 100 ? Math.round(v) : d);
+  cache.contextReminder = Object.fromEntries(Object.entries(DEFAULTS.contextReminder).map(([a, d]) => [a, pct((data.contextReminder || {})[a], d)]));
   const appearance = (a) => { const v = { ...a }; for (const k of Object.keys(v)) if (!(k in DEFAULTS.agentAppearance.codex)) delete v[k]; return v; };
   cache.agentAppearance = { codex: { ...DEFAULTS.agentAppearance.codex, ...appearance((data.agentAppearance || {}).codex) }, claude: { ...DEFAULTS.agentAppearance.claude, ...appearance((data.agentAppearance || {}).claude) } };
   cache.newTexDefaults = { ...DEFAULTS.newTexDefaults, ...(data.newTexDefaults || {}) };
@@ -157,11 +164,30 @@ export function fileBrowserRoot() {
   return c.fileBrowserRoot || os.homedir();
 }
 
-export function addRecentRepository(repo) {
+export function addRecentRepository(repo, now = Date.now()) {
   const c = loadConfig();
   // Drop repositories that have since been deleted.
   const list = [repo, ...c.recentRepositories.filter((r) => r !== repo && fs.existsSync(r))].slice(0, 20);
-  saveConfig({ recentRepositories: list });
+  const was = c.recentOpened && typeof c.recentOpened === 'object' ? c.recentOpened : {};
+  const opened = Object.fromEntries(list.filter((r) => Number.isFinite(was[r])).map((r) => [r, was[r]]));
+  opened[repo] = now;
+  saveConfig({ recentRepositories: list, recentOpened: opened });
+}
+
+/** The recent repositories still there, with when each was last opened (null: before it was recorded). */
+export function recentRepositories(isRepo) {
+  const c = loadConfig();
+  const opened = c.recentOpened && typeof c.recentOpened === 'object' ? c.recentOpened : {};
+  const recent = c.recentRepositories.filter((r) => isRepo(r));
+  return { recent, opened: Object.fromEntries(recent.map((r) => [r, Number.isFinite(opened[r]) ? opened[r] : null])) };
+}
+
+/** Remove one repository from the recent list (only the history entry). */
+export function removeRecentRepository(repo) {
+  const c = loadConfig();
+  const opened = { ...(c.recentOpened && typeof c.recentOpened === 'object' ? c.recentOpened : {}) };
+  delete opened[repo];
+  saveConfig({ recentRepositories: c.recentRepositories.filter((r) => r !== repo), recentOpened: opened });
 }
 
 export function writeJsonAtomic(file, value, mode = 0o600) {

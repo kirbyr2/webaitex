@@ -43,11 +43,24 @@ export function elementProps(id, type, { drag = true } = {}) {
   };
 }
 
-/** Delete elements after the confirmation that names how many go. */
+/**
+ * Whether a Note holds only its selection (and the quote or screenshot made
+ * from it): no prompt beyond blanks, no attached image.
+ */
+export const selectionOnly = (note) => !!note && !String(note.comment || '').trim() && !(note.attachments || []).length;
+
+/**
+ * Delete elements after the confirmation that names how many go. A single
+ * Note that holds only its selection goes at once (update28).
+ */
 export async function confirmDeleteElements(ids) {
   const targets = () => { const sel = effectiveSelection(ids); return sel.length ? sel : ids.filter(Boolean); };
   const n = targets().length;
   if (!n) return false;
+  if (n === 1) {
+    const el = (storeOf().elements || {})[targets()[0]];
+    if (el && el.type === 'note' && selectionOnly(el)) return deleteElementsSaved(targets());
+  }
   const ok = await confirmDialog(t('Delete'), t('Delete the selected items from this draft?'), { okLabel: t('Confirm deletion ({n} items)', { n }) });
   if (!ok) return false;
   return deleteElementsSaved(targets());

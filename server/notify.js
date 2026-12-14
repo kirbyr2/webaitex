@@ -22,6 +22,7 @@ import { relativeTo } from '../shared/links.js';
 import { sendMail, SmtpError, TLS_MODES, redactSecrets } from './smtp.js';
 import { noticeTime } from '../shared/holdtime.js';
 import { modelName } from '../shared/agentnames.js';
+import { ipPairLine } from '../shared/ip.js';
 
 export const EVENT_TYPES = ['loginCode', 'loginLog', 'aiWaiting', 'longTask', 'usageLimit'];
 export const CHANNELS = ['telegram', 'smtp'];
@@ -297,11 +298,11 @@ function linkFor(type, action, extra = {}) {
 export function messageText(type, ev) {
   const lines = [];
   if (type === 'loginCode') {
-    lines.push(`Your WebAiTeX sign-in verification code is ${ev.code}.`, '', `It is valid for ${ev.minutes} minutes and can be used once.`, `Requested from ${ev.ip || 'an unavailable address'} (${ev.device}).`, 'If you did not try to sign in, ignore this message.');
+    lines.push(`Your WebAiTeX sign-in verification code is ${ev.code}.`, '', `It is valid for ${ev.minutes} minutes and can be used once.`, ipPairLine(ev.ip, ev.peerIp), `Device: ${ev.device}`, 'If you did not try to sign in, ignore this message.');
     return lines.join('\n');
   }
   if (type === 'loginLog') {
-    lines.push(`${ev.method} at ${new Date(ev.at).toLocaleString()}`, `Device: ${ev.device}`, `First source IP: ${ev.firstIp || 'Unavailable'}`, `Current source IP: ${ev.currentIp || 'Unavailable'}`);
+    lines.push(`${ev.method} at ${new Date(ev.at).toLocaleString()}`, `Device: ${ev.device}`, ipPairLine(ev.firstIp, ev.firstPeerIp, { prefix: 'First visit — ' }), ipPairLine(ev.currentIp, ev.currentPeerIp, { prefix: 'Current visit — ' }));
   } else if (type === 'aiWaiting') {
     lines.push(`${agentNoticeName(ev.agent)} has been waiting ${ev.waitedSec} s for your ${ev.kind === 'question' ? 'answer' : 'approval'} in ${ev.repoName}.`, ev.title ? `Request: ${ev.title}` : '');
   } else if (type === 'longTask') {

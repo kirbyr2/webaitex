@@ -125,7 +125,22 @@ export function copyMathSource(e) {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount) return;
   const frag = sel.getRangeAt(0).cloneContents();
-  if (!frag.querySelector('.math, .katex')) return;
+  // A folded quote copies its full original text (the hidden lines too).
+  const folded = [...frag.querySelectorAll('.quote-fold:not(.expanded)')];
+  if (!frag.querySelector('.math, .katex') && !folded.length) return;
+  if (folded.length) {
+    for (const q of folded) q.replaceWith(document.createTextNode(`${q.getAttribute('data-quote-src') || q.textContent}\n`));
+    for (const m of frag.querySelectorAll('[data-tex]')) m.replaceWith(document.createTextNode(m.getAttribute('data-tex')));
+    const box = document.createElement('div');
+    box.appendChild(frag);
+    box.style.cssText = 'position:fixed;left:-9999px;white-space:pre-wrap';
+    document.body.appendChild(box);
+    const out = box.innerText;
+    box.remove();
+    e.clipboardData.setData('text/plain', out);
+    e.preventDefault();
+    return;
+  }
   // A selection inside one formula copies the whole formula's source.
   const anc = sel.getRangeAt(0).commonAncestorContainer;
   const host = (anc.nodeType === 1 ? anc : anc.parentElement)?.closest('[data-tex]');

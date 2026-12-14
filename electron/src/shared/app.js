@@ -108,7 +108,7 @@ function createApp() {
   // ---- the saved servers
   const servers = createServerList(path.join(configDir, 'servers.json'), { onChange: () => { rebuildMenu(); broadcastServers(); } });
   const server = (id) => (id ? servers.get(id) : null);
-  const display = (id) => { const s = server(id); return s ? displayAddress(s.address, s.kind) : ''; };
+  const display = (id) => { const s = server(id); return s ? displayAddress(s.address) : ''; };
   const serverRoot = (id) => { const s = server(id); return s ? s.serverRoot : null; };
   /** The folder here for the server root (links, dialogs): This computer's server root, Another server's local root. */
   const localRoot = (id) => linkRoot(server(id));
@@ -129,6 +129,11 @@ function createApp() {
 
   // ---- servers run with the app
   const runner = createRunner({
+    // The backend's phase: the title bar's dot (local mode) and the server picker follow it.
+    onState: (id) => {
+      for (const e of liveEntries().filter((x) => x.serverId === id)) { try { e.win.webContents.send('desktop:title-changed'); } catch { /* gone */ } }
+      broadcastServers();
+    },
     probe: (url) => probe(url),
     prepare: (s) => prepareServer(s),
     start: (s, cfg, { onExit }) => startBackend({ ...cfg, port: s.address.port }, { logFile: logFile(s.id), onExit }),
@@ -150,7 +155,24 @@ function createApp() {
     const ses = sessionOf(s.id);
     const r = await checkServer(url, { fetchImpl: (u, init) => ses.fetch(u, init) });
     if (!r.ok) throw { message: r.cancelled ? t('errTimeout') : t(r.key, r.vars), guide: s.kind === 'local' ? 'this-computer' : 'vps' };
+    learnMode(s.id, r.info && r.info.mode);
     return url;
+  }
+  /**
+   * The mode a server reported decides its kind (update28): remembered for
+   * the next time, and a changed kind reopens its windows as the new kind
+   * (their bridge tells the page the kind). Returns whether it changed.
+   */
+  function learnMode(id, reported) {
+    const mode = reported === 'local' ? 'local' : reported === 'auth' ? 'auth' : null;
+    if (!mode) return false;
+    const r = servers.setMode(id, mode);
+    if (r.kindChanged) {
+      const kind = server(id) && server(id).kind;
+      // Windows showing the server's pages reopen as the new kind; one still connecting does it in connect().
+      setImmediate(() => { for (const e of liveEntries().filter((x) => x.serverId === id && x.kind && x.kind !== kind && !x.connecting)) replaceWindow(e); });
+    }
+    return r.kindChanged;
   }
 
   // ---- per-server versions and the version notice (one window at a time for all servers)
@@ -182,6 +204,7 @@ function createApp() {
     }
     return notices.get(id);
   }
+  const serverUpdateShown = new Set(); // servers whose compatibility dialog asked for a server update in this run
   function presentAppDialog(id, state, kind) {
     const run = async () => {
       const s = server(id);
@@ -201,6 +224,9 @@ function createApp() {
           buttons: d.buttons, defaultId: d.defaultId, cancelId: d.cancelId, noLink: true, ...(icon ? { icon } : {}),
         });
         const action = d.actions[r.response] || null;
+        // The server's own update was asked for here (its version is older than this app needs):
+        // the page's update notice leaves it out (update28).
+        if (d.mismatch && d.guide && !(s && s.run) && kind !== 'about') serverUpdateShown.add(id);
         if (action === 'copy') {
           clipboard.writeText(d.commands);
           const c = copiedDialog(t, { platform: process.platform });
@@ -210,12 +236,28 @@ function createApp() {
         else if (action === 'release' && d.releaseUrl) shell.openExternal(d.releaseUrl);
         // About Current Server: Settings → About Server in the window About came from.
         else if (action === 'server' && win && !win.isDestroyed()) { showEntry(entryOf(win)); win.webContents.send('desktop:menu-action', 'openAboutServer'); }
+        else if (action === 'check' && s) setImmediate(() => checkUpdatesNow(s.id));
         return action;
       } finally { dialogParent = null; }
     };
     const p = dialogChain.then(run, run);
     dialogChain = p.catch(() => {});
     return p;
+  }
+  /**
+   * Check for Updates Now in About: the server asks GitHub at once (bypassing
+   * its 6-hour schedule), then About shows the result with the required
+   * desktop version checked again.
+   */
+  async function checkUpdatesNow(id) {
+    const s = server(id);
+    if (!s) return;
+    try {
+      await sessionOf(id).fetch(new URL('api/updates/check', urlOf(s.address)).href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: 'webaitex' }) });
+    } catch { /* About shows what is known */ }
+    const tracker = trackerOf(id);
+    tracker.refresh();
+    noticeOf(id).about(await tracker.settled(8000));
   }
   async function about() {
     const e = focusedEntry();
@@ -278,7 +320,24 @@ function createApp() {
     const repo = r && r.repo && !r.repo.directoryOnly ? r.repo.name : APP_NAME;
     return `${repo} — ${display(e.serverId)}`;
   };
-  const updateTitle = (e) => { if (!e.win.isDestroyed()) e.win.setTitle(titleOf(e)); };
+  const updateTitle = (e) => {
+    if (e.win.isDestroyed()) return;
+    e.win.setTitle(titleOf(e));
+    try { e.win.webContents.send('desktop:title-changed'); } catch { /* loading */ }
+  };
+
+  /** The title bar the page draws: macOS keeps its traffic lights, Windows its controls (an overlay); elsewhere the native bar. */
+  const TITLE_BAR_HEIGHT = 36;
+  const titleBarStyle = () => (process.platform === 'darwin' || process.platform === 'win32' ? process.platform : null);
+  const titleBarOverlay = () => (electron.nativeTheme.shouldUseDarkColors
+    ? { color: WINDOW_BG.dark, symbolColor: '#e6e6e6', height: TITLE_BAR_HEIGHT }
+    : { color: WINDOW_BG.light, symbolColor: '#1c2129', height: TITLE_BAR_HEIGHT });
+  function titleBarOptions() {
+    const style = titleBarStyle();
+    if (style === 'darwin') return { titleBarStyle: 'hidden', trafficLightPosition: { x: 12, y: 11 } };
+    if (style === 'win32') return { titleBarStyle: 'hidden', titleBarOverlay: titleBarOverlay() };
+    return {};
+  }
 
   const webPreferences = (serverId) => {
     const s = server(serverId);
@@ -286,7 +345,7 @@ function createApp() {
       preload: path.join(__dirname, 'preload.js'),
       partition: serverId ? partitionOf(serverId) : LIST_PARTITION,
       // The preload tells the page the app's version and the server's kind (desktop.files).
-      additionalArguments: [`--webaitex-version=${app.getVersion()}`, ...(s ? [`--webaitex-kind=${s.kind}`] : [])],
+      additionalArguments: [`--webaitex-version=${app.getVersion()}`, ...(s ? [`--webaitex-kind=${s.kind}`] : []), ...(titleBarStyle() ? [`--webaitex-titlebar=${titleBarStyle()}`] : [])],
       // Hidden or minimized, the page keeps its connection and timers so that notifications arrive.
       backgroundThrottling: false,
       contextIsolation: true,
@@ -319,11 +378,15 @@ function createApp() {
       show: false,
       backgroundColor: windowBackground(),
       ...(icon ? { icon } : {}),
+      // The page draws the title bar (update28: server menu, status dot, reload); the native controls stay.
+      ...titleBarOptions(),
       webPreferences: webPreferences(serverId),
     });
     const back = inBackground(); // the first window at launch, or one opened from the background
     const id = registry.add(win, { serverId });
     const entry = registry.get(id);
+    // The kind its bridge tells the page (a later change of the server's mode reopens the window).
+    entry.kind = serverId && server(serverId) ? server(serverId).kind : null;
     if (maximized) win.maximize();
     if (fullscreen) win.setFullScreen(true);
     // A second launch's window: shown and brought to the front at once (Windows allows that only briefly).
@@ -368,11 +431,17 @@ function createApp() {
     trackerOf(s.id);
     showList(e, { connecting: true });
     let url;
+    e.connecting = true;
     try { url = await reach(s, e.id); } catch (err) {
+      e.connecting = false;
       if (!e.win.isDestroyed()) showList(e, { error: err });
       return;
     }
+    e.connecting = false;
     if (e.win.isDestroyed()) return;
+    // The server reported another mode than the window was made for: a new window of the right kind.
+    const now = server(e.serverId);
+    if (now && e.kind && now.kind !== e.kind) { replaceWindow(e); return; }
     trackerOf(s.id).setOrigin(url);
     e.win.loadURL(url).catch(() => { /* reported by did-fail-load */ });
   }
@@ -431,7 +500,11 @@ function createApp() {
   electron.nativeTheme.themeSource = appearance();
   const windowBackground = () => (electron.nativeTheme.shouldUseDarkColors ? WINDOW_BG.dark : WINDOW_BG.light);
   electron.nativeTheme.on('updated', () => {
-    for (const e of registry.all()) if (!e.win.isDestroyed()) e.win.setBackgroundColor(windowBackground());
+    for (const e of registry.all()) {
+      if (e.win.isDestroyed()) continue;
+      e.win.setBackgroundColor(windowBackground());
+      if (process.platform === 'win32' && typeof e.win.setTitleBarOverlay === 'function') { try { e.win.setTitleBarOverlay(titleBarOverlay()); } catch { /* frame */ } }
+    }
   });
   function setAppearance(value) {
     if (!APPEARANCES.includes(value)) return;
@@ -643,6 +716,102 @@ function createApp() {
   }));
   ipcMain.handle('desktop:local-root', guard((ev) => { const e = ownerOf(ev.sender); return { localRoot: e ? localRoot(e.serverId) : null, serverRoot: e ? serverRoot(e.serverId) : null }; }));
   ipcMain.handle('desktop:show-about', guard(() => { about(); return true; }));
+
+  // ---- the title bar the page draws (update28)
+  const titleInfo = (e) => {
+    const s = e && server(e.serverId);
+    const r = e && reports.get(e.id);
+    const repo = r && r.repo && !r.repo.directoryOnly ? r.repo.name : null;
+    return {
+      platform: titleBarStyle(),
+      repo, appName: APP_NAME,
+      server: s ? { id: s.id, display: display(s.id), kind: s.kind, run: !!s.run, phase: s.run ? runner.phase(s.id) : null, attached: s.run ? runner.attached(s.id) : false } : null,
+      servers: servers.list().map((x) => ({ id: x.id, display: display(x.id), kind: x.kind, current: !!(s && x.id === s.id) })),
+    };
+  };
+  ipcMain.handle('desktop:title-info', guard((ev) => titleInfo(entryOf(BrowserWindow.fromWebContents(ev.sender)))));
+  ipcMain.handle('desktop:server-update-shown', guard((ev) => { const e = entryOf(BrowserWindow.fromWebContents(ev.sender)); return !!(e && serverUpdateShown.has(e.serverId)); }));
+  ipcMain.handle('desktop:switch-server', guard((ev, id) => {
+    const e = entryOf(BrowserWindow.fromWebContents(ev.sender));
+    if (!e || !server(String(id))) return false;
+    if (e.serverId !== String(id)) moveWindow(e, String(id));
+    return true;
+  }));
+  ipcMain.handle('desktop:manage-servers', guard((ev) => {
+    const e = entryOf(BrowserWindow.fromWebContents(ev.sender));
+    openManager({ fromServer: e ? e.serverId : null });
+    return true;
+  }));
+  // Settings → About Server → Restart backend, in the app: a backend the app started restarts here.
+  ipcMain.handle('desktop:restart-backend', guard(async (ev) => {
+    const e = entryOf(BrowserWindow.fromWebContents(ev.sender));
+    const s = e && server(e.serverId);
+    if (!s || !s.run || !runner.started(s.id)) return { ok: false, notManaged: true };
+    return restartManaged(s);
+  }));
+
+  /** Restart a backend the app started, then reconnect its windows. */
+  async function restartManaged(s) {
+    try { await runner.restart(s, urlOf(s.address)); } catch (err) {
+      const message = err instanceof RunError ? t(err.key, err.vars) : String((err && err.message) || err);
+      for (const e of liveEntries().filter((x) => x.serverId === s.id)) showList(e, { error: { message, log: true } });
+      return { ok: false, message };
+    }
+    for (const e of liveEntries().filter((x) => x.serverId === s.id)) connect(e);
+    return { ok: true };
+  }
+  /**
+   * Restart backend from the server picker: what would be interrupted and
+   * whether it comes back up (the app started it, or a service manager runs
+   * it), a confirmation naming the server, then the restart and the windows
+   * reconnecting (or Unreachable after a timeout).
+   */
+  async function restartBackend(s, win) {
+    if (!s) return { ok: false };
+    const address = display(s.id);
+    const appManaged = !!(s.run && runner.started(s.id));
+    const base = urlOf(s.address);
+    const ses = sessionOf(s.id);
+    let info = null;
+    try {
+      const res = await ses.fetch(new URL('api/server/restart', base).href, { cache: 'no-store', headers: { accept: 'application/json' } });
+      if (res.status === 401 && !appManaged) {
+        await dialog.showMessageBox(win, { type: 'info', message: t('restartTitle', { address }), detail: t('restartSignIn'), buttons: [t('ok')], noLink: true });
+        return { ok: false };
+      }
+      if (res.ok) info = await res.json();
+    } catch { /* unreachable */ }
+    if (!appManaged && !(info && info.canRestart)) {
+      const why = !info ? 'restartUnreachable' : info.managedBy === 'desktop' ? 'restartOtherApp' : 'restartUnmanaged';
+      await dialog.showMessageBox(win, { type: 'info', message: t('restartUnavailable', { address }), detail: t(why), buttons: [t('ok')], noLink: true });
+      return { ok: false };
+    }
+    const agentsBusy = info ? info.agents.length : 0;
+    const builds = info ? info.builds.length : 0;
+    const busy = agentsBusy || builds ? `\n\n${t('restartBusy', { agents: agentsBusy, builds })}` : '';
+    const c = await dialog.showMessageBox(win, {
+      type: 'warning', message: t('restartTitle', { address }), detail: `${t('restartDetail')}${busy}`,
+      buttons: [t('restartBackend'), t('cancel')], defaultId: 1, cancelId: 1, noLink: true,
+    });
+    if (c.response !== 0) return { ok: false, cancelled: true };
+    if (appManaged) return restartManaged(s);
+    try { await ses.fetch(new URL('api/server/restart', base).href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch { /* it may drop the connection */ }
+    restarting.add(s.id); broadcastServers();
+    // Back up within a minute: the windows reconnect; otherwise Unreachable with Retry.
+    await new Promise((r) => setTimeout(r, 1500));
+    let back = false;
+    for (let i = 0; i < 40 && !back; i += 1) {
+      const r = await checkServer(base, { fetchImpl: (u, init) => ses.fetch(u, init), timeoutMs: 3000 });
+      if (r.ok) back = true; else await new Promise((res) => setTimeout(res, 1500));
+    }
+    restarting.delete(s.id); broadcastServers();
+    if (!back) return { ok: false, unreachable: true };
+    for (const e of liveEntries().filter((x) => x.serverId === s.id)) { if (isServerUrl(e, e.win.webContents.getURL())) e.win.webContents.reload(); else connect(e); }
+    return { ok: true };
+  }
+  const restarting = new Set();
+  // Copying text when the page's own clipboard and copy command failed (an HTTP server): a write only, from a WebAiTeX window.
+  ipcMain.handle('desktop:write-clipboard', guard((_ev, text) => { if (typeof text !== 'string') return false; clipboard.writeText(text.slice(0, 10_000_000)); return true; }));
   ipcMain.handle('desktop:show-root-dialog', guard((ev) => { const e = ownerOf(ev.sender); if (e && e.serverId) showRoot(e.serverId); return true; }));
 
   // ---- passkey sign-in through the system browser (a server that offers the hand-off over HTTPS)
@@ -666,6 +835,14 @@ function createApp() {
     try { return { ok: true, ...(await browserPasskey.start(win)) }; } catch (e) { return { ok: false, message: String(e.message || e) }; }
   }));
   ipcMain.handle('desktop:browser-passkey-cancel', guard(() => { browserPasskey.cancel(); return true; }));
+  // Add a passkey: the window's server's passkey settings in the system browser (passkeys are created there).
+  ipcMain.handle('desktop:open-passkey-settings', guard((ev) => {
+    const e = entryOf(BrowserWindow.fromWebContents(ev.sender));
+    const s = e && server(e.serverId);
+    if (!s) return false;
+    shell.openExternal(new URL('/?settings=passkeys', urlOf(s.address)).href);
+    return true;
+  }));
 
   // ---- the server list page (pages/servers.html): in a window, or the manager
   const fromList = (ev) => !!(ev.senderFrame && isServersPage(ev.senderFrame.url));
@@ -673,9 +850,12 @@ function createApp() {
   const listEntry = (ev) => entryOf(BrowserWindow.fromWebContents(ev.sender));
   const listWin = (ev) => BrowserWindow.fromWebContents(ev.sender);
   const describe = (s) => ({
-    id: s.id, kind: s.kind, address: s.address, display: displayAddress(s.address, s.kind), label: serverLabel(s),
+    id: s.id, kind: s.kind, mode: s.mode, address: s.address, display: displayAddress(s.address), label: serverLabel(s),
     run: s.run, checkout: s.checkout, localRoot: s.localRoot, serverRoot: s.serverRoot, rootFetchedAt: s.rootFetchedAt,
     isDefault: servers.defaultId === s.id, windows: liveEntries().filter((e) => e.serverId === s.id).length,
+    // Run with the app: the backend's phase (no probe needed); restarting: a service brought back up.
+    phase: s.run ? runner.phase(s.id) : restarting.has(s.id) ? 'restarting' : null,
+    canRestart: s.run ? runner.started(s.id) : true,
   });
   function listState(ev) {
     const st = listStates.get(ev.sender.id) || { mode: 'window' };
@@ -713,14 +893,12 @@ function createApp() {
   }
   const message = (r) => ({ ok: false, field: r.field || null, message: t(r.error, r.vars) });
   ipcMain.handle('servers:state', listGuard((ev) => listState(ev)));
-  ipcMain.handle('servers:preview', listGuard((_ev, input, exceptId, kind) => {
-    const k = KINDS.includes(kind) ? kind : 'remote';
-    const r = servers.check(input, exceptId || null, k);
+  ipcMain.handle('servers:preview', listGuard((_ev, input, exceptId) => {
+    const r = servers.check(input, exceptId || null);
     if (!r.ok) return message(r);
-    return { ok: true, url: r.url, display: displayAddress(r.connection, k), insecure: r.connection.protocol === 'http' && !isLoopbackHost(r.connection.host) };
+    return { ok: true, url: r.url, display: displayAddress(r.connection), insecure: r.connection.protocol === 'http' && !isLoopbackHost(r.connection.host) };
   }));
   const cleanInput = (o) => ({
-    ...(o && KINDS.includes(o.kind) ? { kind: o.kind } : {}),
     ...(o && o.address ? { address: o.address } : {}),
     ...(o && typeof o.run === 'boolean' ? { run: o.run } : {}),
     ...(o && 'checkout' in o ? { checkout: typeof o.checkout === 'string' && o.checkout.trim() ? o.checkout.trim() : null } : {}),
@@ -746,7 +924,7 @@ function createApp() {
     const s = server(String(id));
     if (!s) return { ok: false };
     const c = await dialog.showMessageBox(listWin(ev), {
-      type: 'warning', title: t('removeServerTitle', { address: displayAddress(s.address, s.kind) }), message: t('removeServerTitle', { address: displayAddress(s.address, s.kind) }),
+      type: 'warning', title: t('removeServerTitle', { address: displayAddress(s.address) }), message: t('removeServerTitle', { address: displayAddress(s.address) }),
       detail: t('removeServerDetail'), buttons: [t('remove'), t('cancel')], defaultId: 1, cancelId: 1, noLink: true,
     });
     if (c.response !== 0) return { ok: false, cancelled: true };
@@ -768,7 +946,7 @@ function createApp() {
     const s = server(String(id));
     if (!s) return { ok: false };
     const c = await dialog.showMessageBox(listWin(ev), {
-      type: 'warning', title: t('clearCookiesTitle', { address: displayAddress(s.address, s.kind) }), message: t('clearCookiesTitle', { address: displayAddress(s.address, s.kind) }),
+      type: 'warning', title: t('clearCookiesTitle', { address: displayAddress(s.address) }), message: t('clearCookiesTitle', { address: displayAddress(s.address) }),
       detail: t('clearCookiesDetail'), buttons: [t('clearCookies'), t('cancel')], defaultId: 1, cancelId: 1, noLink: true,
     });
     if (c.response !== 0) return { ok: false, cancelled: true };
@@ -777,6 +955,28 @@ function createApp() {
     for (const e of liveEntries().filter((x) => x.serverId === s.id)) { reports.delete(e.id); if (isServerUrl(e, e.win.webContents.getURL())) e.win.webContents.reload(); }
     return { ok: true };
   }));
+  // ---- the server picker's status (update28): one probe per server each time the list opens
+  /** { ok, version, ms } (the time of the one /api/auth request) or { ok: false, message }. Never starts or signs in. */
+  ipcMain.handle('servers:probe', listGuard(async (_ev, id) => {
+    const s = server(String(id));
+    if (!s) return { ok: false, message: '' };
+    if (s.run && runner.phase(s.id) !== 'running') return { ok: false, phase: runner.phase(s.id) };
+    const ses = sessionOf(s.id);
+    const t0 = Date.now();
+    const r = await checkServer(urlOf(s.address), { fetchImpl: (u, init) => ses.fetch(u, init), timeoutMs: 8000 });
+    const ms = Date.now() - t0;
+    if (!r.ok) return { ok: false, message: r.cancelled ? t('errTimeout') : t(r.key, r.vars) };
+    learnMode(s.id, r.info && r.info.mode);
+    return { ok: true, version: String(r.info.version || ''), ms: s.run ? null : ms };
+  }));
+  ipcMain.handle('servers:check-updates', listGuard(async (_ev, id) => {
+    const s = server(String(id));
+    if (!s) return false;
+    await checkUpdatesNow(s.id);
+    return true;
+  }));
+  ipcMain.handle('servers:restart', listGuard(async (ev, id) => restartBackend(server(String(id)), listWin(ev))));
+
   /** Connect: in a window, that window moves to the server; in the manager, a new window opens on it. */
   ipcMain.handle('servers:connect', listGuard((ev, id) => {
     if (!server(String(id))) return { ok: false };
@@ -859,7 +1059,7 @@ function createApp() {
     });
     if (choice.response === 1) { shell.openExternal(writeDirectLink({ ...target, rel: p.repo }, null)); return { ok: true, browser: true }; }
     if (choice.response === 0) {
-      openManager({ add: { kind: 'remote', address: { protocol: p.server.protocol, host: p.server.host.replace(/^\[(.*)\]$/, '$1'), port: Number(p.server.port) }, run: false } });
+      openManager({ add: { address: { protocol: p.server.protocol, host: p.server.host.replace(/^\[(.*)\]$/, '$1'), port: Number(p.server.port) }, run: false } });
       return { ok: false, reason: 'add-server' };
     }
     return { ok: false, reason: 'cancelled' };

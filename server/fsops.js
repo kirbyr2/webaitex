@@ -45,6 +45,15 @@ async function walk(root, rel, out, skip = null) {
   } else if (st.isFile()) out.push({ name: rel, abs: p, mtime: st.mtime });
 }
 
+/** The nearest folder containing every path (for one path: its parent). */
+export function commonParent(paths) {
+  let base = path.dirname(paths[0]);
+  for (const p of paths.slice(1)) {
+    while (base !== path.dirname(base) && !(path.dirname(p) === base || p.startsWith(base + path.sep))) base = path.dirname(base);
+  }
+  return base;
+}
+
 /**
  * Stream one file under its own name, or several entries (folders included)
  * as one ZIP. Stops reading and closes the sources when the client goes away.
@@ -57,14 +66,28 @@ export async function download(req, res, paths, streamFile) {
     if (!st) throw new HttpError(404, 'File not found');
     if (st.isFile()) { await streamFile(req, res, list[0], { download: true, contentType: 'application/octet-stream' }); return; }
   }
+  // Paths inside the ZIP are relative to the entries' nearest common parent
+  // folder (also named after it), so equal names in different folders stay apart.
+  const unique = [...new Set(list)].filter((p) => !list.some((q) => q !== p && p.startsWith(q + path.sep)));
+  const base = commonParent(unique);
   const entries = [];
-  for (const p of list) {
+  const dirs = new Set();
+  for (const p of unique) {
     if (!exists(p)) throw new HttpError(404, `Not found: ${path.basename(p)}`);
+    // The folders between the common parent and the entry come first.
+    const rel = path.relative(base, p).split(path.sep).join('/');
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i += 1) {
+      const d = parts.slice(0, i).join('/');
+      if (dirs.has(d)) continue;
+      dirs.add(d);
+      entries.push({ name: d, dir: true, mtime: (await fsp.stat(path.join(base, d))).mtime });
+    }
     // A whole Git repository leaves out its root's WebAiTeX state (.webaitex-local/).
     const skip = isGitRepo(p) ? new Set([path.join(p, LOCAL_DIR)]) : null;
-    await walk(path.dirname(p), path.basename(p), entries, skip);
+    await walk(base, rel, entries, skip);
   }
-  const name = list.length === 1 ? `${path.basename(list[0])}.zip` : `${path.basename(path.dirname(list[0])) || 'files'}.zip`;
+  const name = unique.length === 1 ? `${path.basename(unique[0])}.zip` : `${path.basename(base) || 'files'}.zip`;
   res.writeHead(200, {
     'Content-Type': 'application/zip',
     'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,

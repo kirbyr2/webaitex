@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { openContextMenu } from './ContextMenu.jsx';
-import { uploadAll } from '../repository-browser/transfer.jsx';
+import { uploadAll, MoveDialog } from '../repository-browser/transfer.jsx';
+import { downloadPaths } from '../repository-browser/core.js';
+import { isSystemFile } from '../../shared/sysfiles.js';
+import { TREE_MOVE_MIME, dragGroup, startTreeDrag, endTreeDrag, treeDropProps, topLevel, afterTreeMove } from '../treemove.js';
 import { fmtTime, useSortRule, sortEntries, sortLabel, openSortMenu } from '../repository-browser/core.js';
 import { openShareDialog } from './ShareDialog.jsx';
 import { rootCheck, linkItems, rootState, outsideTip } from '../links.js';
@@ -75,7 +78,8 @@ function TreeDir({ dir, depth, version }) {
   const [listed, setEntries] = useState(null);
   // Siblings sort at each level (folders first) by this browser's rule.
   const rule = useSortRule('tree');
-  const entries = listed && sortEntries(listed, rule);
+  // Operating-system metadata (.DS_Store, Thumbs.db, desktop.ini, …) is not shown; it stays on disk.
+  const entries = listed && sortEntries(listed.filter((e) => !isSystemFile(e.name)), rule);
   useEffect(() => {
     if (!expanded) return;
     api.get('/api/repo/tree', { repo: repo.path, dir }).then((r) => setEntries(r.entries)).catch(() => setEntries([]));
@@ -90,6 +94,7 @@ function TreeDir({ dir, depth, version }) {
           return (
             <div key={e.path}>
               <div class={`tree-row ${selectedDir === e.path ? 'sel-dir' : ''} ${isPicked(e.path) ? 'picked' : ''}`} data-path={e.path} data-dir="yes" style={{ paddingLeft: `${4 + depth * 14}px` }}
+                draggable onDragStart={(ev) => treeDragStart(ev, e, picked)} onDragEnd={endTreeDrag} {...treeDropProps(e.path)}
                 onClick={(ev) => { if (pickClick(ev, e)) return; setState((s) => ({ selectedDir: e.path, selectedFile: null, expandedDirs: { ...s.expandedDirs, [e.path]: !isOpen } })); scheduleWorkspaceSave(); }}
                 onContextMenu={(ev) => { ev.preventDefault(); setState({ selectedDir: e.path }); openTreeMenu(ev, e); }}>
                 {isOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
@@ -106,7 +111,7 @@ function TreeDir({ dir, depth, version }) {
         return (
           <div key={e.path} data-path={e.path} class={`tree-row file ${activePath === e.path || selectedFile === e.path ? 'sel' : ''} ${isPicked(e.path) ? 'picked' : ''}`} style={{ paddingLeft: `${22 + depth * 14}px` }}
             draggable
-            onDragStart={(ev) => { ev.dataTransfer.effectAllowed = 'copy'; ev.dataTransfer.setData(REPO_FILES_MIME, JSON.stringify([e.path])); ev.dataTransfer.setData('text/plain', e.path); }}
+            onDragStart={(ev) => treeDragStart(ev, e, picked)} onDragEnd={endTreeDrag}
             onClick={(ev) => { if (pickClick(ev, e)) return; const parent = e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '.'; setState({ selectedDir: parent, selectedFile: e.path }); openPath(e.path); }}
             onContextMenu={(ev) => { ev.preventDefault(); setState({ selectedFile: e.path }); openTreeMenu(ev, e); }}
             title={e.link ? `${e.path} → ${e.link}` : e.path}>
@@ -120,6 +125,55 @@ function TreeDir({ dir, depth, version }) {
       {!entries.length && depth > 0 && <div class="tree-row muted small" style={{ paddingLeft: `${22 + depth * 14}px` }}>{t('(empty)')}</div>}
     </>
   );
+}
+
+/**
+ * Dragging rows: a picked row carries the whole pick, any other row itself.
+ * Onto a folder (or the repository root) it moves; into the composer it
+ * adds the file references as before.
+ */
+function treeDragStart(ev, e, picked) {
+  const paths = dragGroup(e, picked);
+  startTreeDrag(paths);
+  ev.dataTransfer.effectAllowed = 'copyMove';
+  ev.dataTransfer.setData(TREE_MOVE_MIME, JSON.stringify(paths));
+  const files = paths.filter((p) => p === e.path ? !e.isDir : !(picked.find((x) => x.path === p) || {}).isDir);
+  if (files.length) ev.dataTransfer.setData(REPO_FILES_MIME, JSON.stringify(files));
+  ev.dataTransfer.setData('text/plain', paths.join('\n'));
+  if (paths.length > 1) {
+    const card = document.createElement('div');
+    card.className = 'move-drag-card';
+    card.textContent = t('{n} items', { n: paths.length });
+    document.body.appendChild(card);
+    try { ev.dataTransfer.setDragImage(card, 14, 14); } catch { /* default image */ }
+    setTimeout(() => card.remove(), 0);
+  }
+}
+
+/** Move to… / Copy to…: the repository browser's folder picker, inside this repository. */
+function moveOrCopy(paths, copy) {
+  const repo = getState().repo;
+  if (!repo) return;
+  const top = topLevel(paths);
+  const abs = top.map((p) => `${repo.path}/${p}`);
+  const first = top[0];
+  const start = first.includes('/') ? `${repo.path}/${first.slice(0, first.lastIndexOf('/'))}` : repo.path;
+  setState({ treeTransfer: { sources: abs, copy, start, bound: repo.path } });
+}
+
+/** Download to device / Download {n} items: one ZIP of the entries (folders whole, no .webaitex-local/). */
+function downloadTree(paths) {
+  const repo = getState().repo;
+  if (repo) downloadPaths(topLevel(paths).map((p) => `${repo.path}/${p}`));
+}
+
+/** The open Move to… / Copy to… dialog of the file tree. */
+function TreeTransferDialog() {
+  const d = useStore((s) => s.treeTransfer);
+  if (!d) return null;
+  const close = () => setState({ treeTransfer: null });
+  return <MoveDialog sources={d.sources} copy={d.copy} start={d.start} bound={d.bound} onClose={close}
+    onMoved={afterTreeMove} onDone={() => setState((s) => ({ treePicked: [], treeVersion: (s.treeVersion || 0) + 1 }))} />;
 }
 
 /**
@@ -191,6 +245,10 @@ async function openTreeMenu(ev, e) {
     openContextMenu(ev, [
       ...send, ...(send.length ? [{ sep: true }] : []),
       ...copyPathItems(picked.map((x) => x.path)),
+      { label: t('Download {n} items', { n: picked.length }), action: 'download-picked', onClick: () => downloadTree(picked.map((x) => x.path)) },
+      { label: t('Move to…'), action: 'move-to', onClick: () => moveOrCopy(picked.map((x) => x.path), false) },
+      { label: t('Copy to…'), action: 'copy-to', onClick: () => moveOrCopy(picked.map((x) => x.path), true) },
+      { sep: true },
       { label: t('Delete {n} items', { n: picked.length }), action: 'delete-picked', danger: true, onClick: () => deleteTreeEntries(picked.map((x) => x.path)) },
     ], { label: t('{n} items', { n: picked.length }), className: 'tree-menu' });
     return;
@@ -216,11 +274,13 @@ async function openTreeMenu(ev, e) {
     { sep: true },
     ...(() => { const send = sendItems([{ path: e.path, isDir: !!e.isDir }]); return send.length ? [...send, { sep: true }] : []; })(),
     ...copyPathItems([e.path]),
-    !e.isDir && { label: t('Download to device'), onClick: () => downloadRepoFile(e.path) },
+    { label: t('Download to device'), action: 'download', onClick: () => (e.isDir ? downloadTree([e.path]) : downloadRepoFile(e.path)) },
     ...linkItems(repo.path, e.path, { share: e.isDir ? null : () => openShareDialog({ repo: repo.path, path: e.path }), entry: entryItem }),
     !e.isDir && isEntryName(e.name) && { label: t('Open the project this entry names'), action: 'open-entry', onClick: () => openEntryFile(`${repo.path}/${e.path}`) },
     { sep: true },
     { label: t('Rename…'), onClick: rename },
+    { label: t('Move to…'), action: 'move-to', onClick: () => moveOrCopy([e.path], false) },
+    { label: t('Copy to…'), action: 'copy-to', onClick: () => moveOrCopy([e.path], true) },
     { label: t('Delete'), action: 'delete', danger: true, onClick: del },
   ], { label: e.name, className: 'tree-menu' });
 }
@@ -270,6 +330,7 @@ export function FileTree() {
   const fileRef = useRef();
   const reveal = useStore((s) => s.revealFile);
   const treeRef = useRef();
+  const rootDrop = treeDropProps('.');
   // Esc clears the pick (unless a menu or dialog takes it first).
   useEffect(() => {
     const key = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && pickedOf().length && !getState().contextMenu) setState({ treePicked: [] }); };
@@ -300,7 +361,7 @@ export function FileTree() {
   return (
     <div class="panel">
       <button class="back-link" onClick={closeRepo}><IconChevronLeft size={14} /> {t('Repositories')}</button>
-      <div class="repo-title" title={repo.path} data-action="repo-name" onContextMenu={(e) => { e.preventDefault(); openRepoMenu(e, repo); }}><IconFolder size={20} /> <span>{repo.name}</span></div>
+      <div class="repo-title" title={repo.path} data-action="repo-name" {...rootDrop} onContextMenu={(e) => { e.preventDefault(); openRepoMenu(e, repo); }}><IconFolder size={20} /> <span>{repo.name}</span></div>
       <div class="tree-actions">
         <button class="btn small" title={t('Upload files from this device into the selected folder')} onClick={() => fileRef.current.click()}><IconUpload size={15} /> {t('Upload Files')}</button>
         <span class="spacer" />
@@ -343,10 +404,17 @@ export function FileTree() {
             { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: repo.path }) },
           ], { label: repo.name });
         }}
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={async (e) => { e.preventDefault(); if (e.dataTransfer.files.length) await uploadFiles(selectedDir, [...e.dataTransfer.files]); }}>
+        onDragOver={(e) => { if (rootDrop.onDragOver(e), !e.defaultPrevented) e.preventDefault(); }}
+        onDragEnter={rootDrop.onDragEnter} onDragLeave={rootDrop.onDragLeave}
+        onDrop={async (e) => {
+          // Rows dragged onto empty space: back to the repository root. Files from the device: uploaded.
+          if ([...e.dataTransfer.types].includes(TREE_MOVE_MIME)) { await rootDrop.onDrop(e); return; }
+          e.preventDefault();
+          if (e.dataTransfer.files.length) await uploadFiles(selectedDir, [...e.dataTransfer.files]);
+        }}>
         <TreeDir dir="." depth={0} version={version} />
       </div>
+      <TreeTransferDialog />
     </div>
   );
 }

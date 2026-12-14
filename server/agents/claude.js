@@ -385,7 +385,9 @@ export class ClaudeSession extends EventEmitter {
       this.emit('exit', code);
     });
     lineReader(p.stdout, (l) => { if (this.proc === p) this.onLine(l); });
-    this.control({ subtype: 'initialize' }).then((r) => {
+    this.initPromise = this.control({ subtype: 'initialize' });
+    this.initPromise.catch(() => {});
+    this.initPromise.then((r) => {
       if (this.proc !== p) return undefined;
       this.initInfo = r;
       if (r && r.current_permission_mode) this.procMode = r.current_permission_mode;
@@ -548,7 +550,7 @@ export class ClaudeSession extends EventEmitter {
           type: 'turn_completed', status: m.is_error || limit ? 'failed' : 'completed', error: m.is_error ? (m.result || m.subtype) : limit ? 'Usage limit reached' : null, result: m.result, usage: m.usage, costUsd: m.total_cost_usd, continues, goalTurn: !!this.goal,
           limit: limit || null, didWork: !!this.turnWork,
         });
-        if (!continues) { this.turnLimit = null; this.turnWork = false; }
+        if (!continues) { this.turnLimit = null; this.turnWork = false; this.refreshContext(); }
         // A goal that was met or found impossible is recorded in the transcript.
         if (this.goal && this.sessionId) transcriptGoal(this.sessionId).then((g) => { if (!this.running && g && g.condition === this.goal?.condition) this.setGoal(g.status === 'active' ? { ...this.goal, ...g, status: this.goal.status } : g); }).catch(() => {});
         break;
@@ -775,10 +777,47 @@ export class ClaudeSession extends EventEmitter {
     };
   }
 
-  /** A local /goal command on the idle process; resolves with its output text. */
-  async goalCommand(text) {
+  /**
+   * Context usage (update28) from the CLI itself (the get_context_usage
+   * control request, as /context shows it): { used, max, percent }, reported
+   * to the conversation. Unavailable (an older CLI, no process): nothing.
+   */
+  async refreshContext() {
+    if (!this.proc) return this.context || null;
+    try {
+      let timer;
+      const r = await Promise.race([this.control({ subtype: 'get_context_usage', detail: 'summary' }), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), 10_000); })]).finally(() => clearTimeout(timer));
+      if (r && r.maxTokens > 0 && r.totalTokens >= 0) {
+        this.context = { used: r.totalTokens, max: r.maxTokens, percent: Math.round((r.totalTokens / r.maxTokens) * 1000) / 10, at: Date.now() };
+        this.emit('event', { type: 'context', context: this.context });
+      }
+    } catch { /* unavailable: no reminder */ }
+    return this.context || null;
+  }
+
+  /** /compact in the same conversation, after checking that this CLI offers it in stream-json mode. */
+  async compact() {
+    if (this.running) throw new Error('Claude Code is working; wait until it finishes');
+    if (!this.sessionId) throw new Error('This conversation has no messages yet');
+    await supportsPromptSuggestions();
+    await supportsReplay();
+    if (this.proc && this.spawnKey !== this.settingsKey()) this.stopProcess();
+    if (!this.proc) this.start();
+    const info = await this.initPromise.catch(() => null);
+    if (!info || !(info.commands || []).some((c) => c && c.name === 'compact')) throw new Error('This Claude Code version does not offer /compact here');
+    this.emit('event', { type: 'compacting', active: true });
+    try {
+      await this.goalCommand('/compact', { timeoutMs: 15 * 60_000, what: 'compact' });
+    } finally {
+      this.emit('event', { type: 'compacting', active: false });
+    }
+    return this.refreshContext();
+  }
+
+  /** A local command (/goal, /compact) on the idle process; resolves with its output text. */
+  async goalCommand(text, { timeoutMs = 30_000, what = 'goal' } = {}) {
     if (this.running) throw new Error('Claude Code is working; Stop it first or wait until it finishes');
-    if (this.command) throw new Error('Another goal command is running');
+    if (this.command) throw new Error(what === 'goal' ? 'Another goal command is running' : 'Another command is running');
     await supportsPromptSuggestions();
     await supportsReplay();
     if (this.proc && this.spawnKey !== this.settingsKey()) this.stopProcess();
@@ -788,7 +827,7 @@ export class ClaudeSession extends EventEmitter {
         this.command = { text: '', resolve };
         this.write({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, parent_tool_use_id: null, session_id: this.sessionId || '' });
       }),
-      new Promise((_, rej) => setTimeout(() => { this.command = null; rej(new Error('Claude Code did not answer the goal command')); }, 30_000)),
+      new Promise((_, rej) => setTimeout(() => { this.command = null; rej(new Error(what === 'goal' ? 'Claude Code did not answer the goal command' : 'Claude Code did not finish compacting')); }, timeoutMs)),
     ]);
     return out;
   }
@@ -1101,7 +1140,8 @@ export async function readSession(id) {
         }
         continue;
       }
-      if (e.isMeta) continue;
+      // The summary a compaction writes for the model is not the user's message (the history before it stays shown).
+      if (e.isMeta || e.isCompactSummary) continue;
       let t = userText(c);
       if (t.startsWith('<local-command-stdout>') || t.startsWith('<local-command-caveat>') || isCliNotice(t)) continue;
       t = cleanCommandText(t);

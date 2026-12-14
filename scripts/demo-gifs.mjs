@@ -294,7 +294,7 @@ const CLIPS = {
 
   /** The agent changes one place; accept it in the review. */
   async review(browser, srv) {
-    await srv.api('PUT', '/api/repo/settings', { repo: srv.repo, reviewMode: 'review', autoBuild: true });
+    await srv.api('PUT', '/api/repo/settings', { repo: srv.repo, set: { reviewMode: 'review', autoBuild: true } });
     fs.writeFileSync(srv.scripts, JSON.stringify([{ write: { 'paper/paper.tex': EDITED }, pause: 400, blocks: [{ type: 'text', text: 'I shortened the first sentence of the abstract.' }] }]));
     const page = await openPaper(browser, srv);
     await openClaude(page);
@@ -313,7 +313,7 @@ const CLIPS = {
     const frames = await rec.stop();
     await page.close();
     fs.writeFileSync(path.join(srv.repo, 'paper', 'paper.tex'), PAPER);
-    await srv.api('PUT', '/api/repo/settings', { repo: srv.repo, reviewMode: 'direct' });
+    await srv.api('PUT', '/api/repo/settings', { repo: srv.repo, unset: ['reviewMode', 'autoBuild'] });
     await buildPaper(srv);
     return frames;
   },

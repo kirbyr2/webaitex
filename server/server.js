@@ -15,8 +15,11 @@ import * as passkeys from './passkeys.js';
 import * as handoff from './handoff.js';
 import { resolveDesktopOpen } from './desktopresolve.js';
 import { saveIcon, iconPath, pruneIcons } from './icons.js';
-import { latestFor, startLatestChecks } from './latest.js';
-import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
+import { latestFor, startLatestChecks, checkLatest } from './latest.js';
+import * as updates from './updates.js';
+import * as convpage from './convpage.js';
+import { findSessionFile as claudeSessionFile } from './agents/claude.js';
+import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, recentRepositories, removeRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
 import { compareHost } from '../shared/hostcheck.js';
 import { relativeTo, completeRepo } from '../shared/links.js';
 import { checkSettings, applySettings } from './settings.js';
@@ -51,7 +54,7 @@ import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, save
 import { createQueues } from './agentqueue.js';
 import { conversationSettings } from '../web/agentsettings.js';
 import { isUuid } from '../shared/draftmodel.js';
-import { publicIp } from '../shared/ip.js';
+import { publicIp, peerAddress } from '../shared/ip.js';
 import { localDenial, isLoopbackHost } from './localmode.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -98,6 +101,9 @@ function clientIp(req) {
   }
   return req.socket.remoteAddress;
 }
+
+/** The request source IP: the direct peer (never a forwarding header), IPv4-mapped shown as IPv4. */
+const peerIp = (req) => peerAddress(req.socket.remoteAddress);
 
 function isHttps(req) {
   return !!req.socket.encrypted || (trustsPeer(req) && req.headers['x-forwarded-proto'] === 'https');
@@ -241,10 +247,71 @@ route('GET', '/api/auth', async ({ session, req }) => {
   return { mode: 'auth', authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, ...common };
 }, { public: true });
 
+// ---- Restart backend (update28): who brings this process back, and what a restart would interrupt.
+/** The exit code of a requested restart: not 0, so systemd (Restart=on-failure) and launchd (SuccessfulExit=false) start it again. */
+const RESTART_EXIT_CODE = 75;
+let exitForRestart = null;
+/** What manages this process: 'desktop' (the app restarts it), 'systemd', 'launchd' or null (started by hand: no restart). */
+export function managedBy(env = process.env) {
+  if (env.WEBAITEX_MANAGED_BY === 'desktop') return 'desktop';
+  // Set in the service definition by scripts/service.sh.
+  if (env.WEBAITEX_SERVICE === 'systemd' || env.WEBAITEX_SERVICE === 'launchd') return env.WEBAITEX_SERVICE;
+  return null;
+}
+/** Running agent turns and builds in every repository (a restart interrupts them). */
+function busyWork() {
+  const agentsBusy = agents.running().map((e) => ({ repo: e.repo || null, agent: e.agent }));
+  const builds = [];
+  for (const ctx of allContexts()) for (const p of ctx.papers.values()) if (p.state === 'building') builds.push(p.mainAbs || ctx.repo);
+  return { agents: agentsBusy, builds };
+}
+// ---- update checks and notices (update28)
+/** The notices due at this sign-in (local mode: this start of the backend), once; rechecked here first. */
+route('GET', '/api/updates/notices', async ({ session }) => {
+  const owed = LOCAL() ? updates.takeLocalNotices() : auth.takeUpdateNotices(session);
+  if (!owed) return { notices: [] };
+  return { notices: await updates.pendingNotices({ version: VERSION, latest: latestFor(VERSION) }) };
+});
+/** Check for updates now: WebAiTeX (GitHub) or one CLI (its registry), bypassing the 6-hour schedule. */
+route('POST', '/api/updates/check', async ({ body }) => {
+  const target = String((body && body.target) || '');
+  if (target === 'webaitex') {
+    const r = await checkLatest();
+    if (!r) return { ok: false, error: 'GitHub could not be reached.' };
+    return { ok: true, version: VERSION, latest: latestFor(VERSION) };
+  }
+  if (!updates.CLIS[target]) throw new HttpError(400, 'Unknown update target');
+  const r = await updates.checkCli(target);
+  const status = await updates.cliStatus(target);
+  if (!status.installed) return { ok: false, error: 'not-installed', status };
+  return r.ok ? { ok: true, status } : { ok: false, error: r.error, status };
+});
+/** Reload: restart the CLI's processes WebAiTeX launched (busy ones once idle), then its model list. */
+route('POST', '/api/agents/reload', async ({ body }) => {
+  const agent = String((body && body.agent) || '');
+  if (!updates.CLIS[agent]) throw new HttpError(400, 'Unknown agent');
+  const capabilities = await agents.reloadCli(agent);
+  await updates.markLoaded(agent);
+  return { capabilities, status: await updates.cliStatus(agent) };
+});
+
+route('GET', '/api/server/restart', async () => {
+  const by = managedBy();
+  return { managedBy: by, canRestart: by === 'systemd' || by === 'launchd', ...busyWork() };
+});
+route('POST', '/api/server/restart', async () => {
+  const by = managedBy();
+  if (by === 'desktop') throw new HttpError(409, 'The desktop app runs this backend: restart it from the app.', { managedBy: by });
+  if (by !== 'systemd' && by !== 'launchd') throw new HttpError(409, 'This backend was started by hand, so nothing would start it again. Restart it where it runs.', { managedBy: by });
+  // Answer first, then exit: the service manager starts it again.
+  setTimeout(() => { if (exitForRestart) exitForRestart(); else process.exit(RESTART_EXIT_CODE); }, 300);
+  return { ok: true, managedBy: by };
+});
+
 /** A login event (sign-in or restoration) for the notification channels; never blocks the login. */
 function loginEvent(s, req, method) {
   notify.deliver('loginLog', {
-    at: Date.now(), method, device: auth.describeUserAgent(req.headers['user-agent']), firstIp: s.browserIp || null, currentIp: s.currentIp || null, sessionRecord: s.id,
+    at: Date.now(), method, device: auth.describeUserAgent(req.headers['user-agent']), firstIp: s.browserIp || null, currentIp: s.currentIp || null, firstPeerIp: s.peerIp || null, currentPeerIp: s.currentPeerIp || null, sessionRecord: s.id,
   }).catch((e) => console.error('notify', e));
 }
 /** The browser-reported public outbound IP in a request body (null unless valid and public). */
@@ -264,7 +331,7 @@ route('POST', '/api/session/visit', async ({ req, res, body, session }) => {
   const base = { mode: 'auth', version: VERSION };
   if (!s) return { ...base, authenticated: false };
   if (auth.needsVerification(s)) return { ...base, authenticated: false, verify: { channels: notify.codeChannels(), lastVisit: auth.lastVisitOf(s) } };
-  const r = auth.restoreVisit(s, clientIp(req), reportedIp(body));
+  const r = auth.restoreVisit(s, clientIp(req), reportedIp(body), peerIp(req));
   setSessionCookie(req, res, token, s);
   if (r.event) loginEvent(s, req, 'Session restored');
   return { ...base, authenticated: true, sessionId: s.id, expiresAt: s.expiresAt };
@@ -284,7 +351,7 @@ route('POST', '/api/session/verify/start', async ({ req, body }) => {
   if (!channels.length) throw new HttpError(400, 'No code delivery channel is selected. Use the SSH approval below.');
   const v = auth.startVerification(s);
   const r = await notify.deliver('loginCode', {
-    code: v.code, minutes: Math.round(auth.VERIFY_CODE_TTL_MS / 60000), ip: reportedIp(body), device: auth.describeUserAgent(req.headers['user-agent']),
+    code: v.code, minutes: Math.round(auth.VERIFY_CODE_TTL_MS / 60000), ip: reportedIp(body), peerIp: peerIp(req), device: auth.describeUserAgent(req.headers['user-agent']),
   }, { channels });
   const results = r.results || {};
   const sent = channels.filter((c) => results[c] && results[c].ok);
@@ -301,7 +368,7 @@ route('POST', '/api/session/verify', async ({ req, res, body }) => {
     throw new HttpError(401, msg, { state: r });
   }
   const token = auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME];
-  auth.restoreVisit(s, ip, reportedIp(body));
+  auth.restoreVisit(s, ip, reportedIp(body), peerIp(req));
   s.activity[0] = { ...s.activity[0], what: 'Verified with a code' };
   s.freshSignIn = true; // the page load that follows reports nothing new
   setSessionCookie(req, res, token, s);
@@ -316,7 +383,7 @@ route('POST', '/api/login/request', async ({ req, res, body }) => {
   // The browser's own view of its outbound address (from Cloudflare's trace
   // endpoint). It is reported by the browser, so it is only shown, never trusted.
   const browserIp = reportedIp(body);
-  const r = auth.startLogin({ ip, userAgent: req.headers['user-agent'], browserIp }, previous);
+  const r = auth.startLogin({ ip, userAgent: req.headers['user-agent'], browserIp, peerIp: peerIp(req) }, previous);
   res.setHeader('Set-Cookie', auth.sessionCookie(r.binding, {
     name: auth.REQUEST_COOKIE, secure: secureCookie(req), maxAgeSec: auth.REQUEST_TTL_MS / 1000,
   }));
@@ -364,7 +431,7 @@ route('POST', '/api/passkey/login', async ({ req, res, body }) => {
   const ip = clientIp(req);
   if (auth.rateLimited(ip, 'redeem')) throw new HttpError(429, 'Too many attempts. Wait a minute and try again.');
   const cred = await passkeys.verifyAuthentication({ origin: pageOrigin(req), challengeId: body?.challengeId, response: body?.response });
-  const r = auth.issueSession({ ip, userAgent: req.headers['user-agent'], browserIp: reportedIp(body) }, 'Passkey', { passkeyId: cred.id });
+  const r = auth.issueSession({ ip, userAgent: req.headers['user-agent'], browserIp: reportedIp(body), peerIp: peerIp(req) }, 'Passkey', { passkeyId: cred.id });
   r.session.activity[0] = { ...r.session.activity[0], what: `Signed in with passkey “${cred.name}”` };
   // A passkey sign-in in a browser away for more than 30 days replaces its old session.
   const stale = auth.lookupAny(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
@@ -420,7 +487,7 @@ route('POST', '/api/passkey/handoff/poll', async ({ req, res, body }) => {
   try { r = handoff.poll(body?.id, { verifier: body?.verifier, origin: body?.origin }); } catch (e) { throw handoffHttp(e); }
   if (r.state !== 'approved') return { state: r.state };
   // A separate session for the app, linked to the passkey (revoking the passkey ends it).
-  const s = auth.issueSession({ ip: clientIp(req), userAgent: req.headers['user-agent'] }, 'Passkey', { passkeyId: r.passkeyId });
+  const s = auth.issueSession({ ip: clientIp(req), userAgent: req.headers['user-agent'], peerIp: peerIp(req) }, 'Passkey', { passkeyId: r.passkeyId });
   s.session.activity[0] = { ...s.session.activity[0], what: `Signed in with passkey “${r.passkeyName}” through the browser (desktop app)` };
   setSessionCookie(req, res, s.token, s.session);
   loginEvent(s.session, req, 'Passkey (desktop app, through the browser)');
@@ -453,6 +520,21 @@ route('GET', '/api/passkeys', async ({ req, session, url }) => {
   return v;
 });
 
+// The reminder after a sign-in: shown once per sign-in, while no passkey is registered and the user hasn't opted out.
+route('GET', '/api/passkeys/reminder', async ({ session }) => {
+  if (LOCAL()) return { show: false };
+  const wanted = loadConfig().passkeyReminder !== false && passkeys.list().length === 0;
+  // Asking consumes this sign-in's reminder: a reload or another repository does not ask again.
+  const owed = auth.takePasskeyReminder(session);
+  return { show: wanted && owed };
+});
+// Don't ask again: on this server, for every browser and the desktop app.
+route('POST', '/api/passkeys/reminder', async ({ body }) => {
+  noLocalPasskeys();
+  if (body && body.never === true) saveConfig({ passkeyReminder: false });
+  return { ok: true };
+});
+
 route('PUT', '/api/passkeys/config', async ({ req, body, session }) => {
   noLocalPasskeys();
   try { passkeys.saveRpConfig(body && (body.rpId || (body.origins && body.origins.length)) ? { rpId: body.rpId, origins: body.origins } : null); }
@@ -465,7 +547,7 @@ route('POST', '/api/passkeys/authorize/request', async ({ req, res, body, sessio
   noLocalPasskeys();
   if (auth.rateLimited(clientIp(req), 'start')) throw new HttpError(429, 'Too many requests. Try again in a minute.');
   const previous = auth.parseCookies(req.headers.cookie)[AUTHORIZE_COOKIE];
-  const r = auth.startLogin({ ip: clientIp(req), userAgent: req.headers['user-agent'], browserIp: reportedIp(body), purpose: 'passkey', sessionId: session.id }, previous);
+  const r = auth.startLogin({ ip: clientIp(req), userAgent: req.headers['user-agent'], browserIp: reportedIp(body), peerIp: peerIp(req), purpose: 'passkey', sessionId: session.id }, previous);
   res.setHeader('Set-Cookie', auth.sessionCookie(r.binding, { name: AUTHORIZE_COOKIE, secure: secureCookie(req), maxAgeSec: auth.REQUEST_TTL_MS / 1000 }));
   return { requestId: r.id, expiresAt: r.expiresAt };
 });
@@ -562,7 +644,7 @@ route('PUT', '/api/settings', async ({ body }) => {
  * the file-browser root, notification channels, recent repositories, and all
  * data (repositories, documents, conversations, drafts, shares).
  */
-const PREFERENCE_KEYS = ['theme', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'trimDefault', 'uiLanguage', 'uiAppearance', 'agentDefaults', 'predictNext',
+const PREFERENCE_KEYS = ['theme', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'trimDefault', 'uiLanguage', 'uiAppearance', 'agentDefaults', 'predictNext', 'contextReminder',
   'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings', 'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar'];
 route('POST', '/api/settings/restore-defaults', async () => {
   const patch = {};
@@ -636,7 +718,8 @@ route('GET', '/api/fs/list', async ({ url }) => {
   // The Git repository that contains this directory (files there can be shared).
   let repoRoot = null;
   for (let d = listing.path; ; d = path.dirname(d)) { if (files.isGitRepo(d)) { repoRoot = d; break; } if (d === path.dirname(d)) break; }
-  return { ...listing, repoRoot, root: fileBrowserRoot(), recent: loadConfig().recentRepositories.filter((r) => files.isGitRepo(r)) };
+  const { recent, opened } = recentRepositories(files.isGitRepo);
+  return { ...listing, repoRoot, root: fileBrowserRoot(), recent, recentOpened: opened };
 });
 route('POST', '/api/fs/mkdir', async ({ body }) => ({ path: await files.makeDirectory(body.parent, body.name) }));
 route('GET', '/api/fs/init-info', async ({ url }) => files.initInfo(q(url, 'path')));
@@ -698,12 +781,11 @@ route('GET', '/api/fs/dir-info', async ({ url }) => {
   return { path: p, isRepo: repoRoot === p, repoRoot, writable };
 });
 // Recent repositories (the repository browser's Recent panel and the desktop app's Open Recent).
-route('GET', '/api/fs/recent', async () => ({ recent: loadConfig().recentRepositories.filter((r) => files.isGitRepo(r)) }));
-route('POST', '/api/fs/recent/clear', async () => { saveConfig({ recentRepositories: [] }); return { recent: [] }; });
+route('GET', '/api/fs/recent', async () => recentRepositories(files.isGitRepo));
+route('POST', '/api/fs/recent/clear', async () => { saveConfig({ recentRepositories: [], recentOpened: {} }); return { recent: [], opened: {} }; });
 route('POST', '/api/fs/recent/remove', async ({ body }) => {
-  const list = loadConfig().recentRepositories.filter((r) => r !== body.path);
-  saveConfig({ recentRepositories: list });
-  return { recent: list.filter((r) => files.isGitRepo(r)) };
+  removeRecentRepository(body.path);
+  return recentRepositories(files.isGitRepo);
 });
 
 // Project entries (.webaitex files): open, preview and create.
@@ -1394,7 +1476,17 @@ route('POST', '/api/fs/agent-workspace', async ({ body }) => {
   const dir = files.agentDirectory(body.path, true);
   return { path: dir, workspace: openWorkspace(localDir(dir, true), { queued: queues.queuedDrafts(dir), sent: queues.sentDrafts(dir) }).workspace };
 });
-route('GET', '/api/agents/capabilities', async () => ({ capabilities: agents.capabilities(), auth: await agents.authStatus(), sandbox: sandboxStatus() }));
+// An agent that is signed in now but wasn't at the last look: its model list is read again at once (update28).
+const lastSignedIn = {};
+route('GET', '/api/agents/capabilities', async () => {
+  const auth = await agents.authStatus();
+  for (const a of ['codex', 'claude']) {
+    const now = !!(auth[a] && auth[a].signedIn);
+    if (now && lastSignedIn[a] === false) await agents.refreshModels(a).catch(() => {});
+    lastSignedIn[a] = now;
+  }
+  return { capabilities: agents.capabilities(), auth, sandbox: sandboxStatus() };
+});
 route('POST', '/api/agents/refresh-models', async ({ body }) => ({ capabilities: await agents.refreshModels(body.agent) }));
 route('GET', '/api/agents/sessions', async ({ url }) => {
   const agent = q(url, 'agent');
@@ -1413,7 +1505,45 @@ route('PUT', '/api/agents/conversation-meta', async ({ body }) => {
   if (!['codex', 'claude'].includes(body.agent) || typeof body.id !== 'string' || !/^[\w.-]{1,128}$/.test(body.id)) throw new HttpError(400, 'Unknown conversation');
   return { meta: setConversationMeta(body.agent, body.id, body.patch || {}) };
 });
-route('GET', '/api/agents/session', async ({ url }) => agents.readSession(q(url, 'agent'), q(url, 'id')));
+// A conversation: whole (internal uses), or in batches (page=latest|before|after|around, update28).
+const historyStamp = async (agent, id) => {
+  if (agent !== 'claude') return null;
+  try { const f = await claudeSessionFile(id); if (!f) return null; const st = await fsp.stat(f); return `${st.mtimeMs}:${st.size}`; } catch { return null; }
+};
+const conversation = (agent, id) => convpage.fullHistory(agent, id, { read: (a, i) => agents.readSession(a, i), stamp: historyStamp });
+route('GET', '/api/agents/session', async ({ url }) => {
+  const agent = q(url, 'agent');
+  const id = q(url, 'id');
+  const page = q(url, 'page');
+  if (!page) return agents.readSession(agent, id);
+  const full = await conversation(agent, id);
+  const sl = convpage.slice(full.messages || [], {
+    before: page === 'before' ? q(url, 'before') : null,
+    after: page === 'after' ? q(url, 'after') : null,
+    around: page === 'around' ? q(url, 'target') : null,
+    aroundSeq: page === 'around' && q(url, 'seq') ? q(url, 'seq') : null,
+    limit: q(url, 'limit') || convpage.BATCH,
+  });
+  const imageUrl = (seq) => (p) => `/api/agents/session/image?${new URLSearchParams({ agent, id, seq: String(seq), path: p })}`;
+  const { messages: _all, ...rest } = full;
+  return { ...rest, ...sl, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
+});
+// An image of a batch, on demand (cached by the browser).
+route('GET', '/api/agents/session/image', async ({ url, res }) => {
+  const full = await conversation(q(url, 'agent'), q(url, 'id'));
+  const m = (full.messages || [])[Number(q(url, 'seq'))];
+  const img = m && convpage.imageAt(m, q(url, 'path'));
+  if (!img || !/^image\/[\w.+-]+$/.test(img.mime)) throw new HttpError(404, 'The image is no longer in this conversation');
+  const data = Buffer.from(img.data, 'base64');
+  res.writeHead(200, { 'Content-Type': img.mime, 'Content-Length': data.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+  res.end(data);
+  return undefined;
+});
+// Search the whole conversation (every message, loaded or not): the total, and each match's position and message.
+route('GET', '/api/agents/session/search', async ({ url }) => {
+  const full = await conversation(q(url, 'agent'), q(url, 'id'));
+  return convpage.search(full.messages || [], q(url, 'q'));
+});
 // Images an agent produced or referenced during a turn (temporary files too).
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);
 route('GET', '/api/agents/image', async ({ url, req, res }) => {
@@ -1464,6 +1594,15 @@ function taskRounds({ repo, directoryOnly, paper, agent, sessionId, ctx }) {
 }
 
 // Goals: the agents' native operations (see AgentService.goalAction).
+// Context usage and native compaction (update28).
+route('GET', '/api/agents/context', async ({ url }) => ({ context: await agents.contextUsage(q(url, 'agent'), q(url, 'sessionId')) }));
+route('POST', '/api/agents/compact', async ({ body, session, req }) => {
+  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  if (!body.sessionId) throw new HttpError(400, 'This conversation has no messages yet');
+  const { dir: repo } = workspaceDir(body);
+  auth.touch(session, clientIp(req), `Compact (${body.agent === 'claude' ? 'Claude Code' : 'Codex'})`);
+  try { return await agents.compact({ agent: body.agent, repo, sessionId: body.sessionId, settings: body.settings || {} }); } catch (e) { throw new HttpError(409, e.message); }
+});
 route('GET', '/api/agents/goal', async ({ url }) => {
   try { return { goal: await agents.goalState(q(url, 'agent'), q(url, 'sessionId')) }; } catch (e) { throw new HttpError(502, e.message); }
 });
@@ -1603,6 +1742,8 @@ function wireContext(ctx) {
 
 agents.on('event', (ev) => {
   const { repo, ...rest } = ev;
+  // The conversation changed: its parsed history is read again next time.
+  if (ev.sessionId) convpage.invalidate(ev.agent, ev.sessionId);
   broadcastRepo(repo, { type: 'agent', event: rest });
 });
 // An agent's own TeX build holds the repository's builds until it ends.
@@ -2036,11 +2177,13 @@ export async function startServer({ host, port, local = false } = {}) {
   // Queues and usage-limit holds of before the restart: their timers run again, and idle queues send.
   queues.load();
   // The latest version on GitHub every 6 hours (not under the test runner, or with WEBAITEX_LATEST_CHECK=0).
-  if (process.env.WEBAITEX_LATEST_CHECK === '1' || (!process.env.NODE_TEST_CONTEXT && process.env.WEBAITEX_LATEST_CHECK !== '0')) startLatestChecks();
+  updates.markAllLoaded();
+  if (process.env.WEBAITEX_LATEST_CHECK === '1' || (!process.env.NODE_TEST_CONTEXT && process.env.WEBAITEX_LATEST_CHECK !== '0')) { startLatestChecks(); updates.startUpdateChecks(); }
   console.log(`WebAiTeX ${VERSION} listening on ${proto}://${h.includes(':') ? `[${h}]` : h}:${listening.port} (${MODE === 'local' ? 'local mode: no sign-in, this computer only' : 'authenticated mode'})`);
   // Fetch model lists for all configured native agents at startup.
   agents.refreshModels().catch((e) => console.error('model list:', e.message));
-  const shutdown = () => { agents.shutdown(); for (const c of allContexts()) c.dispose(); removeSessionTempDirsSync(); process.exit(0); };
+  const shutdown = (code = 0) => { agents.shutdown(); for (const c of allContexts()) c.dispose(); removeSessionTempDirsSync(); process.exit(typeof code === 'number' ? code : 0); };
+  exitForRestart = () => shutdown(RESTART_EXIT_CODE);
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
   return server;

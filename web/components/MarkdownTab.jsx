@@ -35,6 +35,7 @@ import { isMac, keyLabel, keyBinding } from '../prefs.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
 import { agentName } from '../agentnames.js';
 import { NotePopup } from './NotePopup.jsx';
+import { useNoTouchPan } from '../touchpan.js';
 
 const BASE_FONT = 15;
 
@@ -102,6 +103,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   useSwapper(tab.id, swapRef);
   const zoom = tab.mdZoom || 1;
   const tool = tab.tool || 'normal';
+  useNoTouchPan(scrollRef, tool === 'rect');
   const html = useMemo(() => renderMarkdownDocument(text || '', {
     resolveImage: (u) => {
       if (!u) return '';
@@ -478,12 +480,31 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       s0.hit = handle ? { note: active, handle } : null;
       e.preventDefault();
       scrollRef.current.setPointerCapture(e.pointerId);
+    } else if (!s0.mod && !e.shiftKey && !e.altKey) {
+      // The selected rectangle's edges and corners resize it whatever tool is active (update28).
+      const r = active && active.preview && active.preview.rect;
+      const handle = r ? rectangleHandle(r, pt, 6 / zoom) : null;
+      if (handle && handle !== 'move') {
+        s0.hit = { note: active, handle };
+        s0.resize = true;
+        e.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        scrollRef.current.setPointerCapture(e.pointerId);
+      }
     }
     start.current = s0;
   };
   const onPointerMove = (e) => {
-    if (tool !== 'rect') return;
     const s0 = start.current;
+    if (tool !== 'rect') {
+      if (s0 && s0.resize && s0.pointer === e.pointerId) { setDrag(dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit.note.preview.rect, s0.hit.handle)); return; }
+      const r = !e.buttons && active && active.preview && active.preview.rect;
+      const handle = r ? rectangleHandle(r, toContent(e.clientX, e.clientY), 6 / zoom) : null;
+      const edge = handle && handle !== 'move';
+      scrollRef.current.classList.toggle('rect-resize-hover', !!edge);
+      if (edge) scrollRef.current.style.setProperty('--rect-cursor', `${handle}-resize`);
+      return;
+    }
     const pt = toContent(e.clientX, e.clientY);
     if (s0 && s0.pointer === e.pointerId && !s0.mod) {
       setDrag(dragRectangle(s0.pt, pt, contentSize(), s0.hit?.note.preview.rect, s0.hit?.handle));
@@ -502,6 +523,12 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     if (s0.mod) {
       // Cmd/Ctrl-click: on a link it opens a new tab (onClick); elsewhere it shows the source.
       if (!moved && !s0.link) { const b = blockAt(e.clientX, e.clientY); if (b) revealSource(range(b).start); }
+      return;
+    }
+    // A resized rectangle Note: the same Note takes the new area.
+    if (s0.resize) {
+      if (moved) rectNote(dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit.note.preview.rect, s0.hit.handle), s0.hit.note.id);
+      else setState({ activeNoteId: s0.hit.note.id, popupNoteId: s0.hit.note.id });
       return;
     }
     if (tool === 'normal') return;

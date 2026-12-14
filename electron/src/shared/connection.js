@@ -13,7 +13,8 @@ const DEFAULT_PORTS = { http: 80, https: 443, local: 9328 };
 const PROTOCOLS = ['https', 'http'];
 
 /** The default port of an address: for This computer (kind 'local') WebAiTeX's, else the protocol's. */
-const defaultPort = (protocol, kind = 'remote') => (kind === 'local' ? DEFAULT_PORTS.local : DEFAULT_PORTS[protocol] || DEFAULT_PORTS.https);
+/** The protocol's default port (an empty port field); the kind plays no part (update28). */
+const defaultPort = (protocol) => DEFAULT_PORTS[protocol] || DEFAULT_PORTS.https;
 
 /** A DNS name: labels of letters, digits and hyphens (Unicode letters allowed; the URL parser converts them). */
 function isHostName(s) {
@@ -22,8 +23,8 @@ function isHostName(s) {
 }
 
 /**
- * Check and normalize { protocol, host, port }; an empty port is the default
- * port of the kind. Returns { ok: true, connection, url } or { ok: false,
+ * Check and normalize { protocol, host, port }; an empty port is the
+ * protocol's default port (443 or 80) whatever the kind. Returns { ok: true, connection, url } or { ok: false,
  * field, error } with error a string key (see i18n.js).
  */
 function normalizeConnection(input, kind = 'remote') {

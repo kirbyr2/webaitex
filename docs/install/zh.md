@@ -106,7 +106,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 在本机的终端中打开 Claude Code、Codex 或其他编程智能体，粘贴下面的提示（应用的 **设置服务器 → 在这台计算机上** 中也有，可用 **复制提示**）：
 
 ```text
-Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). When you're done, tell me what to enter in the app.
+Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). Before installing the backend, check for Node.js and Git, install whichever is missing, and verify both with `node --version` and `git --version`. On macOS, if Git reports missing developer tools, follow INSTALL_AGENT.md: run `xcode-select --install`, ask me to confirm the system dialog, and continue only once `git --version` works. When you're done, tell me what to enter in the app.
 ```
 
 智能体会安装所需的一切，并告诉你在应用中填写什么。
@@ -152,7 +152,7 @@ Install a WebAiTeX server on my server for the WebAiTeX desktop app, following h
 1. 按第 2 节（Linux）安装前提条件，然后运行：
 
    ```sh
-   git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service --auth
+   git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service
    ```
 
 2. **一个以 VPS 为终点的 HTTPS 域名。**为你的域名（例如 `latex.example.org`）创建指向 VPS 的 DNS 记录。使用 Cloudflare 等服务商时，设为**仅 DNS**，不要代理。然后在 WebAiTeX 前面放一个使用 Let's Encrypt 证书的反向代理，转发到 `127.0.0.1:9328` 并开启 WebSocket。使用 [Caddy](https://caddyserver.com/) 时，完整配置如下：

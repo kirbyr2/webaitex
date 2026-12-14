@@ -41,6 +41,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-e2e-'));
 const repo = path.join(tmp, 'paper');
 const cfg = path.join(tmp, 'config');
 const scripts = path.join(tmp, 'scripts.json');
+const contextFile = path.join(tmp, 'context.json'); // the fake Claude's context usage, while it exists
 let server = null;
 let browser = null;
 let base = null;
@@ -84,7 +85,7 @@ before(async () => {
   fs.mkdirSync(path.join(tmp, 'empty'));
   fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: FAKE, sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: tmp }));
   const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'webaitex.js'), 'serve', '--local', '--port', '0'], {
-    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique' }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_CONTEXT: contextFile }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   server = child;
   base = await new Promise((resolve, reject) => {
@@ -146,13 +147,23 @@ const tabTitles = (page) => page.eval(`[...document.querySelectorAll('[role=tab]
 const badge = (page) => page.eval(`(() => { const b = document.querySelector('.md-tab .changes-btn .badge'); return b ? b.textContent : null; })()`);
 /** Type a message into Claude Code's composer and send it. */
 async function sendToClaude(page, text) {
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   await page.waitFor('!!document.querySelector(".agent-panel[data-agent=claude] textarea.general-input")');
   await page.eval('document.querySelector(".agent-panel[data-agent=claude] textarea.general-input").focus()');
   await page.type(text);
   await page.click('.agent-panel[data-agent=claude] [data-action=send]');
 }
 const idle = (page) => page.waitFor('!document.querySelector(".agent-panel .running-line")', 20000);
+
+
+// After a load the Claude panel may still be restoring: give it a moment before
+// toggling it from the activity bar (a click then would close it again).
+async function showClaudePanel(page) {
+  const sel = '.agent-panel[data-agent=claude]';
+  const open = await page.waitFor(`!!document.querySelector('${sel}')`, 2000).then(() => true, () => false);
+  if (!open) await page.click('[data-activity=claude]');
+  await page.waitFor(`!!document.querySelector('${sel}')`);
+}
 
 test('an agent changes two passages of a Markdown file: its tab shows 2 at once on every page; opening the comparison clears it everywhere', { skip }, async () => {
   const a = await openPage(['other.md', 'notes.md']);
@@ -334,7 +345,7 @@ test("Claude's text after thinking appears once while it works, its streaming en
   assert.match(live[1].id, /:3$/);
   await page.goto(workbench());
   await page.waitFor('!!document.querySelector("[data-activity=claude]")');
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   await page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] [data-item-id]')].filter((e) => /paragraph after/.test(e.textContent)).length >= 2`, 40000); // the history loads late on a busy machine
   const history = await items(page);
   assert.deepEqual(history.map((x) => x.id), live.map((x) => x.id));
@@ -373,7 +384,7 @@ test('file links in a sent user message open on click, middle click and Ctrl cli
 
 test('a file link in Send preview opens the file and closes the preview', { skip }, async () => {
   const page = await openPage(['notes.md']);
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   await page.waitFor('!!document.querySelector(".agent-panel[data-agent=claude] textarea.general-input")');
   await page.eval('document.querySelector(".agent-panel[data-agent=claude] textarea.general-input").focus()');
   await page.type('See [fifth.md](fifth.md).');
@@ -895,6 +906,12 @@ test('a file deleted on disk: its tabs (preview and source) show it at once; typ
   fs.writeFileSync(path.join(repo, 'gone-a.md'), '# Gone A\n\nAlpha text.\n');
   fs.writeFileSync(path.join(repo, 'gone-b.md'), '# Gone B\n\nBeta text.\n');
   const page = await openPage(['gone-a.md', 'gone-b.md']);
+  // Both read before the delete (a tab never shown may not have loaded its text yet on a busy machine).
+  const showTab = (name) => clickEl(page, `[...document.querySelectorAll('[role=tab][data-tab-id]')].find((e) => e.textContent.includes(${q(name)}))`);
+  await showTab('gone-a.md');
+  await page.waitFor(`[...document.querySelectorAll('.md-doc p')].some((p) => p.textContent.includes('Alpha text.'))`);
+  await showTab('gone-b.md');
+  await page.waitFor(`[...document.querySelectorAll('.md-doc p')].some((p) => p.textContent.includes('Beta text.'))`);
   // gone-b in source, gone-a stays in preview.
   await page.click('[data-view=source]');
   await page.waitFor(`!!document.querySelector('.cm-content')`);
@@ -1385,7 +1402,7 @@ async function textNote(page, word, from, to) {
   await page.waitFor(`!!document.querySelector('.note-popup .source-quote')`, 15000);
 }
 async function sendPreviewText(page) {
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   await page.click('.agent-panel[data-agent=claude] .split-btn .arrow');
   await page.waitFor(`[...document.querySelectorAll('.send-menu .pop-item')].some((b) => /Preview & edit message/.test(b.textContent))`);
   await page.eval(`[...document.querySelectorAll('.send-menu .pop-item')].find((b) => /Preview & edit message/.test(b.textContent)).click()`);
@@ -1418,8 +1435,16 @@ test('PDF Notes quote the TeX source: a text Note shows exactly the selected wor
   // A rectangle on the display: the whole display (a tool does one action).
   await page.click('[data-pdf-toolbar] [data-tool=rect]');
   const eq = await page.waitFor(`(() => { const s = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].filter((x) => /F|dx|=/.test(x.textContent) && x.getBoundingClientRect().top > ${r.bottom} + 20); if (!s.length) return null; const rs = s.map((x) => x.getBoundingClientRect()); return { left: Math.min(...rs.map((x) => x.left)), right: Math.max(...rs.map((x) => x.right)), top: Math.min(...rs.map((x) => x.top)), bottom: Math.max(...rs.map((x) => x.bottom)) }; })()`);
-  await page.drag(eq.left + 2, eq.top - 2, eq.left + 40, eq.bottom + 2);
+  // update28: the box covers the whole formula (not its number) to quote it whole as Code.
+  // Every piece of the formula's line (the limits of the integral too), but not its number.
+  const whole = await page.eval(`(() => { const mid = (${eq.top} + ${eq.bottom}) / 2; const s = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].filter((x) => { const r = x.getBoundingClientRect(); return x.textContent.trim() && Math.abs((r.top + r.bottom) / 2 - mid) < 18; }); s.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left); const last = s[s.length - 1]; const prev = s.length > 1 ? Math.max(...s.slice(0, -1).map((x) => x.getBoundingClientRect().right)) : 0; if (/^\\(\\d+\\)$/.test(last.textContent.trim()) && last.getBoundingClientRect().left - prev > 20) s.pop(); const rs = s.map((x) => x.getBoundingClientRect()); return { left: Math.min(...rs.map((x) => x.left)), right: Math.max(...rs.map((x) => x.right)), top: Math.min(...rs.map((x) => x.top)), bottom: Math.max(...rs.map((x) => x.bottom)) }; })()`);
+  await page.drag(whole.left - 3, whole.top - 3, whole.right + 3, whole.bottom + 3);
   await page.waitFor(`/^\\\\begin\\{equation\\}[\\s\\S]*\\\\end\\{equation\\}$/.test((document.querySelector('.note-popup .source-quote') || {}).textContent || '')`, 15000);
+  await page.key('Escape', 'Escape', 27);
+  // A box over part of it (its left end, cutting the integral's limits apart from the rest): the PDF text by default.
+  await page.click('[data-pdf-toolbar] [data-tool=rect]');
+  await page.drag(eq.left + 2, eq.top - 2, eq.left + 40, eq.bottom + 2);
+  await page.waitFor(`!!document.querySelector('.note-popup [data-quote-as]') && document.querySelector('.note-popup [data-quote-as=code]')?.getAttribute('aria-checked') !== 'true' && !document.querySelector('.note-popup .source-quote') && !/Looking up/.test(document.querySelector('.note-popup').textContent)`, 15000);
   await page.key('Escape', 'Escape', 27);
   await page.click('[data-pdf-toolbar] [data-tool=normal]');
   assert.deepEqual(page.errors, []);
@@ -1511,13 +1536,13 @@ test('the handles: a tooltip on hover; dragging inward sends less (the rest grey
   fs.writeFileSync(texFile, NOTE_PAPER.replace('Alpha bravo', 'Changed words'));
   await page.goto(`${workbench()}&file=${encodeURIComponent('notepaper/paper.tex')}`);
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('charlie'))`, 20000);
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   await page.waitFor(`!!document.querySelector('.agent-panel .note-card')`);
   if (await page.eval(`document.querySelector('.agent-panel .note-card').classList.contains('collapsed')`)) await page.click('.agent-panel .note-card');
   await page.waitFor(`!!document.querySelector('.agent-panel .note-card .note-preview-text')`);
   assert.equal(await page.eval(`document.querySelector('.agent-panel .note-card .note-preview-text').textContent`), 'mike\nnovember oscar papa quebec romeo sierra tango', 'after a reload');
-  // The card's preview opens the popup, where the handles are.
-  await page.click('.agent-panel .note-card .note-preview-text');
+  // The card's Locate opens the popup, where the handles are (its preview is only for reading and selecting, update24).
+  await page.click('.agent-panel .note-card [data-action=locate-note]');
   await page.waitFor(`!!document.querySelector('.note-popup .source-quote .quote-handle.start')`, 10000);
   await page.eval(`document.querySelector('.note-popup .quote-handle.start').focus()`);
   assert.match(await page.eval(`document.querySelector('.note-popup .source-quote').textContent`), /Alpha bravo/, 'the context comes from the snapshot');
@@ -1572,6 +1597,9 @@ test('a code Note\'s quote is edited in place (0.4.0 §7): the pencil; the TeX t
   // The pencil: right of the line link, the quick hint "Edit code".
   assert.equal(await page.eval(`document.querySelector('.note-popup [data-action=edit-code]').dataset.hint`), 'Edit code');
   assert.ok(await page.eval(`document.querySelector('.note-popup [data-action=edit-code]').getBoundingClientRect().left >= document.querySelector('.note-popup .note-head-loc').getBoundingClientRect().right - 1`), 'right of the line link');
+  // The popup settles first (on a busy machine it may still be placing itself beside the selection).
+  await page.waitFor(`(() => { const r = document.querySelector('.note-popup [data-action=edit-code]').getBoundingClientRect(); const k = r.left + ',' + r.top; const same = window.__pencilAt === k; window.__pencilAt = k; return same; })()`);
+  await new Promise((r) => setTimeout(r, 150));
   await page.click('.note-popup [data-action=edit-code]');
   await page.waitFor(`document.activeElement === document.querySelector('.note-popup .quote-editor .cm-content')`, 10000);
   assert.equal(await quoteEditorText(page), 'charlie delta echo');
@@ -1632,9 +1660,13 @@ test('a Note popup\'s only send control is its send icon (update25); Shift+Enter
   await page.type('second words');
   await page.keyDown('Enter', 'Enter', 13, { text: '\r' });
   await page.keyUp('Enter', 'Enter', 13);
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   await page.waitFor(`[...document.querySelectorAll('.agent-panel .msg.user')].some((m) => m.textContent.includes('second words'))`, 15000);
+  // The reply ends the turn; the history then replaces the live view (a moment with neither on a busy machine).
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel .msg')].some((m) => m.textContent.includes('Answered.'))`, 20000);
   await idle(page);
+  await page.waitFor(`[...document.querySelectorAll('.agent-panel .msg.user')].some((m) => m.textContent.includes('second words'))`, 10000);
+  await new Promise((r) => setTimeout(r, 800));
   assert.equal(await page.eval(`[...document.querySelectorAll('.agent-panel .msg.user')].filter((m) => m.textContent.includes('second words')).length`), 1, 'submitted once');
   assert.ok(await page.eval(`[...document.querySelectorAll('.agent-panel .msg.user')].some((m) => m.textContent.includes('first') && m.textContent.includes('charlie'))`), 'the Note with its quote');
   assert.deepEqual(page.errors, []);
@@ -1713,7 +1745,7 @@ test('after a rectangle Note\'s code is edited and the paper rebuilt, its box is
   }
   await page.waitFor(`!document.querySelector('.pdf-note-anchor.rect') && !document.querySelector('.pdf-marker[data-note-id]')`, 15000);
   if (!(await page.eval(`!!document.querySelector('.note-popup')`))) {
-    if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+    await showClaudePanel(page);
     await page.waitFor(`!!document.querySelector('.agent-panel .note-card')`);
     if (await page.eval(`document.querySelector('.agent-panel .note-card').classList.contains('collapsed')`)) await page.click('.agent-panel .note-card');
     await page.click('.agent-panel .note-card .note-preview-text');
@@ -1731,7 +1763,7 @@ test('after a rectangle Note\'s code is edited and the paper rebuilt, its box is
 
 test('the empty conversation shows its settings in the input\'s placeholder, not as a card; they go with the first character and the first message', { skip }, async () => {
   const page = await openPage([]);
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   await page.click('.agent-panel[data-agent=claude] [aria-label="Start a new conversation"]');
   const hint = await page.waitFor(`(() => { const h = document.querySelector('.agent-panel[data-agent=claude] [data-input-hint]'); return h && !h.classList.contains('hidden') && h.textContent; })()`);
   assert.match(hint, /Message Claude…/);
@@ -1766,7 +1798,7 @@ test('the empty conversation shows its settings in the input\'s placeholder, not
 
 test('Space + left-drag on the PDF from a field: the rectangle Note is created and the field keeps its text and selection (also with key repeats); Space alone types; Undo brings no spaces back', { skip: paperSkip }, async () => {
   const page = await openNotePaper('normal');
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   const ta = '.agent-panel[data-agent=claude] textarea.general-input';
   await page.waitFor(`!!document.querySelector(${q(ta)})`);
   await page.eval(`document.querySelector(${q(ta)}).focus()`);
@@ -1973,7 +2005,8 @@ test('Settings → Codex → Defaults → Model: one click opens a visible menu 
       await page.waitFor(`!document.querySelector('.model-picker-list') && document.querySelector('.model-picker-btn').dataset.saved === 'stub-astra'`);
       await openCodex();
       assert.match(await page.eval(`document.querySelector('.model-picker-btn').textContent`), /Stub-Astra/);
-      // Use CLI default: the same.
+      // Use CLI default: the same (the button scrolled into view, as before).
+      await page.eval(`document.querySelector('.model-picker-btn').scrollIntoView({ block: 'nearest' })`);
       const b2 = await page.eval(`(() => { const r = document.querySelector('.model-picker-btn').getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2 }; })()`);
       await page.clickAt(b2.x, b2.y);
       assert.ok((await menu()).shown.includes('default'));
@@ -2137,7 +2170,7 @@ async function suggestionPage({ phone, suggest = true }) {
     if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-pane=claude]');
   } else {
     await page.waitFor('!!document.querySelector("[data-activity=claude]")');
-    if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+    await showClaudePanel(page);
   }
   await page.waitFor(`!!document.querySelector(${q(SUGGEST_TA)})`);
   const shown = await page.eval(`(() => { const id = document.querySelector('.agent-panel[data-agent=claude]').dataset.sessionId; return 'claude:' + (id || 'new'); })()`);
@@ -2507,7 +2540,7 @@ test('Ctrl+Tab and Ctrl+Shift+Tab: in the desktop app the document tabs, also fr
     if (inDesktop) await page.waitFor(`/tab-two\\.md/.test((document.querySelector('[role=tab][data-tab-id][aria-selected=true]') || {}).textContent || '')`);
     assert.equal(await selectedDoc(), i0);
     // The prompt tabs, with focus in the prompt box: two drafts.
-    if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+    await showClaudePanel(page);
     await page.waitFor('!!document.querySelector(".draft-plus")');
     if ((await page.eval('document.querySelectorAll(".draft-tab[role=tab]").length')) < 2) {
       // A blank draft is only added next to one with something in it.
@@ -2863,7 +2896,7 @@ test('Note popups: above a Note in the lower half, below one in the upper half, 
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
 });
 
-test('Note cards: only a preview of what is sent and the prompt; the preview opens the popup on the document, and follows the range and the kind chosen there', { skip: paperSkip }, async () => {
+test('Note cards: only a preview of what is sent and the prompt; Locate opens the popup on the document, and the preview follows the range and the kind chosen there', { skip: paperSkip }, async () => {
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
   const page = await openNotePaper('text');
   await textNote(page, 'charlie', 'charlie', 'echo');
@@ -2872,18 +2905,18 @@ test('Note cards: only a preview of what is sent and the prompt; the preview ope
   assert.equal(sent, 'charlie delta echo');
   await page.key('Escape', 'Escape', 27);
   await page.waitFor(`!document.querySelector('.note-popup')`);
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   const card = '.agent-panel .note-card.card';
   await page.waitFor(`!!document.querySelector(${q(card)})`);
   if (await page.eval(`document.querySelector(${q(card)}).classList.contains('collapsed')`)) await page.click(card);
   const preview = `${card} .note-preview-text`;
   await page.waitFor(`!!document.querySelector(${q(preview)})`);
-  // No switch, handles, Reset or context; the title row and the prompt stay.
-  assert.deepEqual(await page.eval(`['.quote-as', '.quote-handle', '.reset-range', '.source-quote', '.quote-rows'].filter((s) => document.querySelector(${q(card)} + ' ' + s))`), []);
+  // No handles, Reset or context; the title row (with its icon switch since 0.4.1) and the prompt stay.
+  assert.deepEqual(await page.eval(`['.quote-handle', '.reset-range', '.source-quote', '.quote-rows'].filter((s) => document.querySelector(${q(card)} + ' ' + s))`), []);
   assert.ok(await page.eval(`!!document.querySelector(${q(`${card} .note-head .note-num`)}) && !!document.querySelector(${q(`${card} .note-input`)})`));
   assert.deepEqual(await page.eval(`(() => { const e = document.querySelector(${q(preview)}); return [e.dataset.kind, e.textContent]; })()`), ['code', sent]);
-  // The preview opens the popup on the document.
-  await page.click(preview);
+  // Locate opens the popup on the document (the preview itself is only for reading and selecting, update24).
+  await page.click(`${card} [data-action=locate-note]`);
   await page.waitFor(`!!document.querySelector('.note-popup .source-quote .quote-handle.end')`, 10000);
   // A narrower range there: the card follows.
   await page.eval(`document.querySelector('.note-popup .quote-handle.end').focus()`);
@@ -2933,10 +2966,16 @@ test('Markdown task lists: a click in the preview ticks the box in the file (spl
   await until(() => onDisk() === TASKS.replace('- [ ] alpha', '- [x] alpha'), 'ticked');
   await page.waitFor(`[...document.querySelectorAll('.md-source .cm-line')].some((l) => l.textContent === '- [x] alpha')`);
   await page.waitFor(visibleEl(box(3), 'e.checked'));
+  // Each tick is written before the next click (a click while the previous write is still going is not taken).
+  const settle = () => new Promise((r) => setTimeout(r, 600));
+  await settle();
   await clickVisible(page, box(3));
   await until(() => onDisk() === TASKS, 'unticked');
+  await page.waitFor(visibleEl(box(3), '!e.checked'));
+  await settle();
   await clickVisible(page, box(3));
   await until(() => onDisk() === TASKS.replace('- [ ] alpha', '- [x] alpha'), 'ticked again');
+  await settle();
   await page.key(...UNDO);
   await until(() => onDisk() === TASKS, 'undone in split');
 
@@ -2944,6 +2983,7 @@ test('Markdown task lists: a click in the preview ticks the box in the file (spl
   await clickVisible(page, '[data-view=preview]');
   await page.waitFor(`!document.querySelector('.md-source .cm-editor')`);
   await page.waitFor(visibleEl(box(4), '!e.disabled && e.checked'));
+  await settle();
   const top = await page.eval(visibleEl('.md-scroll', 'e.scrollTop'));
   await clickVisible(page, box(4));
   await until(() => onDisk() === TASKS.replace('- [x] bravo', '- [ ] bravo'), 'unticked in the preview');
@@ -3009,7 +3049,7 @@ test('tab shortcuts: the document pair switches document tabs from the prompt bo
   const selectedDoc = () => page.eval(`${docTabs}.findIndex((t) => t.getAttribute('aria-selected') === 'true')`);
   const selectedDraft = () => page.eval(`(document.querySelector('.draft-tab[aria-selected=true]') || {}).dataset?.pos || null`);
   const n = await page.eval(`${docTabs}.length`);
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   await page.waitFor('!!document.querySelector(".draft-plus")');
   const box = '.agent-panel[data-agent=claude] textarea';
   // Two prompt tabs.
@@ -3270,7 +3310,7 @@ test('Note cards: two rows as displayed until expanded; Expand / Collapse only w
   await textNote(page, 'ordinary', 'ordinary', 'words');
   await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
   await page.key('Escape', 'Escape', 27);
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   const cards = '.agent-panel .note-card[data-note-id]';
   await page.waitFor(`document.querySelectorAll(${q(cards)}).length === 3`);
   for (let i = 0; i < 3; i++) {
@@ -3449,7 +3489,8 @@ test('a popup that covers its selection slides off it step by step as the PDF sc
   await lineNote(page);
   // A taller popup (lines typed in its input): it covers part of its selection.
   await page.click('.note-popup .note-input');
-  for (let i = 0; i < 6; i++) { await page.type(`line ${i}`); await page.keyDown('Enter', 'Enter', 13, { text: '\r' }); await page.keyUp('Enter', 'Enter', 13); }
+  // Shift+Enter is a new line (Enter sends the draft since 0.4.1).
+  for (let i = 0; i < 6; i++) { await page.type(`line ${i}`); await page.keyDown('Enter', 'Enter', 13, { text: '\r', modifiers: 8 }); await page.keyUp('Enter', 'Enter', 13, { modifiers: 8 }); }
   await new Promise((r) => setTimeout(r, 400));
   await page.eval(`document.activeElement.blur()`);
   // Opened again where the room below is 60 px short of its height: it covers the selection.
@@ -3631,7 +3672,7 @@ test('page break: a quick hint on hover (the same zone as the ns-resize cursor);
 // 0.3.4 §4: quick hints for hidden actions.
 test('quick hints: the Build button\'s within half a second, labels bold, no title; straight to Send at once; a press hides it; touch shows nothing; a plain button keeps its title', { skip: paperSkip }, async () => {
   const page = await openNotePaper('normal');
-  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-activity=claude]');
+  await showClaudePanel(page);
   await page.waitFor('!!document.querySelector(".agent-panel[data-agent=claude] [data-action=send]")');
   await page.mouseTo(5, 300);
   await new Promise((r) => setTimeout(r, 600));
@@ -4635,7 +4676,8 @@ test('a document Note\'s send icon: the recipient\'s colour, name and state at o
   await page.click('.note-popup [data-action=note-send]').catch(() => {}); // a second click: nothing more to send
   await page.waitFor(`document.querySelectorAll('.agent-panel[data-agent=claude] [data-queue-id]').length === 1`, 5000);
   const queues = (await (await fetch(`${base}/api/agents/queues?repo=${encodeURIComponent(repo)}`)).json()).queues;
-  assert.equal(Object.values(queues).flat().length, 1, JSON.stringify(queues));
+  // One queued entry (the queues of other conversations may be there, empty).
+  assert.equal(Object.values(queues).flat().flatMap((x) => x.items || []).length, 1, JSON.stringify(queues));
   await page.waitFor('!document.querySelector(".agent-panel .running-line")', 30000);
   await page.waitFor(`[...document.querySelectorAll('.agent-panel .msg.user')].filter((m) => m.textContent.includes('Queued note.')).length === 1`, 20000);
   await idle(page);
@@ -4672,4 +4714,201 @@ test('a document Note\'s send icon: the recipient\'s colour, name and state at o
   if (g.grip) assert.ok(apart(g.icon, g.grip) && g.gripHit, `the grip stays clear: ${JSON.stringify(g)}`);
   assert.deepEqual(narrow.errors, []);
   await putJson('/api/settings', { activityIcons: AGENT_LAYOUT });
+});
+
+
+// ---------------------------------------------------------------------------
+// update28
+
+/** The saved Notes, once there are at least n (the workspace saves shortly after a change). */
+async function savedNotesSoon(n) {
+  const deadline = Date.now() + 8000;
+  for (;;) {
+    const notes = await savedNotes();
+    if (notes.length >= n || Date.now() > deadline) return notes;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+test('a long conversation opens at its latest batch; scrolling up loads the earlier one in place; find searches all of it and jumps to a match; Jump to the latest message goes straight back (update28)', { skip }, async () => {
+  const id = `long-${Date.now().toString(36)}`;
+  const dir = path.join(tmp, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const lines = [];
+  let parent = null;
+  for (let i = 0; i < 150; i++) {
+    const uuid = `${id}-u${i}`;
+    const timestamp = new Date(Date.now() - (150 - i) * 1000).toISOString();
+    const message = i % 2 === 0
+      ? { role: 'user', content: `Question ${i} about the topic.` }
+      : { id: `msg_${id}_${i}`, role: 'assistant', model: 'fake', content: [{ type: 'text', text: i === 11 ? 'Answer 11 mentions zanzibarite once.' : `Answer ${i} to that.` }] };
+    lines.push(JSON.stringify({ type: message.role, message, uuid, parentUuid: parent, sessionId: id, cwd: repo, timestamp }));
+    parent = uuid;
+  }
+  fs.writeFileSync(path.join(dir, `${id}.jsonl`), `${lines.join('\n')}\n`);
+  // The server: the latest batch with its place in the whole, and search over all of it.
+  const latest = await (await fetch(`${base}/api/agents/session?agent=claude&id=${id}&page=latest&limit=40`)).json();
+  assert.deepEqual([latest.total, latest.start, latest.end, latest.messages.length, latest.messages[0].seq], [150, 110, 150, 40, 110]);
+  const found = await (await fetch(`${base}/api/agents/session/search?agent=claude&id=${id}&q=zanzibarite`)).json();
+  assert.deepEqual([found.total, found.matches[0].seq], [1, 11]);
+
+  const page = await openPage([]);
+  await showClaudePanel(page);
+  await page.click('.agent-panel[data-agent=claude] .session-btn');
+  await page.waitFor(`!!document.querySelector('.sessions-list [data-session=${q(id)}]')`);
+  await page.click(`.sessions-list [data-session=${q(id)}]`);
+  const list = '.agent-panel[data-agent=claude] .messages';
+  await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="149"]')`);
+  assert.equal(await page.eval(`document.querySelectorAll('${list} .msg[data-seq]').length`), 40, 'only the latest batch is loaded');
+  assert.ok(await page.eval(`!!document.querySelector('${list} [data-history-edge=top]')`));
+  await page.waitFor(`(() => { const l = document.querySelector('${list}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
+  // Find: a match far above the loaded window; the server searches all of it.
+  const box = await page.eval(`(() => { const l = document.querySelector('${list}').getBoundingClientRect(); const m = [...document.querySelectorAll('${list} .msg[data-seq]')].reverse().find((x) => { const r = x.getBoundingClientRect(); return r.top > l.top && r.bottom < l.bottom; }); const r = m.getBoundingClientRect(); return { x: r.left + 5, y: r.top + 5 }; })()`);
+  await page.clickAt(box.x, box.y);
+  await page.key('f', 'KeyF', 70, process.platform === 'darwin' ? 4 : 2);
+  await page.waitFor(`document.activeElement === document.querySelector('.chat-find input')`);
+  await page.type('zanzibarite');
+  const count = await page.waitFor(`(() => { const c = document.querySelector('[data-find-count]').textContent; return c === '1 / 1' ? c : null; })()`).catch(async () => page.eval(`document.querySelector('[data-find-count]').textContent + ' | ' + document.querySelector('.chat-find input').value`));
+  assert.equal(count, '1 / 1');
+  await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="11"]')`);
+  assert.ok(await page.eval(`!document.querySelector('${list} .msg[data-seq="149"]') && !!document.querySelector('${list} [data-history-edge=bottom]')`), 'the newer messages are left unloaded after the jump');
+  assert.ok(await page.eval(`document.querySelectorAll('${list} .msg[data-seq]').length < 20`), 'only a few messages around the match');
+  // Jump to the latest message: the latest batch at once, the pages between skipped.
+  await page.key('Escape', 'Escape', 27);
+  await page.click('.agent-panel[data-agent=claude] [data-chat-arrow=down]');
+  await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="149"]') && !document.querySelector('${list} [data-history-edge=bottom]')`);
+  assert.ok(!(await page.eval(`!!document.querySelector('${list} .msg[data-seq="11"]')`)), 'the pages between are skipped');
+  assert.equal(await page.eval(`document.querySelectorAll('${list} .msg[data-seq]').length`), 40);
+  await page.waitFor(`(() => { const l = document.querySelector('${list}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
+  // The reader scrolls up with the wheel: near the top the batch before arrives above, and what was being read stays in place.
+  const lr = await page.eval(`(() => { const r = document.querySelector('${list}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  for (let i = 0; i < 60 && !(await page.eval(`document.querySelector('${list}').scrollTop < 250 || !!document.querySelector('${list} .msg[data-seq="70"]')`)); i++) { await page.wheel(lr.x, lr.y, 0, -150); await new Promise((r) => setTimeout(r, 120)); }
+  await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="70"]')`);
+  await new Promise((r) => setTimeout(r, 300));
+  await page.waitFor(`!document.querySelector('${list} [data-history-edge=top]')?.textContent.includes('Loading')`);
+  const anchorSeq = await page.eval(`(() => { const l = document.querySelector('${list}').getBoundingClientRect(); const m = [...document.querySelectorAll('${list} .msg[data-seq]')].find((x) => x.getBoundingClientRect().bottom > l.top + 1); return +m.dataset.seq; })()`);
+  assert.ok(anchorSeq >= 100, `the view stays on what was being read, not at the start of the new batch: ${anchorSeq}`);
+  assert.deepEqual(page.errors, []);
+});
+
+test('context reminder: above the threshold it offers Compact now or Remind me after N more messages; the count is the user\'s messages; Compact now runs /compact in the same conversation (update28)', { skip }, async () => {
+  fs.writeFileSync(contextFile, JSON.stringify({ used: 85000, max: 100000 }));
+  fs.writeFileSync(scripts, JSON.stringify([{ blocks: [{ type: 'text', text: 'Reply one.' }] }, { blocks: [{ type: 'text', text: 'Reply two.' }] }]));
+  const replied = (text) => page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] .msg')].some((m) => m.textContent.includes(${q(text)}))`, 20000);
+  let page;
+  try {
+    page = await openPage([]);
+    // A conversation of its own (not the one an earlier test left open).
+    await showClaudePanel(page);
+    await page.click('.agent-panel[data-agent=claude] button[aria-label="Start a new conversation"]');
+    await page.waitFor(`!document.querySelector('.agent-panel[data-agent=claude] .messages .msg')`);
+    await sendToClaude(page, 'A message in a long conversation.');
+    await replied('Reply one.');
+    await idle(page);
+    const reminder = '.agent-panel[data-agent=claude] [data-context-reminder]';
+    await page.waitFor(`!!document.querySelector('${reminder} [data-action=compact-now]')`);
+    assert.match(await page.eval(`document.querySelector('${reminder}').textContent`), /85%.*80%/);
+    // Remind me after 1 more message.
+    await page.eval(`(() => { const s = document.querySelector('${reminder} [data-remind-count]'); s.value = '1'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await page.click(`${reminder} [data-action=remind-later]`);
+    await page.waitFor(`!document.querySelector('${reminder}')`);
+    await sendToClaude(page, 'One more message.');
+    await replied('Reply two.');
+    await idle(page);
+    await page.waitFor(`!!document.querySelector('${reminder} [data-action=compact-now]:not([disabled])')`);
+    // Compact now: the agent's own compaction; usage drops and the reminder goes.
+    await page.click(`${reminder} [data-action=compact-now]`);
+    await page.waitFor(`!document.querySelector('${reminder}')`, 20000);
+    assert.equal(JSON.parse(fs.readFileSync(contextFile, 'utf8')).used, 10000);
+    // A threshold above the usage: no reminder.
+    const put = await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ contextReminder: { claude: 101 } }) });
+    assert.equal(put.status, 400, 'only 1–100');
+    assert.deepEqual(page.errors, []);
+  } finally {
+    fs.rmSync(contextFile, { force: true });
+  }
+});
+
+test('a selected box Note on a PDF resizes from its edge and corner with the pointer tool: the same Note, no extra one (update28)', { skip }, async () => {
+  const page = await openPdf('book.pdf');
+  await scrollToPage(page, 2, 0);
+  const target = await spanRect(page, '/^\\w+ \\w+ \\w+ \\w+ \\w+/', 2);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=rect]');
+  await page.drag(target.left - 2, target.top - 2, target.left + 80, target.bottom + 2);
+  await page.waitFor('!!document.querySelector(".pdf-note-anchor.rect")');
+  const first = await savedNotesSoon(1);
+  const count = first.length;
+  const firstRect = JSON.stringify((first.find((x) => x.kind === 'rect') || {}).rect);
+  await page.key('Escape', 'Escape', 27);
+  await page.click('[data-pdf-toolbar] [data-tool=normal]');
+  const box = () => page.eval(`(() => { const r = document.querySelector('.pdf-note-anchor.rect').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`);
+  const a = await box();
+  // The right edge, then the bottom-right corner.
+  await page.drag(a.right - 1, (a.top + a.bottom) / 2, a.right + 60, (a.top + a.bottom) / 2);
+  await page.waitFor(`document.querySelector('.pdf-note-anchor.rect').getBoundingClientRect().right > ${a.right + 40}`);
+  const b = await box();
+  await page.drag(b.right - 1, b.bottom - 1, b.right + 20, b.bottom + 15);
+  await page.waitFor(`document.querySelector('.pdf-note-anchor.rect').getBoundingClientRect().bottom > ${b.bottom + 8}`);
+  assert.equal(await page.eval('document.querySelectorAll(".pdf-note-anchor.rect").length'), 1);
+  // The saved Note follows the new area (its width grew by the drag).
+  const deadline = Date.now() + 8000;
+  let notes = await savedNotes();
+  while (Date.now() < deadline && !notes.some((x) => x.kind === 'rect' && x.rect && x.rect.h > 0 && JSON.stringify(x.rect) !== firstRect)) { await new Promise((r) => setTimeout(r, 200)); notes = await savedNotes(); }
+  assert.equal(notes.length, count, 'no extra Note');
+  assert.ok(notes.some((x) => x.kind === 'rect' && JSON.stringify(x.rect) !== firstRect), 'the saved Note has the new area');
+  assert.deepEqual(page.errors, []);
+});
+
+test('Beamer: a Note on a sentence of the second bullet quotes that sentence, not \\end{frame} (update28)', { skip: paperSkip }, async () => {
+  const BEAMER = String.raw`\documentclass{beamer}
+\begin{document}
+\begin{frame}{Slide title words}
+  \begin{itemize}
+    \item The first bullet talks about apples and plums.
+    \item The second bullet says that pears grow slowly in winter.
+  \end{itemize}
+\end{frame}
+\end{document}
+`;
+  await buildPaper('beamerdeck/deck.tex', BEAMER);
+  const page = await newPage(`${workbench()}&file=${encodeURIComponent('beamerdeck/deck.tex')}`);
+  await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('pears'))`, 20000);
+  await pdfToolbar(page);
+  await page.click('[data-pdf-toolbar] [data-tool=text]');
+  await textNote(page, 'pears', 'pears', 'slowly');
+  await page.waitFor(`!document.querySelector('.note-popup .source-quote')?.textContent.includes('Looking up')`);
+  const quote = await page.waitFor(`(() => { const s = (document.querySelector('.note-popup .source-quote') || {}).textContent || ''; return s.includes('pears') ? s : ''; })()`, 15000);
+  assert.ok(!/end\{frame\}|Slide title|apples/.test(quote.replace(/^[\s\S]*?pears/, 'pears').replace(/slowly[\s\S]*$/, 'slowly')), `the quote: ${quote}`);
+  assert.deepEqual(page.errors, []);
+});
+
+test('desktop title bar (a stand-in for the app\'s bridge): the title, the server with its status dot and tooltip, the server menu with Manage Servers…, Reload entire page (update28)', { skip }, async () => {
+  // Every other bridge call does nothing (subscriptions return their unsubscribe).
+  const init = `window.__calls = []; window.webaitexDesktop = new Proxy({
+    version: '0.4.4', titleBar: 'darwin',
+    titleInfo: async () => ({ appName: 'WebAiTeX', repo: 'paper', server: { id: 'a', display: 'vps.example.org', kind: 'remote', run: false, phase: null },
+      servers: [{ id: 'a', display: 'vps.example.org', current: true }, { id: 'b', display: 'This computer', current: false }] }),
+    onTitleChanged: () => () => {},
+    switchServer: (id) => { window.__calls.push(['switch', id]); },
+    manageServers: () => { window.__calls.push(['manage']); },
+  }, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' && /^on[A-Z]/.test(k) ? () => () => {} : typeof k === 'string' ? () => Promise.resolve(null) : undefined) });`;
+  const page = await newPage(workbench(), { init });
+  await page.waitFor('!!document.querySelector(".app-titlebar [data-action=titlebar-servers]")');
+  assert.ok(await page.eval(`document.body.classList.contains('has-titlebar') && document.body.classList.contains('titlebar-darwin')`));
+  assert.match(await page.eval(`document.querySelector('.app-titlebar').textContent`), /paper.*vps\.example\.org/);
+  // Connected over the live connection: a green dot; the tooltip says so.
+  await page.waitFor(`document.querySelector('.app-titlebar [data-dot]').dataset.dot === 'green'`);
+  await page.hover('.app-titlebar [data-action=titlebar-servers]');
+  await page.waitFor(`/Connected/.test((document.querySelector('[data-titlebar-tip]') || {}).textContent || '')`);
+  // The menu: the servers with a check on the current one, then Manage Servers….
+  await page.click('.app-titlebar [data-action=titlebar-servers]');
+  await page.waitFor('!!document.querySelector("[data-titlebar-menu]")');
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('[data-titlebar-menu] [data-server-id]')].map((b) => [b.dataset.serverId, b.getAttribute('aria-checked')])`), [['a', 'true'], ['b', 'false']]);
+  await page.click('[data-titlebar-menu] [data-server-id=b]');
+  await page.click('.app-titlebar [data-action=titlebar-servers]');
+  await page.click('[data-titlebar-menu] [data-action=manage-servers]');
+  assert.deepEqual(await page.eval('window.__calls'), [['switch', 'b'], ['manage']]);
+  assert.equal(await page.eval(`document.querySelector('.app-titlebar [data-action=titlebar-reload]').getAttribute('aria-label')`), 'Reload entire page');
+  assert.deepEqual(page.errors, []);
 });

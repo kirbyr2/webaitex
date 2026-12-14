@@ -70,7 +70,7 @@ export function HomeBrowser({ workspace = null }) {
   const linkError = useStore((s) => s.deepLinkError || null);
   useDirScroll(bodyRef, listing && listing.path);
   // The Recent panel (sidebar) shows the recent repositories and a tree from the browser root.
-  useEffect(() => { if (listing) setState({ browserRecent: recentOf(listing), browserRoot: listing.root || '/' }); }, [listing]);
+  useEffect(() => { if (listing) setState({ browserRecent: recentOf(listing), browserRecentOpened: listing.recentOpened || {}, browserRoot: listing.root || '/' }); }, [listing]);
   // Entering a directory (also returning to one) starts with nothing checked and no search.
   // A search result revealed in its folder: selected, scrolled into view and highlighted once listed.
   const reveal = useRef(null);

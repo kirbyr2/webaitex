@@ -8,6 +8,7 @@ import { t } from '../i18n.js';
 import { showDialog, errorToast, toast } from '../actions.js';
 import { crumbs, isArchive, fmtSize, recordMove, recordBlocked } from './core.js';
 import { IconFolder, IconFile, IconUpload, IconChevronLeft, IconCheck } from '../components/icons.jsx';
+import { isSystemFile } from '../../shared/sysfiles.js';
 
 // ---------------------------------------------------------------------------
 // A small choice dialog (buttons), shared by extraction and moves.
@@ -183,7 +184,7 @@ export async function extractArchive(archive, dest, { deleteArchive = false } = 
 // ---------------------------------------------------------------------------
 // Moving server files.
 
-export async function moveFiles(sources, dest) {
+export async function moveFiles(sources, dest, { onMoved = null } = {}) {
   let resolution = null;
   for (;;) {
     try {
@@ -191,6 +192,7 @@ export async function moveFiles(sources, dest) {
       // Undo restores moves; a move that replaced files cannot be restored.
       if (r.replaced) recordBlocked('move-replace'); else recordMove(r.moved);
       toast(t('Moved {n} item(s)', { n: r.moved.length }));
+      if (onMoved) onMoved(r.moved);
       return true;
     } catch (e) {
       if (e.status === 409 && e.data && e.data.conflicts) {
@@ -225,8 +227,14 @@ export async function copyFiles(sources, dest) {
   }
 }
 
-/** A compact directory browser inside dialogs. `pick`: 'dir' or 'files'. */
-function MiniBrowser({ start, pick, selected, onSelect, onPath }) {
+const inside = (p, bound) => !bound || p === bound || p.startsWith(`${bound}/`);
+
+/**
+ * A compact directory browser inside dialogs. `pick`: 'dir' or 'files'.
+ * `bound`: a folder it does not leave (the open repository, whose own
+ * .webaitex-local/ and system files are not shown).
+ */
+function MiniBrowser({ start, pick, selected, onSelect, onPath, bound = null }) {
   const [listing, setListing] = useState(null);
   const [error, setError] = useState(null);
   const load = async (p) => {
@@ -237,12 +245,12 @@ function MiniBrowser({ start, pick, selected, onSelect, onPath }) {
   return (
     <div class="mini-browser">
       <div class="mini-crumbs">
-        <button class="btn icon tiny" disabled={!listing.parent} aria-label={t('Go to the parent folder')} onClick={() => load(listing.parent)}><IconChevronLeft size={14} /></button>
-        {crumbs(listing.path).map((c, i) => <span key={c.path}>{i > 1 && <span class="crumb-sep">/</span>}<button class="crumb" onClick={() => load(c.path)}>{c.name}</button></span>)}
+        <button class="btn icon tiny" disabled={!listing.parent || (bound && listing.path === bound)} aria-label={t('Go to the parent folder')} onClick={() => load(listing.parent)}><IconChevronLeft size={14} /></button>
+        {crumbs(listing.path).filter((c) => !bound || inside(c.path, bound)).map((c, i) => <span key={c.path}>{(bound ? i > 0 : i > 1) && <span class="crumb-sep">/</span>}<button class="crumb" onClick={() => load(c.path)}>{c.name}</button></span>)}
       </div>
       {error && <div class="file-banner warn small">{error}</div>}
       <div class="mini-list">
-        {listing.entries.filter((e) => pick === 'files' || e.isDir).map((e) => (
+        {listing.entries.filter((e) => (pick === 'files' || e.isDir) && (!bound || (!isSystemFile(e.name) && !(listing.path === bound && e.name === '.webaitex-local')))).map((e) => (
           <div key={e.path} class={`mini-row ${selected && selected.includes(e.path) ? 'sel' : ''}`}
             onClick={() => (e.isDir ? load(e.path) : onSelect && onSelect(e.path))}>
             {pick === 'files' && <input type="checkbox" checked={selected.includes(e.path)} onClick={(ev) => { ev.stopPropagation(); onSelect(e.path); }} aria-label={e.name} />}
@@ -262,37 +270,40 @@ function MiniBrowser({ start, pick, selected, onSelect, onPath }) {
  * choose files from another folder to move into it (Move server files…).
  * Source and destination are shown before confirming.
  */
-export function MoveDialog({ sources = null, dest = null, start, onClose, onDone, copy = false }) {
+export function MoveDialog({ sources = null, dest = null, start, onClose, onDone, copy = false, bound = null, onMoved = null }) {
   const [target, setTarget] = useState(dest || start);
   const [picked, setPicked] = useState([]);
   const [busy, setBusy] = useState(false);
   const pickFiles = !sources;
   const list = sources || picked;
   const from = list.length ? list[0].slice(0, list[0].lastIndexOf('/')) || '/' : null;
+  // A folder cannot go into itself or one of its own folders.
+  const intoItself = !pickFiles && list.some((p) => target === p || String(target).startsWith(`${p}/`));
   const confirm = async () => {
     setBusy(true);
-    const ok = copy ? await copyFiles(list, target) : await moveFiles(list, target);
+    const ok = copy ? await copyFiles(list, target) : await moveFiles(list, target, { onMoved });
     setBusy(false);
     if (ok) { if (onDone) onDone(target); onClose(); }
   };
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div class={`modal wide move-dialog ${copy ? 'copy-dialog' : ''}`} role="dialog" aria-label={copy ? t('Copy to…') : t('Move files')}>
-        <div class="modal-title">{pickFiles ? t('Move server files…') : copy ? t('Copy to…') : t('Move files')}</div>
+        <div class="modal-title">{pickFiles ? t('Move server files…') : copy ? t('Copy to…') : bound ? t('Move to…') : t('Move files')}</div>
         <p class="muted small">{pickFiles ? t('Choose files in another folder to move here.') : t('Choose the destination folder.')}</p>
         <MiniBrowser start={pickFiles ? start : target} pick={pickFiles ? 'files' : 'dir'} selected={picked}
           onSelect={(p) => setPicked((cur) => (cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p]))}
-          onPath={pickFiles ? null : setTarget} />
+          onPath={pickFiles ? null : setTarget} bound={bound} />
         <div class="move-summary small">
           <div><b>{t('Source')}</b> <code>{from || '—'}</code> {list.length > 0 && <span class="muted">({list.map((p) => p.split('/').pop()).slice(0, 6).join(', ')}{list.length > 6 ? '…' : ''})</span>}</div>
           <div><b>{t('Destination')}</b> <code data-move-dest>{target}</code></div>
+          {intoItself && <div class="warn-text" data-move-invalid>{t('A folder cannot be moved or copied into itself.')}</div>}
         </div>
         <div class="modal-actions">
           <span class="spacer" />
           <button class="btn" onClick={onClose}>{t('Cancel')}</button>
           {copy
-            ? <button class="btn primary" data-action="confirm-copy" disabled={busy || !list.length} onClick={confirm}>{t('Copy {n} item(s) here', { n: list.length })}</button>
-            : <button class="btn primary" data-action="confirm-move" disabled={busy || !list.length || from === target} onClick={confirm}>{t('Move {n} item(s) here', { n: list.length })}</button>}
+            ? <button class="btn primary" data-action="confirm-copy" disabled={busy || !list.length || intoItself} onClick={confirm}>{t('Copy {n} item(s) here', { n: list.length })}</button>
+            : <button class="btn primary" data-action="confirm-move" disabled={busy || !list.length || intoItself || list.every((p) => (p.slice(0, p.lastIndexOf('/')) || '/') === target)} onClick={confirm}>{t('Move {n} item(s) here', { n: list.length })}</button>}
         </div>
       </div>
     </div>

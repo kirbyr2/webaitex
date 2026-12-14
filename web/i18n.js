@@ -35,6 +35,26 @@ export const uiLocale = () => LOCALES[(getState().settings && getState().setting
  * "2 days ago", "4 months ago", "1 year ago"). `seconds`: under a minute counts
  * seconds instead of "just now"; `narrow`: the shortest unit names ("2h ago").
  */
+/**
+ * When a repository was last opened, for the Recent lists: "Today, 14:32",
+ * "Yesterday, 09:05", else the date and time; a dash when it is unknown.
+ */
+export function fmtOpened(ms, now = Date.now()) {
+  if (!Number.isFinite(ms) || ms <= 0) return '—';
+  const d = new Date(ms);
+  const loc = uiLocale();
+  let time;
+  try { time = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' }); } catch { time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const today = day(new Date(now));
+  const diff = Math.round((today - day(d)) / 86400000);
+  if (diff === 0) return t('Today, {time}', { time });
+  if (diff === 1) return t('Yesterday, {time}', { time });
+  let date;
+  try { date = d.toLocaleDateString(loc, { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' } : {}) }); } catch { date = d.toDateString(); }
+  return `${date}, ${time}`;
+}
+
 export function fmtAgo(ms, { now = Date.now(), seconds = false, narrow = false } = {}) {
   if (!ms) return '';
   const s = Math.max(0, Math.round((now - ms) / 1000));

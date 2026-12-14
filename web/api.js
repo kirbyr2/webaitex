@@ -79,14 +79,20 @@ export class Live {
     this.ws = null;
     this.closed = false;
     this.retry = 500;
+    // The connection as the desktop title bar shows it: idle | connecting | connected | reconnecting | disconnected.
+    this.state = 'idle';
   }
+
+  setConnState(state) { if (this.state !== state) { this.state = state; this.emit({ type: 'conn-state', state }); } }
 
   connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/ws`);
     this.ws = ws;
+    this.setConnState(this.state === 'idle' || this.state === 'connecting' ? 'connecting' : 'reconnecting');
     ws.onopen = () => {
       this.retry = 500;
+      this.setConnState('connected');
       if (this.repo) this.subscribe(this.repo, this.directoryOnly);
       this.emit({ type: 'connected' });
     };
@@ -96,6 +102,7 @@ export class Live {
       this.emit(msg);
     };
     ws.onclose = (e) => {
+      this.setConnState('disconnected');
       this.emit({ type: 'disconnected', code: e.code });
       if (e.code === 4401) { onUnauthorized(); return; }
       if (!this.closed) setTimeout(() => this.connect(), this.retry = Math.min(this.retry * 2, 10000));
@@ -109,6 +116,28 @@ export class Live {
     let timeZone;
     try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { timeZone = undefined; }
     if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ type: repo ? 'subscribe' : 'unsubscribe', repo, directoryOnly, timeZone }));
+  }
+
+  /**
+   * One ping over this WebSocket, on demand: resolves the round-trip time in
+   * ms when the pong arrives, or null (not connected, or no pong within 5 s).
+   */
+  ping(timeoutMs = 5000) {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== 1) return Promise.resolve(null);
+    if (this.pending) return this.pending;
+    const t0 = performance.now();
+    this.pending = new Promise((resolve) => {
+      let off = null;
+      const done = (v) => { clearTimeout(timer); if (off) off(); this.pending = null; resolve(v); };
+      const timer = setTimeout(() => done(null), timeoutMs);
+      off = this.on((msg) => {
+        if (msg.type === 'pong') done(Math.max(0, Math.round(performance.now() - t0)));
+        else if (msg.type === 'disconnected') done(null);
+      });
+      try { ws.send('{"type":"ping"}'); } catch { done(null); }
+    });
+    return this.pending;
   }
 
   on(fn) { this.handlers.add(fn); return () => this.handlers.delete(fn); }

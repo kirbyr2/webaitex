@@ -106,7 +106,7 @@ Die App startet diesen Server, wenn Sie ein Fenster darauf öffnen, und beendet 
 Öffnen Sie Claude Code, Codex oder einen anderen Coding-Agenten in einem Terminal auf diesem Computer und fügen Sie diesen Prompt ein (er steht auch in der App unter **Server einrichten → Auf diesem Computer**, mit **Prompt kopieren**):
 
 ```text
-Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). When you're done, tell me what to enter in the app.
+Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). Before installing the backend, check for Node.js and Git, install whichever is missing, and verify both with `node --version` and `git --version`. On macOS, if Git reports missing developer tools, follow INSTALL_AGENT.md: run `xcode-select --install`, ask me to confirm the system dialog, and continue only once `git --version` works. When you're done, tell me what to enter in the app.
 ```
 
 Der Agent installiert alles und sagt Ihnen, was Sie in der App eingeben.
@@ -152,7 +152,7 @@ Der Agent installiert den Server, das HTTPS-Zertifikat und die Passkey-Einstellu
 1. Installieren Sie die Voraussetzungen wie in Abschnitt 2 (Linux), dann:
 
    ```sh
-   git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service --auth
+   git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service
    ```
 
 2. **Eine Domain mit HTTPS, die auf dem VPS endet.** Legen Sie für Ihre Domain (zum Beispiel `latex.example.org`) einen DNS-Eintrag an, der auf den VPS zeigt. Bei Cloudflare und ähnlichen Anbietern stellen Sie ihn auf **Nur DNS**, nicht über den Proxy. Setzen Sie dann einen Reverse Proxy mit einem Let’s-Encrypt-Zertifikat vor WebAiTeX, der mit eingeschaltetem WebSocket an `127.0.0.1:9328` weiterleitet. Mit [Caddy](https://caddyserver.com/) ist das die ganze Konfiguration:

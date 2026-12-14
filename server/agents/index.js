@@ -22,6 +22,12 @@ class AgentService extends EventEmitter {
   reapIdle(maxIdleMs = 20 * 60_000) {
     const now = Date.now();
     for (const [k, e] of this.sessions) {
+      // Reload (a CLI updated): a session that was busy closes once idle; its next message resumes it on the new version.
+      if (e.reloadWhenIdle && !e.session.running && !(e.session.pendingApproval && e.session.pendingApproval())) {
+        try { e.session.close(); } catch { /* already closed */ }
+        this.sessions.delete(k);
+        continue;
+      }
       if (e.session.running || now - (e.lastActive || 0) < maxIdleMs) continue;
       try { e.session.close(); } catch { /* already closed */ }
       this.sessions.delete(k);
@@ -38,6 +44,30 @@ class AgentService extends EventEmitter {
     }
     this.emit('models', this.capabilities());
     return this.capabilities();
+  }
+
+  /**
+   * Reload (update28): the CLI was updated while WebAiTeX's processes of it
+   * still run. Codex: the shared app-server (which lists the models) restarts
+   * first. Idle sessions close now and resume from history with their next
+   * message; sessions running a task or awaiting approval switch once idle.
+   * Conversations and queues are kept.
+   */
+  async reloadCli(agent) {
+    if (agent === 'codex') await codexServer.stop();
+    for (const [k, e] of this.sessions) {
+      if (e.agent !== agent) continue;
+      const busy = e.session.running || e.session.goalActive || (e.session.pendingApproval && e.session.pendingApproval());
+      if (busy) { e.reloadWhenIdle = true; continue; }
+      try { e.session.close(); } catch { /* already closed */ }
+      this.sessions.delete(k);
+    }
+    // The reaper looks for the busy ones again soon.
+    if ([...this.sessions.values()].some((e) => e.reloadWhenIdle)) {
+      const timer = setInterval(() => { this.reapIdle(); if (![...this.sessions.values()].some((e) => e.reloadWhenIdle)) clearInterval(timer); }, 5000);
+      timer.unref();
+    }
+    return this.refreshModels(agent);
   }
 
   capabilities() {
@@ -251,6 +281,23 @@ class AgentService extends EventEmitter {
     throw new Error('Claude Code sets a goal with a /goal message');
   }
 
+  /** Native compaction of a conversation (update28): Codex thread/compact/start, Claude Code /compact. */
+  async compact({ agent, repo, sessionId, settings }) {
+    if (!sessionId) throw new Error('This conversation has no messages yet');
+    const entry = this.getSession(agent, repo, sessionId, settings);
+    entry.lastActive = Date.now();
+    const context = await entry.session.compact();
+    return { context };
+  }
+
+  /** The context usage last reported in a live conversation, or null (unavailable: no reminder). */
+  async contextUsage(agent, sessionId) {
+    const e = sessionId ? this.find(agent, sessionId) : null;
+    if (!e) return null;
+    if (e.session.context) return e.session.context;
+    return e.session.refreshContext ? e.session.refreshContext() : null;
+  }
+
   /**
    * A conversation's goal as its native record holds it: the live session's
    * state, else Codex's thread/goal/get or Claude Code's transcript.
@@ -313,7 +360,7 @@ class AgentService extends EventEmitter {
   }
 
   running(repo) {
-    return [...this.sessions.values()].filter((e) => e.session.running && (!repo || e.repo === repo)).map((e) => ({ agent: e.agent, sessionId: e.session.sessionId, task: e.task, goal: e.goal || null }));
+    return [...this.sessions.values()].filter((e) => e.session.running && (!repo || e.repo === repo)).map((e) => ({ agent: e.agent, repo: e.repo, sessionId: e.session.sessionId, task: e.task, goal: e.goal || null }));
   }
 
   async listSessions(agent, repo) {

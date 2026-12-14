@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Manage the WebAiTeX background service of the current user.
 #
-#   scripts/service.sh install [--local|--auth] [--port PORT] [--no-linger]
+#   scripts/service.sh install [--port PORT] [--no-linger]
 #                                 write the service definition, enable it and (re)start it
 #   scripts/service.sh start | stop | restart
 #   scripts/service.sh status     service manager state and `webaitex status`
@@ -11,8 +11,9 @@
 # Linux and WSL 2: a systemd user unit (~/.config/systemd/user/webaitex.service).
 # macOS: a launchd LaunchAgent (~/Library/LaunchAgents/io.github.kirbyr2.webaitex.plist).
 #
-# Without --local or --auth, `install` keeps the mode of an existing service
-# (a new service uses authenticated mode); likewise for --port.
+# A service always runs in authenticated mode (browser sign-in); local mode is
+# only for the server the desktop app starts. Without --port, `install` keeps
+# the port of an existing service.
 # The service gets this shell's PATH, so it finds node, TeX, claude and codex
 # the way this shell does: run `install` again after installing new tools.
 # Nothing is installed system-wide and no sudo is used.
@@ -135,12 +136,6 @@ service_path() {
   printf '%s' "$out"
 }
 
-existing_mode() {
-  local f; f="$(definition)"
-  [ -f "$f" ] || { echo ""; return; }
-  if grep -q -- '--local' "$f"; then echo local; else echo auth; fi
-}
-
 existing_port() {
   local f; f="$(definition)"
   [ -f "$f" ] || { echo ""; return; }
@@ -155,19 +150,15 @@ existing_port() {
 # ---------------------------------------------------------------------------
 
 cmd_install() {
-  local mode="" port="" linger=1
+  local port="" linger=1
   while [ $# -gt 0 ]; do
     case "$1" in
-      --local) mode=local ;;
-      --auth) mode=auth ;;
       --port) [ $# -ge 2 ] || die "--port needs a value"; port="$2"; shift ;;
       --no-linger) linger=0 ;;
       *) die "unknown option for install: $1" ;;
     esac
     shift
   done
-  [ -n "$mode" ] || mode="$(existing_mode)"
-  [ -n "$mode" ] || mode=auth
   [ -n "$port" ] || port="$(existing_port)"
   if [ -n "$port" ]; then
     case "$port" in *[!0-9]*) die "invalid port: $port" ;; esac
@@ -184,8 +175,6 @@ cmd_install() {
     local args="    <string>$(xml_escape "$node")</string>
     <string>$(xml_escape "$here/bin/webaitex.js")</string>
     <string>serve</string>"
-    [ "$mode" = local ] && args="$args
-    <string>--local</string>"
     [ -n "$port" ] && args="$args
     <string>--port</string>
     <string>$port</string>"
@@ -210,7 +199,9 @@ $args
     <key>HOME</key>
     <string>$(xml_escape "$HOME")</string>
     <key>LANG</key>
-    <string>$(xml_escape "${LANG:-en_US.UTF-8}")</string>$( [ -n "${WEBAITEX_CONFIG_DIR:-}" ] && printf '\n    <key>WEBAITEX_CONFIG_DIR</key>\n    <string>%s</string>' "$(xml_escape "$WEBAITEX_CONFIG_DIR")" )
+    <string>$(xml_escape "${LANG:-en_US.UTF-8}")</string>
+    <key>WEBAITEX_SERVICE</key>
+    <string>launchd</string>$( [ -n "${WEBAITEX_CONFIG_DIR:-}" ] && printf '\n    <key>WEBAITEX_CONFIG_DIR</key>\n    <string>%s</string>' "$(xml_escape "$WEBAITEX_CONFIG_DIR")" )
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -240,18 +231,18 @@ EOF
     mkdir -p "$(dirname "$unit_path")"
     local exec_start
     exec_start="$(sd_quote "$node") $(sd_quote "$here/bin/webaitex.js") serve"
-    [ "$mode" = local ] && exec_start="$exec_start --local"
     [ -n "$port" ] && exec_start="$exec_start --port $port"
     local tmp="$unit_path.tmp.$$"
     cat > "$tmp" <<EOF
 [Unit]
-Description=WebAiTeX LaTeX workbench ($mode mode)
+Description=WebAiTeX LaTeX workbench
 After=network.target
 
 [Service]
 Type=simple
 ExecStart=$exec_start
-Environment=$(sd_quote "PATH=$path_value")$( [ -n "${WEBAITEX_CONFIG_DIR:-}" ] && printf '\nEnvironment=%s' "$(sd_quote "WEBAITEX_CONFIG_DIR=$WEBAITEX_CONFIG_DIR")" )
+Environment=$(sd_quote "PATH=$path_value")
+Environment=WEBAITEX_SERVICE=systemd$( [ -n "${WEBAITEX_CONFIG_DIR:-}" ] && printf '\nEnvironment=%s' "$(sd_quote "WEBAITEX_CONFIG_DIR=$WEBAITEX_CONFIG_DIR")" )
 NoNewPrivileges=yes
 Restart=on-failure
 RestartSec=3
@@ -270,7 +261,7 @@ EOF
       fi
     fi
   fi
-  echo "Installed the WebAiTeX service ($mode mode) from $here"
+  echo "Installed the WebAiTeX service (authenticated mode) from $here"
   echo "Definition: $(definition)"
   wait_running
 }
@@ -311,10 +302,10 @@ cmd_restart() {
 cmd_status() {
   if [ ! -f "$(definition)" ]; then echo "No WebAiTeX service is installed ($(definition))."
   elif [ "$plat" = macos ]; then
-    echo "launchd: $(mac_domain)/$label  (mode: $(existing_mode))"
+    echo "launchd: $(mac_domain)/$label"
     launchctl print "$(mac_domain)/$label" 2>/dev/null | grep -E '^\s*(state|pid|last exit code) =' || echo "  not loaded"
   else
-    echo "systemd: $unit_path  (mode: $(existing_mode))"
+    echo "systemd: $unit_path"
     systemctl --user --no-pager status "$unit_name" 2>/dev/null | head -n 5 || true
   fi
   node "$here/bin/webaitex.js" status || true
