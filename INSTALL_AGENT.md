@@ -51,7 +51,7 @@ Ask before you install. Give the user the options and what each means; do not an
 | Windows | The checkout inside WSL 2 (the default distribution); the app is a Windows app | — |
 | Follow | [6C](#6c-a-server-on-this-computer) | [6A](#6a-the-service) and [6D](#6d-a-server-on-a-vps) |
 
-No service is needed on this computer: the app starts the server. Install one there only if the user wants the server running without the app (to open it in a browser, or from a phone): then follow [6A](#6a-the-service) as well, and tell the user to turn *Run this server with the app* off, since the app then finds the running service and uses it.
+No service is needed on this computer: the app starts the server. Install one there only if the user wants the server running without the app (to open it in a browser, or from a phone): then follow [6A](#6a-the-service) as well. A service runs in authenticated mode, so the user adds it to the app as **Another server** at `http://127.0.0.1:<its port>`, next to This computer on another port. The app refuses to save a server whose mode doesn't match the kind chosen for it.
 
 **Other configurations.**
 
@@ -65,7 +65,7 @@ A headless server or VPS has no desktop: the desktop app is never installed ther
 - **A VPS or a background service: authenticated mode.** A browser, phone or the desktop app signs in with a one-time code that the user approves in a terminal (`webaitex login <code>`), or with a passkey once passkeys are set up (README, *Passkeys*).
 - **A server the desktop app runs on this computer: local mode**, started by the app with `--local`. There is no sign-in, and only this computer can connect.
 
-The desktop app tells the two apart by the mode the server reports: a local-mode server is **This computer**, an authenticated-mode server is **Another server**, whatever its address (`127.0.0.1` through a tunnel included). A service always runs in authenticated mode. To use WebAiTeX from a browser or a phone on this computer, install a service and add it to the desktop app at `127.0.0.1:<its port>`: it is Another server, signs in by command approval, and runs alongside the server the app starts on another port.
+In the desktop app the user chooses the kind when adding a server, and it must match the mode the server reports: a local-mode server is **This computer**, an authenticated-mode server is **Another server**, whatever its address (`127.0.0.1` through a tunnel included). The app checks the mode before it saves the server and on every connection. A service always runs in authenticated mode. To use WebAiTeX from a browser or a phone on this computer, install a service and add it to the desktop app at `127.0.0.1:<its port>`: it is Another server, signs in by command approval, and runs alongside the server the app starts on another port.
 
 **Other choices.**
 
@@ -111,6 +111,16 @@ Use the architecture of the environment that actually runs the program. On Apple
 
 ## 3. Install the prerequisites
 
+### Check Git, Node.js and TeX first
+
+Every installation of a server, on this computer or on a VPS, checks these three **before installing the backend**, installs whatever is missing (as described below for each platform), and checks again afterwards. Don't go on until all three pass:
+
+1. **Git:** `git --version`. On macOS, when it reports missing developer tools, run `xcode-select --install`, ask the user to confirm the system dialog, and continue only once `git --version` works.
+2. **Node.js:** `node --version`, at the version in the root `package.json`'s `engines` (currently 20 or newer).
+3. **TeX:** `latexmk`, `synctex`, `kpsewhich` and the engines the user needs (at least `pdflatex`) are all found in a login shell: `$SHELL -l -i -c 'command -v latexmk synctex kpsewhich pdflatex'`. TeX is not optional. For a large installation or one that needs an administrator password (such as MacTeX), tell the user first and let them confirm.
+
+Report the versions of all three in the [final report](#11-final-report).
+
 What a server needs (the desktop app alone needs nothing):
 
 | | Server |
@@ -118,14 +128,14 @@ What a server needs (the desktop app alone needs nothing):
 | Git | yes |
 | Node.js with npm | the version in the root `package.json`'s `engines` (currently 20 or newer); the app checks it before it starts the server |
 | Python 3.9 or newer | yes (the terminal) |
-| TeX distribution | for papers |
+| TeX distribution | yes: `latexmk`, `synctex`, `kpsewhich` and at least `pdflatex` |
 | AI CLIs, bubblewrap | optional |
 | Windows | everything inside WSL 2 |
 
 Details:
 
 - **Node.js.** The current Node.js LTS release is recommended.
-- **TeX** with `latexmk`, `synctex`, `kpsewhich` and the engines the user needs (`pdflatex`, `xelatex`, `lualatex`). It is not needed for the installation itself.
+- **TeX** with `latexmk`, `synctex`, `kpsewhich` and the engines the user needs (at least `pdflatex`; `xelatex`, `lualatex` as needed). It is required: check it with Git and Node.js before installing the backend.
 - **bubblewrap** (`bwrap`, Linux and WSL only) confines Claude Code's writes to the repository.
 - **A server the app runs reads the user's login shell.** The app starts it with the `PATH` (and proxy variables) of `$SHELL -l -i` (on Windows: `bash -lic` in the default WSL distribution). So Node.js, TeX and the CLIs must be on the `PATH` of a new login shell: put nvm, Homebrew and TeX into `~/.zprofile`, `~/.bash_profile`, `~/.profile` or the shell's rc file as their installers say, then check with `$SHELL -l -i -c 'command -v node latexmk claude codex'`.
 
@@ -173,7 +183,7 @@ Another option is the official [TeX Live installer](https://tug.org/texlive/quic
 
 1. Check `git --version`. If it reports missing developer tools, run `xcode-select --install`, ask the user to confirm the system dialog that opens, wait for the installation to finish, and check `git --version` again before you continue. The Command Line Tools provide Git and Python 3.
 2. Install Node.js with [Homebrew](https://brew.sh/) (`brew install node`) or the official installer from <https://nodejs.org/>. Homebrew lives in `/opt/homebrew` on Apple Silicon and in `/usr/local` on Intel. Make sure the right `brew shellenv` runs in `~/.zprofile`, so that a login shell finds it.
-3. TeX: [MacTeX](https://tug.org/mactex/) (`brew install --cask mactex-no-gui`, which needs an administrator password and about 5 GB), or TinyTeX as above (in `~/Library/TinyTeX`). MacTeX puts its programs in `/Library/TeX/texbin` and adds it to the login shell's `PATH` (`/etc/paths.d/TeX`). A service adds that directory to WebAiTeX's `PATH`.
+3. TeX: [MacTeX](https://tug.org/mactex/) (`brew install --cask mactex-no-gui`, which needs an administrator password and about 5 GB: ask the user first), or TinyTeX as above (in `~/Library/TinyTeX`). MacTeX puts its programs in `/Library/TeX/texbin` and adds it to the login shell's `PATH` (`/etc/paths.d/TeX`). A service adds that directory to WebAiTeX's `PATH`.
 4. bubblewrap does not exist on macOS. Claude Code then runs without WebAiTeX's write confinement. Codex uses its own macOS sandbox. Tell the user about this.
 
 ### Windows
@@ -419,9 +429,9 @@ The app runs it: no service. After `scripts/install.sh` (section 6):
    `node -v` must satisfy the `engines` range of the checkout's `package.json`. If not, fix the shell's profile (section 3), not the app.
 2. Check that the checkout is complete: `bin/webaitex.js`, `node_modules/ws/package.json` and `dist/index.html` exist. The app checks the same and names the command that fixes what is missing.
 3. If a service or another program already uses port 9328, pick another port and tell the user (the app's address field).
-4. Tell the user what to enter in the app: **Add Server → This computer**, which fills in `http://127.0.0.1:9328` and *Run this server with the app* with the checkout `~/.local/share/webaitex`. On Windows the checkout is the path inside WSL (`~/.local/share/webaitex` in the default distribution).
+4. Tell the user what to enter in the app: **Add Server → This computer**, which fills in `http://127.0.0.1:9328` and *Run this server with the app* with the checkout `~/.local/share/webaitex`. On Windows the checkout is the path inside WSL (`~/.local/share/webaitex` in the default distribution). When the user clicks **Add Server**, the app starts the server, checks that it reports local mode, and only then saves it.
 
-The app starts the server with `--local` when a window connects to it, with the login shell's `PATH` and proxy variables, and stops it 30 seconds after its last window closes, or when the app quits. If a server already answers at that address (a service), the app uses it and never stops it. **Help → Show Server Log** opens the log of a server the app started (`~/.config/webaitex-desktop/servers/<id>/backend.log`).
+The app starts the server with `--local` when a window connects to it, with the login shell's `PATH` and proxy variables, and stops it 30 seconds after its last window closes, or when the app quits. If a local-mode server already answers at that address (started some other way), the app uses it and never stops it; a service, which runs in authenticated mode, is Another server instead. **Help → Show Server Log** opens the log of a server the app started (`~/.config/webaitex-desktop/servers/<id>/backend.log`).
 
 ### 6D. A server on a VPS
 
@@ -593,7 +603,8 @@ Repositories keep WebAiTeX's state in `.webaitex-local/`, which Git ignores. Rem
 
 Finish with a short report to the user that covers:
 
-- **What you installed:** a server on this computer, a server on a VPS, a service, the desktop app; the platform, the architecture, and the Node.js version and its path.
+- **What you installed:** a server on this computer, a server on a VPS, a service, the desktop app; the platform and the architecture.
+- **Git, Node.js and TeX:** the version of each, checked after the installation: `git --version`, `node --version` (and its path), and `latexmk -v` with `pdflatex --version` (the first line of each), with the TeX distribution and its bin directory.
 - **Components:** what you installed or reused (TeX distribution and its bin directory, Claude Code, Codex, bubblewrap, a reverse proxy) and where.
 - **Running it:** for a service, the service manager, the definition file, and the commands to start, stop, restart and view logs; for a server the app runs, that the app starts and stops it.
 - **Proxy:** the proxy configuration, without secrets.

@@ -7,7 +7,7 @@ import { onFileEdit, holdFile, releaseHold } from './edithistory.js';
 import { loadDocument, renderRegion } from './pdf/pdf.js';
 import { noteBounds, noteColor } from './pdf/PdfViewer.jsx';
 import { locatePoint } from '../shared/texquote.js';
-import { noteSourceQuote } from '../shared/mathquote.js';
+import { noteSourceQuote, isBeamerSource, frameAt } from '../shared/mathquote.js';
 import { followEdit } from '../shared/notefollow.js';
 import { uuid, noteQuoteAs, isMarkdownRect } from '../shared/draftmodel.js';
 import { viewerApis, previewApis } from './panes.js';
@@ -18,6 +18,22 @@ async function reverse(repo, root, pt) {
     const r = await api.post('/api/paper/reverse', { repo, root, page: pt.page, x: pt.x, y: pt.y });
     return r.found ? r : { error: r.reason };
   } catch (e) { return { error: e.message }; }
+}
+
+/**
+ * Whether a paper is a Beamer document (its root's class is beamer): its
+ * Notes quote only the PDF text or a screenshot (update29). Read once per
+ * root and page load.
+ */
+const beamerRoots = new Map(); // repo\nroot -> Promise<boolean>
+function isBeamerPaper(repo, root) {
+  const k = `${repo}\n${root}`;
+  if (!beamerRoots.has(k)) {
+    beamerRoots.set(k, api.post('/api/paper/snippet', { repo, file: root, from: 1, to: 400, context: 0 })
+      .then((sn) => isBeamerSource((sn.lines || []).join('\n')))
+      .catch(() => { beamerRoots.delete(k); return false; }));
+  }
+  return beamerRoots.get(k);
 }
 
 const STRUCTURAL = /^\s*(?:(?:\\(?:begin|end)\{(?!equation|align|gather|multline|flalign|eqnarray|displaymath|math)[^}]*\}(?:\[[^\]]*\])?|\\label\{[^}]*\})\s*)+(?:%.*)?$/;
@@ -51,6 +67,9 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
     return id;
   }
   const repo = getState().repo.path;
+  if (info.kind === 'text' || info.kind === 'rect') {
+    if (await isBeamerPaper(repo, tab.root)) { await beamerNote(id, info, repo, tab.root, saveMapping); return id; }
+  }
   const [a, b] = await Promise.all([reverse(repo, tab.root, info.startPoint), reverse(repo, tab.root, info.endPoint)]);
   let okA = a && a.found ? a : null;
   let okB = b && b.found ? b : null;
@@ -105,14 +124,12 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
   const patch = { mapping: false, source: { file, startLine, endLine }, sourceWritable: writable, texSource: null, texRange: null };
   if (info.kind === 'rect' || info.kind === 'text') {
     // The quotation is the TeX source of the selected words (shared/texquote.js);
-    // a Beamer frame is searched for them, and displayed math is quoted as Code
-    // only when exactly the selection is found (shared/mathquote.js, update28).
+    // displayed math is quoted as Code only when exactly the selection is found
+    // (shared/mathquote.js, update28).
     try {
       const sn = await api.post('/api/paper/snippet', { repo, file, from: startLine, to: endLine, context: 1e7 });
       const q = noteSourceQuote({ file, lines: sn.lines, base: sn.from, from: startLine, to: endLine, quote: info.quote || '', rect: info.kind === 'rect' });
-      if (q && q.imprecise) {
-        patch.sourceError = t('SyncTeX only located the slide (its frame), not the selection, so Code is off. The PDF text and Screenshot still work.');
-      } else if (q) {
+      if (q) {
         patch.texSource = q.texSource;
         patch.source = { file, startLine: q.startLine, endLine: q.endLine };
         patch.quoteDefault = q.quoteDefault === 'pdf' ? 'pdf' : null;
@@ -133,6 +150,29 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
   saveMapping(patch);
   await refreshCapture(id, info.rect);
   return id;
+}
+
+/**
+ * A text or rectangle Note on a Beamer slide (update29): PDF or Screenshot
+ * only, no source quote. SyncTeX still names the slide's frame, whose lines
+ * (\begin{frame} to \end{frame}) go into the message's location with the
+ * page; a [fragile] frame, which SyncTeX places in the build's .vrb file,
+ * has the page only.
+ */
+async function beamerNote(id, info, repo, root, saveMapping) {
+  const patch = { mapping: false, beamer: true, quoteDefault: 'pdf', source: null, texSource: null, texRange: null, sourceError: null };
+  try {
+    const pts = [info.startPoint, info.endPoint, ...(info.samples || [])].filter(Boolean);
+    const hits = (await Promise.all(pts.slice(0, 6).map((p) => reverse(repo, root, p)))).filter((r) => r && r.found && !/\.vrb$/i.test(r.file));
+    const hit = hits[0];
+    if (hit) {
+      const sn = await api.post('/api/paper/snippet', { repo, file: hit.file, from: hit.line, to: hit.line, context: 1e7 });
+      const fr = frameAt(sn.lines, sn.from, hit.line, hit.line);
+      if (fr) patch.frame = { file: hit.file, startLine: fr.from, endLine: fr.to };
+    }
+  } catch { /* the page only */ }
+  saveMapping(patch);
+  await refreshCapture(id, info.rect);
 }
 
 // ---------------------------------------------------------------------------

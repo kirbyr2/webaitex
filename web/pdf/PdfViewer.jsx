@@ -1,7 +1,7 @@
 // PDF viewer built on pdf.js: lazy page rendering, text layer, selection and
 // rectangle tools, note anchors, highlights, zoom and position preservation.
 import { toggleElementSelection } from '../drafts.js';
-import { isMac } from '../prefs.js';
+import { isMac, gesturesEnabled } from '../prefs.js';
 import { getState } from '../store.js';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { handledRequests } from '../readpos.js';
@@ -12,7 +12,8 @@ import { rectangleHandle, dragRectangle } from './rectangle.js';
 import { followTrim, pageBox, dragEdge, withMargins, marginsRecord, shouldAutoAlign } from './trim.js';
 import { hintAt, clearHint } from '../hint.js';
 import { t } from '../i18n.js';
-import { usePreviewGestures, usePopupDismissOnPress } from '../gestures.js';
+import { usePreviewGestures, usePopupDismissOnPress, heldGestureMode, gestureKeyOf, gestureModeForKey } from '../gestures.js';
+import { edgeHit } from './edgehit.js';
 import { useNoTouchPan } from '../touchpan.js';
 
 const GUTTER = 44; // left margin for note markers
@@ -28,6 +29,7 @@ export function rotationTransform(rot, w, h) {
   return undefined;
 }
 import { NotePopup } from '../components/NotePopup.jsx';
+import { pinchAt, pinchTransform, zoomed, MIN_ZOOM, MAX_ZOOM } from './pinch.js';
 /** Page point (unrotated, y down) → display point in the rotated box. */
 export function toDisplay(rot, size, x, y) {
   if (rot === 90) return { x: size.h - y, y: x };
@@ -657,7 +659,7 @@ export function PdfViewer({
       e.preventDefault();
       const hit = pointFromClient(e.clientX, e.clientY);
       const factor = Math.exp(-e.deltaY * 0.0025);
-      const next = Math.min(6, Math.max(0.25, scale * factor));
+      const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale * factor));
       if (hit) {
         const rect = el.getBoundingClientRect();
         anchorRef.current = { page: hit.page, point: { x: hit.x, y: hit.y, offsetY: e.clientY - rect.top, offsetX: e.clientX - rect.left } };
@@ -666,6 +668,62 @@ export function PdfViewer({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
+  }, [scale, onZoom, sizes, layoutKey]);
+
+  // Two fingers on the PDF (phones, update29): pinch zooms around their
+  // midpoint, moving them scrolls; the page itself never zooms (mobile/viewport.js).
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !onZoom) return undefined;
+    let g = null;
+    const pts = (tl) => [{ x: tl[0].clientX, y: tl[0].clientY }, { x: tl[1].clientX, y: tl[1].clientY }];
+    const reset = () => { if (g && g.pages) { g.pages.style.transform = ''; g.pages.style.transformOrigin = ''; } g = null; };
+    const start = (e) => {
+      if (e.touches.length !== 2) { if (e.touches.length > 2) reset(); return; }
+      const pages = el.querySelector('.pdf-pages');
+      if (!pages) return;
+      // A second finger ends what the first one began (a selection, a rectangle).
+      mouseRef.current = null;
+      setDrag(null);
+      window.getSelection()?.removeAllRanges();
+      const p0 = pts(e.touches);
+      const m0 = { x: (p0[0].x + p0[1].x) / 2, y: (p0[0].y + p0[1].y) / 2 };
+      g = { start: p0, pages, pagesRect: pages.getBoundingClientRect(), rect: el.getBoundingClientRect(), hit: pointFromClient(m0.x, m0.y), sl: el.scrollLeft, st: el.scrollTop, now: null, scale };
+    };
+    const move = (e) => {
+      if (!g || e.touches.length !== 2) return;
+      if (e.cancelable) e.preventDefault();
+      g.now = pinchAt(g.start, pts(e.touches), g.scale);
+      const tf = pinchTransform(g.now, g.pagesRect);
+      g.pages.style.transformOrigin = tf.origin;
+      g.pages.style.transform = tf.transform;
+    };
+    const end = (e) => {
+      if (!g || e.touches.length >= 2) return;
+      const { now, hit, rect, sl, st } = g;
+      reset();
+      if (!now) return;
+      if (!zoomed(now)) {
+        // Two fingers moved together: a scroll.
+        el.scrollLeft = sl - now.dx;
+        el.scrollTop = st - now.dy;
+        return;
+      }
+      // The content under the fingers at the start stays under them where they were released.
+      if (hit) anchorRef.current = { page: hit.page, point: { x: hit.x, y: hit.y, offsetY: now.mid.y - rect.top, offsetX: now.mid.x - rect.left } };
+      onZoom(now.next);
+    };
+    el.addEventListener('touchstart', start, { passive: true });
+    el.addEventListener('touchmove', move, { passive: false });
+    el.addEventListener('touchend', end, { passive: true });
+    el.addEventListener('touchcancel', end, { passive: true });
+    return () => {
+      reset();
+      el.removeEventListener('touchstart', start);
+      el.removeEventListener('touchmove', move);
+      el.removeEventListener('touchend', end);
+      el.removeEventListener('touchcancel', end);
+    };
   }, [scale, onZoom, sizes, layoutKey]);
 
   function pageElAt(clientX, clientY) {
@@ -1096,23 +1154,43 @@ export function PdfViewer({
     const key = (g, s) => ((s === 'left') !== (model.twoside && g === 1) ? 'l' : 'r');
     return key(groupOf(d.page - 1), d.side) === key(groupOf(i), side);
   };
-  /** The page edge at a client point: { page, side, el } or null. */
+  /**
+   * The page edge at a client point: { page, side, el } or null. In Text Note
+   * and Rectangle Note modes (update29) the area is smaller: a break only
+   * about 2 px around the line in the middle of the gap, a side only about
+   * 3 px outside the page, so a drag on the page's first line is a Note.
+   */
   function edgeAt(clientX, clientY, touch = false) {
     if (!model || !scrollRef.current) return null;
-    const out = touch ? 14 : 6, inn = touch ? 10 : 4, gap = PAGE_GAP / 2 + 1;
+    const narrow = !touch && tool !== 'normal';
     for (const el of scrollRef.current.querySelectorAll('.pdf-page.trimmed')) {
-      const r = el.getBoundingClientRect();
-      if (clientX < r.left - out || clientX > r.right + out || clientY < r.top - gap || clientY > r.bottom + gap) continue;
-      const page = Number(el.dataset.page);
-      if (clientY <= r.top + inn) return { page, side: 'top', el };
-      if (clientY >= r.bottom - inn) return { page, side: 'bottom', el };
-      if (rot !== 0) return null;
-      if (clientX <= r.left + inn) return { page, side: 'left', el };
-      if (clientX >= r.right - inn) return { page, side: 'right', el };
-      return null;
+      const side = edgeHit(el.getBoundingClientRect(), clientX, clientY, { touch, narrow, gap: PAGE_GAP, sides: rot === 0 });
+      if (side === undefined) continue;
+      if (!side) return null;
+      return { page: Number(el.dataset.page), side, el };
     }
     return null;
   }
+  /** A margin drag given up for a Note gesture: the margins as before, nothing saved. */
+  function cancelEdgeDrag() {
+    const d = edgeDrag.current;
+    if (!d) return;
+    edgeDrag.current = null;
+    clearTimeout(d.timer);
+    scrollRef.current?.classList.remove('edge-dragging');
+    setDragModel(null);
+  }
+  // A gesture key pressed during a margin drag (Pointer mode): the margin goes
+  // back and the gesture (web/gestures.js) previews from the original press.
+  useEffect(() => {
+    const kd = (e) => {
+      const d = edgeDrag.current;
+      if (!d || d.touch || tool !== 'normal' || !gesturesEnabled()) return;
+      if (gestureModeForKey(gestureKeyOf(e))) cancelEdgeDrag();
+    };
+    window.addEventListener('keydown', kd, true);
+    return () => window.removeEventListener('keydown', kd, true);
+  }, [tool]);
   /** Show (or hide again) what a page break hides: page p's foot and the next page's head. */
   function toggleBreak(page, side) {
     const [a, b] = side === 'top' ? [page - 1, page] : [page, page + 1];
@@ -1285,7 +1363,9 @@ export function PdfViewer({
     if (e.button !== 0 || !e.isPrimary || e.target.closest('.pdf-marker, .note-popup')) return;
     // macOS Control-click is a secondary click, not inverse SyncTeX.
     if (e.ctrlKey && !e.metaKey && /Mac/.test(navigator.platform)) return;
-    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && edgePress(e)) return;
+    // A drag with a Note gesture key held is only the gesture, also on a page break or edge (update29).
+    const gestureHeld = tool === 'normal' && gesturesEnabled() && !!heldGestureMode(e);
+    if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && !gestureHeld && edgePress(e)) return;
     const rectTool = tool === 'rect' && !(e.ctrlKey || e.metaKey);
     // The selected rectangle's edges and corners resize it whatever tool is active.
     if (!rectTool && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {

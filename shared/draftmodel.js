@@ -37,7 +37,8 @@ export function uuid() {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-export const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/bmp': 'bmp', 'image/avif': 'avif' };
+// The image formats an attachment is stored in: those agents read (HEIC/HEIF is converted to JPEG first, update29).
+export const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 export const extForMime = (mime) => IMAGE_EXT[String(mime || '').toLowerCase()] || null;
 
 /** A store with one empty draft. */

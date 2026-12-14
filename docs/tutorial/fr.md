@@ -90,7 +90,8 @@ En mode **Relecture**, **Autres modifications** présente toutes les modificatio
 - **Pendant qu’un agent travaille :** **Envoyer** (ou Entrée) met le message en file : il apparaît au-dessus de la zone de saisie comme **En file**, et la zone se vide. Quand la réponse se termine, les messages en file partent dans l’ordre, un par tour. **Orienter** livre aussitôt un message en file à la réponse en cours, pour que l’agent l’utilise en continuant son travail.
 - **Touches de la zone de saisie :** **↑** dans la zone vide rappelle votre dernière invite de cette conversation pour la modifier. Une suggestion de message suivant, en gris clair, ne s’accepte qu’avec **Tab** ; un clic dessus place simplement le curseur pour taper ou coller.
 - **Nouveau dépôt avec un agent :** ouvrir Codex ou Claude Code depuis l’écran **Dépôts**, ou **Créer avec un agent**, remplit la zone de saisie avec une demande modifiable qui contient les modèles `.gitignore` et `.latexmkrc`. Rien n’est envoyé avant que vous appuyiez sur **Envoyer**.
-- **Historique :** ouvrez le titre de la conversation, puis clic droit sur une ligne pour **Épingler**, **Renommer**, **Copier la commande de reprise**, **Ouvrir le dépôt correspondant** ou **Masquer la conversation**. **Masquées** liste les conversations masquées avec **Restaurer**.
+- **Onglets de conversation :** les conversations ouvertes sont des onglets en haut du panneau de l’agent ; double-clic ou **F2** pour renommer, clic droit pour le même menu que l’historique, et **＋** démarre une nouvelle conversation, dont la page vide liste l’historique récent.
+- **Historique :** sur la page d’une nouvelle conversation, clic droit sur une ligne pour **Épingler**, **Renommer**, **Copier la commande de reprise**, **Ouvrir le dépôt correspondant** ou **Masquer la conversation**. **Masquées** liste les conversations masquées avec **Restaurer**.
 - **Télécharger un fichier :** clic droit dessus dans l’arborescence, puis **Télécharger sur l’appareil**. Le menu **…** d’un document ouvert propose **Télécharger la source** et **Télécharger le PDF**.
 - **Disposition de la barre :** faites glisser une icône pour la réordonner, ou déposez-la sur **Masquer de la barre**. Clic droit sur la rangée d’icônes pour **Disposition des icônes du panneau**.
 
@@ -109,6 +110,7 @@ En mode **Relecture**, **Autres modifications** présente toutes les modificatio
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | Un mot d’une citation de Note ayant le focus | Modifier le code sur place à ce mot (comme un clic droit dessus) |
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | Le mot sous le pointeur dans une citation de Note | Modifier le code sur place à ce mot, même si la zone de saisie a le focus |
 | ⌘⌃A / ⌘⌃S (Cmd+Control+A / S) | Alt+Maj+A / S | Onglets de documents, ou onglets de brouillons quand le panneau de l’agent a le focus | Onglet précédent / suivant |
+| ⌘⌃⌥A / ⌘⌃⌥S (Cmd+Control+Option+A / S) | Alt+Maj+1 / 2 | Panneau de l’agent | Onglet de conversation précédent / suivant (aussi Ctrl+Tab / Ctrl+Maj+Tab quand la conversation a le focus) |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V (Cmd+Control+X / C / V) | Alt+Maj+X / C / V | Onglets TeX, Markdown et HTML | Afficher la source / l’aperçu / la vue fractionnée |
 | ⌘⌃Z (Cmd+Control+Z) | Alt+Maj+Z | Historique du chat et lecteurs de documents | Échanger avec la position de retour |
 | ⌘⌃E (Cmd+Control+E) | Alt+Maj+E | Espace des documents | Activer / quitter le plein écran du document |

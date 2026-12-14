@@ -31,6 +31,8 @@ import { Toolbar, SplitBody } from './DocToolbar.jsx';
 import { DocFind } from './DocFind.jsx';
 import { lastZone } from '../focuszone.js';
 import { toggleElementSelection } from '../drafts.js';
+import { NoteMarks, sourceNotesOf } from './NoteMarks.jsx';
+import { markerStacks } from '../notemarks.js';
 import { isMac, keyLabel, keyBinding } from '../prefs.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
 import { agentName } from '../agentnames.js';
@@ -84,6 +86,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const programmatic = useRef(0);
   const [drag, setDrag] = useState(null);
   const [geom, setGeom] = useState(null);
+  const [others, setOthers] = useState([]); // [{ note, box }]: the other Notes of this file (update29)
   const [flash, setFlash] = useState(null);
   // The return position (per tab, see returnpos.js): { top } before the last internal-link jump.
   const saved = useReturn(tab.id);
@@ -162,35 +165,56 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     return near && near.el;
   };
 
-  // Geometry of the active note in client-independent content coordinates.
-  useLayoutEffect(() => {
-    if (!active || !docRef.current) { setGeom(null); if (window.CSS && CSS.highlights) CSS.highlights.delete('md-note'); return; }
-    const p = active.preview;
+  // Geometry of a Note in client-independent content coordinates: { box, range }.
+  const noteGeom = (n) => {
+    const p = n.preview;
     let box = null;
+    let r = null;
     if (p && p.sel) {
-      const r = domRange(docRef.current, p.sel);
+      r = domRange(docRef.current, p.sel);
       if (r) {
-        if (window.CSS && CSS.highlights && window.Highlight) CSS.highlights.set('md-note', new Highlight(r));
         const b = r.getBoundingClientRect();
         const o = docRef.current.getBoundingClientRect();
         box = { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, w: b.width / zoom, h: b.height / zoom };
       }
-    } else if (window.CSS && CSS.highlights) CSS.highlights.delete('md-note');
+    }
     if (p && p.rect) box = p.rect;
     if (p && p.caret) box = { x: p.caret.x - 1, y: p.caret.y, w: 2, h: p.caret.h };
-    if (!box) {
+    if (!box && n.source) {
       // Notes written in the source pane: mark the blocks of their lines.
-      const els = leafBlocks(docRef.current).filter((el) => { const g = range(el); return g.end >= active.source.startLine && g.start <= active.source.endLine; });
+      const els = leafBlocks(docRef.current).filter((el) => { const g = range(el); return g.end >= n.source.startLine && g.start <= n.source.endLine; });
       if (els.length) {
         const o = docRef.current.getBoundingClientRect();
         const rs = els.map((el) => el.getBoundingClientRect());
-        const top = Math.min(...rs.map((r) => r.top)); const bottom = Math.max(...rs.map((r) => r.bottom));
+        const top = Math.min(...rs.map((x) => x.top)); const bottom = Math.max(...rs.map((x) => x.bottom));
         box = { x: 0, y: (top - o.top) / zoom - 2, w: docRef.current.offsetWidth / zoom, h: (bottom - top) / zoom + 4, lines: true };
       }
     }
-    setGeom(box);
-  }, [active && active.id, active && JSON.stringify(active.preview), active && active.source && active.source.startLine, html, zoom]);
-  useEffect(() => () => { if (window.CSS && CSS.highlights) CSS.highlights.delete('md-note'); }, []);
+    return { box, range: r };
+  };
+  // Every Note of this file (update29): the current one as before, the others lighter.
+  const fileNotes = numbered.filter((n) => n.origin === 'source' && n.source?.file === tab.path);
+  const marksKey = JSON.stringify([activeId, fileNotes.map((n) => [n.id, n.num, n.preview, n.source && n.source.startLine, n.source && n.source.endLine])]);
+  useLayoutEffect(() => {
+    const hl = window.CSS && CSS.highlights && window.Highlight ? CSS.highlights : null;
+    if (!docRef.current) { setGeom(null); setOthers([]); if (hl) { hl.delete('md-note'); hl.delete('md-note-dim'); } return; }
+    const rest = [];
+    const dim = [];
+    let mine = null;
+    for (const n of fileNotes) {
+      const g = noteGeom(n);
+      if (n.id === (active && active.id)) { mine = g; continue; }
+      if (g.range) dim.push(g.range);
+      if (g.box) rest.push({ note: n, box: g.box });
+    }
+    if (hl) {
+      if (mine && mine.range) hl.set('md-note', new Highlight(mine.range)); else hl.delete('md-note');
+      if (dim.length) hl.set('md-note-dim', new Highlight(...dim)); else hl.delete('md-note-dim');
+    }
+    setGeom(mine ? mine.box : null);
+    setOthers(rest);
+  }, [marksKey, html, zoom]);
+  useEffect(() => () => { if (window.CSS && CSS.highlights) { CSS.highlights.delete('md-note'); CSS.highlights.delete('md-note-dim'); } }, []);
 
   // Reading position: saved about 150 ms after scrolling stops (the workspace
   // save follows 500 ms later); restored once the document has laid out,
@@ -659,6 +683,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const onLinkOut = (e) => { if (e.target.closest && e.target.closest('a')) hideLinkPreview(); };
 
   const shown = active && geom;
+  const stacks = markerStacks([...(shown ? [{ id: active.id, y: geom.y * zoom }] : []), ...others.map((o) => ({ id: o.note.id, y: o.box.y * zoom }))]);
   return (
     <div class={`md-preview tool-${tool}`} data-find-pane="preview">
       <div class="md-scroll" ref={scrollRef} tabIndex={0}
@@ -673,7 +698,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
             {shown && geom.lines && <div class="md-note-lines" style={{ top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num) }} />}
             {shown && active.preview?.rect && <div class="md-note-rect" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, width: `${geom.w * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num), background: `${noteColor(active.num)}22` }} />}
             {shown && active.preview?.caret && <div class="md-note-caret" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, background: noteColor(active.num) }} />}
-            {shown && <button class="md-marker" data-note-id={active.id} style={{ top: `${geom.y * zoom}px`, background: noteColor(active.num) }}
+            <NoteMarks items={others} zoom={zoom} stacks={stacks} />
+            {shown && <button class="md-marker" data-note-id={active.id} style={{ top: `${geom.y * zoom}px`, background: noteColor(active.num), '--stack': stacks.get(active.id) || 0 }}
               onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) e.stopPropagation(); }}
               onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { toggleElementSelection(active.id, { enter: true }); return; } setState({ popupNoteId: active.id }); }}>{active.num}</button>}
             {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}
@@ -706,7 +732,7 @@ function MdSource({ tab, onText, onUserScroll }) {
   const assist = useMemo(() => ({ kind: 'markdown', repo: repoPath, file: tab.path }), [repoPath, tab.path]);
   return (
     <div class="tex-pane md-source" data-tab={tab.id} data-find-pane="source">
-      <TextFilePane key={tab.path} path={tab.path} sourceTools={tab} sourceAnchor={current?.source} assist={assist}
+      <TextFilePane key={tab.path} path={tab.path} sourceTools={tab} sourceAnchor={current?.source} sourceNotes={sourceNotesOf(notes, tab.path, activeId)} assist={assist}
         onSourceNote={noteMode ? (info, writable) => createSourceNote(tab, tab.path, info, writable) : null}
         onGestureNote={!noteMode ? (info, writable) => createSourceNote(tab, tab.path, info, writable) : null}
         onFontSize={(texFontSize) => updateTab(tab.id, { texFontSize })} apiRef={apiRef}

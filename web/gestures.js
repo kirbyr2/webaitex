@@ -32,6 +32,33 @@ function overPdfLink(e) {
 
 export const DRAG_THRESHOLD = 5;
 
+// The gesture keys held anywhere in the window (update29: a PDF margin drag
+// gives way to a Note gesture, so the reader asks which keys are down).
+const heldKeys = new Set();
+/** The Note gesture a key starts ('text', 'rect') under the current settings, or null. */
+export function gestureModeForKey(k) {
+  if (!k) return null;
+  const b = gestureBindings('preview');
+  if (b.previewText.key === k) return 'text';
+  if (b.previewRect.key === k) return 'rect';
+  return null;
+}
+/** The gesture key of a key event ('Space', 'Shift', 'Alt') or null. */
+export const gestureKeyOf = (e) => keyOf(e);
+/** The Note gesture a held key (or the event's Shift / Alt) stands for now, or null. */
+export function heldGestureMode(e = null) {
+  const keys = new Set(heldKeys);
+  if (e && e.shiftKey) keys.add('Shift');
+  if (e && e.altKey) keys.add('Alt');
+  for (const k of keys) { const m = gestureModeForKey(k); if (m) return m; }
+  return null;
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', (e) => { const k = keyOf(e); if (k) heldKeys.add(k); }, true);
+  window.addEventListener('keyup', (e) => { const k = keyOf(e); if (k) heldKeys.delete(k); }, true);
+  window.addEventListener('blur', () => heldKeys.clear());
+}
+
 const BUTTON = { 0: 'left', 1: 'middle', 2: 'right' };
 const keyOf = (e) => (e.key === ' ' || e.code === 'Space' ? 'Space' : e.key === 'Shift' ? 'Shift' : e.key === 'Alt' ? 'Alt' : null);
 const editable = (el) => !!(el && el.closest && el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], .cm-editor'));

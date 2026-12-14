@@ -90,7 +90,8 @@ Im Modus **Prüfen** listet **Weitere Änderungen** alle Änderungen der Runde a
 - **Während ein Agent arbeitet:** **Senden** (oder Enter) reiht die Nachricht ein: Sie erscheint über dem Eingabefeld als **In Warteschlange**, und das Feld wird geleert. Ist die Antwort fertig, werden die eingereihten Nachrichten der Reihe nach gesendet, eine pro Runde. **Steuern** liefert eine eingereihte Nachricht sofort an die laufende Antwort, sodass der Agent sie beim Weiterarbeiten nutzen kann.
 - **Tasten im Eingabefeld:** **↑** im leeren Eingabefeld holt Ihre letzte Eingabe dieser Unterhaltung zum Bearbeiten zurück. Ein blass angezeigter Vorschlag für die nächste Nachricht wird nur mit **Tab** übernommen; ein Klick darauf setzt nur den Cursor, sodass Sie tippen oder einfügen können.
 - **Neues Repository mit einem Agenten:** Öffnen Sie Codex oder Claude Code im Bildschirm **Repositorys** oder über **Mit einem Agenten erstellen**, enthält das Eingabefeld eine bearbeitbare Anfrage mit den Vorlagen `.gitignore` und `.latexmkrc`. Gesendet wird erst, wenn Sie **Senden** drücken.
-- **Verlauf:** Öffnen Sie den Titel der Unterhaltung und klicken Sie mit rechts auf eine Zeile für **Anheften**, **Umbenennen**, **Terminal-Fortsetzungsbefehl kopieren**, **Zugehöriges Repository öffnen** oder **Unterhaltung ausblenden**. **Ausgeblendet** listet ausgeblendete Unterhaltungen mit **Wiederherstellen**.
+- **Unterhaltungs-Tabs:** Offene Unterhaltungen sind Tabs oben im Agentenbereich; Doppelklick oder **F2** benennt um, ein Rechtsklick öffnet dasselbe Menü wie der Verlauf, und **＋** beginnt eine neue Unterhaltung, deren leere Seite den letzten Chatverlauf listet.
+- **Verlauf:** Klicken Sie auf der Seite einer neuen Unterhaltung mit rechts auf eine Zeile für **Anheften**, **Umbenennen**, **Terminal-Fortsetzungsbefehl kopieren**, **Zugehöriges Repository öffnen** oder **Unterhaltung ausblenden**. **Ausgeblendet** listet ausgeblendete Unterhaltungen mit **Wiederherstellen**.
 - **Datei herunterladen:** Rechtsklick im Dateibaum, dann **Auf das Gerät herunterladen**. Das **…**-Menü eines geöffneten Dokuments bietet **Quelltext herunterladen** und **PDF herunterladen**.
 - **Layout der Werkzeugleiste:** Ein Symbol der Seitenleiste ziehen, um es umzuordnen, oder auf **Aus Leiste ausblenden** ablegen. Rechtsklick auf die Symbolleiste öffnet **Layout der Bereichssymbole**.
 
@@ -109,6 +110,7 @@ Im Modus **Prüfen** listet **Weitere Änderungen** alle Änderungen der Runde a
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | Ein fokussiertes Wort eines Notiz-Zitats | Den Code an diesem Wort direkt bearbeiten (wie Rechtsklick darauf) |
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | Das Wort unter dem Zeiger in einem Notiz-Zitat | Den Code an diesem Wort direkt bearbeiten, auch wenn das Eingabefeld den Fokus hat |
 | ⌘⌃A / ⌘⌃S (Cmd+Control+A / S) | Alt+Shift+A / S | Dokument-Tabs, oder Entwurfs-Tabs, wenn der Agentenbereich den Fokus hat | Vorheriger / nächster Tab |
+| ⌘⌃⌥A / ⌘⌃⌥S (Cmd+Control+Option+A / S) | Alt+Shift+1 / 2 | Agentenbereich | Vorheriger / nächster Unterhaltungs-Tab (auch Strg+Tab / Strg+Shift+Tab, wenn die Unterhaltung den Fokus hat) |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V (Cmd+Control+X / C / V) | Alt+Shift+X / C / V | TeX-, Markdown- und HTML-Tabs | Quelltext / Vorschau / geteilte Ansicht zeigen |
 | ⌘⌃Z (Cmd+Control+Z) | Alt+Shift+Z | Chatverlauf und Dokument-Reader | Mit der Rückkehrposition tauschen |
 | ⌘⌃E (Cmd+Control+E) | Alt+Shift+E | Dokumentbereich | Dokument-Vollbild ein/aus |

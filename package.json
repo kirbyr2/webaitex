@@ -1,6 +1,6 @@
 {
   "name": "webaitex",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "private": true,
   "description": "PDF-first LaTeX workbench for mathematics researchers, with native Codex and Claude Code agents",
   "license": "MIT",
@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@simplewebauthn/server": "13.3.3",
+    "heic-convert": "2.1.0",
     "ws": "^8.23.0"
   },
   "devDependencies": {

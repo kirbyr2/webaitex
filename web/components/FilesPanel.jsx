@@ -1,12 +1,13 @@
 // Files: the repository file tree (the browser before a repository is open
 // is web/repository-browser/).
+import { askBeforeConfigDelete } from './ConfigDelete.jsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { uploadAll, MoveDialog } from '../repository-browser/transfer.jsx';
 import { downloadPaths } from '../repository-browser/core.js';
 import { isSystemFile } from '../../shared/sysfiles.js';
-import { TREE_MOVE_MIME, dragGroup, startTreeDrag, endTreeDrag, treeDropProps, topLevel, afterTreeMove } from '../treemove.js';
+import { TREE_MOVE_MIME, dragGroup, startTreeDrag, endTreeDrag, treeDropProps, topLevel, afterTreeMove, dropTargetOf, dropVerdict, draggedPaths, moveTreeEntries, ours as treeDrag } from '../treemove.js';
 import { fmtTime, useSortRule, sortEntries, sortLabel, openSortMenu } from '../repository-browser/core.js';
 import { openShareDialog } from './ShareDialog.jsx';
 import { rootCheck, linkItems, rootState, outsideTip } from '../links.js';
@@ -71,6 +72,9 @@ function TreeDir({ dir, depth, version }) {
   const repo = useStore((s) => s.repo);
   const picked = useStore((s) => s.treePicked || []);
   const isPicked = (p) => picked.some((x) => x.path === p);
+  // The rows being dragged fade (update29).
+  const dragging = useStore((s) => s.treeDragging || null);
+  const isDragged = (p) => !!dragging && dragging.includes(p);
   const expanded = useStore((s) => (s.expandedDirs || {})[dir] || dir === '.');
   const selectedDir = useStore((s) => s.selectedDir || '.');
   const selectedFile = useStore((s) => s.selectedFile);
@@ -92,9 +96,9 @@ function TreeDir({ dir, depth, version }) {
         const isOpen = (getState().expandedDirs || {})[e.path];
         if (e.isDir) {
           return (
-            <div key={e.path}>
-              <div class={`tree-row ${selectedDir === e.path ? 'sel-dir' : ''} ${isPicked(e.path) ? 'picked' : ''}`} data-path={e.path} data-dir="yes" style={{ paddingLeft: `${4 + depth * 14}px` }}
-                draggable onDragStart={(ev) => treeDragStart(ev, e, picked)} onDragEnd={endTreeDrag} {...treeDropProps(e.path)}
+            <div key={e.path} data-dir-box={e.path}>
+              <div class={`tree-row ${selectedDir === e.path ? 'sel-dir' : ''} ${isPicked(e.path) ? 'picked' : ''} ${isDragged(e.path) ? 'drag-src' : ''}`} data-path={e.path} data-dir="yes" style={{ paddingLeft: `${4 + depth * 14}px` }}
+                draggable onDragStart={(ev) => treeDragStart(ev, e, picked)} onDragEnd={endTreeDrag}
                 onClick={(ev) => { if (pickClick(ev, e)) return; setState((s) => ({ selectedDir: e.path, selectedFile: null, expandedDirs: { ...s.expandedDirs, [e.path]: !isOpen } })); scheduleWorkspaceSave(); }}
                 onContextMenu={(ev) => { ev.preventDefault(); setState({ selectedDir: e.path }); openTreeMenu(ev, e); }}>
                 {isOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
@@ -109,7 +113,7 @@ function TreeDir({ dir, depth, version }) {
         }
         const isPdf = e.name.toLowerCase().endsWith('.pdf');
         return (
-          <div key={e.path} data-path={e.path} class={`tree-row file ${activePath === e.path || selectedFile === e.path ? 'sel' : ''} ${isPicked(e.path) ? 'picked' : ''}`} style={{ paddingLeft: `${22 + depth * 14}px` }}
+          <div key={e.path} data-path={e.path} class={`tree-row file ${activePath === e.path || selectedFile === e.path ? 'sel' : ''} ${isPicked(e.path) ? 'picked' : ''} ${isDragged(e.path) ? 'drag-src' : ''}`} style={{ paddingLeft: `${22 + depth * 14}px` }}
             draggable
             onDragStart={(ev) => treeDragStart(ev, e, picked)} onDragEnd={endTreeDrag}
             onClick={(ev) => { if (pickClick(ev, e)) return; const parent = e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '.'; setState({ selectedDir: parent, selectedFile: e.path }); openPath(e.path); }}
@@ -140,14 +144,84 @@ function treeDragStart(ev, e, picked) {
   const files = paths.filter((p) => p === e.path ? !e.isDir : !(picked.find((x) => x.path === p) || {}).isDir);
   if (files.length) ev.dataTransfer.setData(REPO_FILES_MIME, JSON.stringify(files));
   ev.dataTransfer.setData('text/plain', paths.join('\n'));
-  if (paths.length > 1) {
-    const card = document.createElement('div');
-    card.className = 'move-drag-card';
-    card.textContent = t('{n} items', { n: paths.length });
-    document.body.appendChild(card);
-    try { ev.dataTransfer.setDragImage(card, 14, 14); } catch { /* default image */ }
-    setTimeout(() => card.remove(), 0);
-  }
+  // The drag preview: the name of one item, "N items" for several (update29).
+  const card = document.createElement('div');
+  card.className = 'move-drag-card';
+  card.dataset.treeDragCard = '';
+  card.textContent = paths.length > 1 ? t('{n} items', { n: paths.length }) : paths[0].split('/').pop();
+  document.body.appendChild(card);
+  try { ev.dataTransfer.setDragImage(card, 14, 14); } catch { /* default image */ }
+  setTimeout(() => card.remove(), 0);
+}
+
+const EXPAND_AFTER_MS = 700;
+
+/**
+ * The tree's drop handling (update29): the folder the row under the pointer
+ * stands for, the box around it (its row and the children shown; the whole
+ * tree for the root) with "Move to folder/" or why not, and a collapsed
+ * folder that opens after about 0.7 s of hovering.
+ */
+function useTreeDrop(treeRef) {
+  const hover = useRef({ dir: null, timer: 0 });
+  const clear = () => { clearTimeout(hover.current.timer); hover.current = { dir: null, timer: 0 }; if (getState().treeDropBox) setState({ treeDropBox: null }); };
+  const place = (dir) => {
+    const tree = treeRef.current;
+    if (!tree) return;
+    const paths = draggedPaths();
+    const v = dropVerdict(dir, paths);
+    const box = dir === '.' ? null : tree.querySelector(`[data-dir-box="${CSS.escape(dir)}"]`);
+    const tr = tree.getBoundingClientRect();
+    const r = box ? box.getBoundingClientRect() : null;
+    const top = r ? r.top - tr.top + tree.scrollTop : 0;
+    const height = r ? r.height : Math.max(tree.scrollHeight, tree.clientHeight);
+    const name = dir === '.' ? `${(getState().repo || {}).name || ''}/` : `${dir.split('/').pop()}/`;
+    const label = v.ok ? t('Move to {f}', { f: name }) : v.reason === 'itself' ? t('Can’t move into itself') : v.reason === 'already' ? t('Already in this folder') : '';
+    const cur = getState().treeDropBox;
+    if (!cur || cur.dir !== dir || cur.top !== top || cur.height !== height || cur.ok !== v.ok || cur.label !== label) setState({ treeDropBox: { dir, top, height, ok: v.ok, label } });
+    return v;
+  };
+  const onDragOver = (e) => {
+    if (!treeDrag(e)) return false;
+    e.stopPropagation();
+    const dir = dropTargetOf(e.target);
+    const v = place(dir) || { ok: false };
+    if (v.ok) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } else { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; }
+    // A collapsed folder under the pointer opens after a moment, so the drag can go deeper.
+    if (hover.current.dir !== dir) {
+      clearTimeout(hover.current.timer);
+      const collapsed = dir !== '.' && !(getState().expandedDirs || {})[dir];
+      hover.current = { dir, timer: collapsed ? setTimeout(() => {
+        if (hover.current.dir === dir && draggedPaths()) setState((s) => ({ expandedDirs: { ...s.expandedDirs, [dir]: true } }));
+      }, EXPAND_AFTER_MS) : 0 };
+    }
+    return true;
+  };
+  const onDragLeave = (e) => { if (treeDrag(e) && (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget))) clear(); };
+  const onDrop = async (e) => {
+    if (!treeDrag(e)) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    const dir = dropTargetOf(e.target);
+    let paths = draggedPaths();
+    try { paths = paths || JSON.parse(e.dataTransfer.getData(TREE_MOVE_MIME)); } catch { /* none */ }
+    clear();
+    endTreeDrag();
+    if (dropVerdict(dir, paths).ok) await moveTreeEntries(paths || [], dir);
+    return true;
+  };
+  return { onDragOver, onDragLeave, onDrop };
+}
+
+/** The box around the folder that receives the drop, with its label at the top right (update29). */
+function TreeDropBox() {
+  const b = useStore((s) => s.treeDropBox || null);
+  if (!b) return null;
+  return (
+    <div class={`tree-drop-box${b.ok ? '' : ' no'}`} data-tree-drop-box={b.dir} data-drop-ok={b.ok ? 'yes' : 'no'} style={{ top: `${b.top}px`, height: `${b.height}px` }} aria-hidden="true">
+      {b.label && <span class="tree-drop-label" data-tree-drop-label>{b.label}</span>}
+    </div>
+  );
 }
 
 /** Move to… / Copy to…: the repository browser's folder picker, inside this repository. */
@@ -224,13 +298,16 @@ function copyPathItems(paths) {
 
 /**
  * Delete tree entries in one request (to the trash): one toast, one Undo for
- * all. An entry inside another one deleted with it is left out.
+ * all. An entry inside another one deleted with it is left out. Project
+ * configuration files ask first (update29).
  */
-export function deleteTreeEntries(paths) {
+export async function deleteTreeEntries(paths) {
   const repo = getState().repo;
-  if (!repo || !paths.length) return Promise.resolve(false);
+  if (!repo || !paths.length) return false;
   const sorted = [...new Set(paths)].sort();
   const top = sorted.filter((p) => !sorted.some((q) => q !== p && p.startsWith(`${q}/`)));
+  // Project configuration files among them (also inside folders): explained first (update29).
+  if (!(await askBeforeConfigDelete(() => api.post('/api/repo/delete-check', { repo: repo.path, paths: top })))) return false;
   setState({ treePicked: [] });
   return deleteWithUndo(top, (permanent) => api.post('/api/repo/delete', { repo: repo.path, paths: top, permanent }));
 }
@@ -331,6 +408,7 @@ export function FileTree() {
   const reveal = useStore((s) => s.revealFile);
   const treeRef = useRef();
   const rootDrop = treeDropProps('.');
+  const drop = useTreeDrop(treeRef);
   // Esc clears the pick (unless a menu or dialog takes it first).
   useEffect(() => {
     const key = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && pickedOf().length && !getState().contextMenu) setState({ treePicked: [] }); };
@@ -404,15 +482,16 @@ export function FileTree() {
             { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: repo.path }) },
           ], { label: repo.name });
         }}
-        onDragOver={(e) => { if (rootDrop.onDragOver(e), !e.defaultPrevented) e.preventDefault(); }}
-        onDragEnter={rootDrop.onDragEnter} onDragLeave={rootDrop.onDragLeave}
+        onDragOver={(e) => { if (!drop.onDragOver(e)) e.preventDefault(); }}
+        onDragEnter={(e) => { drop.onDragOver(e); }} onDragLeave={drop.onDragLeave}
         onDrop={async (e) => {
-          // Rows dragged onto empty space: back to the repository root. Files from the device: uploaded.
-          if ([...e.dataTransfer.types].includes(TREE_MOVE_MIME)) { await rootDrop.onDrop(e); return; }
+          // Rows dragged in the tree: into the folder the box shows. Files from the device: uploaded.
+          if (await drop.onDrop(e)) return;
           e.preventDefault();
           if (e.dataTransfer.files.length) await uploadFiles(selectedDir, [...e.dataTransfer.files]);
         }}>
         <TreeDir dir="." depth={0} version={version} />
+        <TreeDropBox />
       </div>
       <TreeTransferDialog />
     </div>

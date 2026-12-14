@@ -97,3 +97,8 @@ pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px
 /* A server window without the native title bar: a strip to drag it by (update28). */
 body.titlebar-darwin::before, body.titlebar-win32::before { content: ''; position: fixed; left: 0; right: 0; top: 0; height: 36px; -webkit-app-region: drag; z-index: 1; }
 body.titlebar-darwin main, body.titlebar-win32 main { margin-top: 52px; }
+/* Add Server's entries: each kind's icon, name and description (update29). */
+.menu .pop button[data-kind] { display: flex; gap: 8px; align-items: flex-start; }
+.menu .pop button[data-kind] .icon { margin-top: 2px; }
+.kind-line { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }
+button[aria-busy="true"] .spin { margin-right: 6px; }

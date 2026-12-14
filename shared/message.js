@@ -36,7 +36,11 @@ export function formatLocation(note) {
     return `${s.file}:${s.startLine}${end}`;
   }
   const pdf = note.pdfPath || 'document.pdf';
-  return `${pdf}#page=${note.page || 1}`;
+  const page = `${pdf}#page=${note.page || 1}`;
+  // A Note on a Beamer slide (update29): the page, and the lines of the slide's frame in the source.
+  const f = note.beamer && note.frame;
+  if (f && f.file && f.startLine) return `${page} (frame ${f.file}:${f.startLine}${f.endLine && f.endLine !== f.startLine ? `${EN_DASH}${f.endLine}` : ''})`;
+  return page;
 }
 
 /**

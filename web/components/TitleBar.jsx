@@ -1,10 +1,12 @@
 // The desktop app's title bar (update28), drawn by the page where the app
 // hides the native one (macOS keeps its traffic lights, Windows its window
-// controls as an overlay). Repository name — status dot, server address ▾
-// (the Servers menu: switch this window, Manage Servers…), and ⟳ Reload
-// entire page. The dot means the connection (remote mode: green connected,
-// yellow connecting, red disconnected; the round-trip time of one ping on
-// demand) or the backend (local mode: running, starting, stopped).
+// controls as an overlay). Repository name, then one button: status dot,
+// server address and ▾, vertically centred side by side (update29), opening
+// the Servers menu (switch this window, Manage Servers…); and ⟳ Reload
+// entire page. The dot follows the kind saved in the app: the connection for
+// Another server (green connected, yellow connecting, red disconnected; the
+// round-trip time of one ping on demand), the backend for This computer
+// (running, starting, stopped).
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { desktop } from '../desktop.js';
 import { live } from '../api.js';
@@ -84,19 +86,19 @@ export function TitleBar() {
     <div class="app-titlebar" ref={barRef} data-titlebar={desktop.titleBar} onDblClick={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}>
       <div class="tb-main">
         <span class="tb-title">{title}</span>
-        {s && <>
-          <span class="tb-sep">—</span>
+        {s && (
           <span class="tb-server" onMouseEnter={showTip} onMouseLeave={() => setTip(false)}>
-            <span class={`tb-dot ${status.dot}`} data-dot={status.dot} role="img" aria-label={status.text} />
             <button type="button" class="tb-address" data-action="titlebar-servers" aria-haspopup="menu" aria-expanded={menu ? 'true' : 'false'}
               aria-label={`${s.display} — ${status.text}`}
               onFocus={showTip} onBlur={() => setTip(false)}
               onClick={() => { setMenu(!menu); setTip(false); if (!menu) measure(); }}>
-              {s.display}<span class="tb-caret" aria-hidden="true">▾</span>
+              <span class={`tb-dot ${status.dot}`} data-dot={status.dot} aria-hidden="true" />
+              <span class="tb-address-text">{s.display}</span>
+              <span class="tb-caret" aria-hidden="true">▾</span>
             </button>
             {tip && !menu && <span class="tb-tip" role="tooltip" data-titlebar-tip>{status.text}</span>}
           </span>
-        </>}
+        )}
         {menu && (
           <div class="tb-menu" role="menu" data-titlebar-menu>
             {info.servers.map((x) => (

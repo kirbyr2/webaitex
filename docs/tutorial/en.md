@@ -90,7 +90,8 @@ In **Review** mode, **Other changes** lists every change of the round as cards i
 - **While an agent is working:** **Send** (or Enter) queues the message: it appears above the composer as **Queued** and the composer clears. When the reply finishes, queued messages are sent in order, one per turn. **Steer** delivers a queued message to the running reply at once, so the agent can use it while it keeps working.
 - **Composer keys:** **↑** in the empty composer brings back your last prompt in this conversation for editing. A faint suggested next message is accepted only with **Tab**; clicking it simply places the caret, so you can type or paste over it.
 - **New repository with an agent:** opening Codex or Claude Code from the Repositories screen, or **Create with an agent**, fills the composer with an editable request that includes the `.gitignore` and `.latexmkrc` templates. Nothing is sent until you press **Send**.
-- **History:** open the conversation title, then right-click a row to **Pin**, **Rename**, **Copy terminal resume command**, **Open containing repository** or **Hide conversation**. **Hidden** lists hidden conversations with **Restore**.
+- **Conversation tabs:** open conversations are tabs along the top of the agent panel; double-click or **F2** renames, a right-click opens the same menu as the history, and **＋** starts a new conversation, whose empty page lists the recent chat history.
+- **History:** on a new conversation's page, right-click a row to **Pin**, **Rename**, **Copy terminal resume command**, **Open containing repository** or **Hide conversation**. **Hidden** lists hidden conversations with **Restore**.
 - **Download a file:** right-click it in the file tree and choose **Download to device**. The **…** menu of an open document offers **Download source** and **Download PDF**.
 - **Toolbar layout:** drag a sidebar icon to reorder it, or drop it on **Hide from toolbar**. Right-click the icon row for **Panel icon layout**.
 
@@ -109,6 +110,7 @@ In **Review** mode, **Other changes** lists every change of the round as cards i
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | A focused word of a Note quotation | Edit the code in place at that word (like right-clicking it) |
 | ⌘⌃J (Cmd+Control+J) | Ctrl+Alt+J | The word under the pointer in a Note quotation | Edit the code in place at that word, even while the prompt has focus |
 | ⌘⌃A / ⌘⌃S (Cmd+Control+A / S) | Alt+Shift+A / S | Document tabs, or draft tabs while the agent panel has focus | Previous / next tab |
+| ⌘⌃⌥A / ⌘⌃⌥S (Cmd+Control+Option+A / S) | Alt+Shift+1 / 2 | Agent panel | Previous / next conversation tab (also Ctrl+Tab / Ctrl+Shift+Tab while the conversation has focus) |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V (Cmd+Control+X / C / V) | Alt+Shift+X / C / V | TeX, Markdown and HTML tabs | Show source / preview / split view |
 | ⌘⌃Z (Cmd+Control+Z) | Alt+Shift+Z | Chat history and document readers | Swap with the return position |
 | ⌘⌃E (Cmd+Control+E) | Alt+Shift+E | Document workspace | Toggle document full screen |

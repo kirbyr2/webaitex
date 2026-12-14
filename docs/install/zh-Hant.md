@@ -106,7 +106,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 在這部電腦的終端機中開啟 Claude Code、Codex 或其他程式設計代理，貼上下面的提示（應用程式的 **設定伺服器 → 在這部電腦上** 中也有，可用 **複製提示**）：
 
 ```text
-Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). Before installing the backend, check for Node.js and Git, install whichever is missing, and verify both with `node --version` and `git --version`. On macOS, if Git reports missing developer tools, follow INSTALL_AGENT.md: run `xcode-select --install`, ask me to confirm the system dialog, and continue only once `git --version` works. When you're done, tell me what to enter in the app.
+Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). When you're done, tell me what to enter in the app.
 ```
 
 代理會安裝所需的一切，並告訴你在應用程式中填寫什麼。
@@ -130,7 +130,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 
 ### 在應用程式中
 
-**新增伺服器 → 這部電腦**。它會填入 `http://127.0.0.1:9328`，開啟 **隨應用程式執行此伺服器**，並使用取出目錄 `~/.local/share/webaitex`。選擇 **儲存**，然後 **連線**。如果缺少什麼，應用程式會說明缺少的內容，並提供修正它的指令。
+**新增伺服器 → 這部電腦**。它會填入 `http://127.0.0.1:9328`，開啟 **隨應用程式執行此伺服器**，並使用取出目錄 `~/.local/share/webaitex`。選擇 **新增伺服器**：應用程式會先啟動伺服器，確認它以本機模式執行後才儲存。然後 **連線**。如果缺少什麼，應用程式會說明缺少的內容，並提供修正它的指令。
 
 <a id="vps"></a>
 ## 3. VPS 上的伺服器

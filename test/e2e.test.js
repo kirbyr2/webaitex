@@ -128,6 +128,8 @@ afterEach(async () => {
 
 const workbench = () => `${base}/?repo=${encodeURIComponent(repo)}`;
 const q = JSON.stringify;
+/** Wait until fn() is true (8 s at most). */
+const waitUntil = async (fn, ms = 8000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) assert.fail('timed out'); await new Promise((r) => setTimeout(r, 100)); } };
 /** Open a page on the repository with these files open (the last one active). */
 async function openPage(files, opts) {
   const page = await newPage(workbench(), opts);
@@ -280,6 +282,35 @@ test('a Note deleted from the agent panel leaves the document at once, on every 
     await p.waitFor(`!document.querySelector('.md-tab .md-marker') && !document.querySelector('.note-card.popup') && !document.querySelector('.agent-panel .note-card.card')`, 5000);
   }
   for (const p of [a, b]) assert.deepEqual(p.errors, []);
+});
+
+test('every Note keeps its mark in a Markdown preview and the source: the other Notes lighter with their numbers; a click on a number opens that Note (update29)', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  await writeNote(page, 'Third paragraph');
+  await page.type('First.');
+  const first = await page.eval(`document.querySelector('.md-tab .md-marker').dataset.noteId`);
+  // A second Note: the first is no longer current but keeps its mark and number.
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.note-popup')`);
+  await writeNote(page, 'Fourth paragraph');
+  await page.waitFor(`!!document.querySelector('.md-tab .note-mark-other [data-note-id=${q(first)}]')`, 5000);
+  const second = await page.waitFor(`(() => { const m = [...document.querySelectorAll('.md-tab .md-marker')].find((x) => x.dataset.noteId !== ${q(first)}); return m ? m.dataset.noteId : null; })()`);
+  assert.equal(await page.eval(`document.querySelectorAll('.md-tab .md-preview .md-marker').length`), 2, 'both numbers');
+  // The source shows both numbers.
+  await page.waitFor(`document.querySelectorAll('.md-tab .cm-note-num').length === 2 || !document.querySelector('.md-tab .md-source')`);
+  // The first one's number opens it: now the second is the lighter one.
+  await page.eval(`document.querySelector('.md-tab .note-mark-other [data-note-id=${q(first)}]').click()`);
+  await page.waitFor(`!!document.querySelector('.md-tab .note-mark-other [data-note-id=${q(second)}]') && !document.querySelector('.md-tab .note-mark-other [data-note-id=${q(first)}]') && !!document.querySelector('.note-popup')`, 5000);
+  // Clean up: both Notes go.
+  await page.click('[data-activity=codex]');
+  for (let i = 0; i < 2; i++) {
+    await page.waitFor(`!!document.querySelector('.agent-panel .note-card.card [aria-label="Delete note"]')`, 5000);
+    await page.eval(`document.querySelector('.agent-panel .note-card.card [aria-label="Delete note"]').click()`);
+    await page.waitFor(`[...document.querySelectorAll('.modal button')].some((b) => /Confirm deletion/.test(b.textContent)) || document.querySelectorAll('.md-tab .md-preview .md-marker').length === ${1 - i}`);
+    await page.eval(`(() => { const b = [...document.querySelectorAll('.modal button')].find((x) => /Confirm deletion/.test(x.textContent)); if (b) b.click(); })()`);
+    await page.waitFor(`document.querySelectorAll('.md-tab .md-preview .md-marker').length === ${1 - i}`, 5000);
+  }
+  assert.deepEqual(page.errors, []);
 });
 
 test('picking files: Cmd/Ctrl+click and Shift+click pick, Ctrl+click on the Mac never does; Esc, a plain click or a right-click elsewhere clears', { skip }, async () => {
@@ -1155,6 +1186,40 @@ test('a server update: a visible page shows "WebAiTeX was updated to X · Reload
   }
 });
 
+test('deleting a project configuration file explains it first; a folder holding one too; ordinary files go at once (update29)', { skip }, async () => {
+  fs.mkdirSync(path.join(repo, 'cfgdel'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'cfgdel', '.latexmkrc'), "$pdf_mode = 1;\n");
+  fs.writeFileSync(path.join(repo, 'cfgdel', 'notes.md'), '# n\n');
+  fs.writeFileSync(path.join(repo, 'cfgplain.md'), '# plain\n');
+  const page = await openPage([]);
+  const menuDelete = async (p) => {
+    await page.waitFor(`!!document.querySelector('.panel-body.tree .tree-row[data-path=${JSON.stringify(p)}]')`, 8000);
+    await page.click(`.panel-body.tree .tree-row[data-path=${JSON.stringify(p)}]`, { button: 'right' });
+    await page.waitFor(`!!document.querySelector('.context-menu [data-action=delete]')`);
+    await page.click('.context-menu [data-action=delete]');
+  };
+  // A folder holding a .latexmkrc: the confirmation lists it with what it does. Cancel deletes nothing.
+  await menuDelete('cfgdel');
+  await page.waitFor(`!!document.querySelector('[data-config-delete]')`, 8000);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('[data-config-delete] li')].map((l) => [l.dataset.configKind, l.querySelector('code').textContent])`), [['latexmkrc', 'cfgdel/.latexmkrc']]);
+  assert.match(await page.eval(`document.querySelector('[data-config-delete]').textContent`), /build settings/);
+  assert.match(await page.eval(`document.querySelector('[data-config-others]').textContent`), /1 other item/);
+  await clickEl(page, `[...document.querySelectorAll('.modal-actions .btn')].find((b) => b.textContent === 'Cancel')`);
+  await page.waitFor(`!document.querySelector('[data-config-delete]')`);
+  assert.ok(fs.existsSync(path.join(repo, 'cfgdel', '.latexmkrc')));
+  // Confirmed: to the trash, with Undo.
+  await menuDelete('cfgdel');
+  await page.waitFor(`!!document.querySelector('[data-config-delete]')`, 8000);
+  await page.click('.modal-actions [data-choice=ok]');
+  await waitUntil(() => !fs.existsSync(path.join(repo, 'cfgdel')));
+  // An ordinary file: no confirmation, as before.
+  await menuDelete('cfgplain.md');
+  await waitUntil(() => !fs.existsSync(path.join(repo, 'cfgplain.md')));
+  assert.equal(await page.eval(`!!document.querySelector('[data-config-delete]')`), false);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test('Restore in the deleted bar: the trash item, the text the tab holds, Git (Restore from Git), or only Close', { skip }, async () => {
   const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.org', ...a], { stdio: 'pipe' });
   fs.writeFileSync(path.join(repo, 'r-trash.md'), '# From the trash\n');
@@ -1386,7 +1451,7 @@ async function openNotePaper(tool = 'text') {
   return page;
 }
 /** Select "from … to" in the line holding `word` with the text tool. */
-async function textNote(page, word, from, to) {
+async function textNote(page, word, from, to, { quote = true } = {}) {
   // The text layer lines up with the page (after a resize it is laid out again): the word's start hits its span.
   await page.waitFor(`(() => {
     const s = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].find((x) => x.textContent.includes(${q(word)}));
@@ -1399,7 +1464,7 @@ async function textNote(page, word, from, to) {
   const r = await wordsRect(page, word, from, to);
   const y = (r.top + r.bottom) / 2;
   await page.drag(r.left + 1, y, r.right - 1, y);
-  await page.waitFor(`!!document.querySelector('.note-popup .source-quote')`, 15000);
+  await page.waitFor(quote ? `!!document.querySelector('.note-popup .source-quote')` : `!!document.querySelector('.note-popup')`, 15000);
 }
 async function sendPreviewText(page) {
   await showClaudePanel(page);
@@ -3336,6 +3401,24 @@ test('Note cards: two rows as displayed until expanded; Expand / Collapse only w
   assert.ok(s1.kind === 'code' && s1.rows === 3 && s1.cut && s1.scrolls && !s1.more, JSON.stringify(s1));
   assert.ok(s1.text.split('\n').length >= 3, 'many source lines');
   assert.deepEqual([s2.kind, s2.more, s2.rows], ['code', false, 1], JSON.stringify(s2));
+  // update29: two states by focus. Compact (smaller than 0.4.4) until the question field has the focus;
+  // then the normal size and taller, fixed while typing; compact again once the focus leaves the card.
+  const sizes = (i) => page.eval(`(() => { const c = document.querySelectorAll(${q(cards)})[${i}]; const f = (s) => parseFloat(getComputedStyle(c.querySelector(s)).fontSize); return { typing: c.classList.contains('typing'), input: f('.note-input'), preview: f('.note-preview-text'), maxH: parseFloat(getComputedStyle(c.querySelector('.note-preview-text')).maxHeight) }; })()`);
+  const c0 = await sizes(1);
+  assert.deepEqual([c0.typing, c0.input, c0.preview], [false, 12, 11.5], JSON.stringify(c0));
+  await page.eval(`document.querySelectorAll(${q(cards)})[1].querySelector('.note-input').focus()`);
+  await page.waitFor(`document.querySelectorAll(${q(cards)})[1].classList.contains('typing')`);
+  await page.type('why does this hold for every harmonic function on the disc and why is it bounded');
+  const c1 = await sizes(1);
+  assert.deepEqual([c1.typing, c1.input, c1.preview], [true, 15, 13], JSON.stringify(c1));
+  assert.ok(c1.maxH > c0.maxH, 'taller while typing');
+  const caret = await page.eval('document.activeElement.selectionStart');
+  await page.eval('document.activeElement.blur()');
+  await page.waitFor(`!document.querySelectorAll(${q(cards)})[1].classList.contains('typing')`);
+  assert.equal((await sizes(1)).input, 12);
+  await page.eval(`document.querySelectorAll(${q(cards)})[1].querySelector('.note-input').focus()`);
+  assert.equal(await page.eval('document.activeElement.selectionStart'), caret, 'the caret stays where it was');
+  await page.eval('document.activeElement.blur()');
   // Clicking the preview does not jump to the document.
   const before = await page.eval(`document.querySelectorAll('.note-popup').length`);
   await page.eval(`document.querySelectorAll(${q(cards)})[1].querySelector('.note-preview-text').click()`);
@@ -3667,6 +3750,59 @@ test('page break: a quick hint on hover (the same zone as the ns-resize cursor);
   assert.equal(await hintText(page), null, 'gone when the drag started');
   assert.deepEqual(savedMargins()['article.pdf'].fixed, ['b']);
   assert.deepEqual(page.errors, []);
+});
+
+test('page break and Note gestures: Space + drag from a break draws only a rectangle; Space pressed during a margin drag puts the margin back and draws from the original press; nothing saved (update29)', { skip }, async (t) => {
+  await resetMargins('article.pdf');
+  t.after(() => resetMargins('article.pdf'));
+  const page = await openPdf('article.pdf');
+  await scrollToPage(page, 1, 0.6);
+  const rects = async () => (await savedNotes()).filter((n) => n.kind === 'rect').length;
+  const created = async (n) => { const end = Date.now() + 10000; while ((await rects()) <= n) { if (Date.now() > end) assert.fail(`no rectangle Note ${n + 1}`); await new Promise((r) => setTimeout(r, 200)); } };
+  const box2 = () => page.eval(`document.querySelector('.pdf-page[data-page="2"]').dataset.box`);
+  const b0 = await box2();
+  const m0 = JSON.stringify(savedMargins()['article.pdf'] || null);
+  // Space held, a drag from the break (the top of page 2's first line): a rectangle only.
+  let r = await pageRect(page, 1);
+  const x = r.left + r.width / 2;
+  const n0 = await rects();
+  await page.keyDown(' ', 'Space', 32, { text: ' ' });
+  await page.mouseDown(x, r.bottom + 14);
+  await page.mouseMove(x + 30, r.bottom + 40);
+  await page.mouseMove(x + 80, r.bottom + 90);
+  await page.mouseUp(x + 80, r.bottom + 90);
+  await page.keyUp(' ', 'Space', 32);
+  await created(n0);
+  assert.equal(await box2(), b0, 'the margins are unchanged');
+  await page.key('Escape', 'Escape', 27);
+  // A margin drag, then Space: the margin goes back and the rectangle starts at the original press.
+  r = await pageRect(page, 1);
+  await page.mouseDown(x - 100, r.bottom - 2);
+  await page.mouseMove(x - 100, r.bottom + 10);
+  await page.mouseMove(x - 100, r.bottom + 30);
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box !== ${q(b0)}`);
+  await page.keyDown(' ', 'Space', 32, { text: ' ' });
+  await page.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box === ${q(b0)}`);
+  await page.mouseMove(x - 20, r.bottom + 80);
+  await page.mouseUp(x - 20, r.bottom + 80);
+  await page.keyUp(' ', 'Space', 32);
+  await created(n0 + 1);
+  assert.equal(await box2(), b0);
+  assert.equal(JSON.stringify(savedMargins()['article.pdf'] || null), m0, 'nothing saved');
+  assert.deepEqual(page.errors, []);
+});
+
+test('a retried write runs once: the same Idempotency-Key gets the first response, a new key runs again (update29)', { skip }, async () => {
+  const put = (key, conflict = 'rename') => fetch(`${base}/api/repo/upload?repo=${encodeURIComponent(repo)}&dir=.&name=retried.txt&conflict=${conflict}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', Origin: base, 'Idempotency-Key': key }, body: 'same bytes' });
+  const key = `retry-${Date.now().toString(36)}`;
+  const a = await (await put(key)).json();
+  const b = await (await put(key)).json();
+  assert.deepEqual(b, a, 'the repeat gets the first response');
+  const copies = fs.readdirSync(repo).filter((n) => /^retried( \(\d+\))?\.txt$/.test(n));
+  assert.deepEqual(copies, ['retried.txt'], 'one file, no "(1)" copy');
+  await put(`${key}-other`);
+  assert.equal(fs.readdirSync(repo).filter((n) => /^retried( \(\d+\))?\.txt$/.test(n)).length, 2, 'a new key runs again');
+  for (const n of fs.readdirSync(repo).filter((x) => /^retried( \(\d+\))?\.txt$/.test(x))) fs.rmSync(path.join(repo, n));
 });
 
 // 0.3.4 §4: quick hints for hidden actions.
@@ -4754,9 +4890,10 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
 
   const page = await openPage([]);
   await showClaudePanel(page);
-  await page.click('.agent-panel[data-agent=claude] .session-btn');
-  await page.waitFor(`!!document.querySelector('.sessions-list [data-session=${q(id)}]')`);
-  await page.click(`.sessions-list [data-session=${q(id)}]`);
+  // The new conversation's page lists the history (update29).
+  await page.click('.agent-panel[data-agent=claude] button[aria-label="Start a new conversation"]');
+  await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=claude] .sessions-list [data-session=${q(id)}]')`);
+  await page.click(`.agent-panel[data-agent=claude] .sessions-list [data-session=${q(id)}]`);
   const list = '.agent-panel[data-agent=claude] .messages';
   await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="149"]')`);
   assert.equal(await page.eval(`document.querySelectorAll('${list} .msg[data-seq]').length`), 40, 'only the latest batch is loaded');
@@ -4788,7 +4925,68 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   await page.waitFor(`!document.querySelector('${list} [data-history-edge=top]')?.textContent.includes('Loading')`);
   const anchorSeq = await page.eval(`(() => { const l = document.querySelector('${list}').getBoundingClientRect(); const m = [...document.querySelectorAll('${list} .msg[data-seq]')].find((x) => x.getBoundingClientRect().bottom > l.top + 1); return +m.dataset.seq; })()`);
   assert.ok(anchorSeq >= 100, `the view stays on what was being read, not at the start of the new batch: ${anchorSeq}`);
+  // The scroll bar stands for the whole conversation (update29): the messages not loaded keep their space.
+  const space = await page.eval(`(() => { const t = document.querySelector('${list} [data-history-edge=top]'); return t ? t.offsetHeight : 0; })()`);
+  assert.ok(space > 40 * 30, `the 70 messages above keep their space: ${space}px`);
+  // The reader goes to the start at once (a wheel, then the view moved there, as a dragged thumb or Home does):
+  // a place deep in the placeholders loads only the batch there (the pages between skipped), shown at the top.
+  await page.wheel(lr.x, lr.y, 0, -20);
+  await page.eval(`document.querySelector('${list}').scrollTop = 0`);
+  await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="0"]')`);
+  assert.ok(await page.eval(`!document.querySelector('${list} .msg[data-seq="60"]') && !document.querySelector('${list} .msg[data-seq="149"]')`), 'only the batch at the start is loaded');
+  assert.ok(await page.eval(`!document.querySelector('${list} [data-history-edge=top]') && !!document.querySelector('${list} [data-history-edge=bottom]')`), 'the rest keeps its space below');
+  assert.ok(await page.eval(`document.querySelector('${list}').scrollTop < 200`), 'the view is at the start');
   assert.deepEqual(page.errors, []);
+});
+
+test('conversation tabs are the agent panel\'s top row: ＋ opens a New conversation tab listing the history; a conversation opened there takes that tab; the conversation tab shortcuts switch them; closing every tab leaves New conversation (update29)', { skip }, async () => {
+  const dir = path.join(tmp, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const ids = [];
+  for (const name of ['Alpha', 'Beta']) {
+    const id = `tabs-${name.toLowerCase()}-${Date.now().toString(36)}`;
+    ids.push(id);
+    const lines = [0, 1].map((i) => JSON.stringify({ type: i ? 'assistant' : 'user', message: i ? { id: `msg_${id}`, role: 'assistant', model: 'fake', content: [{ type: 'text', text: `${name} answer.` }] } : { role: 'user', content: `${name} conversation question.` }, uuid: `${id}-u${i}`, parentUuid: i ? `${id}-u0` : null, sessionId: id, cwd: repo, timestamp: new Date(Date.now() - (2 - i) * 1000).toISOString() }));
+    fs.writeFileSync(path.join(dir, `${id}.jsonl`), `${lines.join('\n')}\n`);
+  }
+  const page = await openPage([]);
+  const panel = '.agent-panel[data-agent=claude]';
+  const tabs = () => page.eval(`[...document.querySelectorAll('${panel} .conv-tabs > [data-conv-tab]:not(.tab-closing)')].map((x) => x.dataset.convTab + (x.getAttribute('aria-selected') === 'true' ? '*' : ''))`);
+  await showClaudePanel(page);
+  await page.click(`${panel} button[aria-label="Start a new conversation"]`);
+  await page.waitFor(`!!document.querySelector('${panel} [data-conv-tab=new][aria-selected=true]')`);
+  assert.equal(await page.eval(`document.querySelectorAll('${panel} .agent-head').length`), 1, 'one row at the top');
+  assert.ok(await page.eval(`!document.querySelector('${panel} .agent-icon') && !document.querySelector('${panel} .session-btn')`), 'no agent icon and no picker');
+  // The history on the new conversation's page: the scope switch, Hidden, Refresh and every conversation.
+  await page.waitFor(`!!document.querySelector('${panel} .sessions-list [data-session=${q(ids[0])}]') && !!document.querySelector('${panel} .sessions-list [data-session=${q(ids[1])}]')`);
+  assert.ok(await page.eval(`!!document.querySelector('${panel} .recent-convs .history-scope .hidden-view') && !!document.querySelector('${panel} .recent-convs [aria-label="Refresh the list"]')`));
+  // Opened there, a conversation takes the New conversation tab.
+  await page.click(`${panel} .sessions-list [data-session=${q(ids[0])}]`);
+  await page.waitFor(`!!document.querySelector('${panel} [data-conv-tab=${q(ids[0])}][aria-selected=true]') && !document.querySelector('${panel} [data-conv-tab=new]')`);
+  await page.click(`${panel} button[aria-label="Start a new conversation"]`);
+  await page.waitFor(`!!document.querySelector('${panel} [data-conv-tab=new][aria-selected=true]')`);
+  await page.waitFor(`!!document.querySelector('${panel} .sessions-list [data-session=${q(ids[1])}]')`);
+  await page.click(`${panel} .sessions-list [data-session=${q(ids[1])}]`);
+  await page.waitFor(`!!document.querySelector('${panel} [data-conv-tab=${q(ids[1])}][aria-selected=true]') && !document.querySelector('${panel} [data-conv-tab=new]')`);
+  const row = await tabs();
+  assert.deepEqual(row.slice(-2), [ids[0], `${ids[1]}*`]);
+  // Conversations: Previous / Next tab, wherever the focus is, wrapping around.
+  const prev = process.platform === 'darwin' ? ['A', 'KeyA', 65, 4 | 2 | 1] : ['!', 'Digit1', 49, 1 | 8];
+  const next = process.platform === 'darwin' ? ['S', 'KeyS', 83, 4 | 2 | 1] : ['@', 'Digit2', 50, 1 | 8];
+  await page.key(...prev);
+  await page.waitFor(`!!document.querySelector('${panel} [data-conv-tab=${q(ids[0])}][aria-selected=true]')`);
+  await page.key(...next);
+  await page.waitFor(`!!document.querySelector('${panel} [data-conv-tab=${q(ids[1])}][aria-selected=true]')`);
+  await page.key(...next);
+  await page.waitFor(`(() => { const t = [...document.querySelectorAll('${panel} .conv-tabs > [data-conv-tab]')]; return t[0] && t[0].getAttribute('aria-selected') === 'true'; })()`);
+  // Closing every tab leaves one New conversation tab, which can't be closed.
+  for (let i = 0; i < 40 && await page.eval(`!!document.querySelector('${panel} .conv-tabs > [data-conv-tab]:not([data-conv-tab=new]):not(.tab-closing) .conv-tab-close')`); i++) {
+    await page.eval(`document.querySelector('${panel} .conv-tabs > [data-conv-tab]:not([data-conv-tab=new]):not(.tab-closing) .conv-tab-close').click()`);
+    await new Promise((r) => setTimeout(r, 60));
+  }
+  await page.waitFor(`(() => { const t = [...document.querySelectorAll('${panel} .conv-tabs > [data-conv-tab]:not(.tab-closing)')]; return t.length === 1 && t[0].dataset.convTab === 'new' && !t[0].querySelector('.conv-tab-close'); })()`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
 });
 
 test('context reminder: above the threshold it offers Compact now or Remind me after N more messages; the count is the user\'s messages; Compact now runs /compact in the same conversation (update28)', { skip }, async () => {
@@ -4860,7 +5058,7 @@ test('a selected box Note on a PDF resizes from its edge and corner with the poi
   assert.deepEqual(page.errors, []);
 });
 
-test('Beamer: a Note on a sentence of the second bullet quotes that sentence, not \\end{frame} (update28)', { skip: paperSkip }, async () => {
+test('Beamer: Notes use only PDF and Screenshot; Code is grayed out with its reason, and the message gives the page and the frame\'s lines (update29)', { skip: paperSkip }, async () => {
   const BEAMER = String.raw`\documentclass{beamer}
 \begin{document}
 \begin{frame}{Slide title words}
@@ -4876,10 +5074,17 @@ test('Beamer: a Note on a sentence of the second bullet quotes that sentence, no
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('pears'))`, 20000);
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] [data-tool=text]');
-  await textNote(page, 'pears', 'pears', 'slowly');
-  await page.waitFor(`!document.querySelector('.note-popup .source-quote')?.textContent.includes('Looking up')`);
-  const quote = await page.waitFor(`(() => { const s = (document.querySelector('.note-popup .source-quote') || {}).textContent || ''; return s.includes('pears') ? s : ''; })()`, 15000);
-  assert.ok(!/end\{frame\}|Slide title|apples/.test(quote.replace(/^[\s\S]*?pears/, 'pears').replace(/slowly[\s\S]*$/, 'slowly')), `the quote: ${quote}`);
+  await textNote(page, 'pears', 'pears', 'slowly', { quote: false });
+  // PDF by default; Code grayed out, saying why; no "only located the slide".
+  await page.waitFor(`document.querySelector('.note-popup [data-quote-as=pdf]')?.getAttribute('aria-checked') === 'true'`, 15000);
+  await page.waitFor(`document.querySelector('.note-popup [data-quote-as=code]')?.title === "Code mode isn't supported for Beamer"`, 15000);
+  assert.equal(await page.eval(`document.querySelector('.note-popup [data-quote-as=code]').disabled`), true);
+  assert.ok(!/only located the slide/.test(await page.eval('document.body.textContent')));
+  // The Note keeps the page and the frame's lines (\begin{frame} to \end{frame}) for the message.
+  const deadline = Date.now() + 10000;
+  let n = null;
+  while (Date.now() < deadline && !(n && n.frame)) { n = (await savedNotes()).find((x) => x.beamer); if (!(n && n.frame)) await new Promise((r) => setTimeout(r, 200)); }
+  assert.deepEqual([n.beamer, n.frame && n.frame.startLine, n.frame && n.frame.endLine, n.texSource], [true, 3, 8, null]);
   assert.deepEqual(page.errors, []);
 });
 

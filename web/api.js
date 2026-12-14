@@ -1,4 +1,7 @@
-// HTTP and WebSocket client.
+// HTTP and WebSocket client. Every request is retried twice when it gets no
+// response or a gateway error (web/retry.js, update29); writes carry an
+// Idempotency-Key, the same for their retries, so the server runs them once.
+import { withRetries, newRequestKey } from './retry.js';
 
 export class ApiError extends Error {
   constructor(status, message, data) { super(message); this.status = status; this.data = data; }
@@ -7,13 +10,26 @@ export class ApiError extends Error {
 let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 
-async function request(method, url, body, { raw = false, headers = {} } = {}) {
+const isWrite = (method) => method !== 'GET' && method !== 'HEAD';
+
+/**
+ * One request with its retries. idempotencyKey: the key of a write (a send's
+ * clientTaskId), else a new one; accepted(): the server is known to have taken
+ * it (a send's task started), so a retry isn't needed.
+ */
+function request(method, url, body, { raw = false, headers = {}, idempotencyKey = null, accepted = null } = {}) {
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+  if (isWrite(method)) opts.headers['Idempotency-Key'] = idempotencyKey || newRequestKey();
   if (body !== undefined) {
     if (raw) opts.body = body;
     else { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   }
-  const res = await fetch(url, opts);
+  return withRetries(() => requestOnce(url, opts), { method, url, accepted, makeError: (status, msg, data) => new ApiError(status, msg, data) });
+}
+
+async function requestOnce(url, opts) {
+  let res;
+  try { res = await fetch(url, opts); } catch (e) { throw new ApiError(0, e && e.message ? e.message : 'Network error'); }
   let data = null;
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) data = await res.json();
@@ -31,7 +47,8 @@ const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != n
 
 export const api = {
   get: (path, params = {}) => request('GET', `${path}${Object.keys(params).length ? `?${qs(params)}` : ''}`),
-  post: (path, body = {}) => request('POST', path, body),
+  /** POST JSON; opts { idempotencyKey, accepted } (see request). */
+  post: (path, body = {}, opts = {}) => request('POST', path, body, opts),
   put: (path, body = {}) => request('PUT', path, body),
   upload: (params, file) => request('PUT', `/api/repo/upload?${qs(params)}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream' } }),
   /** Upload an image attachment of a draft (its original bytes). */
@@ -43,12 +60,24 @@ export const api = {
    * fetch reports no upload progress). onProgress(loadedBytes); signal aborts.
    * Rejects with ApiError (status 0, data { aborted: true } when canceled).
    */
-  putRawProgress: (path, params, body, { onProgress, signal } = {}) => new Promise((resolve, reject) => {
+  putRawProgress: (path, params, body, { onProgress, signal } = {}) => {
     const url = `${path}?${qs(params)}`;
+    const key = newRequestKey();
+    // A retried upload starts again from zero.
+    return withRetries(() => putOnce(url, key, body, { onProgress, signal }), { method: 'PUT', url, signal, onRetry: () => onProgress && onProgress(0), makeError: (status, msg, data) => new ApiError(status, msg, data) });
+  },
+  rawUrl: (params) => `/api/raw?${qs(params)}`,
+  url: (path, params) => `${path}?${qs(params)}`,
+};
+
+/** One upload attempt with progress (XMLHttpRequest: fetch reports no upload progress). */
+function putOnce(url, key, body, { onProgress, signal }) {
+  return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
     xhr.withCredentials = true;
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('Idempotency-Key', key);
     const off = () => signal && signal.removeEventListener('abort', abort);
     const abort = () => xhr.abort();
     if (signal) { if (signal.aborted) { reject(new ApiError(0, 'Canceled', { aborted: true })); return; } signal.addEventListener('abort', abort); }
@@ -64,10 +93,8 @@ export const api = {
     xhr.onerror = () => { off(); reject(new ApiError(0, 'Network error')); };
     xhr.onabort = () => { off(); reject(new ApiError(0, 'Canceled', { aborted: true })); };
     xhr.send(body);
-  }),
-  rawUrl: (params) => `/api/raw?${qs(params)}`,
-  url: (path, params) => `${path}?${qs(params)}`,
-};
+  });
+}
 
 // ---------------------------------------------------------------------------
 // WebSocket with automatic reconnect.

@@ -24,6 +24,7 @@ import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, I
 import { ServerVersion } from '../components/Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
 import { AgentIcon } from '../components/AgentIcon.jsx';
+import { phoneViewport } from './viewport.js';
 
 const AGENT_NAME = AGENT_NAMES;
 
@@ -31,7 +32,7 @@ const AGENT_NAME = AGENT_NAMES;
 export function watchMobile() {
   if (typeof window === 'undefined' || !window.matchMedia) return;
   const mq = window.matchMedia('(max-width: 760px)');
-  const apply = () => { if (getState().mobile !== mq.matches) setState({ mobile: mq.matches }); };
+  const apply = () => { phoneViewport(mq.matches); if (getState().mobile !== mq.matches) setState({ mobile: mq.matches }); };
   apply();
   mq.addEventListener('change', apply);
 }

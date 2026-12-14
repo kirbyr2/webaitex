@@ -106,7 +106,7 @@ The app starts this server when you open a window on it and stops it when you cl
 Open Claude Code, Codex or another coding agent in a terminal on this computer and paste this prompt (the app's **Set Up a Server → On this computer** has it too, with **Copy Prompt**):
 
 ```text
-Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). Before installing the backend, check for Node.js and Git, install whichever is missing, and verify both with `node --version` and `git --version`. On macOS, if Git reports missing developer tools, follow INSTALL_AGENT.md: run `xcode-select --install`, ask me to confirm the system dialog, and continue only once `git --version` works. When you're done, tell me what to enter in the app.
+Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). When you're done, tell me what to enter in the app.
 ```
 
 The agent installs everything and tells you what to enter in the app.
@@ -130,7 +130,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 
 ### In the app
 
-**Add Server → This computer**. It fills in `http://127.0.0.1:9328`, turns on **Run this server with the app** and uses the checkout `~/.local/share/webaitex`. Choose **Save**, then **Connect**. If something is missing, the app says what and gives the command that fixes it.
+**Add Server → This computer**. It fills in `http://127.0.0.1:9328`, turns on **Run this server with the app** and uses the checkout `~/.local/share/webaitex`. Choose **Add Server**: the app starts the server, checks that it runs in local mode and only then saves it. Then **Connect**. If something is missing, the app says what and gives the command that fixes it.
 
 <a id="vps"></a>
 ## 3. A server on a VPS

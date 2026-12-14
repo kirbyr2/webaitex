@@ -1668,14 +1668,15 @@ code, pre { font-family: var(--mono); }
 .draft-strip { display: flex; align-items: stretch; gap: 3px; overflow-x: auto; overflow-y: hidden; white-space: nowrap; padding: 2px 2px 4px; scrollbar-width: thin; outline: none; }
 .draft-strip-wrap.collapsed > .draft-strip { padding-top: 0; padding-bottom: 0; }
 .draft-strip:focus-visible { box-shadow: 0 0 0 2px var(--accent) inset; border-radius: 6px; }
-.draft-tab { flex: none; display: inline-flex; align-items: center; gap: 4px; max-width: 190px; padding: 3px 6px 3px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-soft); font-size: 12px; cursor: pointer; user-select: none; color: var(--muted); transition: margin 0.12s, background-color .1s, border-color .1s; overflow: hidden; }
+.draft-tab { flex: none; display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 3px 6px 3px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-soft); font-size: 12px; cursor: pointer; user-select: none; color: var(--muted); transition: margin 0.12s, background-color .1s, border-color .1s; overflow: hidden; }
 .draft-tab.active { background: var(--bg); color: var(--text); border-color: var(--border-strong); font-weight: 600; }
 .draft-tab.drop-over, .draft-plus-zone.drop-over .draft-plus { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); color: var(--text); }
 .draft-tab.drop-preview { opacity: .5; border-style: dashed; border-color: var(--accent); color: var(--text); pointer-events: none; }
 .draft-tab.gap-before { margin-left: 26px; }
 .draft-gap-end { flex: none; width: 26px; }
 .draft-tab.checked { border-color: var(--accent); }
-.draft-tab-title { overflow: hidden; text-overflow: ellipsis; }
+.draft-tab-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft-tab-close { flex: none; }
 .draft-tab-close { border: 0; background: transparent; color: var(--muted); padding: 1px; border-radius: 4px; display: inline-flex; cursor: pointer; }
 .draft-tab-close:hover { background: var(--border); color: var(--text); }
 /* The + and all empty space to its right accept dropped Notes. */
@@ -2469,13 +2470,18 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .note-card.card .note-locate:hover { color: var(--accent); }
 .card-quote-as button { padding: 2px 5px; }
 .note-notice { display: inline-flex; color: var(--c-warning-diag-sev-text); cursor: help; }
-/* Text sizes follow the content in steps, set by web/cardtext.js (update26); these are the largest. */
-.note-card.card .note-preview-text { cursor: text; user-select: text; font-size: 15.5px; line-height: 1.4; max-height: calc(3 * 1.4em + 12px); overflow-y: auto; padding: 6px 10px; }
-.note-card.card .note-preview-text.code { font-size: 13px; line-height: 1.4; }
+/* Two states (update29, web/cardtext.js CARD_STATES): compact (smaller, three preview lines, two
+   question lines) once the focus has left the card; normal size and taller while typing in it. */
+.note-card.card .note-preview-text { cursor: text; user-select: text; font-size: 12px; line-height: 1.4; max-height: calc(3 * 1.4em + 12px); overflow-y: auto; padding: 6px 10px; }
+.note-card.card .note-preview-text.code { font-size: 11.5px; line-height: 1.4; }
 .note-card.card .note-preview-text:hover { outline: none; }
-.note-card.card .note-preview.shot { cursor: default; max-height: calc(3 * 1.4 * 12.5px + 12px); overflow-y: auto; border-radius: 6px; }
+.note-card.card .note-preview.shot { cursor: default; max-height: calc(3 * 1.4 * 12px + 12px); overflow-y: auto; border-radius: 6px; }
 .note-card.card .note-preview.shot .note-shot { width: 100%; height: auto; }
-.note-card.card > .note-input { font-size: 15px; line-height: 1.4; min-height: 0; padding: 5px 8px; overflow-y: auto; }
+.note-card.card > .note-input { font-size: 12px; line-height: 1.4; min-height: 0; padding: 5px 8px; overflow-y: auto; }
+.note-card.card.typing .note-preview-text { font-size: 15px; max-height: calc(8 * 1.4em + 12px); }
+.note-card.card.typing .note-preview-text.code { font-size: 13px; }
+.note-card.card.typing .note-preview.shot { max-height: calc(8 * 1.4 * 15px + 12px); }
+.note-card.card.typing > .note-input { font-size: 15px; }
 /* A popup no wider than the document pane keeps its − and × visible: its location shortens first. */
 .note-popup .note-head { min-width: 0; }
 .note-popup .note-head > .note-head-loc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
@@ -2556,17 +2562,17 @@ body.has-titlebar .update-bar { top: calc(var(--titlebar-h) + 8px); }
 body.titlebar-darwin .app-titlebar { padding-left: 80px; }
 /* Windows: inside the area left of the window controls (Window Controls Overlay), the reload button with a small gap before them. */
 body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; width: env(titlebar-area-width, calc(100% - 140px)); padding-right: 8px; }
-.app-titlebar .tb-main { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+.app-titlebar .tb-main { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
 .app-titlebar .tb-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.app-titlebar .tb-sep { color: var(--muted); }
-.app-titlebar .tb-server { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; -webkit-app-region: no-drag; }
+.app-titlebar .tb-server { position: relative; display: inline-flex; align-items: center; min-width: 0; -webkit-app-region: no-drag; }
 .app-titlebar .tb-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
 .app-titlebar .tb-dot.green { background: var(--green); }
 .app-titlebar .tb-dot.yellow { background: var(--yellow); }
 .app-titlebar .tb-dot.red { background: var(--red); }
-.app-titlebar .tb-address { border: 0; background: none; padding: 2px 4px; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-titlebar .tb-address { border: 0; outline-offset: 0; box-shadow: none; background: none; color: inherit; font: inherit; line-height: 18px; padding: 3px 6px; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; min-width: 0; }
+.app-titlebar .tb-address-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .app-titlebar .tb-address:hover, .app-titlebar .tb-address[aria-expanded="true"] { background: var(--bg-sunken); }
-.app-titlebar .tb-caret { color: var(--muted); font-size: 10px; }
+.app-titlebar .tb-caret { color: var(--muted); font-size: 10px; line-height: 1; }
 .app-titlebar .tb-tip { position: absolute; top: calc(100% + 6px); left: 0; z-index: 2; padding: 4px 8px; border-radius: 6px; background: var(--c-app-tooltip-bg); color: var(--c-app-tooltip-text); font-size: 12px; white-space: nowrap; pointer-events: none; box-shadow: var(--shadow); }
 .app-titlebar .tb-menu { position: absolute; top: calc(100% + 4px); left: 0; min-width: 260px; max-width: 420px; padding: 4px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow); -webkit-app-region: no-drag; z-index: 3; }
 .app-titlebar .tb-menu-item { display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 6px; width: 100%; border: 0; background: none; padding: 5px 8px; border-radius: 5px; text-align: left; cursor: pointer; }
@@ -2581,8 +2587,11 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .update-check { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .update-result.ok { color: var(--green); }
 .update-result.bad { color: var(--red); }
-.update-command { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
-.update-command code { user-select: text; }
+/* An update command (update29): a code block of its own colour in both themes, Copy on its right. */
+.update-command { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0; padding: 6px 6px 6px 10px; border-radius: 6px; background: var(--bg-sunken); border: 1px solid var(--border-strong); }
+.update-command code { flex: 1 1 auto; min-width: 0; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; background: none; padding: 0; user-select: text; }
+.update-command .btn { flex: none; }
+.update-result .update-command { display: flex; }
 .model-update-check { margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; }
 .model-update-check:hover { background: var(--bg-sunken); color: var(--text); }
 .model-update-check.spinning svg { animation: spin 1s linear infinite; }
@@ -2612,3 +2621,55 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 /* The selected rectangle Note's edges and corners resize it with any tool (update28). */
 .rect-resize-hover .pdf-page, .rect-resize-hover .pdf-page *, .rect-resize-hover .pdf-note-anchor,
 .md-scroll.rect-resize-hover, .md-scroll.rect-resize-hover * { cursor: var(--rect-cursor) !important; }
+/* Deleting project configuration files (update29): each file with what it does. */
+.config-delete { white-space: normal; }
+.config-delete p { margin: 0 0 8px; }
+.config-delete-list { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 6px; }
+.config-delete-list li code { font-weight: 600; margin-right: 6px; }
+.config-delete-list li span { display: block; font-size: 12.5px; }
+/* File tree dragging (update29): a box around the folder that receives the drop (its row and the
+   children shown; the whole tree for the root), with "Move to folder/" at its top right; grey with the
+   reason when the drop isn't possible. The dragged rows fade. */
+.panel-body.tree { position: relative; }
+.tree-drop-box { position: absolute; left: 3px; right: 3px; box-sizing: border-box; border: 2px solid var(--accent); border-radius: 8px; background: color-mix(in srgb, var(--accent) 9%, transparent); pointer-events: none; z-index: 3; }
+.tree-drop-box.no { border-color: var(--muted); background: color-mix(in srgb, var(--muted) 10%, transparent); }
+.tree-drop-label { position: absolute; top: 3px; right: 6px; max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 6px; background: var(--accent); color: var(--c-button-on-text); }
+.tree-drop-box.no .tree-drop-label { background: var(--muted); color: var(--bg); }
+.tree-row.drag-src { opacity: .45; }
+/* Phones (update29): the page never zooms (double-tap: touch-action; pinch: mobile/viewport.js), fields use
+   16px text so iOS doesn't zoom into them, and the interface takes the visible area above the keyboard. */
+html.phone, html.phone body { touch-action: manipulation; overscroll-behavior: none; }
+html.phone input:not([type=checkbox]):not([type=radio]):not([type=range]), html.phone textarea, html.phone select, html.phone [contenteditable=true], html.phone .cm-content { font-size: 16px !important; }
+html.phone .mobile-app { top: var(--vv-top, 0px); bottom: auto; height: var(--vv-h, 100%); }
+/* The chat's messages not loaded keep their space (update29): light placeholder rows; a loading or
+   error line at the edge next to the loaded messages. */
+.history-space { flex: none; display: flex; flex-direction: column; justify-content: flex-end; padding: 0; box-sizing: border-box;
+  background: repeating-linear-gradient(to bottom, transparent 0 14px, color-mix(in srgb, var(--muted) 9%, transparent) 14px 30px, transparent 30px 46px, color-mix(in srgb, var(--muted) 6%, transparent) 46px 58px, transparent 58px 76px);
+  background-size: 100% 76px; border-radius: 8px; }
+.history-space.bottom { justify-content: flex-start; }
+.history-space > span { align-self: center; padding: 6px 10px; background: var(--bg); border-radius: 8px; }
+/* The conversation tabs are the agent panel's top row (update29): tabs from the left edge, ＋ fixed on the right. */
+.agent-head.conv-head { padding: 4px 6px; gap: 4px; }
+.conv-head > .conv-tabs { flex: 1 1 auto; min-width: 0; border-bottom: 0; padding: 2px 0; outline: none; }
+.conv-head > .conv-tabs:focus-visible { box-shadow: 0 0 0 2px var(--accent) inset; border-radius: 6px; }
+.conv-head > .conv-new { flex: none; }
+.conv-tab { flex: none; overflow: hidden; }
+.conv-tab .run-dot { flex: none; }
+.conv-tab-pin { flex: none; display: inline-flex; color: var(--accent); }
+.conv-tab .conv-rename { min-width: 60px; flex: 1 1 auto; font: inherit; padding: 0 3px; }
+.conv-tab.new { font-style: italic; }
+/* The new conversation's page: the whole history, scrolling, in the card list's style. */
+.recent-convs .history-scope { margin: 4px 0 2px; align-self: flex-start; }
+.recent-convs > .recent-list > .session-row-wrap { border-bottom: 1px solid var(--border-strong); }
+.recent-convs > .recent-list > .session-row-wrap:last-child { border-bottom: 0; }
+.recent-convs > .recent-list .session-item { border-radius: 0; }
+.recent-convs > .recent-list .restore-btn { margin-right: 6px; }
+/* Every Note of the draft keeps its mark in previews and the source view (update29): the current one as
+   before, the others lighter; numbers at the same height are offset one after another. */
+.md-marker { translate: calc(var(--stack, 0) * -24px) 0; }
+.md-note-lines.dim { background: transparent; opacity: .55; }
+.md-note-rect.dim { border-style: dashed; opacity: .7; }
+.md-note-caret.dim { opacity: .5; }
+::highlight(md-note-dim) { background-color: color-mix(in srgb, var(--accent) 12%, transparent); }
+.cm-note-other { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.cm-note-num { display: inline-grid; place-items: center; min-width: 16px; height: 16px; margin-right: 4px; padding: 0 3px; border-radius: 8px; color: var(--c-button-on-text); font-size: 10.5px; font-weight: 700; cursor: pointer; vertical-align: 1px; }

@@ -87,6 +87,51 @@ export function imageAt(msg, path) {
   return v && typeof v.data === 'string' ? { mime: v.mime || 'image/png', data: v.data } : null;
 }
 
+// Estimated heights (update29): the chat reserves the space of the messages
+// not loaded, so its scroll bar stands for the whole conversation from the
+// start. An estimate in CSS pixels of the chat panel at its usual width, from
+// the text's length and lines, tool calls (shown collapsed) and images.
+const LINE_PX = 21;
+const CHARS_PER_LINE = 70;
+const MSG_PX = 34; // padding, the gap and the reply mark
+const TOOL_PX = 30; // a collapsed tool call
+const MAX_IMAGE_PX = 320;
+
+const textPx = (text) => {
+  if (!text) return 0;
+  let lines = 0;
+  for (const line of String(text).split('\n')) lines += Math.max(1, Math.ceil(line.length / CHARS_PER_LINE));
+  return lines * LINE_PX;
+};
+const imagePx = (v) => (v && v.w && v.h ? Math.min(MAX_IMAGE_PX, Math.round(v.h * Math.min(1, 360 / v.w))) : 180);
+
+/** A message's estimated height in the chat (px). */
+export function estimateHeight(m) {
+  if (!m) return MSG_PX;
+  let px = MSG_PX;
+  if (typeof m.text === 'string') px += textPx(m.text);
+  for (const p of Array.isArray(m.parts) ? m.parts : []) {
+    if (!p) continue;
+    if (p.type === 'image') px += imagePx(p.data ? imageSize(p.data) : p);
+    else if (typeof p.text === 'string' && p.text !== m.text) px += textPx(p.text);
+  }
+  for (const it of Array.isArray(m.items) ? m.items : []) {
+    if (!it) continue;
+    if (it.kind === 'assistant' || it.kind === 'plan') px += textPx(it.text);
+    else if (it.kind === 'image') px += imagePx(it.data ? imageSize(it.data) : it);
+    else if (it.kind === 'error' || it.kind === 'note') px += textPx(it.text) + 6;
+    else px += TOOL_PX; // tool calls and reasoning: collapsed
+  }
+  return Math.round(px);
+}
+
+/** The estimated height of every message of a parsed history (kept with it). */
+export function estimatedHeights(data) {
+  const msgs = (data && data.messages) || [];
+  if (!data.heights || data.heights.length !== msgs.length) data.heights = msgs.map(estimateHeight);
+  return data.heights;
+}
+
 /** Native ids of a message, for a window around it (a reply Note's message, a search match). */
 function matches(m, target) {
   if (!target) return false;

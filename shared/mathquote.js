@@ -1,12 +1,14 @@
-// What a text or rectangle Note on a compiled paper quotes as Code (update28):
-// Beamer slides and displayed math.
+// What a text or rectangle Note on a compiled paper quotes as Code (update28),
+// and Beamer documents, which have no Code (update29).
 //
 // Beamer: a frame is typeset when its \end{frame} is read, so SyncTeX names
-// that line (or the frame) for everything on the slide. The selection's
-// words are then looked for in the whole frame, and must be found at exactly
-// one place; otherwise the location is imprecise (no Code).
+// that line (or, for a [fragile] frame, the .vrb file of the build) for
+// everything on the slide. Searching the frame for the selected text is
+// guesswork, so Notes in a document of class beamer quote only the PDF text
+// or a screenshot; the frame's lines (frameAt) are only written into the
+// message's location.
 //
-// Displayed math: Code is the default only when it quotes what was selected.
+// Displayed math (documents that aren't Beamer): Code is the default only when it quotes what was selected.
 //   - whole formula: every character the formula's source typesets
 //     (letters, digits, Greek letters, + - = < >) is in the selection;
 //   - part of a formula: the selection's characters, in order, occur at
@@ -17,7 +19,7 @@
 //     available as a manual choice.
 // Prose and inline math keep the earlier behaviour.
 
-import { buildSourceQuote, STORED_CONTEXT, safeRange } from './texquote.js';
+import { buildSourceQuote, STORED_CONTEXT } from './texquote.js';
 import { allDisplays } from './texmath.js';
 
 const GREEK = {
@@ -137,17 +139,6 @@ export function frameAt(lines, base, from, to = from) {
   return null;
 }
 
-/** Whether lines [from, to] hold only the frame's own structure (\begin{frame}, \frametitle, \end{frame}, blank lines). */
-export function frameStructureOnly(lines, base, from, to) {
-  for (let n = from; n <= to; n += 1) {
-    const l = String(lines[n - base] || '').replace(/(^|[^\\])%.*$/, '$1').trim();
-    if (!l) continue;
-    if (/^\\(?:begin|end)\{frame\}/.test(l)) continue;
-    return false;
-  }
-  return true;
-}
-
 /** Text and line offsets of lines [from, to]. */
 function joined(lines, base, from, to) {
   const text = lines.slice(from - base, to - base + 1).join('\n');
@@ -178,24 +169,6 @@ export function rangeQuote(file, lines, base, start, end) {
   const block = lines.slice(blockFrom - base, blockTo - base + 1);
   const offsetOf = (line, column) => { let o = 0; for (let n = blockFrom; n < line; n += 1) o += block[n - blockFrom].length + 1; return o + column; };
   return { texSource: { file, line: blockFrom, text: block.join('\n'), qs: offsetOf(start.line, start.column), qe: offsetOf(end.line, end.column) }, startLine: start.line, endLine: end.line };
-}
-
-/**
- * The selection's words found at exactly one place in lines [from, to]
- * (whitespace, comments, markup, punctuation and simple math between them):
- * { start, end } (line/column), or null.
- */
-export function uniqueWords(lines, base, from, to, quote) {
-  // Letters and digits apart (x2 is $x^2$ in the source).
-  const words = String(quote || '').normalize('NFKC').replace(/([\p{L}\p{N}])-\s+([\p{L}\p{N}])/gu, '$1$2').match(/\p{L}+|\p{N}+/gu) || [];
-  if (words.length < 2) return null;
-  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const gap = '(?:\\s|~|%[^\\n]*(?:\\n|$)|\\\\[a-zA-Z]+\\*?\\s*(?:\\[[^\\]]*\\])?\\s*\\{?|\\\\[,;:! ]|[{}()[\\].,;:!?\'"`$^_&=+*/<>|-])*?';
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])${words.map(esc).join(gap)}(?![\\p{L}\\p{N}])`, 'gu');
-  const { text, pos } = joined(lines, base, from, to);
-  const all = [...text.matchAll(re)];
-  if (all.length !== 1) return null;
-  return { start: pos(all[0].index), end: pos(all[0].index + all[0][0].length) };
 }
 
 /** Whether source [a, b) is a whole piece of a formula: balanced braces, no script cut at either end. */
@@ -256,35 +229,12 @@ function mathQuote({ file, lines, base, spans, selection, rect, q }) {
 
 /**
  * A Note's source quote with its default: { texSource, startLine, endLine,
- * quoteDefault: 'code' | 'pdf' } — or { imprecise: true } when SyncTeX only
- * named a Beamer frame and its text was not found in it, or null without lines.
+ * quoteDefault: 'code' | 'pdf' } — or null without lines. Not for Beamer
+ * documents (isBeamerSource), whose Notes have no Code.
  */
 export function noteSourceQuote({ file, lines, base = 1, from, to, quote, rect = false }) {
   const last = base + lines.length - 1;
   if (!lines.length || from > last || to < base) return null;
-  const frame = frameAt(lines, base, Math.max(base, from), Math.min(last, to));
-  if (frame && frameStructureOnly(lines, base, Math.max(base, from), Math.min(last, to))) {
-    // Beamer: the selection's words inside the frame, at exactly one place.
-    const w = uniqueWords(lines, base, frame.from + 1, frame.to - 1, quote);
-    if (w) {
-      const q = rangeQuoteSafe(file, lines, base, w.start, w.end);
-      const touched = displaySpans(lines, base).filter((sp) => sp.to >= q.startLine && sp.from <= q.endLine);
-      if (!touched.length) return { ...q, quoteDefault: 'code' };
-      const m = mathQuote({ file, lines, base, spans: touched, selection: quote, rect, q });
-      return m.code ? { ...m.quote, quoteDefault: 'code' } : { ...q, quoteDefault: 'pdf' };
-    }
-    // A formula on the slide.
-    const inFrame = displaySpans(lines, base).filter((sp) => sp.from > frame.from && sp.to < frame.to);
-    for (const sp of inFrame) {
-      const m = mathQuote({ file, lines, base, spans: [sp], selection: quote, rect, q: null });
-      if (m.code && covers(pdfMathTokens(quote), sourceMathTokens(joined(lines, base, sp.from, sp.to).text).map((x) => x.t))) return { ...m.quote, quoteDefault: 'code' };
-    }
-    if (inFrame.length) {
-      const m = mathQuote({ file, lines, base, spans: inFrame, selection: quote, rect, q: null });
-      if (m.code) return { ...m.quote, quoteDefault: 'code' };
-    }
-    return { imprecise: true };
-  }
   const q = buildSourceQuote({ file, lines, base, from, to, quote, rect });
   if (!q) return null;
   const touched = displaySpans(lines, base).filter((sp) => sp.to >= q.startLine && sp.from <= q.endLine);
@@ -293,10 +243,9 @@ export function noteSourceQuote({ file, lines, base = 1, from, to, quote, rect =
   return m.code ? { ...m.quote, quoteDefault: 'code' } : { ...q, quoteDefault: 'pdf' };
 }
 
-/** A quote of [start, end) widened so that no command or math span is cut (prose). */
-function rangeQuoteSafe(file, lines, base, start, end) {
-  const r = rangeQuote(file, lines, base, start, end);
-  const [qs, qe] = safeRange(r.texSource.text, r.texSource.qs, r.texSource.qe);
-  const lineAt = (off) => r.texSource.line + (r.texSource.text.slice(0, off).match(/\n/g) || []).length;
-  return { texSource: { ...r.texSource, qs, qe }, startLine: lineAt(qs), endLine: lineAt(Math.max(qs, qe - 1)) };
+/** A document of class beamer: its root's \documentclass[…]{beamer} (comments ignored). */
+export function isBeamerSource(text) {
+  const s = String(text || '').split('\n').map((l) => l.replace(/(^|[^\\])%.*$/, '$1')).join('\n');
+  const m = /\\documentclass\s*(?:\[[^\]]*\])?\s*\{\s*([^}]*?)\s*\}/.exec(s);
+  return !!m && m[1] === 'beamer';
 }

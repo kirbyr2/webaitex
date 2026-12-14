@@ -36,9 +36,22 @@ export function useUpdateCheck(target) {
   return [st, run, setSt];
 }
 
-/** The result in place: Up to date, the update available, a Reload, or Retry on failure. */
+/**
+ * An update command, shown at once under its version line (update29): a
+ * monospace code block on a background of its own in both themes, with Copy
+ * on its right.
+ */
+export function UpdateCommand({ command }) {
+  return (
+    <div class="update-command" data-update-command>
+      <code>{command}</code>
+      <button class="btn icon tiny" data-action="copy-update-command" title={t('Copy')} aria-label={t('Copy')} onClick={() => copyText(command)}><IconCopy size={13} /></button>
+    </div>
+  );
+}
+
+/** The result in place: Up to date, the update available with its command, a Reload, or Retry on failure. */
 export function UpdateCheckResult({ target, st, retry, onChange }) {
-  const [shown, setShown] = useState(false);
   const [reloading, setReloading] = useState(false);
   if (st.phase === 'idle' || st.phase === 'checking') return null;
   if (st.phase === 'error') return <span class="update-result bad small" data-update-result="error">{t('The check failed.')} <button class="linkish" onClick={retry}>{t('Retry')}</button></span>;
@@ -70,9 +83,8 @@ export function UpdateCheckResult({ target, st, retry, onChange }) {
   if (s.update) {
     return (
       <span class="update-result small" data-update-result="update">
-        {t('{name} {latest} is available (installed: {installed}).', { name: s.name, latest: s.latest, installed: s.installed })}{' '}
-        <button class="linkish" onClick={() => setShown(!shown)}>{t('View update command')}</button>
-        {shown && <span class="update-command"><code>{s.command}</code><button class="btn icon tiny" title={t('Copy')} aria-label={t('Copy')} onClick={() => copyText(s.command)}><IconCopy size={12} /></button></span>}
+        {t('{name} {latest} is available (installed: {installed}).', { name: s.name, latest: s.latest, installed: s.installed })}
+        {s.command && <UpdateCommand command={s.command} />}
       </span>
     );
   }
@@ -131,7 +143,6 @@ export function checkUpdateNotices() {
 export function UpdateNoticesDialog() {
   const notices = useStore((s) => s.updateNotices);
   const [busy, setBusy] = useState(null);
-  const [shown, setShown] = useState({});
   const [done, setDone] = useState({});
   useEffect(() => {
     if (!notices) return undefined;
@@ -168,9 +179,8 @@ export function UpdateNoticesDialog() {
             </>}
             {n.type === 'cli' && <>
               <p>{t('{name} {latest} is available (installed: {installed}).', { name: n.name, latest: n.latest, installed: n.installed })}</p>
-              {shown[i] && <div class="update-command"><code>{n.command}</code><button class="btn icon tiny" title={t('Copy')} aria-label={t('Copy')} onClick={() => copyText(n.command)}><IconCopy size={12} /></button></div>}
+              {n.command && <UpdateCommand command={n.command} />}
               <div class="row-actions">
-                <button class="btn small" onClick={() => setShown({ ...shown, [i]: !shown[i] })}>{t('View update command')}</button>
                 <button class="btn small" onClick={() => later(i)}>{t('Remind me later')}</button>
               </div>
             </>}

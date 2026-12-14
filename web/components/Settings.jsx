@@ -391,8 +391,8 @@ function GestureSettings({ settings }) {
         <button class="btn small" data-action="restore-shortcuts" onClick={() => restoreDefaultShortcuts()}>{KEY_SET === 'mac' ? t('Restore All macOS Shortcuts') : t('Restore All Windows and Linux Shortcuts')}</button>
       </div>
       <div class="tab-direction" data-setting="tab-direction">
-        <Check checked={settings.reverseTrackpadTabs !== false} onChange={(v) => saveSettings({ reverseTrackpadTabs: v })} title={t('Document tabs and draft tabs')}>{t('Reverse horizontal trackpad swipes')}</Check>
-        <Check checked={settings.reverseWheelTabs === true} onChange={(v) => saveSettings({ reverseWheelTabs: v })} title={t('Document tabs and draft tabs')}>{t('Reverse horizontal mouse wheel')}</Check>
+        <Check checked={settings.reverseTrackpadTabs !== false} onChange={(v) => saveSettings({ reverseTrackpadTabs: v })} title={t('Document tabs, draft tabs and conversation tabs')}>{t('Reverse horizontal trackpad swipes')}</Check>
+        <Check checked={settings.reverseWheelTabs === true} onChange={(v) => saveSettings({ reverseWheelTabs: v })} title={t('Document tabs, draft tabs and conversation tabs')}>{t('Reverse horizontal mouse wheel')}</Check>
       </div>
       {desktop && <p class="muted small" data-note="menu-bar">{t('In the desktop app, these actions are also in the menu bar (View, Window, File and Edit), which shows the same keys.')}</p>}
       <div class="key-ref-wrap">

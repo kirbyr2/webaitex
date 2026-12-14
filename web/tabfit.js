@@ -1,4 +1,5 @@
-// Fitting tabs to the available width (update28, conversation tabs): every
+// Fitting tabs to the available width (update28 conversation tabs; update29
+// draft tabs too): every
 // title shows whole while the row fits. When it doesn't, the longest tabs
 // narrow first, all to the same cap, showing as much of their beginning as
 // fits with "…" after it; short titles that fit stay whole. A long title
@@ -53,22 +54,25 @@ export function textWidth(text, el) {
 }
 
 /**
- * Lay out the tabs of `strip` (children .conv-tab with a .conv-tab-title):
- * sets each tab's width and the strip's scrolling class. `extra` is a tab's
- * width beyond its title (padding, close button).
+ * Lay out the tabs of `strip` (children matching `tab`, each with a `title`
+ * element; conversation tabs by default): sets each tab's width and the
+ * strip's scrolling class. A tab's width beyond its title (padding, the close
+ * button, a dot or pin) is measured from it; other children of the strip
+ * (＋, a drop gap) take their own width first; closing tabs don't count.
  */
-export function layoutTabs(strip) {
+export function layoutTabs(strip, { tab: tabSel = '.conv-tab', title: titleSel = '.conv-tab-title' } = {}) {
   if (!strip) return;
-  const tabs = [...strip.querySelectorAll(':scope > .conv-tab')];
+  const isTab = (c) => c.matches(tabSel) && !c.classList.contains('tab-closing');
+  const tabs = [...strip.children].filter(isTab);
   if (!tabs.length) { strip.classList.remove('scrolling'); return; }
   const cs = getComputedStyle(strip);
   const gap = parseFloat(cs.columnGap || cs.gap) || 0;
   const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-  const trailing = [...strip.children].filter((c) => !c.classList.contains('conv-tab')).reduce((a, c) => a + c.getBoundingClientRect().width + gap, 0);
+  const trailing = [...strip.children].filter((c) => !isTab(c) && !c.classList.contains('tab-closing')).reduce((a, c) => a + c.getBoundingClientRect().width + gap, 0);
   const available = strip.clientWidth - pad - trailing - gap * (tabs.length - 1);
   const natural = []; const min = [];
   for (const tab of tabs) {
-    const title = tab.querySelector('.conv-tab-title');
+    const title = tab.querySelector(titleSel);
     const text = tab.dataset.title || (title ? title.textContent : '');
     const tcs = getComputedStyle(tab);
     const chrome = (parseFloat(tcs.paddingLeft) || 0) + (parseFloat(tcs.paddingRight) || 0) + (parseFloat(tcs.borderLeftWidth) || 0) + (parseFloat(tcs.borderRightWidth) || 0)

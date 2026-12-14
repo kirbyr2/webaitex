@@ -106,7 +106,7 @@ Die App startet diesen Server, wenn Sie ein Fenster darauf öffnen, und beendet 
 Öffnen Sie Claude Code, Codex oder einen anderen Coding-Agenten in einem Terminal auf diesem Computer und fügen Sie diesen Prompt ein (er steht auch in der App unter **Server einrichten → Auf diesem Computer**, mit **Prompt kopieren**):
 
 ```text
-Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). Before installing the backend, check for Node.js and Git, install whichever is missing, and verify both with `node --version` and `git --version`. On macOS, if Git reports missing developer tools, follow INSTALL_AGENT.md: run `xcode-select --install`, ask me to confirm the system dialog, and continue only once `git --version` works. When you're done, tell me what to enter in the app.
+Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). When you're done, tell me what to enter in the app.
 ```
 
 Der Agent installiert alles und sagt Ihnen, was Sie in der App eingeben.
@@ -130,7 +130,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 
 ### In der App
 
-**Server hinzufügen → Dieser Computer**. Das trägt `http://127.0.0.1:9328` ein, schaltet **Diesen Server mit der App ausführen** ein und verwendet den Checkout `~/.local/share/webaitex`. Wählen Sie **Sichern**, dann **Verbinden**. Fehlt etwas, sagt die App was und nennt den Befehl, der es behebt.
+**Server hinzufügen → Dieser Computer**. Das trägt `http://127.0.0.1:9328` ein, schaltet **Diesen Server mit der App ausführen** ein und verwendet den Checkout `~/.local/share/webaitex`. Wählen Sie **Server hinzufügen**: Die App startet den Server, prüft, dass er im lokalen Modus läuft, und speichert ihn erst dann. Dann **Verbinden**. Fehlt etwas, sagt die App was und nennt den Befehl, der es behebt.
 
 <a id="vps"></a>
 ## 3. Ein Server auf einem VPS

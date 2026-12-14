@@ -3,10 +3,13 @@
 // gap between the chat history and the composer; hovering the gap reveals it.
 // Tabs reorder by drag and close with × or a middle-click. Right-clicking a
 // tab selects it and opens the same menu as the Send dropdown.
+// The tabs fit the width like the conversation tabs (web/tabfit.js, update29):
+// long titles narrow first, down to their shortest form, before the strip scrolls.
 // While draft elements are dragged (web/draftdrag.js) a tab under the pointer
 // highlights at once and is selected after 150 ms; + and the empty space to
 // its right show a translucent preview tab.
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { layoutTabs } from '../tabfit.js';
 import { useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
@@ -70,6 +73,16 @@ export function DraftStrip({ onTabMenu }) {
   }, [multiNow]);
 
   useStripGestures(strip, stepDraftTab, []);
+  const fitKey = JSON.stringify([d.items.map((x) => x.title), !!gap, list.length]);
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!el) return undefined;
+    const fit = () => layoutTabs(el, { tab: '.draft-tab[data-draft-id]', title: '.draft-tab-title' });
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fitKey]);
   useEffect(() => { requestAnimationFrame(() => revealSelected(strip.current)); }, [d.selected, d.items.length]);
   useEffect(() => {
     const end = () => { setGap(null); draggingTab.current = null; };
@@ -137,7 +150,7 @@ export function DraftStrip({ onTabMenu }) {
       <div class="draft-strip" role="tablist" aria-label={t('Prompt drafts')} tabIndex={0} ref={strip}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
-          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); step(e.key === 'ArrowLeft' ? -1 : 1); }
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); stepDraftTab(e.key === 'ArrowLeft' ? -1 : 1); requestAnimationFrame(() => revealSelected(strip.current)); }
         }}
         onDragOver={onDragOver} onDrop={onDrop}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setGap(null); }}>

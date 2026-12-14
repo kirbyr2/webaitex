@@ -7,7 +7,7 @@ import { api } from '../api.js';
 import { ContextReminder } from './ContextReminder.jsx';
 import { t } from '../i18n.js';
 import {
-  CONV_KEY, convTabs, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
+  CONV_KEY, convTabs, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
   steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState, holdLineState,
@@ -36,6 +36,7 @@ import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
 import { layoutTabs } from '../tabfit.js';
+import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
 
 
 function timeAgo(ms) {
@@ -651,17 +652,30 @@ async function confirmRemoveDraft(id) {
 }
 
 /**
- * The agent's conversation tabs (update28): the conversations opened in this
- * repository, in the order opened; a click shows one, × closes it. The row
- * fits its width (web/tabfit.js): long titles narrow first, down to their
- * shortest form, before it scrolls; the shown tab scrolls into view.
+ * The agent's conversation tabs (update28, update29): the only row at the top
+ * of the panel, with ＋ fixed on its right. The conversations opened in this
+ * repository, in the order opened, and a "New conversation" tab at the end
+ * while no conversation is shown. A click shows one, × or a middle click
+ * closes it (the conversation stays), a double-click or F2 renames it, a
+ * right-click opens the conversation menu; a pin shows on a pinned one and
+ * the running dot on a running one. The row fits its width
+ * (web/tabfit.js): long titles narrow first, down to their shortest form,
+ * before it scrolls; the shown tab scrolls into view. Wheel and trackpad
+ * gestures, the arrow keys and the animations are the draft tabs'
+ * (web/tabstrip.js).
  */
-function ConvTabs({ agent, sessionId, titleOf }) {
-  const ids = useStore((s) => convTabs(s, agent));
-  const titles = useStore((s) => JSON.stringify(ids.map((id) => titleOf(id, s))));
+function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu, onNew }) {
+  const row = useStore((s) => convTabRow(s, agent));
+  const info = useStore((s) => JSON.stringify(row.map((id) => (id === 'new'
+    ? { title: t('New conversation') }
+    : { ...infoOf(id, s), running: !!((s.chats || {})[chatKey(agent, id)] || {}).running || !!(s.runningSessions || {})[`${agent}:${id}`] }))));
+  const list = JSON.parse(info);
   const strip = useRef();
-  const list = JSON.parse(titles);
-  const showNew = !sessionId && ids.length > 0;
+  const items = row.map((id, i) => ({ id, ...list[i] }));
+  const { list: anim } = useAnimatedTabs(items, (x) => x.id, strip);
+  const selected = sessionId || 'new';
+  const step = (dir) => stepConversationTab(dir, agent);
+  useStripGestures(strip, step, [agent]);
   useLayoutEffect(() => {
     const el = strip.current;
     if (!el) return undefined;
@@ -669,26 +683,50 @@ function ConvTabs({ agent, sessionId, titleOf }) {
     const ro = new ResizeObserver(() => layoutTabs(el));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [titles, showNew]);
-  useEffect(() => {
-    const el = strip.current && strip.current.querySelector('.conv-tab.active');
-    if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [sessionId, ids.length]);
-  if (!ids.length) return null;
+  }, [info, editing]);
+  useEffect(() => { requestAnimationFrame(() => revealSelected(strip.current)); }, [selected, row.length]);
+  const close = (id) => {
+    if (id !== 'new') { closeConversationTab(agent, id); return; }
+    const ids = row.filter((x) => x !== 'new');
+    if (ids.length) selectConversation(agent, null, ids[ids.length - 1]);
+  };
   return (
-    <div class="conv-tabs" role="tablist" aria-label={t('Open conversations')} ref={strip}
-      onWheel={(e) => { const el = strip.current; if (el && el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { el.scrollLeft += e.deltaY; } }}>
-      {ids.map((id, i) => (
-        <div key={id} role="tab" aria-selected={id === sessionId} class={`conv-tab ${id === sessionId ? 'active' : ''}`} data-conv-tab={id} data-title={list[i]} title={list[i]}
-          onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
-          onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeConversationTab(agent, id); } }}
-          onClick={() => { if (id !== sessionId) selectConversation(agent, null, id); }}>
-          <span class="conv-tab-title">{list[i]}</span>
-          <button type="button" class="conv-tab-close" aria-label={t('Close this conversation tab')} title={t('Close this conversation tab')}
-            onClick={(e) => { e.stopPropagation(); closeConversationTab(agent, id); }}><IconClose size={11} /></button>
-        </div>
-      ))}
-      {showNew && <div role="tab" aria-selected="true" class="conv-tab active new" data-conv-tab="new" data-title={t('New conversation')}><span class="conv-tab-title">{t('New conversation')}</span></div>}
+    <div class="agent-head conv-head">
+      <div class="conv-tabs" role="tablist" aria-label={t('Open conversations')} tabIndex={0} ref={strip}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); step(e.key === 'ArrowLeft' ? -1 : 1); }
+          if (e.key === 'F2' && sessionId) { e.preventDefault(); onEdit(sessionId); }
+        }}>
+        {anim.map((entry) => {
+          const { item } = entry;
+          const id = item.id;
+          const sel = id === selected && !entry.closing;
+          const a = animProps(entry, `conv-tab ${sel ? 'active' : ''} ${id === 'new' ? 'new' : ''} ${item.pinned ? 'pinned' : ''}`);
+          if (entry.closing) return <div key={`x${entry.key}`} {...a} role="presentation"><span class="conv-tab-title">{item.title}</span></div>;
+          const renaming = editing === id;
+          const only = row.length === 1;
+          return (
+            <div key={entry.key} {...a} role="tab" aria-selected={sel} data-conv-tab={id} data-title={item.title} title={item.title}
+              onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+              onAuxClick={(e) => { if (e.button === 1 && !(id === 'new' && only)) { e.preventDefault(); close(id); } }}
+              onClick={(e) => { if (renaming || e.detail > 1) return; if (id !== selected) { if (id === 'new') onNew(); else selectConversation(agent, null, id); } }}
+              onDblClick={(e) => { if (id === 'new') return; e.preventDefault(); if (id !== selected) selectConversation(agent, null, id); onEdit(id); }}
+              onContextMenu={id === 'new' ? (e) => e.preventDefault() : (e) => onMenu(e, id)}>
+              {item.running && <span class={`run-dot agent-${agent}`} data-running aria-label={t('Running')} />}
+              {renaming
+                ? <InlineRename value={item.title} onDone={(v) => onRename(id, v)} />
+                : <span class="conv-tab-title">{item.title}</span>}
+              {item.pinned && !renaming && <span class="conv-tab-pin" aria-label={t('Pinned')} title={t('Pinned')}><IconPin size={10} filled /></span>}
+              {!(id === 'new' && only) && (
+                <button type="button" class="conv-tab-close" tabIndex={-1} aria-label={t('Close this conversation tab')} title={t('Close this conversation tab')}
+                  onClick={(e) => { e.stopPropagation(); close(id); }}><IconClose size={11} /></button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <button class="btn icon conv-new" title={t('Start a new conversation')} aria-label={t('Start a new conversation')} onClick={onNew}><IconPlus size={16} /></button>
     </div>
   );
 }
@@ -706,8 +744,7 @@ export function AgentPanel({ agent }) {
   const scope = useStore((s) => s.repo?.directoryOnly ? 'repo' : s.sessionScope || 'repo');
   const [sessions, setSessions] = useState(null);
   const [recent, setRecent] = useState(null); // This repository, for the empty chat area
-  const [editing, setEditing] = useState(null); // 'title' | `list:${id}` | `recent:${id}`
-  const [showSessions, setShowSessions] = useState(false);
+  const [editing, setEditing] = useState(null); // `tab:${id}` | `list:${id}`
   const [menu, setMenu] = useState(false);
   const [preview, setPreview] = useState(false);
   const [sending, setSending] = useState(false);
@@ -796,7 +833,6 @@ export function AgentPanel({ agent }) {
   const openContaining = async (s0) => {
     const dir = s0.cwd;
     if (!dir) return;
-    setShowSessions(false);
     try {
       const info = await api.get('/api/fs/init-info', { path: dir });
       if (info.isRepo) await openRepo(info.path || dir);
@@ -818,8 +854,8 @@ export function AgentPanel({ agent }) {
     ], { label: s0.title });
   };
   const listed = sortConversations((sessions || []).filter((x) => (showHidden ? x.hidden : !x.hidden)));
-  const recentListed = sortConversations((recent || []).filter((x) => !x.hidden)).slice(0, 12);
-  useEffect(() => { if (showSessions) loadSessions(); }, [showSessions, scope, agent]);
+  // The new conversation's page lists the conversation history (update29): loaded when it shows.
+  useEffect(() => { if (!sessionId) loadSessions(); }, [sessionId, scope, agent, repo && repo.path]);
 
   const historyVersion = `${(chat && chat.autoNotes && chat.autoNotes.length) || 0}:${(chat && chat.messages && chat.messages.length) || 0}:${chat && chat.messages && chat.messages.length ? JSON.stringify(chat.messages[chat.messages.length - 1]).length : 0}:${((chat && chat.approvals) || []).length}:${chat && chat.running ? 1 : 0}`;
 
@@ -899,13 +935,25 @@ export function AgentPanel({ agent }) {
   useEffect(() => { setTitleMeta(null); }, [sessionId]);
   const sessionTitle = sessionId ? ((titleMeta && titleMeta.title) || (known && known.title) || (chat && chat.title) || (chat && chat.messages && chat.messages.find((m) => m.role === 'user')?.text) || sessionId) : (chat && chat.branchOf ? t('Branch of a conversation') : t('New conversation'));
   const current = sessionId ? { ...(known || { id: sessionId, cwd: chat && chat.cwd, updatedAt: 0 }), ...(titleMeta || {}), id: sessionId, title: String(sessionTitle).replace(/\s+/g, ' ') } : null;
+  /** A conversation tab's conversation, for its menu and renaming. */
+  const tabSession = (id) => {
+    if (id === sessionId && current) return current;
+    const k = (sessions || []).find((x) => x.id === id) || (recent || []).find((x) => x.id === id);
+    const c = getState().chats[chatKey(agent, id)];
+    const first = c && c.messages && c.messages.find((m) => m.role === 'user');
+    return { ...(k || { id, cwd: c && c.cwd, updatedAt: 0 }), id, title: String((k && k.title) || (c && c.title) || (first && first.text) || id).replace(/\s+/g, ' ') };
+  };
   // After a jump the newer messages are unloaded: live ones arriving meanwhile wait below (update28).
   const msgs = ((chat && chat.messages) || []).filter((m) => !(chat.bottomCollapsed && m.seq == null));
   const paging = sessionId && chat ? {
     start: chat.start || 0, bottomCollapsed: !!chat.bottomCollapsed,
     loadingOlder: !!chat.loadingOlder, olderError: chat.olderError || null, loadingNewer: !!chat.loadingNewer, newerError: chat.newerError || null,
-    olderVersion: chat.olderVersion || 0, jumpVersion: chat.jumpVersion || 0,
+    olderVersion: chat.olderVersion || 0, newerVersion: chat.newerVersion || 0, jumpVersion: chat.jumpVersion || 0,
+    // The whole conversation's scroll space (update29): its length, the window, every message's estimated height.
+    end: chat.end != null ? chat.end : (chat.total || 0), total: chat.total || 0, est: chat.est || null, chatKey: chatKey(agent, sessionId),
     onOlder: () => loadOlder(agent, sessionId), onNewer: () => loadNewer(agent, sessionId), onLatest: () => jumpToLatest(agent, sessionId),
+    // A place in the conversation away from the loaded part (a dragged scroll bar released, or a long scroll): the batch around it.
+    onSettle: (seq) => loadAround(agent, sessionId, { seq, context: 20 }),
     onTrim: () => trimChatTop(agent, sessionId),
     search: (q) => api.get('/api/agents/session/search', { agent, id: sessionId, q }),
     // A match: its message, loaded around it first when it is outside the window.
@@ -921,48 +969,19 @@ export function AgentPanel({ agent }) {
 
   return (
     <div class="agent-panel" data-agent={agent} data-session-id={sessionId || undefined} ref={panelRef}>
-      <div class="agent-head">
-        <span class="agent-icon"><AgentIcon agent={agent} size={16} /></span>
-        <div role="button" tabIndex={0} class="session-btn" data-tip={current ? undefined : t('Show conversation history')} aria-label={t('Show conversation history')} aria-expanded={showSessions}
-          onContextMenu={current ? (e) => sessionMenu(e, current) : undefined}
-          onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setShowSessions(!showSessions); } if (e.key === 'F2' && current) { e.preventDefault(); setEditing('title'); } }}
-          onClick={(e) => { if (editing === 'title' || e.detail > 1) return; setShowSessions(!showSessions); }}
-          onDblClick={(e) => { e.preventDefault(); setShowSessions(false); if (current) setEditing('title'); }}>
-          {current
-            ? <ConvTitle s={current} editing={editing === 'title'} onRename={(v) => renameTo(current, v)} onPin={() => patchMeta(current, { pinned: !current.pinned })} />
-            : <span class="conv-title"><span class="conv-title-text session-title">{sessionTitle}</span></span>}
-          <IconChevronDown size={12} />
-        </div>
-        <button class="btn icon" title={t('Start a new conversation')} aria-label={t('Start a new conversation')} onClick={() => { setShowSessions(false); newConversation(agent, tab); }}><IconPlus size={16} /></button>
-        <Popover open={showSessions} onClose={() => setShowSessions(false)} anchor="down" className="sessions-pop">
-          <div class="seg small">
-            <button class={scope === 'repo' && !showHidden ? 'on' : ''} onClick={() => { setShowHidden(false); setState({ sessionScope: 'repo' }); }}>{t(repo.directoryOnly ? 'Current folder' : 'This repository')}</button>
-            <button hidden={repo.directoryOnly} class={scope === 'all' && !showHidden ? 'on' : ''} onClick={() => { setShowHidden(false); setState({ sessionScope: 'all' }); }}>{t('All repositories')}</button>
-            <button class={`hidden-view ${showHidden ? 'on' : ''}`} title={t('Conversations you hid from this list')} onClick={() => setShowHidden(!showHidden)}>{t('Hidden')}{(sessions || []).some((x) => x.hidden) ? ` (${sessions.filter((x) => x.hidden).length})` : ''}</button>
-            <button class="btn icon tiny" title={t('Refresh the list')} aria-label={t('Refresh the list')} onClick={() => loadSessions()}><IconRefresh size={13} /></button>
-          </div>
-          <div class="sessions-list">
-            {sessions == null && <div class="muted small pad">{t('Loading…')}</div>}
-            {sessions && !listed.length && <div class="muted small pad">{showHidden ? t('No hidden conversations.') : t('No conversations yet.')}</div>}
-            {listed.map((s) => (
-              <div key={s.id} class={`session-row-wrap ${s.pinned ? 'pinned' : ''}`}>
-                <SessionRow s={s} agent={agent} selected={s.id === sessionId} editing={editing === `list:${s.id}`}
-                  detail={`${timeAgo(s.updatedAt)}${(scope === 'all' || showHidden) && s.cwd ? ` · ${s.cwd}` : ''}`}
-                  onOpen={() => { selectConversation(agent, tab, s.id); setShowSessions(false); }}
-                  onEdit={() => setEditing(`list:${s.id}`)} onRename={(v) => renameTo(s, v)}
-                  onPin={() => patchMeta(s, { pinned: !s.pinned })} onMenu={(e) => sessionMenu(e, s)} />
-                {showHidden && <button class="btn small restore-btn" onClick={() => patchMeta(s, { hidden: false })}>{t('Restore')}</button>}
-              </div>
-            ))}
-          </div>
-        </Popover>
-      </div>
-      <ConvTabs agent={agent} sessionId={sessionId} titleOf={(id, s) => {
-        const k = (sessions || []).find((x) => x.id === id) || (recent || []).find((x) => x.id === id);
-        const c = (s.chats || {})[chatKey(agent, id)];
-        const first = c && c.messages && c.messages.find((m) => m.role === 'user');
-        return String((k && k.title) || (c && c.title) || (first && first.text) || (id === sessionId && sessionTitle) || id).replace(/\s+/g, ' ').slice(0, 200);
-      }} />
+      <ConvTabs agent={agent} sessionId={sessionId} editing={editing && editing.startsWith('tab:') ? editing.slice(4) : null}
+        infoOf={(id, s) => {
+          const k = (sessions || []).find((x) => x.id === id) || (recent || []).find((x) => x.id === id);
+          const c = (s.chats || {})[chatKey(agent, id)];
+          const first = c && c.messages && c.messages.find((m) => m.role === 'user');
+          const title = String((id === sessionId && titleMeta && titleMeta.title) || (k && k.title) || (c && c.title) || (first && first.text) || (id === sessionId && sessionTitle) || id).replace(/\s+/g, ' ').slice(0, 200);
+          const pinned = id === sessionId && titleMeta && titleMeta.pinned != null ? !!titleMeta.pinned : !!(k && k.pinned);
+          return { title, pinned };
+        }}
+        onEdit={(id) => setEditing(`tab:${id}`)}
+        onRename={(id, v) => renameTo(tabSession(id), v)}
+        onMenu={(e, id) => sessionMenu(e, tabSession(id))}
+        onNew={() => newConversation(agent, tab)} />
       {auth && !auth.signedIn && (
         <div class="signin-banner">
           <b>{t('{a} is not signed in.', { a: NATIVE_NAMES[agent] })}</b> {t('Sign in on the VPS over SSH:')} <code>{auth.signInCommand}</code>
@@ -976,16 +995,26 @@ export function AgentPanel({ agent }) {
           <div class="empty-chat">
             <div class="recent-convs" data-recent-conversations>
               <h3 class="recent-heading">{t('Recent chat history')}</h3>
-              <div class="muted small section-label">{t(repo.directoryOnly ? 'Recent conversations in this folder' : 'Recent conversations in this repository')}</div>
-              {recent == null && <div class="muted small pad">{t('Loading…')}</div>}
-              {recent && !recentListed.length && <div class="muted small recent-empty">{t('No conversations here yet. Your next message starts one.')}</div>}
-              {recentListed.length > 0 && (
-                <div class="recent-list" data-recent-list>
-                  {recentListed.map((s) => (
-                    <SessionRow key={s.id} s={s} agent={agent} selected={false} editing={editing === `recent:${s.id}`} detail={timeAgo(s.updatedAt)}
-                      onOpen={() => selectConversation(agent, tab, s.id)}
-                      onEdit={() => setEditing(`recent:${s.id}`)} onRename={(v) => renameTo(s, v)}
-                      onPin={() => patchMeta(s, { pinned: !s.pinned })} onMenu={(e) => sessionMenu(e, s)} />
+              {/* The conversation history (update29): the scope, Hidden and Refresh, then every conversation. */}
+              <div class="seg small history-scope">
+                <button class={scope === 'repo' && !showHidden ? 'on' : ''} onClick={() => { setShowHidden(false); setState({ sessionScope: 'repo' }); }}>{t(repo.directoryOnly ? 'Current folder' : 'This repository')}</button>
+                <button hidden={repo.directoryOnly} class={scope === 'all' && !showHidden ? 'on' : ''} onClick={() => { setShowHidden(false); setState({ sessionScope: 'all' }); }}>{t('All repositories')}</button>
+                <button class={`hidden-view ${showHidden ? 'on' : ''}`} title={t('Conversations you hid from this list')} onClick={() => setShowHidden(!showHidden)}>{t('Hidden')}{(sessions || []).some((x) => x.hidden) ? ` (${sessions.filter((x) => x.hidden).length})` : ''}</button>
+                <button class="btn icon tiny" title={t('Refresh the list')} aria-label={t('Refresh the list')} onClick={() => loadSessions()}><IconRefresh size={13} /></button>
+              </div>
+              {sessions == null && <div class="muted small pad">{t('Loading…')}</div>}
+              {sessions && !listed.length && <div class="muted small recent-empty">{showHidden ? t('No hidden conversations.') : scope === 'repo' ? t('No conversations here yet. Your next message starts one.') : t('No conversations yet.')}</div>}
+              {listed.length > 0 && (
+                <div class="recent-list sessions-list" data-recent-list>
+                  {listed.map((s) => (
+                    <div key={s.id} class={`session-row-wrap ${s.pinned ? 'pinned' : ''}`}>
+                      <SessionRow s={s} agent={agent} selected={false} editing={editing === `list:${s.id}`}
+                        detail={`${timeAgo(s.updatedAt)}${(scope === 'all' || showHidden) && s.cwd ? ` · ${s.cwd}` : ''}`}
+                        onOpen={() => selectConversation(agent, tab, s.id)}
+                        onEdit={() => setEditing(`list:${s.id}`)} onRename={(v) => renameTo(s, v)}
+                        onPin={() => patchMeta(s, { pinned: !s.pinned })} onMenu={(e) => sessionMenu(e, s)} />
+                      {showHidden && <button class="btn small restore-btn" onClick={() => patchMeta(s, { hidden: false })}>{t('Restore')}</button>}
+                    </div>
                   ))}
                 </div>
               )}

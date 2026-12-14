@@ -217,8 +217,13 @@ export function downloadPaths(paths) {
 /** The containing Git repository of an absolute path, from a listing. */
 export const repoRootOf = (listing) => (listing && (listing.isRepo ? listing.path : listing.repoRoot)) || null;
 
-/** Delete (no confirmation): to the trash, with Undo in the toast (web/trash.js). */
+/**
+ * Delete: to the trash, with Undo in the toast (web/trash.js). Project
+ * configuration files among them ask first (update29); nothing else does.
+ */
 export async function deletePaths(paths) {
+  const { askBeforeConfigDelete } = await import('../components/ConfigDelete.jsx');
+  if (!(await askBeforeConfigDelete(() => api.post('/api/fs/delete-check', { paths })))) return false;
   const { deleteWithUndo } = await import('../trash.js');
   const ok = await deleteWithUndo(paths.map((p) => p.split('/').pop()), (permanent) => api.post('/api/fs/delete', { paths, permanent }));
   if (ok) recordBlocked('delete');

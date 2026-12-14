@@ -15,6 +15,7 @@ import { readStateFile } from './localstate.js';
 import { HttpError, LOCAL_DIR, ensureLocalDir, repoPath, agentDirectory } from './files.js';
 import { isUuid, extForMime, normalizeStore, recoverPending, pruneElements, referencedFiles, resolveDraft } from '../shared/draftmodel.js';
 import { buildMessage } from '../shared/message.js';
+import { imageClass, heicToJpeg, unsupportedImage, HEIC_EXTS, AGENT_IMAGE_EXT } from './heic.js';
 
 const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
 // An upload is saved before the workspace that references it: keep young
@@ -133,9 +134,25 @@ function attachmentFile(local, id, ext) {
 }
 
 /** Save an uploaded image (the request body) as attachment `id`. */
-export async function saveAttachment(local, id, mime, req) {
-  const ext = extForMime(mime);
-  if (!ext) { req.resume(); throw new HttpError(415, 'Only images can be attached'); }
+/**
+ * Save an uploaded image attachment: PNG, JPEG, GIF and WebP as they are;
+ * HEIC/HEIF converted to JPEG first (update29); anything else refused.
+ */
+export async function saveAttachment(local, id, mime, req, { convert = null } = {}) {
+  const cls = imageClass(mime);
+  if (!cls) { req.resume(); throw unsupportedImage(); }
+  if (cls === 'heic') {
+    const chunks = [];
+    let total = 0;
+    await new Promise((resolve, reject) => {
+      req.on('data', (c) => { total += c.length; if (total > MAX_IMAGE_BYTES) { req.destroy(); reject(new HttpError(413, 'The image is too large')); } else chunks.push(c); });
+      req.on('end', resolve);
+      req.on('error', reject);
+    });
+    const jpeg = await heicToJpeg(Buffer.concat(chunks), { convert });
+    return writeAttachment(local, id, jpeg, 'image/jpeg');
+  }
+  const ext = AGENT_IMAGE_EXT[String(mime).toLowerCase()];
   const file = attachmentFile(local, id, ext);
   fs.mkdirSync(attachDir(local), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
@@ -152,21 +169,38 @@ export async function saveAttachment(local, id, mime, req) {
   return { id, ext, mime, size };
 }
 
-const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif' };
+const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+
+/** Write bytes as an attachment (atomically): { id, ext, mime, size }. */
+async function writeAttachment(local, id, buf, mime) {
+  const ext = extForMime(mime);
+  const file = attachmentFile(local, id, ext);
+  fs.mkdirSync(attachDir(local), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  await fsp.writeFile(tmp, buf, { mode: 0o644 });
+  await fsp.rename(tmp, file);
+  return { id, ext, mime, size: buf.length };
+}
 
 /**
  * Copy an image file of the repository (dropped from the file browser) into
  * the attachments: later edits, moves or deletion of the original leave the
  * attachment as it was.
  */
-export async function copyRepoImage(local, repo, rel, id) {
+export async function copyRepoImage(local, repo, rel, id, { convert = null } = {}) {
   const abs = repoPath(repo, rel);
   const ext0 = path.extname(abs).slice(1).toLowerCase();
   const mime = MIME_BY_EXT[ext0];
-  if (!mime) throw new HttpError(415, 'Only images can be attached');
+  const heic = HEIC_EXTS.has(ext0);
+  if (!mime && !heic) throw unsupportedImage();
   const st = await fsp.stat(abs).catch(() => null);
   if (!st || !st.isFile()) throw new HttpError(404, 'File not found');
   if (st.size > MAX_IMAGE_BYTES) throw new HttpError(413, 'The image is too large');
+  // A HEIC/HEIF photo of the repository: its JPEG (update29); the name says .jpg.
+  if (heic) {
+    const r = await writeAttachment(local, id, await heicToJpeg(await fsp.readFile(abs), { convert }), 'image/jpeg');
+    return { ...r, name: `${path.basename(abs, path.extname(abs))}.jpg` };
+  }
   const ext = extForMime(mime);
   const file = attachmentFile(local, id, ext);
   fs.mkdirSync(attachDir(local), { recursive: true });

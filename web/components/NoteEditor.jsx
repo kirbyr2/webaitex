@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
 import { useStore, setState, getState } from '../store.js';
-import { updateNote, errorToast, attachmentUrl, addImages, droppedImages, unreadableImageToast, noteRecipient, chatKey, CONV_KEY, copyText } from '../actions.js';
+import { updateNote, errorToast, attachmentUrl, addImages, droppedImages, unreadableImageToast, noteRecipient, chatKey, CONV_KEY, copyText, imageMimeOf } from '../actions.js';
 import { sendButtonState } from '../sendstate.js';
 import { noteUsesCapture, noteQuoteChoices, noteQuoteAs, isMarkdownRect } from '../../shared/draftmodel.js';
 import { captureNote, refreshCapture } from '../notes.js';
@@ -21,10 +21,10 @@ import { openLightbox } from './Chrome.jsx';
 import { AGENT_NAMES, agentName } from '../agentnames.js';
 import { hint } from '../hint.js';
 import { sendFromPromptBox } from '../promptsend.js';
-import { fitCardInput, fitCardPreview } from '../cardtext.js';
+import { cardInputHeight } from '../cardtext.js';
 
 /** Images pasted into an input (clipboard files). */
-export const pastedImages = (e) => [...(e.clipboardData?.files || [])].filter((f) => (f.type || '').startsWith('image/'));
+export const pastedImages = (e) => [...(e.clipboardData?.files || [])].filter((f) => !!imageMimeOf(f));
 
 /**
  * A paste that announces a file but delivers no readable one (e.g. an image
@@ -124,24 +124,14 @@ function CardPreview({ note, code, usingCapture }) {
 }
 
 /**
- * A card's quote preview text, its size chosen from its content (update26): the
- * first step at which it fits in three lines, else the smallest, scrolling.
- * Chosen again when its text, or the card's width, changes.
+ * A card's quote preview text: its size and height follow the card's state
+ * (update29: normal and taller while typing, smaller and compact after; CSS),
+ * never its content.
  */
 function CardPreviewText({ text, code }) {
-  const ref = useRef();
-  useLayoutEffect(() => { if (ref.current) fitCardPreview(ref.current, code); }, [text, code]);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    let width = el.clientWidth;
-    const ro = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fitCardPreview(el, code); } });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [code]);
   return (
     <div class="note-preview" data-preview={code ? 'code' : 'text'}>
-      <div ref={ref} class={`note-preview-text${code ? ' code' : ''}`} data-kind={code ? 'code' : 'text'}>{text}</div>
+      <div class={`note-preview-text${code ? ' code' : ''}`} data-kind={code ? 'code' : 'text'}>{text}</div>
     </div>
   );
 }
@@ -201,10 +191,12 @@ function QuoteTip({ rect, text }) {
 const QUOTE_TIP_DELAY = 350;
 
 /** Two lines of a card's question field (its line height and padding), in px. */
-function cardInputMax(el) {
+/** A card's question field height in its state (update29): its text, at most the state's lines. */
+function cardInputPx(el, typing) {
   const cs = getComputedStyle(el);
   const line = parseFloat(cs.lineHeight) || 1.4 * (parseFloat(cs.fontSize) || 12);
-  return Math.ceil(2 * line + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0));
+  const extra = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+  return cardInputHeight({ scrollHeight: el.scrollHeight, line, extra, typing });
 }
 
 /** A Note on a Markdown document (its preview). */
@@ -253,6 +245,8 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
   const inputRef = useRef();
   const rootRef = useRef();
   const quoteRef = useRef();
+  // A sidebar card is in its typing state while its question field has the focus (update29).
+  const [typing, setTyping] = useState(false);
   const [wordFocus, setWordFocus] = useState(null); // offset of the quotation word that holds the tab stop
   // What the Note sends (Code / PDF / Screenshot); the source quotation with its handles only for Code.
   const choices = noteQuoteChoices(note);
@@ -294,14 +288,12 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    // A card's question grows to two lines, then scrolls (update24); a popup's to 220 px.
+    // A card's question grows to its state's lines, then scrolls (update29); a popup's to 220 px.
     // Measuring resets its scroll: kept, and at the end while the caret is there (update25).
     const top = el.scrollTop;
     const atEnd = el.selectionStart === el.value.length;
-    // A card's text shrinks before it wraps (update26); the text being composed counts (it is in the value).
-    if (mode === 'card') fitCardInput(el);
     el.style.height = 'auto';
-    el.style.height = `${Math.min(mode === 'card' ? cardInputMax(el) : 220, el.scrollHeight)}px`;
+    el.style.height = `${mode === 'card' ? cardInputPx(el, typing) : Math.min(220, el.scrollHeight)}px`;
     el.scrollTop = atEnd && document.activeElement === el ? el.scrollHeight : top;
     // A popup sized by hand scrolls its body: the field (its last line, its send icon) stays in sight while typing.
     if (mode === 'popup' && document.activeElement === el) {
@@ -314,9 +306,9 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         else if (b.top < r.top) body.scrollTop -= r.top - b.top + 4;
       }
     }
-  }, [note.comment, collapsed]);
+  }, [note.comment, collapsed, typing]);
 
-  // A card's question field chooses its size again when the sidebar's width changes (update26).
+  // A card's question field measures its height again when the sidebar's width changes.
   useEffect(() => {
     const el = inputRef.current;
     if (mode !== 'card' || !el || typeof ResizeObserver === 'undefined') return undefined;
@@ -324,13 +316,24 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
     const ro = new ResizeObserver(() => {
       if (el.clientWidth === width) return;
       width = el.clientWidth;
-      fitCardInput(el);
       el.style.height = 'auto';
-      el.style.height = `${Math.min(cardInputMax(el), el.scrollHeight)}px`;
+      el.style.height = `${cardInputPx(el, typingRef.current)}px`;
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, [collapsed]);
+  const typingRef = useRef(typing);
+  typingRef.current = typing;
+  // Grown for typing: the card stays in view (the cards below move down).
+  useLayoutEffect(() => {
+    if (mode !== 'card' || !typing || !rootRef.current) return;
+    const card = rootRef.current;
+    const box = card.closest('.draft-body, .draft-notes') || card.parentElement;
+    if (!box) return;
+    const c = card.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    if (c.bottom > b.bottom && c.height <= b.height) card.scrollIntoView({ block: 'nearest' });
+  }, [typing]);
 
   // A Markdown box sending its screenshot without one (made, or the preview changed under it): taken again.
   useEffect(() => { if (markdown && quoteAs === 'screenshot' && !(note.capture && note.capture.uuid)) refreshCapture(note.id, note.preview.rect); }, [markdown, quoteAs, note.capture && note.capture.uuid, note.preview && note.preview.rect]);
@@ -370,6 +373,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       if (as === 'pdf') return choices.pdf ? t('Send the text around the click as it appears in the PDF') : t('No extractable text in the selection');
       return t('Send a screenshot of the line, marked where you clicked');
     }
+    if (as === 'code' && note.beamer) return t("Code mode isn't supported for Beamer");
     if (as === 'code') return choices.code ? t('Send the TeX source of the selection') : note.mapping ? t('Looking up the TeX source…') : (note.sourceError || t('The TeX source of the selection was not found.'));
     if (as === 'pdf') return choices.pdf ? t('Send the text as it appears in the PDF') : t('No extractable text in the selection');
     return t('Send a screenshot of the selection');
@@ -486,8 +490,10 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       ref={rootRef}
       data-note-id={note.id}
       {...bodyGestures}
-      class={`note-card ${mode} ${editing ? 'editing' : ''} ${picked ? 'picked el-selected' : ''} ${lifted ? 'lifted' : ''} ${gapBefore ? 'gap-before' : ''}`}
+      class={`note-card ${mode} ${mode === 'card' ? (typing ? 'typing' : 'compact') : ''} ${editing ? 'editing' : ''} ${picked ? 'picked el-selected' : ''} ${lifted ? 'lifted' : ''} ${gapBefore ? 'gap-before' : ''}`}
       onClick={(e) => { if (e.target === e.currentTarget) onLocate(note, {}); }}
+      // The typing state ends when the focus leaves the card (update29).
+      onFocusOut={mode === 'card' ? (e) => { if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) setTyping(false); } : undefined}
       // Image files (local or from the repository) attach to this Note.
       {...imageDropProps(owner)}
     >
@@ -505,7 +511,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
           <span class="quote-as card-quote-as" role="radiogroup" aria-label={t('What this Note sends')}>
             {CHOICES.filter(([as]) => as in choices).map(([as, label, Icon]) => (
               <button key={as} type="button" role="radio" class={`quote-as-${as}`} data-quote-as={as} aria-checked={String(quoteAs === as)}
-                disabled={!choices[as]} title={choices[as] ? label : `${label}: ${choiceTitle(as)}`} aria-label={label} onClick={(e) => choose(as, e)}>
+                disabled={!choices[as]} title={choices[as] ? label : as === 'code' && note.beamer ? choiceTitle(as) : `${label}: ${choiceTitle(as)}`} aria-label={label} onClick={(e) => choose(as, e)}>
                 <Icon size={13} />
               </button>
             ))}
@@ -559,7 +565,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         placeholder={t('Ask about this passage…')}
         value={note.comment}
         // A popup already sits at its Note; scrolling there on focus would move the prompt out from under the pointer.
-        onFocus={() => { if (mode !== 'popup') onLocate(note, { keepFocus: true }); }}
+        onFocus={() => { if (mode === 'card') setTyping(true); if (mode !== 'popup') onLocate(note, { keepFocus: true }); }}
         onInput={(e) => updateNote(note.id, { comment: e.currentTarget.value })}
         onKeyDown={(e) => {
           // A popup: Enter submits the whole draft of the prompt box on the left, as Enter there does and

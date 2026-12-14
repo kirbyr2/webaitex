@@ -163,6 +163,9 @@ const KEY_ACTION_LIST = [
   // The document pair plus Shift on macOS (⌘⌃Q, ⌘⌃D and ⌘⌃F are the system's); Q / W elsewhere (no Ctrl+Alt: AltGr types characters).
   { id: 'prevPromptTab', label: 'Prompt: Previous tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Shift+A', other: 'Alt+Shift+Q' }, editable: true },
   { id: 'nextPromptTab', label: 'Prompt: Next tab', where: 'The current agent panel’s prompt tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Shift+S', other: 'Alt+Shift+W' }, editable: true },
+  // Conversation tabs (update29): the document pair plus Option on macOS; 1 / 2 above Q / W elsewhere (matched by physical key).
+  { id: 'prevConvTab', label: 'Conversations: Previous tab', where: 'The current agent panel’s conversation tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Alt+A', other: 'Alt+Shift+1' }, editable: true },
+  { id: 'nextConvTab', label: 'Conversations: Next tab', where: 'The current agent panel’s conversation tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Alt+S', other: 'Alt+Shift+2' }, editable: true },
   { id: 'viewSource', label: 'Show source', where: 'TeX, Markdown and HTML tabs', defs: { mac: 'Mod+Ctrl+X', other: 'Alt+Shift+X' }, editable: true },
   { id: 'viewPreview', label: 'Show preview', where: 'TeX (PDF), Markdown and HTML tabs', defs: { mac: 'Mod+Ctrl+C', other: 'Alt+Shift+C' }, editable: true },
   { id: 'viewSplit', label: 'Show split view', where: 'TeX, Markdown and HTML tabs', defs: { mac: 'Mod+Ctrl+V', other: 'Alt+Shift+V' }, editable: true },

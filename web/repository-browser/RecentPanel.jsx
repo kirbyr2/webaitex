@@ -29,7 +29,7 @@ async function recentMenu(ev, r) {
     { sep: true },
     ...linkItems(r, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: r }) } }),
     { sep: true },
-    { label: t('Remove from recently opened'), action: 'remove-recent', title: t('Only this history entry goes; the repository and its WebAiTeX state stay'), onClick: () => removeRecent(r) },
+    { label: t('Remove from recently opened'), action: 'remove-recent', danger: true, title: t('Only this history entry goes; the repository and its WebAiTeX state stay'), onClick: () => removeRecent(r) },
     { label: t('Reset WebAiTeX state…'), action: 'reset-state', danger: true, title: t('Delete its .webaitex-local/: tabs, reading positions, unsent drafts, its settings, review snapshots and build caches'), onClick: () => resetRepoState(r) },
   ], { label: r.split('/').pop() });
 }
@@ -39,7 +39,9 @@ async function removeRecent(r) {
   try {
     const res = await api.post('/api/fs/recent/remove', { path: r });
     setState({ browserRecent: res.recent.slice(0, 8), browserRecentOpened: res.opened || {} });
-    if (nativeProjects) syncRecent(); else refreshBrowser();
+    // The desktop app's Open Recent follows (both kinds); the browser's listing reloads too.
+    syncRecent();
+    if (!nativeProjects) refreshBrowser();
   } catch (e) { errorToast(e); }
 }
 

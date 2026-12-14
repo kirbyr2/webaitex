@@ -1,14 +1,16 @@
 // Tab and view switching shortcuts (Settings → Shortcuts and gestures):
-// previous / next document tab and previous / next prompt tab (the agent
+// previous / next document tab, prompt tab and conversation tab (the agent
 // panel's), each pair wherever the focus is, and Source / Preview / Split for
 // TeX, Markdown and HTML tabs. In the desktop app Ctrl+Tab and Ctrl+Shift+Tab
-// are next and previous document tab as well (the Control key on macOS too),
-// as browsers switch their tabs; in a browser they stay the browser's.
+// switch the tabs that go with the focus (update29): prompt tabs from a
+// prompt field, conversation tabs from the conversation tabs or the chat
+// history, document tabs anywhere else; another field or a dialog keeps the
+// key's default. In a browser they stay the browser's.
 // Each press acts once; held-key repeats are ignored.
 import { getState } from './store.js';
 import { matchesKey, keyBinding } from './prefs.js';
 import { lastZone } from './focuszone.js';
-import { stepDocumentTab, switchView } from './actions.js';
+import { stepDocumentTab, switchView, stepConversationTab } from './actions.js';
 import { hasReturn, swapReturn } from './returnpos.js';
 import { stepDraftTab } from './drafts.js';
 import { tabSourceFile, undoFile, redoFile } from './edithistory.js';
@@ -27,15 +29,52 @@ const ACTIONS = [
   ['nextTab', () => stepDocumentTab(1)],
   ['prevPromptTab', () => stepDraftTab(-1)],
   ['nextPromptTab', () => stepDraftTab(1)],
+  ['prevConvTab', () => stepConversationTab(-1)],
+  ['nextConvTab', () => stepConversationTab(1)],
   ['viewSource', () => { const t = targetTab(); if (t) switchView(t.id, 'source'); }],
   ['viewPreview', () => { const t = targetTab(); if (t) switchView(t.id, 'preview'); }],
   ['viewSplit', () => { const t = targetTab(); if (t) switchView(t.id, 'split'); }],
 ];
 
-/** Ctrl+Tab → 'nextTab', Ctrl+Shift+Tab → 'prevTab' (document tabs) in the desktop app; else null. */
-export function ctrlTabAction(e, inDesktop = !!desktop) {
+const PROMPT_FIELD = '.general-input, .note-input';
+const DIALOG = '[role=dialog]:not(.note-popup), .modal, .dialog, .m-sheet, .settings-panel';
+const FIELD = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
+
+/**
+ * Which tabs Ctrl+Tab switches from the focus (update29): 'prompt' (the agent
+ * prompt, a Note card's or popup's question field, the general comment),
+ * 'conversation' (the conversation tabs, the chat history, or after a click in
+ * it), 'document' (anywhere else: a PDF, a preview, the source editor, the
+ * file tree, no clear focus) or null (another field or a dialog: the key's default).
+ */
+export function ctrlTabTarget(active, zone) {
+  const el = active && active.closest ? active : null;
+  if (el && el.closest(PROMPT_FIELD)) return 'prompt';
+  if (el && el.closest('.conv-tabs, .messages-wrap')) return 'conversation';
+  if (el && el.closest(DIALOG)) return null;
+  if (el && el.closest(FIELD) && !el.closest('.cm-editor')) return null;
+  if (zone && zone.kind === 'chat') return 'conversation';
+  return 'document';
+}
+
+const CTRL_TAB = { prompt: ['prevPromptTab', 'nextPromptTab'], conversation: ['prevConvTab', 'nextConvTab'], document: ['prevTab', 'nextTab'] };
+
+/** Ctrl+Tab / Ctrl+Shift+Tab in the desktop app: the next / previous tab of the focus's kind (an action id); else null. */
+export function ctrlTabAction(e, inDesktop = !!desktop, active = typeof document !== 'undefined' ? document.activeElement : null, zone = lastZone()) {
   if (!inDesktop || e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey) return null;
-  return e.shiftKey ? 'prevTab' : 'nextTab';
+  const kind = ctrlTabTarget(active, zone);
+  return kind ? CTRL_TAB[kind][e.shiftKey ? 0 : 1] : null;
+}
+
+/** Prompt tabs switched from a prompt field: the focus goes to the same kind of field of the new draft. */
+function stepPromptFrom(field, dir) {
+  const card = !!(field && field.closest && field.closest('.note-card'));
+  stepDraftTab(dir);
+  requestAnimationFrame(() => {
+    const panel = document.querySelector(`.agent-panel[data-agent="${getState().activity}"]`) || document;
+    const el = (card && panel.querySelector('.note-card .note-input')) || panel.querySelector('.draft .general-input');
+    if (el) { el.focus(); if (el.setSelectionRange) el.setSelectionRange(el.value.length, el.value.length); }
+  });
 }
 
 /** Handle a keydown (window, capture phase); returns true when it was one of these shortcuts. */
@@ -46,7 +85,11 @@ export function tabViewShortcut(e) {
     if (fixed === id) {
       e.preventDefault();
       e.stopPropagation();
-      if (!e.repeat) { noteKeyAction(id); run(); }
+      if (!e.repeat) {
+        noteKeyAction(id);
+        if (id === 'prevPromptTab' || id === 'nextPromptTab') stepPromptFrom(document.activeElement, id === 'nextPromptTab' ? 1 : -1);
+        else run();
+      }
       return true;
     }
   }

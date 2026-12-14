@@ -1,12 +1,11 @@
 // The server list bundled with the app: the saved servers (each known by its
-// address, with its kind: This computer or Another server, from the mode the
-// server reports), each with its own Connect and ⋯ menu (Edit…, Set as
-// Default / No Default, Clear Cookies…, Remove…), Add Server (This computer
-// or Another server, which only fill in the form), the server form (address
-// with an empty port for the protocol's default, Run this server with the app
-// and its checkout, the local root unless the server runs in local mode, the
-// server root read-only with Change on the
-// Server…), a reorder by drag, and the setup guide (Set Up a Server…, or
+// address, with the kind the user chose: This computer or Another server),
+// each with its own Connect and ⋯ menu (Edit…, Set as Default / No Default,
+// Clear Cookies…, Remove…), Add Server (This computer or Another server, each
+// opening its own form: This computer's address and Run this server with the
+// app with its checkout; Another server's address and optional local root;
+// the server root read-only with Change on the Server…; saved only once the
+// backend answers in the kind's mode), a reorder by drag, and the setup guide (Set Up a Server…, or
 // Update the Server from the version notice) with the prompts for a coding
 // agent, closed with × or Esc. In a window it also shows that window's
 // connection: connecting, or the error with Retry. Everything it changes goes
@@ -19,7 +18,7 @@
   let st = null; // the main process's state
   let S = {};
   let view = 'list'; // list | form | setup
-  let form = null; // { id | null, mode, address, run, checkout, localRoot, preview, checkoutStatus, error }
+  let form = null; // { id | null, kind, address, run, checkout, localRoot, preview, checkoutStatus, error, busy }
   // The guide's tab, kept while the window is open (the page reloads in a server window).
   let setupTab = (() => { try { return sessionStorage.getItem('setupTab') === 'vps' ? 'vps' : 'local'; } catch { return 'local'; } })();
   let setupUpdate = false; // opened from the version notice: Update the Server
@@ -84,6 +83,9 @@
       e.command ? [h('p', { class: 'small' }, S.fixCommand), h('pre', {}, e.command)] : null,
       h('div', { class: 'actions' },
         s ? h('button', { class: 'primary', onClick: () => api.connect(s.id) }, S.retry) : null,
+        // The backend's mode doesn't match the kind (update29): edit the server, or remove it and add it as the other kind.
+        s && e.mismatch ? h('button', { 'data-action': 'edit', onClick: () => openForm(s.id) }, S.editServer) : null,
+        s && e.mismatch ? h('button', { 'data-action': 'remove', onClick: () => api.remove(s.id) }, S.removeMenu) : null,
         e.command ? h('button', { onClick: () => copy(e.command) }, S.copyCommand) : null,
         e.log ? h('button', { onClick: () => api.openLog() }, S.showServerLog) : null,
         e.guide ? h('button', { class: 'link', onClick: () => api.openGuide(e.guide) }, S.openInstallGuide) : null));
@@ -102,7 +104,7 @@
     renderRowStatus(id);
     let r;
     try { r = await api.probe(id); } catch { r = { ok: false, message: '' }; }
-    probes.set(id, r && r.ok ? { state: 'ok', version: r.version, ms: r.ms } : { state: 'down', message: (r && r.message) || '' });
+    probes.set(id, r && r.ok ? { state: 'ok', version: r.version, ms: r.ms } : { state: 'down', message: (r && r.message) || '', mismatch: !!(r && r.mismatch) });
     renderRowStatus(id);
   }
   /** The dot and the text of a row: green, yellow, red, or gray for a backend run with the app that isn't started. */
@@ -113,10 +115,13 @@
       if (s.phase === 'starting') return { dot: 'yellow', text: S.statusStarting };
       if (s.phase === 'failed') return { dot: 'red', text: S.statusFailedStart };
       if (s.phase !== 'running') return { dot: 'gray', text: S.statusNotStarted };
+      if (p && p.state === 'down' && p.mismatch) return { dot: 'red', text: S.statusMismatch, title: p.message };
       return { dot: 'green', text: p && p.state === 'ok' && p.version ? `v${p.version} · ${S.statusRunning}` : S.statusRunning };
     }
     if (!p || p.state === 'checking') return { dot: 'yellow', text: S.statusChecking };
-    if (p.state === 'down') return { dot: 'red', text: S.statusUnreachable, title: p.message };
+    if (p.state === 'down') return { dot: 'red', text: p.mismatch ? S.statusMismatch : S.statusUnreachable, title: p.message };
+    // This computer (a local-mode backend started some other way): its state; Another server: the latency.
+    if (s.kind === 'local') return { dot: 'green', text: `v${p.version} · ${S.statusRunning}` };
     return { dot: 'green', text: `v${p.version}`, ms: p.ms };
   }
   function statusCell(s) {
@@ -164,7 +169,7 @@
       h('div', { class: 'menu row-menu' },
         h('button', { class: 'more', 'data-action': 'more', title: fill('moreActions', { address: s.display }), 'aria-label': fill('moreActions', { address: s.display }), 'aria-haspopup': 'menu', 'aria-expanded': String(open), onClick: (ev) => { ev.stopPropagation(); if (open) { rowMenu = null; render(); } else openRowMenu(s.id); } }, '⋯'),
         open ? h('div', { class: 'pop right', role: 'menu', onKeydown: menuKeys },
-          s.isDefault
+          s.isDefault && st.servers.length === 1 ? null : s.isDefault
             ? h('button', { role: 'menuitem', 'data-action': 'no-default', onClick: () => { rowMenu = null; render(); api.setDefault(null); } }, S.noDefault)
             : h('button', { role: 'menuitem', 'data-action': 'set-default', onClick: () => { rowMenu = null; render(); api.setDefault(s.id); } }, S.setDefault),
           h('button', { role: 'menuitem', 'data-action': 'edit', onClick: () => { rowMenu = null; openForm(s.id); } }, S.editServer),
@@ -188,8 +193,8 @@
         h('div', { class: 'menu' },
           h('button', { id: 'add-server', class: empty ? 'primary' : null, 'aria-haspopup': 'menu', 'aria-expanded': String(addMenu), onClick: (ev) => { ev.stopPropagation(); rowMenu = null; addMenu = !addMenu; render(); } }, `+ ${S.addServer}`),
           addMenu ? h('div', { class: 'pop', role: 'menu', onKeydown: menuKeys },
-            h('button', { role: 'menuitem', 'data-kind': 'local', onClick: () => openForm(null, st.starts.local) }, S.thisComputer, h('span', { class: 'sub' }, S.thisComputerSub)),
-            h('button', { role: 'menuitem', 'data-kind': 'remote', onClick: () => openForm(null, st.starts.remote) }, S.anotherServer, h('span', { class: 'sub' }, S.anotherServerSub))) : null),
+            h('button', { role: 'menuitem', 'data-kind': 'local', onClick: () => openForm(null, st.starts.local) }, icon('local'), h('span', { class: 'entry' }, S.thisComputer, h('span', { class: 'sub' }, S.thisComputerSub))),
+            h('button', { role: 'menuitem', 'data-kind': 'remote', onClick: () => openForm(null, st.starts.remote) }, icon('remote'), h('span', { class: 'entry' }, S.anotherServer, h('span', { class: 'sub' }, S.anotherServerSub)))) : null),
         h('span', { class: 'spacer' }),
         h('span', { class: 'small' }, empty ? `${S.noServerYet} ` : null, h('button', { class: 'link', id: 'set-up', onClick: () => openSetup() }, S.setUpServer))));
   }
@@ -233,12 +238,15 @@
   /** The port field: empty when it is the protocol's default port. */
   const portField = (address) => (String(address.port || '') === defaultPort(address.protocol) ? '' : String(address.port || ''));
 
-  /** Add Server's entries (This computer, Another server) only fill in the form; there is no kind to choose. */
+  /**
+   * The form of a kind (update29): Add Server's entry (start: This computer or
+   * Another server) or a saved server's own kind. There is no kind to choose.
+   */
   function openForm(id, start = null) {
     const s = id ? server(id) : null;
     form = s
-      ? { id: s.id, mode: s.mode || null, address: { ...s.address, port: portField(s.address) }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, preview: null, checkoutStatus: null, error: null }
-      : { id: null, mode: null, address: { ...start.address, port: start.address.port ? portField(start.address) : '' }, run: !!start.run, checkout: '', localRoot: null, preview: null, checkoutStatus: null, error: null };
+      ? { id: s.id, kind: s.kind, address: { ...s.address, port: portField(s.address) }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, preview: null, checkoutStatus: null, error: null, busy: null }
+      : { id: null, kind: start.kind, address: { ...start.address, port: start.address.port ? portField(start.address) : '' }, run: !!start.run, checkout: '', localRoot: null, preview: null, checkoutStatus: null, error: null, busy: null };
     view = 'form';
     addMenu = false;
     rowMenu = null;
@@ -295,8 +303,8 @@
   function formView() {
     const f = form;
     const s = f.id ? server(f.id) : null;
-    // Local mode (run with the app, or the mode it reported): no local root; the kind is not chosen here.
-    const local = !!f.run || f.mode === 'local';
+    // This computer: Run this server with the app, no local root; Another server: the local root, never run with the app.
+    const local = f.kind === 'local';
     const protocol = h('select', { id: 'protocol', 'aria-label': S.protocol, onChange: (ev) => {
       // An empty port stays empty: its placeholder shows the new default.
       f.address.protocol = ev.target.value;
@@ -308,7 +316,7 @@
     const host = h('input', { id: 'host', type: 'text', value: f.address.host, placeholder: S.hostPlaceholder, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'address-error', onInput: (ev) => { f.address.host = ev.target.value; preview(false); }, onBlur: () => { if (f.address.host.trim()) preview(true); } });
     const port = h('input', { id: 'port', type: 'number', min: '1', max: '65535', value: String(f.address.port || ''), placeholder: defaultPort(f.address.protocol), onInput: (ev) => { f.address.port = ev.target.value; preview(false); } });
 
-    const runSection = h('div', { id: 'run-section', class: 'section' },
+    const runSection = !local ? null : h('div', { id: 'run-section', class: 'section' },
       h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'run', checked: f.run, onChange: (ev) => { f.run = ev.target.checked; render(); if (f.run) checkCheckout(); } }), h('strong', {}, S.runWithApp)),
       h('p', { class: 'muted small' }, S.runWithAppHelp, ' ', h('button', { class: 'link', onClick: () => api.openGuide('this-computer') }, S.openInstallGuide)),
       f.run ? h('div', { class: 'field' }, h('span', {}, S.checkoutLabel),
@@ -337,25 +345,44 @@
           s ? h('button', { id: 'change-root', onClick: () => api.changeRoot(s.id) }, S.changeOnServer) : null),
         h('p', { class: 'muted small' }, S.serverRootHint)));
 
+    // Check first, then save (update29): the app starts the backend (This computer, run with the app), asks the
+    // address for its mode and saves only when it matches; after a failure the form keeps what was entered.
     const save = async () => {
+      if (f.busy) return;
       const r = await preview(true);
       if (!r || !r.ok) { (r && r.field === 'port' ? root.querySelector('#port') : root.querySelector('#host')).focus(); return; }
       const input = {
+        kind: f.kind,
         address: { protocol: f.address.protocol, host: f.address.host, port: f.address.port },
-        run: !!f.run,
-        checkout: f.run ? f.checkout || null : null,
-        localRoot: local ? (s ? s.localRoot : null) : f.localRoot,
+        run: local && !!f.run,
+        checkout: local && f.run ? f.checkout || null : null,
+        localRoot: local ? null : f.localRoot,
       };
-      const res = f.id ? await api.update(f.id, input) : await api.add(input);
-      if (!res.ok) { f.preview = { ...res, ok: false }; f.showErrors = true; renderPreview(); return; }
+      f.error = null;
+      f.busy = local && f.run ? 'start' : 'check';
+      render();
+      let res;
+      try { res = f.id ? await api.update(f.id, input) : await api.add(input); } catch (e) { res = { ok: false, message: String((e && e.message) || e) }; }
+      f.busy = null;
+      if (form !== f) return;
+      if (!res.ok) {
+        if (res.field) { f.preview = { ...res, ok: false }; f.showErrors = true; render(); return; }
+        f.error = { message: res.message, command: res.command || null, detail: res.detail || null, mismatch: !!res.mismatch };
+        render();
+        return;
+      }
       form = null;
       view = 'list';
       await load();
       render();
     };
 
-    return h('section', { class: 'card' },
+    const err = f.error;
+    return h('section', { class: 'card', 'data-kind': f.kind },
       h('h1', { class: 'mb' }, f.id ? fill('editTitle', { address: s ? s.display : '' }) : S.addServer),
+      h('p', { class: 'kind-line', id: 'form-kind' }, icon(f.kind), h('strong', {}, local ? S.thisComputer : S.anotherServer),
+        h('span', { class: 'muted small' }, ` — ${local ? S.thisComputerSub : S.anotherServerSub}`)),
+      f.id ? h('p', { class: 'muted small' }, S.kindFixed) : null,
       h('div', { class: 'row mt' },
         h('label', { class: 'field' }, h('span', {}, S.protocol), protocol),
         h('label', { class: 'field host' }, h('span', {}, S.host), host),
@@ -366,13 +393,17 @@
       !f.id && !local ? h('p', { class: 'small' }, h('button', { class: 'link', onClick: () => api.openGuide('vps') }, S.vpsGuideLink)) : null,
       runSection,
       rootSection,
-      f.error ? h('p', { class: 'field-error' }, f.error) : null,
+      err ? h('div', { class: 'banner error', role: 'alert', id: 'form-error' },
+        h('p', {}, err.message),
+        err.detail ? h('p', { class: 'muted small' }, err.detail) : null,
+        err.command ? [h('p', { class: 'small' }, S.fixCommand), h('pre', {}, err.command), h('div', { class: 'actions' }, h('button', { onClick: () => copy(err.command) }, S.copyCommand))] : null) : null,
       f.id ? h('div', { class: 'section actions' },
         h('button', { onClick: () => api.clearCookies(f.id) }, S.clearCookies),
         h('button', { onClick: async () => { const r = await api.remove(f.id); if (r.ok) { form = null; view = 'list'; await load(); render(); } } }, S.remove)) : null,
       h('div', { class: 'actions' }, h('span', { class: 'spacer' }),
         h('button', { onClick: () => { form = null; view = 'list'; render(); } }, S.cancel),
-        h('button', { class: 'primary', id: 'save', onClick: save }, f.id ? S.saveServer : S.addServer)));
+        h('button', { class: 'primary', id: 'save', disabled: !!f.busy, 'aria-busy': f.busy ? 'true' : null, onClick: save },
+          f.busy ? [h('span', { class: 'spin' }), f.busy === 'start' ? S.startingAndChecking : S.checkingServer] : f.id ? S.saveServer : S.addServer)));
   }
 
   // ---- Set Up a Server… (and Update the Server, from the version notice)

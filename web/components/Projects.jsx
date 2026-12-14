@@ -284,12 +284,16 @@ function NewRepoDialog() {
   );
 }
 
-/** The recent repositories (the server's list), also for the native Open Recent menu. */
+/**
+ * The recent repositories (the server's list), also for the desktop app's
+ * File → Open Recent, for both kinds of server (update29): the home screen's
+ * list (This computer's, or the repository browser's) follows at once.
+ */
 export async function syncRecent() {
   try {
     const r = await api.get('/api/fs/recent');
-    setState({ desktopRecent: r.recent, desktopRecentOpened: r.opened || {} });
-    if (bridge && nativeProjects) bridge.setRecent(r.recent);
+    setState({ desktopRecent: r.recent, desktopRecentOpened: r.opened || {}, ...(nativeProjects ? {} : { browserRecent: r.recent.slice(0, 8), browserRecentOpened: r.opened || {} }) });
+    if (bridge && typeof bridge.setRecent === 'function') bridge.setRecent(r.recent);
     return r.recent;
   } catch { return null; }
 }
@@ -326,7 +330,7 @@ export function DesktopHome() {
       { label: t('Open'), onClick: () => openRecent(p) },
       { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: p }) },
       { sep: true },
-      { label: t('Remove from recently opened'), action: 'remove-recent', onClick: () => removeRecent(p) },
+      { label: t('Remove from recently opened'), action: 'remove-recent', danger: true, onClick: () => removeRecent(p) },
     ], { label: base(p) });
   };
   return (
@@ -485,12 +489,12 @@ export async function startDesktopProjects() {
     if (msg.type === 'open') handleRequest(msg.request).catch(errorToast);
     else if (msg.type === 'menu') handleMenu(msg).catch(errorToast);
   });
-  if (nativeProjects) syncRecent();
+  syncRecent();
 }
 
-/** The repository list changed (a repository opened): keep Open Recent current. */
+/** The repository list changed (a repository opened): keep Open Recent current, for every kind of server. */
 export function DesktopProjects() {
   const repoPath = useStore((s) => (s.repo && !s.repo.directoryOnly ? s.repo.path : null));
-  useEffect(() => { if (nativeProjects && repoPath) syncRecent(); }, [repoPath]);
+  useEffect(() => { if (repoPath) syncRecent(); }, [repoPath]);
   return <><ProblemDialog /><EntryDialog /><NewRepoDialog /><RootMoveDialog /></>;
 }

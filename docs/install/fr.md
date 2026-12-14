@@ -106,7 +106,7 @@ L’app démarre ce serveur quand vous ouvrez une fenêtre dessus et l’arrête
 Ouvrez Claude Code, Codex ou un autre agent de programmation dans un terminal de cet ordinateur et collez ce prompt (il est aussi dans **Installer un serveur → Sur cet ordinateur** de l’app, avec **Copier le prompt**) :
 
 ```text
-Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). Before installing the backend, check for Node.js and Git, install whichever is missing, and verify both with `node --version` and `git --version`. On macOS, if Git reports missing developer tools, follow INSTALL_AGENT.md: run `xcode-select --install`, ask me to confirm the system dialog, and continue only once `git --version` works. When you're done, tell me what to enter in the app.
+Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). When you're done, tell me what to enter in the app.
 ```
 
 L’agent installe tout et vous dit quoi saisir dans l’app.
@@ -130,7 +130,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 
 ### Dans l’app
 
-**Ajouter un serveur → Cet ordinateur**. Cela remplit `http://127.0.0.1:9328`, active **Lancer ce serveur avec l’app** et utilise le dépôt `~/.local/share/webaitex`. Choisissez **Enregistrer**, puis **Se connecter**. S’il manque quelque chose, l’app dit quoi et donne la commande qui le corrige.
+**Ajouter un serveur → Cet ordinateur**. Cela remplit `http://127.0.0.1:9328`, active **Lancer ce serveur avec l’app** et utilise le dépôt `~/.local/share/webaitex`. Choisissez **Ajouter un serveur** : l’app démarre le serveur, vérifie qu’il fonctionne en mode local et ne l’enregistre qu’ensuite. Puis **Se connecter**. S’il manque quelque chose, l’app dit quoi et donne la commande qui le corrige.
 
 <a id="vps"></a>
 ## 3. Un serveur sur un VPS

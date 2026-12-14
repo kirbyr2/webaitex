@@ -6,7 +6,7 @@
 // or disabled items.
 import { getState } from './store.js';
 import { targetTab } from './shortcuts.js';
-import { stepDocumentTab, switchView } from './actions.js';
+import { stepDocumentTab, switchView, stepConversationTab } from './actions.js';
 import { stepDraftTab } from './drafts.js';
 import { hasReturn, swapReturn } from './returnpos.js';
 import { printability } from './printdoc.js';
@@ -25,6 +25,8 @@ runners.set('prevTab', () => stepDocumentTab(-1));
 runners.set('nextTab', () => stepDocumentTab(1));
 runners.set('prevPromptTab', () => stepDraftTab(-1));
 runners.set('nextPromptTab', () => stepDraftTab(1));
+runners.set('prevConvTab', () => stepConversationTab(-1));
+runners.set('nextConvTab', () => stepConversationTab(1));
 for (const [id, view] of [['viewSource', 'source'], ['viewPreview', 'preview'], ['viewSplit', 'split']]) {
   runners.set(id, () => { const t = targetTab(); if (t && VIEW_TYPES.has(t.type)) switchView(t.id, view); });
 }
@@ -67,6 +69,8 @@ export function availableActions(s = getState()) {
     nextTab: signedIn && !!repo && tabs.length > 0,
     prevPromptTab: signedIn && !!repo && agentPanel,
     nextPromptTab: signedIn && !!repo && agentPanel,
+    prevConvTab: signedIn && !!repo && agentPanel,
+    nextConvTab: signedIn && !!repo && agentPanel,
     save: signedIn && !!tab && ['paper', 'markdown'].includes(tab.type),
     find: signedIn && !!repo,
     print: signedIn && !!tab && printability(tab, tab.type === 'paper' ? (s.paperStatus || {})[tab.root] : null).ok,

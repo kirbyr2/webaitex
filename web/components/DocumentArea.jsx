@@ -43,6 +43,7 @@ export { syncHtml } from './HtmlTab.jsx';
 import { HtmlTab } from './HtmlTab.jsx';
 import { DjvuTab } from '../djvu/DjvuTab.jsx';
 import { hint } from '../hint.js';
+import { sourceNotesOf } from './NoteMarks.jsx';
 
 const TAB_MIME = 'application/x-webaitex-tab';
 
@@ -396,7 +397,7 @@ function TexPane({ tab, sources, searchMarks, onUserScroll }) {
   const assist = useMemo(() => ({ kind: 'tex', repo: repoPath, root: tab.root, file }), [repoPath, tab.root, file]);
   return (
     <div class="tex-pane" data-tab={tab.id}>
-      <TextFilePane key={file} path={file} sourceTools={tab} sourceAnchor={current?.source} assist={assist}
+      <TextFilePane key={file} path={file} sourceTools={tab} sourceAnchor={current?.source} sourceNotes={sourceNotesOf(notes, file, activeId)} assist={assist}
         onSourceNote={noteMode ? (info, writable) => createSourceNote(tab, file, info, writable) : null}
         onGestureNote={!noteMode ? (info, writable) => createSourceNote(tab, file, info, writable) : null}
         onFontSize={(texFontSize) => updateTab(tab.id, { texFontSize })} apiRef={apiRef} reveal={tab.reveal && tab.reveal.file === file ? tab.reveal : null} header={header} searchMarks={searchMarks} onUserScroll={onUserScroll} />

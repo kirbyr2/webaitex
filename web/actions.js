@@ -1570,24 +1570,47 @@ export function attachmentUrl(id, s = getState()) {
   return api.url('/api/drafts/attachment', { repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id });
 }
 
-/**
- * Add images to a draft (owner { draftId }) or to a Note (owner { noteId }),
- * in the given order: local files are uploaded, repository images (paths)
- * copied, so later changes to the original leave the attachment intact.
- * Anything that is not an image is skipped.
- */
 /** The clipboard held no readable image data: ask for a fresh copy. */
 export function unreadableImageToast() {
   toast(t('The pasted image could not be read. Copy the original image again, then paste it.'), 'error', 9000);
 }
 
+/** Image formats agents read (update29); HEIC/HEIF is converted to JPEG by the server; others are refused. */
+const AGENT_IMAGE = /^image\/(png|jpeg|gif|webp)$/;
+const HEIC_NAME = /\.(heic|heif)$/i;
+const HEIC_MIME = /^image\/hei[cf](-sequence)?$/;
+/** A local image file's MIME type for the upload: 'image/heic' for a .heic without a type; null when it is no image. */
+export const imageMimeOf = (f) => { const m = (f.type || '').toLowerCase(); return m.startsWith('image/') ? m : HEIC_NAME.test(f.name || '') ? 'image/heic' : null; };
+/** Whether an image (MIME type) can be attached: what agents read, or HEIC/HEIF (converted). */
+export const attachableImage = (mime) => AGENT_IMAGE.test(mime) || HEIC_MIME.test(mime);
+/** Repository files the file tree adds as image attachments (update29: .heic and .heif; not .svg, .bmp, .avif). */
+export const REPO_IMAGE = /\.(png|jpe?g|gif|webp|heic|heif)$/i;
+const OTHER_IMAGE = /\.(svg|bmp|avif|tiff?|ico|jxl)$/i;
+const unsupportedImageToast = () => toast(t('Agents don’t support this image format. Convert it to PNG or JPEG first.'), 'error', 9000);
+/** An attachment the server refused: its message in this language. */
+const imageError = (e) => {
+  const code = e && e.data && e.data.code;
+  if (code === 'image-unsupported') unsupportedImageToast();
+  else if (code === 'image-not-converted') toast(t('This image couldn’t be converted. Convert it to PNG or JPEG first.'), 'error', 9000);
+  else errorToast(e);
+};
+
+/**
+ * Add images to a draft (owner { draftId }) or to a Note (owner { noteId }),
+ * in the given order: local files are uploaded, repository images (paths)
+ * copied, so later changes to the original leave the attachment intact.
+ * Anything that is not an image is skipped; an image agents can't read (SVG,
+ * BMP, AVIF, …) isn't attached and says so; HEIC/HEIF becomes a JPEG.
+ */
 export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
   const r = getState().repo;
   if (!r) return [];
   const added = [];
+  let refused = false;
   for (const f of files) {
-    const mime = (f.type || '').toLowerCase();
-    if (!mime.startsWith('image/')) continue;
+    const mime = imageMimeOf(f);
+    if (!mime) continue;
+    if (!attachableImage(mime)) { refused = true; continue; }
     const id = uuid();
     // Read the bytes first: a pasted file can be a reference whose data the
     // browser cannot read (an image picked from a clipboard history), which
@@ -1599,17 +1622,20 @@ export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
     } catch { unreadableImageToast(); continue; }
     try {
       const res = await api.attachment({ repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id, mime }, body);
-      added.push({ id, el: { type: 'image', name: f.name || `pasted-image.${res.ext}`, mime, ext: res.ext } });
-    } catch (e) { errorToast(e); }
+      // A converted HEIC is a JPEG: its name says so.
+      const name = f.name ? (res.ext === 'jpg' && HEIC_NAME.test(f.name) ? f.name.replace(HEIC_NAME, '.jpg') : f.name) : `pasted-image.${res.ext}`;
+      added.push({ id, el: { type: 'image', name, mime: res.mime || mime, ext: res.ext } });
+    } catch (e) { imageError(e); }
   }
   for (const rel of repoPaths) {
-    if (!/\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(rel)) continue;
+    if (!REPO_IMAGE.test(rel)) { if (OTHER_IMAGE.test(rel)) refused = true; continue; }
     const id = uuid();
     try {
       const res = await api.post('/api/drafts/attachment/copy', { repo: r.path, path: rel, id });
       added.push({ id, el: { type: 'image', name: res.name, mime: res.mime, ext: res.ext } });
-    } catch (e) { errorToast(e); }
+    } catch (e) { imageError(e); }
   }
+  if (refused) unsupportedImageToast();
   if (!added.length) return [];
   writeStore((st) => {
     const elements = { ...st.elements };
@@ -1631,7 +1657,7 @@ export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
 /** Image files or repository image paths carried by a drop (a mixed drop adds only the images). */
 export function droppedImages(dt) {
   if (!dt) return { files: [], repoPaths: [] };
-  const files = [...(dt.files || [])].filter((f) => (f.type || '').startsWith('image/'));
+  const files = [...(dt.files || [])].filter((f) => !!imageMimeOf(f));
   let repoPaths = [];
   try { const raw = dt.getData(REPO_FILES_MIME); if (raw) repoPaths = JSON.parse(raw).filter((p) => typeof p === 'string'); } catch { /* none */ }
   return { files, repoPaths };
@@ -1701,6 +1727,32 @@ export function closeConversationTab(agent, id) {
     if (next) selectConversation(agent, null, next); else newConversation(agent, null);
   }
   scheduleWorkspaceSave();
+}
+
+/**
+ * The conversation tabs as the row shows them (update29): the open tabs, and
+ * a "New conversation" tab at the end while no conversation is shown (also
+ * when no tab is open, so the row is never empty). 'new' stands for it.
+ */
+export function convTabRow(s, agent) {
+  const ids = convTabs(s, agent);
+  const shown = ((s.conversations || {})[CONV_KEY] || {})[agent] || null;
+  return shown ? ids : [...ids, 'new'];
+}
+
+/** The agent whose panel is shown (the conversation tab shortcuts act on it), or null. */
+const shownAgent = (s = getState()) => (s.activity === 'claude' || s.activity === 'codex' ? s.activity : null);
+
+/** Previous / next conversation tab of the shown agent panel, wrapping around at the ends (update29). */
+export function stepConversationTab(dir, agent = shownAgent()) {
+  if (!agent) return;
+  const s = getState();
+  const row = convTabRow(s, agent);
+  const shown = ((s.conversations || {})[CONV_KEY] || {})[agent] || null;
+  const next = row[cyclicIndex(row.indexOf(shown || 'new'), row.length, dir)];
+  if (!next || next === (shown || 'new')) return;
+  if (next === 'new') newConversation(agent, null);
+  else selectConversation(agent, null, next);
 }
 
 /**
@@ -1794,7 +1846,7 @@ export async function loadOlder(agent, sessionId) {
         end = keep.length ? keep[keep.length - 1].seq + 1 : r.start;
         collapsed = end < Math.max(r.total, cur.total || 0) || collapsed;
       }
-      return { ...cur, loadingOlder: false, messages, start: r.start, end, total: r.total, bottomCollapsed: collapsed, olderVersion: (cur.olderVersion || 0) + 1 };
+      return { ...cur, loadingOlder: false, messages, start: r.start, end, total: r.total, est: r.heights || cur.est, bottomCollapsed: collapsed, olderVersion: (cur.olderVersion || 0) + 1 };
     });
   } catch (e) {
     updateIn('chats', key, { loadingOlder: false, olderError: e.message });
@@ -1817,20 +1869,24 @@ export async function loadNewer(agent, sessionId) {
       const collapsed = r.end < r.total;
       // Back at the end: the live messages (sent or streamed meanwhile) come back with a fresh read.
       if (!collapsed) setTimeout(() => loadChat(agent, sessionId, { silent: true }), 0);
-      return { ...cur, loadingNewer: false, messages, start, end: r.end, total: r.total, bottomCollapsed: collapsed };
+      return { ...cur, loadingNewer: false, messages, start, end: r.end, total: r.total, est: r.heights || cur.est, bottomCollapsed: collapsed, newerVersion: (cur.newerVersion || 0) + 1 };
     });
   } catch (e) {
     updateIn('chats', key, { loadingNewer: false, newerError: e.message });
   }
 }
 
-/** A window around a message (a native id) or a position: the target, a few messages on either side. */
-export async function loadAround(agent, sessionId, { target = null, seq = null } = {}) {
+/**
+ * A window around a message (a native id) or a position: the target and
+ * `context` messages on either side (a few for a jump; more where a dragged
+ * scroll bar was released, update29).
+ */
+export async function loadAround(agent, sessionId, { target = null, seq = null, context = null } = {}) {
   const key = chatKey(agent, sessionId);
-  const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'around', ...(target ? { target } : {}), ...(seq != null ? { seq } : {}) });
+  const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'around', ...(target ? { target } : {}), ...(seq != null ? { seq } : {}), ...(context ? { context } : {}) });
   updateIn('chats', key, (cur) => ({
     ...(cur || {}), loading: false, error: null, cwd: r.cwd || (cur && cur.cwd) || null,
-    messages: withDetails(r.messages, (cur && cur.details) || {}), start: r.start, end: r.end, total: r.total,
+    messages: withDetails(r.messages, (cur && cur.details) || {}), start: r.start, end: r.end, total: r.total, est: r.heights || (cur && cur.est),
     bottomCollapsed: r.end < r.total, olderError: null, newerError: null, jumpVersion: ((cur && cur.jumpVersion) || 0) + 1,
   }));
   return r;
@@ -1931,7 +1987,7 @@ export async function loadChat(agent, sessionId, { silent = false } = {}) {
     const details = (prev && prev.details) || {};
     updateIn('chats', key, (cur) => {
       // After a jump the window stays (the newer messages stay unloaded); only the total follows.
-      if (cur && cur.bottomCollapsed) return { ...cur, loading: false, error: null, total: r.total };
+      if (cur && cur.bottomCollapsed) return { ...cur, loading: false, error: null, total: r.total, est: r.heights || cur.est };
       // A turn running here (a queued message may have started it meanwhile, or the
       // conversation is opened again mid-turn): keep its live view until it ends;
       // native history may not hold its message yet.
@@ -1939,7 +1995,7 @@ export async function loadChat(agent, sessionId, { silent = false } = {}) {
       // The window: the latest batch, joined to the older ones still loaded above it.
       const older = cur && cur.start != null && cur.start < r.start && (cur.end == null || cur.end >= r.start)
         ? (cur.messages || []).filter((m) => m.seq != null && m.seq < r.start) : [];
-      const win = keepLive ? {} : { start: older.length ? older[0].seq : r.start, end: r.end, total: r.total };
+      const win = keepLive ? { est: r.heights || cur.est } : { start: older.length ? older[0].seq : r.start, end: r.end, total: r.total, est: r.heights || null };
       return {
         ...(cur || {}), loading: false, error: null, cwd: r.cwd || null, ...win,
         messages: keepLive ? cur.messages : [...older, ...withDetails(r.messages, details)],
@@ -1956,6 +2012,9 @@ export async function loadChat(agent, sessionId, { silent = false } = {}) {
 }
 
 const taskChats = new Map(); // clientTaskId -> { key, agent, tabKey }
+// Tasks the live connection has reported (update29): a send whose task started needs no retry.
+const startedTasks = new Set();
+const sendOpts = (clientTaskId) => ({ idempotencyKey: clientTaskId, accepted: () => startedTasks.has(clientTaskId) });
 
 function markRunning({ agent, sessionId, task, goal }) {
   const key = chatKey(agent, sessionId);
@@ -2037,6 +2096,7 @@ function withdrawWaitPopups(match) {
 }
 
 function onAgentEvent(msg) {
+  if (msg.task && msg.task.id) { startedTasks.add(msg.task.id); if (startedTasks.size > 500) startedTasks.delete(startedTasks.values().next().value); }
   let key = resolveChatKey(msg);
   if (msg.type === 'session' && msg.sessionId) {
     const info = msg.task && taskChats.get(msg.task.id);
@@ -2391,10 +2451,10 @@ async function deliver(agent, key, item) {
     await saveWorkspaceAwait();
     const pendingKey = !sessionId ? ((getState().chats[key] || {}).pendingKey || null) : null;
     const r = item.goalObjective
-      ? await api.post('/api/agents/goal', { agent, action: 'set', objective: item.goalObjective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, paper: item.paper, settings, clientTaskId })
+      ? await api.post('/api/agents/goal', { agent, action: 'set', objective: item.goalObjective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, paper: item.paper, settings, clientTaskId }, sendOpts(clientTaskId))
       : await api.post('/api/agents/send', {
         agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, pendingKey, paper: item.paper, draftId: item.draftId, settings, clientTaskId,
-      });
+      }, sendOpts(clientTaskId));
     // The agent took the message: the draft and its attachments are released.
     if (item.draftId) releaseDraft(item.draftId);
     if (getState().repo?.path !== s.repo.path || getState().repo?.directoryOnly !== s.repo.directoryOnly) { taskChats.delete(clientTaskId); return true; }
@@ -2647,7 +2707,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
       // How many sent messages this view shows: native history must not hold later unseen ones.
       target: { ...binding.target, seenUserCount: (((s.chats[key] || {}).messages) || []).filter((m) => m.role === 'user').length },
       draftId: did, settings: agentSettingsFor(agent, binding.sessionId), clientTaskId,
-    });
+    }, sendOpts(clientTaskId));
   } catch (e) {
     taskChats.delete(clientTaskId);
     const stage = (e.data && e.data.stage) || (e.status ? 'rewind' : 'unknown');
@@ -2706,7 +2766,7 @@ export async function retryReply({ agent, sessionId, msgId, settings }) {
   const clientTaskId = newId('task');
   taskChats.set(clientTaskId, { key, agent, tabKey: CONV_KEY });
   try {
-    const r = await api.post('/api/agents/rewind-send', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, target, settings: merged, clientTaskId });
+    const r = await api.post('/api/agents/rewind-send', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, target, settings: merged, clientTaskId }, sendOpts(clientTaskId));
     truncateChat(key, userLive.id);
     updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), { ...userLive, pending: false, at: new Date().toISOString() }], running: true }));
     if (r.task) { taskChats.set(r.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }

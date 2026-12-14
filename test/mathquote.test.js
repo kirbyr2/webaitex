@@ -1,8 +1,11 @@
-// Note quotes on Beamer slides and displayed math (update28): Code quotes
-// exactly what was selected, or the default is the PDF text.
+// Note quotes on displayed math (update28): Code quotes exactly what was
+// selected, or the default is the PDF text. Beamer documents have no Code
+// (update29).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { noteSourceQuote, pdfMathTokens, sourceMathTokens, frameAt } from '../shared/mathquote.js';
+import { noteSourceQuote, pdfMathTokens, sourceMathTokens, frameAt, isBeamerSource } from '../shared/mathquote.js';
+import { formatLocation } from '../shared/message.js';
+import { noteQuoteChoices, noteQuoteAs } from '../shared/draftmodel.js';
 import { sentText } from '../shared/texquote.js';
 
 const quoted = (r) => r.texSource.text.slice(r.texSource.qs, r.texSource.qe);
@@ -22,27 +25,31 @@ const BEAMER = [
   '\\end{document}', //12
 ];
 
-test('Beamer: a sentence of the second bullet is quoted, not \\end{frame}', () => {
-  const r = noteSourceQuote({ file: 'b.tex', lines: BEAMER, from: 11, to: 11, quote: 'shows that pears are x2 times sweeter' });
-  assert.equal(quoted(r), 'shows that pears are $x^2$ times sweeter');
-  assert.equal(r.quoteDefault, 'code');
+test('Beamer (update29): a document of class beamer is recognised from its root; its Notes have no Code', () => {
+  assert.equal(isBeamerSource(BEAMER.join('\n')), true);
+  assert.equal(isBeamerSource('% \\documentclass{article}\n\\documentclass[aspectratio=169, 11pt]{ beamer }\n'), true);
+  assert.equal(isBeamerSource('% \\documentclass{beamer}\n\\documentclass{article}\n'), false, 'a commented-out class is not the class');
+  assert.equal(isBeamerSource('\\documentclass{beamerposter}'), false);
+  assert.equal(isBeamerSource('\\documentclass{amsart}'), false);
+  assert.equal(isBeamerSource(''), false);
 });
 
-test('Beamer: a boxed bullet quotes that bullet only, without the title or the other bullet', () => {
-  const r = noteSourceQuote({ file: 'b.tex', lines: BEAMER, from: 11, to: 11, quote: 'The first bullet talks about apples.', rect: true });
-  assert.equal(quoted(r), 'The first bullet talks about apples');
-});
-
-test('Beamer: a boxed displayed equation quotes the whole formula', () => {
-  const r = noteSourceQuote({ file: 'b.tex', lines: BEAMER, from: 11, to: 11, quote: 'E = mc2 (1)', rect: true });
-  assert.equal(r.quoteDefault, 'code');
-  assert.match(quoted(r), /\\begin\{equation\}[\s\S]*E = m c\^2[\s\S]*\\end\{equation\}/);
-});
-
-test('Beamer: text not found in the frame is an imprecise location', () => {
-  const r = noteSourceQuote({ file: 'b.tex', lines: BEAMER, from: 11, to: 11, quote: 'something else entirely' });
-  assert.deepEqual(r, { imprecise: true });
+test('Beamer: the frame around a line, for the message\'s location (\\begin{frame} to \\end{frame})', () => {
   assert.deepEqual(frameAt(BEAMER, 1, 11, 11), { from: 3, to: 11 });
+  assert.deepEqual(frameAt(BEAMER, 1, 6, 6), { from: 3, to: 11 });
+  assert.equal(frameAt(BEAMER, 1, 12, 12), null, 'after the frame');
+});
+
+test('Beamer: a Note\'s location is the page and its frame\'s lines; no "only located the slide" search is made', () => {
+  const note = { kind: 'text', beamer: true, page: 4, pdfPath: 'talk.pdf', quote: 'pears', frame: { file: 'talk.tex', startLine: 3, endLine: 11 }, source: null, texSource: null };
+  assert.equal(formatLocation(note), 'talk.pdf#page=4 (frame talk.tex:3–11)');
+  assert.equal(formatLocation({ ...note, frame: null }), 'talk.pdf#page=4', 'a [fragile] frame (SyncTeX names the .vrb): the page only');
+  // No Code: PDF by default, Screenshot for a box without text.
+  const n = { ...note, doc: 'paper:talk.tex', pdfUrl: '/x.pdf', quoteDefault: 'pdf' };
+  assert.deepEqual(noteQuoteChoices(n), { code: false, pdf: true, screenshot: true });
+  assert.equal(noteQuoteAs(n), 'pdf');
+  assert.equal(noteQuoteAs({ ...n, kind: 'rect', quote: '' }), 'screenshot');
+  assert.equal(noteQuoteAs({ ...n, quoteAs: 'code' }), 'pdf', 'Code cannot be chosen');
 });
 
 const PAPER = [

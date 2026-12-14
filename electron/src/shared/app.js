@@ -10,8 +10,10 @@
 // computer (one folder: projects open with the system's dialogs, and the app
 // may run it: it starts that server when a window needs it and stops it 30 s
 // after its last window, runner.js) or Another server (its projects open in
-// its repository browser; a local root, if set, serves links). The page
-// learns it from the bridge (desktop.files). Everything else is one
+// its repository browser; a local root, if set, serves links). The backend
+// must report the kind's mode, checked before a server is saved and again on
+// every connection (update29). The page learns the kind from the bridge
+// (desktop.files). Everything else is one
 // behaviour for every server: links, printing, the File menu, sign-in.
 //
 // Menu actions, About and dialogs go to the focused window and its server; a
@@ -44,7 +46,7 @@ const { createRegistry, chooseForActivate, offsetFrom } = require('./windows');
 const { parseLink, writeDirectLink } = require('./links');
 const { routeLink } = require('./linkroute');
 const { openPdf } = require('./printpdf');
-const { createServerList, displayAddress, originOf, urlOf, partitionOf, kindOf, linkRoot, serverLabel, KINDS, DEFAULT_CHECKOUT } = require('./servers');
+const { createServerList, displayAddress, originOf, urlOf, partitionOf, kindOf, mismatchOf, linkRoot, serverLabel, KINDS, DEFAULT_CHECKOUT } = require('./servers');
 const { isLoopbackHost, DEFAULT_PORTS } = require('./connection');
 const { checkServer } = require('./check');
 const { createRunner, RunError } = require('./runner');
@@ -142,37 +144,53 @@ function createApp() {
       for (const e of liveEntries().filter((x) => x.serverId === id)) showList(e, { error: { message, log: true } });
     },
   });
-  /** The window's server answers: started if needed (run with the app), else checked. Throws { message, command, guide }. */
+  /** A backend run with the app, started (or attached to): throws { message, command, guide, detail } when it can't be. */
+  async function startRun(s, user, url) {
+    try { await runner.acquire(s, user, url); } catch (e) {
+      if (e instanceof RunError) throw { message: t(e.key, e.vars), command: e.command, guide: e.guide, detail: e.detail };
+      throw { message: `${t('startFailed')}\n\n${String((e && e.message) || e)}`, log: true };
+    }
+  }
+  /** The message when the backend's mode doesn't match the server's kind (update29), else null. */
+  const kindMismatch = (kind, r) => { const key = mismatchOf(kind, r); return key ? t(key) : null; };
+  /**
+   * The window's server answers in its kind's mode: started if needed (run
+   * with the app), then checked. Throws { message, command, guide, mismatch }.
+   */
   async function reach(s, user) {
     const url = urlOf(s.address);
-    if (s.run) {
-      try { await runner.acquire(s, user, url); } catch (e) {
-        if (e instanceof RunError) throw { message: t(e.key, e.vars), command: e.command, guide: e.guide, detail: e.detail };
-        throw { message: `${t('startFailed')}\n\n${String((e && e.message) || e)}`, log: true };
-      }
-      return url;
-    }
+    if (s.run) await startRun(s, user, url);
     const ses = sessionOf(s.id);
     const r = await checkServer(url, { fetchImpl: (u, init) => ses.fetch(u, init) });
+    const mismatch = kindMismatch(s.kind, r);
+    if (mismatch) throw { message: mismatch, mismatch: true };
     if (!r.ok) throw { message: r.cancelled ? t('errTimeout') : t(r.key, r.vars), guide: s.kind === 'local' ? 'this-computer' : 'vps' };
-    learnMode(s.id, r.info && r.info.mode);
     return url;
   }
   /**
-   * The mode a server reported decides its kind (update28): remembered for
-   * the next time, and a changed kind reopens its windows as the new kind
-   * (their bridge tells the page the kind). Returns whether it changed.
+   * Check first, then save (update29): a backend run with the app starts
+   * first (or is already running), then the address must answer in the
+   * kind's mode. { ok: true } or { ok: false, message, command, detail, mismatch }.
+   * restart: the app's backend for this server stops first (its address,
+   * checkout or Run with the app changed).
    */
-  function learnMode(id, reported) {
-    const mode = reported === 'local' ? 'local' : reported === 'auth' ? 'auth' : null;
-    if (!mode) return false;
-    const r = servers.setMode(id, mode);
-    if (r.kindChanged) {
-      const kind = server(id) && server(id).kind;
-      // Windows showing the server's pages reopen as the new kind; one still connecting does it in connect().
-      setImmediate(() => { for (const e of liveEntries().filter((x) => x.serverId === id && x.kind && x.kind !== kind && !x.connecting)) replaceWindow(e); });
+  async function verifyServer(c, { restart = false } = {}) {
+    const url = urlOf(c.address);
+    const user = `verify-${c.id}`;
+    const runs = c.kind === 'local' && c.run;
+    try {
+      if (restart) await runner.stop(c.id);
+      if (runs) {
+        try { await startRun(c, user, url); } catch (e) { return { ok: false, message: e.message, command: e.command || null, detail: e.detail || null }; }
+      }
+      const r = await checkServer(url, { fetchImpl: (u, init) => net.fetch(u, init), timeoutMs: 10000 });
+      const mismatch = kindMismatch(c.kind, r);
+      if (mismatch) return { ok: false, message: mismatch, mismatch: true };
+      if (!r.ok) return { ok: false, message: t('verifyUnreachable', { address: displayAddress(c.address), reason: r.cancelled ? t('errTimeout') : t(r.key, r.vars) }) };
+      return { ok: true };
+    } finally {
+      if (runs) runner.release(c.id, user);
     }
-    return r.kindChanged;
   }
 
   // ---- per-server versions and the version notice (one window at a time for all servers)
@@ -385,8 +403,6 @@ function createApp() {
     const back = inBackground(); // the first window at launch, or one opened from the background
     const id = registry.add(win, { serverId });
     const entry = registry.get(id);
-    // The kind its bridge tells the page (a later change of the server's mode reopens the window).
-    entry.kind = serverId && server(serverId) ? server(serverId).kind : null;
     if (maximized) win.maximize();
     if (fullscreen) win.setFullScreen(true);
     // A second launch's window: shown and brought to the front at once (Windows allows that only briefly).
@@ -439,9 +455,6 @@ function createApp() {
     }
     e.connecting = false;
     if (e.win.isDestroyed()) return;
-    // The server reported another mode than the window was made for: a new window of the right kind.
-    const now = server(e.serverId);
-    if (now && e.kind && now.kind !== e.kind) { replaceWindow(e); return; }
     trackerOf(s.id).setOrigin(url);
     e.win.loadURL(url).catch(() => { /* reported by did-fail-load */ });
   }
@@ -460,14 +473,6 @@ function createApp() {
     if (e.serverId === serverId) { connect(e); return e; }
     const w = e.win;
     const next = createWindow({ serverId, bounds: w.isMaximized() || w.isFullScreen() ? w.getNormalBounds() : w.getBounds(), maximized: w.isMaximized(), fullscreen: w.isFullScreen() });
-    w.destroy();
-    return next;
-  }
-  /** A window on the same server again, in the same place (its kind changed: the bridge says so only to a new page). */
-  function replaceWindow(e) {
-    if (!e || e.win.isDestroyed()) return null;
-    const w = e.win;
-    const next = createWindow({ serverId: e.serverId, bounds: w.isMaximized() || w.isFullScreen() ? w.getNormalBounds() : w.getBounds(), maximized: w.isMaximized(), fullscreen: w.isFullScreen() });
     w.destroy();
     return next;
   }
@@ -850,7 +855,7 @@ function createApp() {
   const listEntry = (ev) => entryOf(BrowserWindow.fromWebContents(ev.sender));
   const listWin = (ev) => BrowserWindow.fromWebContents(ev.sender);
   const describe = (s) => ({
-    id: s.id, kind: s.kind, mode: s.mode, address: s.address, display: displayAddress(s.address), label: serverLabel(s),
+    id: s.id, kind: s.kind, address: s.address, display: displayAddress(s.address), label: serverLabel(s),
     run: s.run, checkout: s.checkout, localRoot: s.localRoot, serverRoot: s.serverRoot, rootFetchedAt: s.rootFetchedAt,
     isDefault: servers.defaultId === s.id, windows: liveEntries().filter((e) => e.serverId === s.id).length,
     // Run with the app: the backend's phase (no probe needed); restarting: a service brought back up.
@@ -870,7 +875,7 @@ function createApp() {
       // The server of the window the list belongs to (shown in it, or Manage Servers… opened from it): "This window".
       windowServer: e ? e.serverId : st.fromServer || null,
       connecting: !!st.connecting,
-      error: st.error ? { message: st.error.message || String(st.error), command: st.error.command || null, guide: st.error.guide || null, detail: st.error.detail || null, log: !!st.error.log } : null,
+      error: st.error ? { message: st.error.message || String(st.error), command: st.error.command || null, guide: st.error.guide || null, detail: st.error.detail || null, log: !!st.error.log, mismatch: !!st.error.mismatch } : null,
       edit: st.edit || null,
       focus: st.focus || null,
       add: st.add || null,
@@ -900,23 +905,54 @@ function createApp() {
   }));
   const cleanInput = (o) => ({
     ...(o && o.address ? { address: o.address } : {}),
+    ...(o && KINDS.includes(o.kind) ? { kind: o.kind } : {}),
     ...(o && typeof o.run === 'boolean' ? { run: o.run } : {}),
     ...(o && 'checkout' in o ? { checkout: typeof o.checkout === 'string' && o.checkout.trim() ? o.checkout.trim() : null } : {}),
     ...(o && 'localRoot' in o ? { localRoot: typeof o.localRoot === 'string' && o.localRoot ? o.localRoot : null } : {}),
   });
-  ipcMain.handle('servers:add', listGuard((_ev, input) => { const r = servers.add(cleanInput(input)); return r.ok ? { ok: true, server: describe(r.server) } : message(r); }));
-  ipcMain.handle('servers:update', listGuard((_ev, id, patch) => {
-    const before = server(id);
-    const r = servers.update(String(id), cleanInput(patch));
+  const sameAddress = (a, b) => a.host === b.host && Number(a.port) === Number(b.port) && a.protocol === b.protocol;
+  // Add: checked first (the backend run with the app started, the mode matching the kind), then saved.
+  ipcMain.handle('servers:add', listGuard(async (_ev, input) => {
+    const o = cleanInput(input);
+    const kind = o.kind || 'remote';
+    const r = servers.check(o.address, null);
     if (!r.ok) return message(r);
-    // A changed address: the server's windows connect again (their pages belong to the old address).
-    // A changed kind: new windows, whose bridge tells the page the new kind.
-    const moved = before && (before.address.host !== r.server.address.host || before.address.port !== r.server.address.port || before.address.protocol !== r.server.address.protocol);
-    const kindChanged = before && before.kind !== r.server.kind;
-    if (moved || kindChanged || (before && before.run && !r.server.run)) {
-      if (before.run) runner.stop(id);
-      trackers.delete(id); notices.delete(id);
-      for (const e of liveEntries().filter((x) => x.serverId === id)) { if (kindChanged) replaceWindow(e); else connect(e); }
+    const id = servers.newId();
+    const run = kind === 'local' && o.run === true;
+    const c = { id, kind, address: r.connection, run, checkout: run ? o.checkout || null : null };
+    const v = await verifyServer(c);
+    if (!v.ok) { await runner.forget(id); return v; }
+    const added = servers.add({ ...o, kind, id });
+    if (!added.ok) { await runner.forget(id); return message(added); }
+    return { ok: true, server: describe(added.server) };
+  }));
+  // Save changes: the same check with the new settings, then saved; the server's windows reconnect when the address or how it runs changed.
+  ipcMain.handle('servers:update', listGuard(async (_ev, id, patch) => {
+    const before = server(String(id));
+    if (!before) return message({ error: 'serverMissing' });
+    const o = cleanInput(patch);
+    let address = before.address;
+    if (o.address) {
+      const r = servers.check(o.address, before.id);
+      if (!r.ok) return message(r);
+      address = r.connection;
+    }
+    const run = before.kind === 'local' && ('run' in o ? o.run : before.run);
+    const checkout = run ? ('checkout' in o ? o.checkout : before.checkout) || null : null;
+    const moved = !sameAddress(before.address, address);
+    const restart = !!before.run && (!run || moved || (before.checkout || null) !== checkout);
+    const v = await verifyServer({ id: before.id, kind: before.kind, address, run, checkout }, { restart });
+    if (!v.ok) {
+      // The app's backend stopped for the check: the server's windows go back to the saved settings.
+      if (restart) for (const e of liveEntries().filter((x) => x.serverId === before.id)) connect(e);
+      return v;
+    }
+    const r = servers.update(before.id, o);
+    if (!r.ok) return message(r);
+    // A changed address or way of running: the server's windows connect again (their pages belong to the old one).
+    if (moved || restart || run !== before.run) {
+      trackers.delete(before.id); notices.delete(before.id);
+      for (const e of liveEntries().filter((x) => x.serverId === before.id)) connect(e);
     }
     return { ok: true, server: describe(r.server) };
   }));
@@ -965,9 +1001,11 @@ function createApp() {
     const t0 = Date.now();
     const r = await checkServer(urlOf(s.address), { fetchImpl: (u, init) => ses.fetch(u, init), timeoutMs: 8000 });
     const ms = Date.now() - t0;
+    const mismatch = kindMismatch(s.kind, r);
+    if (mismatch) return { ok: false, message: mismatch, mismatch: true };
     if (!r.ok) return { ok: false, message: r.cancelled ? t('errTimeout') : t(r.key, r.vars) };
-    learnMode(s.id, r.info && r.info.mode);
-    return { ok: true, version: String(r.info.version || ''), ms: s.run ? null : ms };
+    // This computer shows its backend's state, Another server the connection and its latency (update29).
+    return { ok: true, version: String(r.info.version || ''), ms: s.kind === 'local' ? null : ms };
   }));
   ipcMain.handle('servers:check-updates', listGuard(async (_ev, id) => {
     const s = server(String(id));

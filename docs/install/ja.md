@@ -106,7 +106,7 @@ nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1
 このコンピュータのターミナルで Claude Code、Codex などのコーディングエージェントを開き、次のプロンプトを貼り付けます（アプリの **サーバーをセットアップ → このコンピュータに** にもあり、**プロンプトをコピー** で使えます）：
 
 ```text
-Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). Before installing the backend, check for Node.js and Git, install whichever is missing, and verify both with `node --version` and `git --version`. On macOS, if Git reports missing developer tools, follow INSTALL_AGENT.md: run `xcode-select --install`, ask me to confirm the system dialog, and continue only once `git --version` works. When you're done, tell me what to enter in the app.
+Install a WebAiTeX server on this computer for the WebAiTeX desktop app, following https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md (a server for the desktop app, on this computer). When you're done, tell me what to enter in the app.
 ```
 
 エージェントが必要なものをすべてインストールし、アプリに入力する内容を教えてくれます。
@@ -130,7 +130,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 
 ### アプリで
 
-**サーバーを追加 → このコンピュータ**。`http://127.0.0.1:9328` が入力され、**このサーバーをアプリと一緒に実行** がオンになり、チェックアウト `~/.local/share/webaitex` が使われます。**保存** を選び、**接続** します。足りないものがあれば、アプリがそれと、直すためのコマンドを示します。
+**サーバーを追加 → このコンピュータ**。`http://127.0.0.1:9328` が入力され、**このサーバーをアプリと一緒に実行** がオンになり、チェックアウト `~/.local/share/webaitex` が使われます。**サーバーを追加** を選ぶと、アプリはサーバーを起動し、ローカルモードで動いていることを確かめてから保存します。次に **接続** します。足りないものがあれば、アプリがそれと、直すためのコマンドを示します。
 
 <a id="vps"></a>
 ## 3. VPS のサーバー

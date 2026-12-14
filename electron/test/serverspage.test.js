@@ -1,8 +1,9 @@
 // The server list page (src/pages/servers.html), in headless Chrome with the
 // main process stubbed (window.webaitexServers records what the page asks):
-// the list first, each row's Connect and ⋯ menu, "This window", the server
-// form's port (no kind choice), the root section, and the setup guide (× and Esc,
-// its kept tab, Update the Server from the notice). Skips without Chrome.
+// the list first, each row's Connect and ⋯ menu, "This window", each kind's
+// own form (no kind choice), checking before saving, the root section, and
+// the setup guide (× and Esc, its kept tab, Update the Server from the
+// notice). Skips without Chrome.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -26,7 +27,7 @@ const server = (o) => ({
   display: o.display, label: o.display,
 });
 const VPS = server({ id: 'v', kind: 'remote', address: { protocol: 'https', host: 'tex.example.org', port: 443 }, display: 'tex.example.org', isDefault: true, serverRoot: '/srv/papers' });
-const HERE = server({ id: 'h', kind: 'local', mode: 'local', address: { protocol: 'http', host: '127.0.0.1', port: 9328 }, display: '127.0.0.1:9328', run: true, checkout: '~/.local/share/webaitex' });
+const HERE = server({ id: 'h', kind: 'local', address: { protocol: 'http', host: '127.0.0.1', port: 9328 }, display: '127.0.0.1:9328', run: true, checkout: '~/.local/share/webaitex' });
 
 /** The stub of the main process: state(), the calls the page made (window.__calls), previews by the kind's default port. */
 function stub(state) {
@@ -52,7 +53,9 @@ function stub(state) {
       },
       probe: (id) => { window.__calls.push(['probe', id]); return Promise.resolve(id === 'down' ? { ok: false, message: 'refused' } : { ok: true, version: '0.4.4', ms: 86 }); },
       checkUpdates: rec('checkUpdates'), restart: rec('restart'),
-      add: rec('add'), update: rec('update'), remove: rec('remove'), setDefault: rec('setDefault'), reorder: rec('reorder'),
+      // add and update answer window.__saveResult when a test sets one (a failed check), after a moment.
+      add: (...a) => { window.__calls.push(['add', ...a]); return new Promise((r) => setTimeout(() => r(window.__saveResult || { ok: true }), 150)); },
+      update: (...a) => { window.__calls.push(['update', ...a]); return new Promise((r) => setTimeout(() => r(window.__saveResult || { ok: true }), 150)); }, remove: rec('remove'), setDefault: rec('setDefault'), reorder: rec('reorder'),
       clearCookies: rec('clearCookies'), connect: rec('connect'), cancel: rec('cancel'), changeRoot: rec('changeRoot'),
       chooseFolder: (purpose) => { window.__calls.push(['chooseFolder', purpose]); return Promise.resolve('/Users/mei/Sync'); },
       checkCheckout: () => Promise.resolve({ ok: true }), copy: rec('copy'), openGuide: rec('openGuide'), openLog: rec('openLog'), manage: rec('manage'),
@@ -137,7 +140,8 @@ test('the ⋯ menu is inside the window and every item can be clicked; in a shor
   try {
     await page.click('li[data-id="v"] .more');
     const items = await menuItems(page);
-    assert.deepEqual(items.map((i) => i.text), [S.noDefault, S.editServer, S.checkUpdates, S.restartBackend, S.clearCookies, S.removeMenu]);
+    // The only server is always the default: no No Default (update29).
+    assert.deepEqual(items.map((i) => i.text), [S.editServer, S.checkUpdates, S.restartBackend, S.clearCookies, S.removeMenu]);
     for (const i of items) assert.ok(i.inside && i.hit, `${i.text}: ${JSON.stringify(i)}`);
     assert.equal(await page.eval(`document.querySelector('.pop').classList.contains('up')`), false, 'below, where it fits');
     // A click on the last item reaches it.
@@ -191,26 +195,35 @@ test('the port field: empty for the protocol\'s default, a grey placeholder that
     await page.click('li[data-id="o"] .addr');
     assert.equal(await page.eval('document.getElementById("port").value'), '8443');
     await page.key('Escape', 'Escape', 27);
-    // This computer's entry fills in 127.0.0.1, port 9328 and Run with the app; the form has no kind choice.
+    // The entries' descriptions (update29).
     await page.click('#add-server');
+    assert.deepEqual(await page.eval('[...document.querySelectorAll(".pop [data-kind] .sub")].map((e) => e.textContent)'), [S.thisComputerSub, S.anotherServerSub]);
+    assert.equal(S.thisComputerSub, 'A backend in local mode that this app runs on this computer (or in WSL on it)');
+    assert.equal(S.anotherServerSub, 'A server in authenticated mode: a VPS, a service on this computer, or a server reached through a tunnel');
+    // This computer's form: 127.0.0.1, port 9328 and Run with the app on; never a local root, nor a kind choice.
     await page.click('.pop [data-kind="local"]');
     assert.deepEqual(await page.eval('[document.getElementById("port").value, document.getElementById("port").placeholder, document.getElementById("host").value, document.getElementById("run").checked]'), ['9328', '80', '127.0.0.1', true]);
     await page.waitFor('document.getElementById("url").textContent === "127.0.0.1:9328"');
+    assert.equal(await text(page, '#form-kind strong'), S.thisComputer);
     assert.equal(await page.eval('document.querySelectorAll(".kinds, label.kind, input[name=kind]").length'), 0, 'no kind choice');
-    assert.equal(await page.eval('!!document.getElementById("local-root")'), false, 'run with the app: local mode, no local root');
-    // Run with the app off: the local root comes back (the mode will tell the kind).
+    assert.equal(await page.eval('!!document.getElementById("local-root")'), false, 'no local root');
     await page.click('#run');
-    assert.equal(await page.eval('!!document.getElementById("local-root")'), true);
+    assert.equal(await page.eval('!!document.getElementById("local-root")'), false, 'not with Run with the app off either');
     await page.click('#run');
+    // Check first, then save: the button shows progress while the app starts and checks the backend.
     await page.click('#save');
     await page.waitFor('window.__calls.some((c) => c[0] === "add")');
+    assert.equal(await page.eval('document.getElementById("save").disabled'), true);
+    assert.equal(await text(page, '#save'), S.startingAndChecking);
     const add = (await calls(page)).find((c) => c[0] === 'add')[1];
-    assert.deepEqual([add.kind, add.address.port, add.run, add.localRoot], [undefined, '9328', true, null], 'no kind is sent');
+    assert.deepEqual([add.kind, add.address.port, add.run, add.localRoot], ['local', '9328', true, null], 'the kind of the entry is sent');
     await page.waitFor('!document.getElementById("port")');
-    // Another server's entry: HTTPS, an empty address and port (443).
+    // Another server's form: HTTPS, an empty address and port (443), the local root, no Run with the app.
     await page.click('#add-server');
     await page.click('.pop [data-kind="remote"]');
-    assert.deepEqual(await page.eval('[document.getElementById("port").value, document.getElementById("port").placeholder, document.getElementById("host").value, document.getElementById("run").checked, document.getElementById("protocol").value]'), ['', '443', '', false, 'https']);
+    assert.deepEqual(await page.eval('[document.getElementById("port").value, document.getElementById("port").placeholder, document.getElementById("host").value, !!document.getElementById("run"), document.getElementById("protocol").value]'), ['', '443', '', false, 'https']);
+    assert.equal(await text(page, '#form-kind strong'), S.anotherServer);
+    assert.equal(await page.eval('!!document.getElementById("local-root")'), true);
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 });
@@ -235,13 +248,42 @@ test('the roots: the server root read-only with Change on the Server…; Another
     assert.equal(await page.eval('!!document.getElementById("local-root")'), false);
     assert.equal(await text(page, '#server-root'), S.rootUnknown);
     assert.equal(S.rootUnknown, 'Read after signing in');
-    // Edit has no kind choice; turning Run with the app off is saved, without a kind.
+    // Edit shows its kind's form, no kind choice, and how to change the kind; turning Run with the app off is saved.
     assert.equal(await page.eval('document.querySelectorAll("label.kind").length'), 0);
+    assert.equal(await text(page, '#form-kind strong'), S.thisComputer);
+    assert.ok((await page.eval('document.querySelector(".card").textContent')).includes(S.kindFixed));
     await page.click('#run');
     await page.click('#save');
     await page.waitFor('window.__calls.some((c) => c[0] === "update")');
     const [, id, patch] = (await calls(page)).find((c) => c[0] === 'update');
-    assert.deepEqual([id, patch.kind, patch.run, patch.checkout], ['h', undefined, false, null]);
+    assert.deepEqual([id, patch.kind, patch.run, patch.checkout], ['h', 'local', false, null]);
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('a failed check saves nothing: the form keeps what was entered and shows why; a mismatch on connecting offers Edit… and Remove…', { skip }, async () => {
+  let page = await open({ servers: [VPS] });
+  try {
+    await page.eval(`window.__saveResult = { ok: false, mismatch: true, message: ${JSON.stringify(S.kindIsAuth)} }`);
+    await page.click('#add-server');
+    await page.click('.pop [data-kind="local"]');
+    await page.eval('const h = document.getElementById("host"); h.value = "localhost"; h.dispatchEvent(new Event("input"))');
+    await page.click('#save');
+    await page.waitFor('!!document.getElementById("form-error")');
+    assert.equal(await text(page, '#form-error p'), 'This server runs in authenticated mode. Add it as Another server.');
+    assert.deepEqual(await page.eval('[document.getElementById("host").value, document.getElementById("port").value, document.getElementById("run").checked, document.getElementById("save").disabled]'), ['localhost', '9328', true, false]);
+    // Another server on a local-mode backend: its message.
+    assert.equal(S.kindIsLocal, 'This server runs in local mode and can only be used by this app as This computer.');
+  } finally { await page.close(); }
+  // A window whose server now reports the other mode: the message, Retry, Edit… and Remove….
+  page = await open({ mode: 'window', windowServer: 'v', servers: [VPS], error: { message: S.kindIsLocal, mismatch: true } });
+  try {
+    assert.equal(await text(page, '.banner.error p'), S.kindIsLocal);
+    await page.click('.banner.error [data-action="edit"]');
+    await page.waitFor('!!document.getElementById("form-kind")');
+    await page.key('Escape', 'Escape', 27);
+    await page.click('.banner.error [data-action="remove"]');
+    assert.deepEqual((await calls(page)).at(-1), ['remove', 'v']);
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 });

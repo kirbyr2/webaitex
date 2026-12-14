@@ -18,12 +18,14 @@ import { saveIcon, iconPath, pruneIcons } from './icons.js';
 import { latestFor, startLatestChecks, checkLatest } from './latest.js';
 import * as updates from './updates.js';
 import * as convpage from './convpage.js';
+import * as idempotency from './idempotency.js';
 import { findSessionFile as claudeSessionFile } from './agents/claude.js';
 import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, recentRepositories, removeRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
 import { compareHost } from '../shared/hostcheck.js';
 import { relativeTo, completeRepo } from '../shared/links.js';
 import { checkSettings, applySettings } from './settings.js';
 import * as files from './files.js';
+import { configFilesIn } from './configfiles.js';
 import { HttpError, assertRepo, repoPath, relPath, canWrite, LOCAL_DIR } from './files.js';
 import { findRoot, paperOfPdf, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs, resetTexInstallRoot } from './papers.js';
 import { texStatus } from './texenv.js';
@@ -895,6 +897,8 @@ async function cleanTrashes() {
   }
 }
 
+// Before deleting: the project configuration files among the paths (update29), to explain them first.
+route('POST', '/api/fs/delete-check', async ({ body }) => configFilesIn(pathList(body.paths)));
 route('POST', '/api/fs/delete', async ({ body }) => {
   const r = await fsops.removeEntries(pathList(body.paths), (p) => trashOrRemove(p, { permanent: body.permanent === true }));
   for (const p of r.removed) shares.revokeForPath(p);
@@ -1129,6 +1133,11 @@ route('POST', '/api/repo/rename', async ({ body }) => {
   const r = { path: await files.renameEntry(repo, body.from, body.to) };
   shares.revokeForPath(repoPath(repo, body.from));
   return r;
+});
+route('POST', '/api/repo/delete-check', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  const paths = (Array.isArray(body.paths) ? body.paths : []).map((p) => repoPath(repo, String(p)));
+  return configFilesIn(paths, (abs) => relPath(repo, abs));
 });
 route('POST', '/api/repo/delete', async ({ body }) => {
   const repo = repoOf(body.repo);
@@ -1523,10 +1532,13 @@ route('GET', '/api/agents/session', async ({ url }) => {
     around: page === 'around' ? q(url, 'target') : null,
     aroundSeq: page === 'around' && q(url, 'seq') ? q(url, 'seq') : null,
     limit: q(url, 'limit') || convpage.BATCH,
+    ...(q(url, 'context') ? { context: Math.max(1, Math.min(60, Number(q(url, 'context')) || 6)) } : {}),
   });
   const imageUrl = (seq) => (p) => `/api/agents/session/image?${new URLSearchParams({ agent, id, seq: String(seq), path: p })}`;
-  const { messages: _all, ...rest } = full;
-  return { ...rest, ...sl, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
+  // Every message's estimated height (update29): the chat reserves the space of those not loaded.
+  const heights = convpage.estimatedHeights(full);
+  const { messages: _all, heights: _h, ...rest } = full;
+  return { ...rest, ...sl, heights, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
 });
 // An image of a batch, on demand (cached by the browser).
 route('GET', '/api/agents/session/image', async ({ url, res }) => {
@@ -1937,14 +1949,26 @@ async function handle(req, res) {
     if (m) { logMismatch(m); return send(res, 403, { error: 'Cross-origin request rejected', reason: m.reason, origin: m.origin, host: m.host }); }
   }
   if (session) auth.touch(session, clientIp(req));
+  // A retried write (web/api.js, update29): the same Idempotency-Key within the session gets the first response.
+  let ticket = null;
+  const idemKey = session && req.method !== 'GET' && req.method !== 'HEAD' ? idempotency.keyOf(req, session.id) : null;
+  if (idemKey) {
+    const b = idempotency.begin(idemKey);
+    if (b.repeat) {
+      const prev = await b.repeat;
+      if (prev) { req.resume(); return send(res, prev.status, prev.body); }
+    } else ticket = b;
+  }
   try {
     const body = r.handler.length && ['POST', 'PUT', 'DELETE'].includes(req.method) && !r.rawBody ? await readBody(req, r.isPublic ? 4096 : 32 * 1024 * 1024) : {};
     const out = await r.handler({ req, res, url, body, session });
-    if (out !== undefined && !res.headersSent) send(res, 200, out);
+    if (out !== undefined && !res.headersSent) { if (ticket) ticket.finish(200, out); send(res, 200, out); } else if (ticket) ticket.finish(null);
   } catch (e) {
     const status = e.status || 500;
     if (status >= 500) console.error(e);
-    if (!res.headersSent) send(res, status, { error: e.message, ...(e.extra || {}) });
+    const errBody = { error: e.message, ...(e.extra || {}) };
+    if (ticket) ticket.finish(res.headersSent || status >= 500 ? null : status, errBody);
+    if (!res.headersSent) send(res, status, errBody);
     else res.end();
   }
 }

@@ -11,6 +11,7 @@ import { texCompletion, texHover, markdownHover } from '../assist.js';
 import { gestureBindings, gesturesEnabled, isMac } from '../prefs.js';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import { highlightSelectionMatches } from '@codemirror/search';
+import { openNoteFromMark } from './NoteMarks.jsx';
 
 const EMPTY_KEYS = [];
 class SourceCaret extends WidgetType {
@@ -19,6 +20,23 @@ class SourceCaret extends WidgetType {
     el.className = 'source-note-caret';
     return el;
   }
+}
+
+// A Note's number beside the first line of its range (update29): a click opens the Note.
+class NoteNumber extends WidgetType {
+  constructor(id, num, color) { super(); this.id = id; this.num = num; this.color = color; }
+  eq(o) { return o.id === this.id && o.num === this.num && o.color === this.color; }
+  toDOM() {
+    const el = document.createElement('span');
+    el.className = 'cm-note-num';
+    el.dataset.noteId = this.id;
+    el.textContent = String(this.num);
+    el.style.background = this.color;
+    el.addEventListener('mousedown', (e) => e.preventDefault());
+    el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openNoteFromMark(e, this.id); });
+    return el;
+  }
+  ignoreEvent() { return true; }
 }
 
 const setNoteRange = StateEffect.define();
@@ -152,7 +170,7 @@ const keepOuterScroll = EditorView.scrollHandler.of((view) => {
   return false;
 });
 
-export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onChange, onSave, fontSize = 14, onFontSize, apiRef, onCursor, extraKeys = EMPTY_KEYS, showNumbers = true, wordWrap = true, onSourceNote, sourceAnchor, onUserScroll,
+export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onChange, onSave, fontSize = 14, onFontSize, apiRef, onCursor, extraKeys = EMPTY_KEYS, showNumbers = true, wordWrap = true, onSourceNote, sourceAnchor, sourceNotes = null, onUserScroll,
   tabWidth = 4, indentWithTabs = false, assist = null, onGestureNote = null, history = null }) {
   const host = useRef();
   const view = useRef(null);
@@ -440,21 +458,31 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
     view.current?.dispatch({ effects: numbers.current.reconfigure(showNumbers ? [lineNumbers(numberFormat), highlightActiveLineGutter()] : []) });
   }, [firstLine, showNumbers]);
 
+  const notesKey = JSON.stringify(sourceNotes || []);
   useEffect(() => {
     const v = view.current;
     if (!v) return;
-    let marks = Decoration.none;
-    if (sourceAnchor && sourceAnchor.startLine <= v.state.doc.lines) {
-      const line = v.state.doc.line(sourceAnchor.startLine);
-      const end = v.state.doc.line(Math.min(v.state.doc.lines, sourceAnchor.endLine));
+    const doc = v.state.doc;
+    const span = (a) => {
+      if (!a || !(a.startLine <= doc.lines)) return null;
+      const line = doc.line(a.startLine);
+      const end = doc.line(Math.min(doc.lines, a.endLine || a.startLine));
       // Notes made in a rendered preview carry whole lines (no columns).
-      const startPos = Math.min(line.to, line.from + (sourceAnchor.startColumn ?? 0));
-      const endPos = Math.max(startPos, Math.min(end.to, end.from + (sourceAnchor.endColumn ?? end.length)));
-      const mark = endPos === startPos ? Decoration.widget({ widget: new SourceCaret() }) : Decoration.mark({ class: 'source-note-range' });
-      marks = Decoration.set([mark.range(startPos, endPos)]);
+      const from = Math.min(line.to, line.from + (a.startColumn ?? 0));
+      return { from, to: Math.max(from, Math.min(end.to, end.from + (a.endColumn ?? end.length))), lineStart: line.from };
+    };
+    const ranges = [];
+    const cur = span(sourceAnchor);
+    if (cur) ranges.push((cur.to === cur.from ? Decoration.widget({ widget: new SourceCaret() }) : Decoration.mark({ class: 'source-note-range' })).range(cur.from, cur.to));
+    // Every other Note of the draft in this file: a light mark; each with its number beside its first line (update29).
+    for (const n of sourceNotes || []) {
+      const r = span(n.source);
+      if (!r) continue;
+      if (!n.current && r.to > r.from) ranges.push(Decoration.mark({ class: 'cm-note-other' }).range(r.from, r.to));
+      ranges.push(Decoration.widget({ widget: new NoteNumber(n.id, n.num, n.color), side: -1 }).range(r.lineStart));
     }
-    v.dispatch({ effects: setNoteRange.of(marks) });
-  }, [sourceAnchor, value]);
+    v.dispatch({ effects: setNoteRange.of(ranges.length ? Decoration.set(ranges, true) : Decoration.none) });
+  }, [sourceAnchor, value, notesKey]);
 
   if (apiRef) {
     apiRef.current = {

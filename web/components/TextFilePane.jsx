@@ -55,7 +55,7 @@ function markDirty(path, dirty) {
   setState((st) => { const d = { ...(st.dirtyFiles || {}) }; if (dirty) d[path] = true; else delete d[path]; return { dirtyFiles: d }; });
 }
 
-export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKeys, header, onCursor, searchMarks, sourceTools, onSourceNote, sourceAnchor, onFontSize, onUserScroll, onText, assist, onGestureNote }) {
+export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKeys, header, onCursor, searchMarks, sourceTools, onSourceNote, sourceAnchor, sourceNotes = null, onFontSize, onUserScroll, onText, assist, onGestureNote }) {
   const repo = useStore((s) => s.repo);
   const fsChange = useStore((s) => s.fsChange);
   const ed = useStore((s) => editorDefaults(s));
@@ -223,7 +223,7 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
         showNumbers={showNumbers}
         wordWrap={wordWrap}
         onUserScroll={onUserScroll}
-        sourceAnchor={sourceAnchor}
+        sourceAnchor={sourceAnchor} sourceNotes={sourceNotes}
         onSourceNote={onSourceNote && ((info) => onSourceNote(info, file.writable))}
         onCursor={(line, column, total) => {
           if (sourceTools) setCursor({ line, column, total });
