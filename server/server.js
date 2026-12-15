@@ -1551,11 +1551,12 @@ route('GET', '/api/agents/session', async ({ url }) => {
     limit: q(url, 'limit') || convpage.BATCH,
   });
   const imageUrl = (seq) => (p) => `/api/agents/session/image?${new URLSearchParams({ agent, id, seq: String(seq), path: p })}`;
-  // The navigation rail's index (update30): sent unless the page already has this many entries (railHave).
+  // The navigation rail's index (update31): sent unless the page already has it for this many messages (railHave).
   const index = convpage.userIndex(full);
-  const rail = q(url, 'railHave') === String(index.length) ? {} : { rail: index };
+  const count = (full.messages || []).length;
+  const rail = q(url, 'railHave') === String(count) ? {} : { rail: index, railTotal: count };
   const { messages: _all, userIndex: _u, userIndexOf: _o, ...rest } = full;
-  return { ...rest, ...sl, ...rail, railCount: index.length, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
+  return { ...rest, ...sl, ...rail, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
 });
 // An image of a batch, on demand (cached by the browser).
 route('GET', '/api/agents/session/image', async ({ url, res }) => {

@@ -6,6 +6,8 @@
 // are replaced by their dimensions and an address that serves them on demand.
 // Search runs on the server over every message of the conversation.
 
+import { messageWeight } from '../shared/chatweight.js';
+
 export const BATCH = 40;
 const KEEP = 8; // conversations kept parsed
 const TTL_MS = 10 * 60_000;
@@ -87,9 +89,11 @@ export function imageAt(msg, path) {
   return v && typeof v.data === 'string' ? { mime: v.mime || 'image/png', data: v.data } : null;
 }
 
-// The navigation rail's index (update30): every user message's position,
-// time and opening text, so the chat can show and jump to any of them without
-// loading the conversation. Kept with the parsed history.
+// The navigation rail's index (update30, update31): every user message's
+// position, time and opening text, with the weight of each message of its
+// turn (the prompt and the replies up to the next prompt), so the chat can
+// share the rail out by length and jump to any prompt without loading the
+// conversation. Kept with the parsed history.
 const RAIL_TEXT = 160;
 
 /** The opening text of a user message: its first two non-empty lines, cut to RAIL_TEXT characters. */
@@ -100,11 +104,21 @@ export function openingText(m) {
   return lines.length > RAIL_TEXT ? `${lines.slice(0, RAIL_TEXT - 1)}…` : lines;
 }
 
-/** [{ seq, at, text }] for every user message of a parsed history. */
+/**
+ * [{ seq, at, text, ws }] for every user message of a parsed history: ws the
+ * weights of the turn's messages from the prompt on (messages before the
+ * first prompt belong to no turn).
+ */
 export function userIndex(data) {
   const msgs = (data && data.messages) || [];
   if (!data.userIndex || data.userIndexOf !== msgs.length) {
-    data.userIndex = msgs.filter((m) => m && m.role === 'user').map((m) => ({ seq: m.seq, at: m.at || null, text: openingText(m) }));
+    const out = [];
+    for (const m of msgs) {
+      if (!m) continue;
+      if (m.role === 'user') out.push({ seq: m.seq, at: m.at || null, text: openingText(m), ws: [messageWeight(m)] });
+      else if (out.length) out[out.length - 1].ws.push(messageWeight(m));
+    }
+    data.userIndex = out;
     data.userIndexOf = msgs.length;
   }
   return data.userIndex;

@@ -7,10 +7,9 @@ import { t } from '../i18n.js';
 import { keyBinding, matchesKey, keyLabel } from '../prefs.js';
 import { lastZone } from '../focuszone.js';
 import { findRanges, showHighlights, scrollRangeIntoView } from '../domfind.js';
-import { IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconClose, IconOutline } from './icons.jsx';
+import { IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconClose } from './icons.jsx';
 import { ChatRail } from './ChatRail.jsx';
-import { RAIL_MIN_USERS, currentEntry } from '../chatrail.js';
-import { useStore, setState, getState } from '../store.js';
+import { RAIL_MIN_MESSAGES, APPEAR_SCREENS } from '../chatrail.js';
 
 const BOTTOM_PX = 24;
 const UP_SHOW_MS = 8000;
@@ -30,7 +29,7 @@ function expandWithin(el) {
  * loaded or not; the bar shows current / total, and a match outside the
  * loaded window loads a window around it (the pages between are skipped).
  */
-function ChatFind({ listRef, onClose, focusAt, version, search, goTo }) {
+function ChatFind({ listRef, onClose, focusAt, version, search, goTo, onPicked }) {
   const [q, setQ] = useState('');
   const [res, setRes] = useState({ total: 0, matches: [] });
   const [i, setI] = useState(0);
@@ -50,6 +49,7 @@ function ChatFind({ listRef, onClose, focusAt, version, search, goTo }) {
     const ranges = cur ? [...all.filter((x) => !(x.startContainer === cur.startContainer && x.startOffset === cur.startOffset)), cur] : all;
     showHighlights(window, 'chat-find', ranges, cur ? ranges.length - 1 : -1);
     if (cur) scrollRangeIntoView(cur, list); else if (el) el.scrollIntoView({ block: 'center' });
+    if (onPicked) requestAnimationFrame(onPicked);
   };
   const run = async (query, keep = false) => {
     const n = ++seqRef.current;
@@ -97,11 +97,12 @@ const NEAR_TOP_PX = 300;
  * reading position stays), the batch below near the bottom after a jump, and
  * Jump to the latest message goes straight to the latest batch.
  *
- * The navigation rail (update30): paging.rail (the user messages, from the
- * server's index) and paging.railKey (this conversation tab). Reading back in
- * a conversation of more than RAIL_MIN_USERS user messages, a button beside
- * Jump to the latest message opens it; it stays open in this tab until the
- * button or Esc closes it, or a message is sent from the bottom.
+ * The navigation rail (update31): paging.rail (the turns, from the server's
+ * index and what was shown since) and paging.total (the messages in all). In
+ * a conversation of more than RAIL_MIN_MESSAGES messages it appears, collapsed,
+ * once the reader has scrolled APPEAR_SCREENS screens up from the bottom or a
+ * search result has taken the view away from it; it goes away back at the
+ * bottom or on a send, and starts collapsed again the next time. Desktop only.
  */
 export function ChatHistory({ agent, chatId, listRef, version, children, onCopy, paging = null }) {
   const atBottom = useRef(true);
@@ -112,10 +113,12 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const timers = useRef([]);
   const [find, setFind] = useState(null); // focusAt while the find bar is open
   const rail = (paging && paging.rail) || [];
-  const railKey = paging && paging.railKey;
-  const railOpen = useStore((s) => !!(railKey && (s.chatRails || {})[railKey]));
-  const setRail = (on) => { if (railKey) setState((s) => ({ chatRails: { ...(s.chatRails || {}), [railKey]: on } })); };
-  const [readSeq, setReadSeq] = useState(null); // the message at the top of the view (the turn being read)
+  const [railShown, setRailShown] = useState(false);
+  const [railExpanded, setRailExpanded] = useState(false);
+  const [railLeaving, setRailLeaving] = useState(false);
+  const railDrag = useRef(false); // the pointer holds the rail: it stays until released
+  const leaveTimer = useRef(0);
+  const [reading, setReading] = useState(null); // { seq, frac }: the message at the top of the view
 
   const clearTimers = () => { timers.current.forEach(clearTimeout); timers.current = []; };
   const startUpTimers = () => {
@@ -157,8 +160,28 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const readAnchor = (el) => {
     const top = el.getBoundingClientRect().top;
     const first = [...el.querySelectorAll(':scope > .msg[data-seq]')].find((m) => m.getBoundingClientRect().bottom > top + 1);
-    return first ? { seq: first.dataset.seq, offset: first.getBoundingClientRect().top - top } : null;
+    if (!first) return null;
+    const r = first.getBoundingClientRect();
+    return { seq: first.dataset.seq, offset: r.top - top, frac: r.height > 0 ? Math.max(0, Math.min(1, (top - r.top) / r.height)) : 0 };
   };
+  const readPosition = (el) => { const a = readAnchor(el); setReading(a ? { seq: Number(a.seq), frac: a.frac } : null); };
+  // The rail: appears collapsed (a desktop conversation of more than RAIL_MIN_MESSAGES messages), goes with a short fade.
+  const railAllowed = () => {
+    const el = listRef.current;
+    return !!(paging && el && !el.closest('.mobile-app') && (paging.total || 0) > RAIL_MIN_MESSAGES && rail.length);
+  };
+  const showRail = () => {
+    clearTimeout(leaveTimer.current);
+    setRailLeaving(false);
+    if (!railShown) { setRailExpanded(false); setRailShown(true); }
+  };
+  const hideRail = (fade = true) => {
+    if (!railShown || railLeaving) return;
+    if (!fade) { setRailShown(false); setRailExpanded(false); return; }
+    setRailLeaving(true);
+    leaveTimer.current = setTimeout(() => { setRailShown(false); setRailExpanded(false); setRailLeaving(false); }, 160);
+  };
+  useEffect(() => () => clearTimeout(leaveTimer.current), []);
   const edges = (el, dir = 0) => {
     if (!paging) return;
     const nearTop = el.scrollTop < NEAR_TOP_PX;
@@ -182,7 +205,9 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     if (atBottom.current && !user && !programmatic.current && gap < 300 && !(paging && paging.bottomCollapsed)) { scrollTo(el.scrollHeight); return; }
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_PX && !(paging && paging.bottomCollapsed);
     atBottom.current = bottom;
-    if (railOpen) { const a = readAnchor(el); setReadSeq(a ? Number(a.seq) : null); }
+    if (railShown) readPosition(el);
+    // Scrolled up two screens (what loads above does not count: the distance is from the bottom).
+    if (!bottom && (!railShown || railLeaving) && railAllowed() && (paging.bottomCollapsed || gap >= APPEAR_SCREENS * el.clientHeight)) { showRail(); readPosition(el); }
     setDown(!bottom);
     // Scrolling away by hand forgets the remembered position.
     if (!bottom && !programmatic.current) setSaved(null);
@@ -220,33 +245,64 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     setDown(true);
   }, [paging && paging.jumpVersion]);
 
-  // A message sent from the bottom closes the rail (until it is opened again while reading back).
+  // Back at the bottom (the Jump to the latest message arrow goes) or a message sent: the rail goes.
+  const away = down || !!(paging && paging.bottomCollapsed);
+  useEffect(() => { if (!away && !railDrag.current) hideRail(); }, [away]);
   const sent = paging ? paging.sentCount || 0 : 0;
   const sentBefore = useRef(sent);
-  useEffect(() => { if (sent !== sentBefore.current) { sentBefore.current = sent; if (railOpen && atBottom.current) setRail(false); } }, [sent]);
-  useEffect(() => { if (railOpen && listRef.current) { const a = readAnchor(listRef.current); setReadSeq(a ? Number(a.seq) : null); } }, [railOpen, paging && paging.jumpVersion, paging && paging.olderVersion]);
-  // A mark: the batch around its message only (when not loaded), then the message, highlighted.
-  const railJump = async (i) => {
+  useEffect(() => { if (sent !== sentBefore.current) { sentBefore.current = sent; hideRail(); } }, [sent]);
+  useEffect(() => { if (railShown && listRef.current) readPosition(listRef.current); }, [railShown, paging && paging.jumpVersion, paging && paging.olderVersion]);
+  // A search result that takes the view away from the bottom.
+  const searchPicked = () => {
+    const l = listRef.current;
+    if (!l || !railAllowed()) return;
+    const bottom = l.scrollHeight - l.scrollTop - l.clientHeight < BOTTOM_PX && !paging.bottomCollapsed;
+    if (!bottom) { showRail(); readPosition(l); }
+  };
+  /** The element of turn i's prompt, when loaded. */
+  const promptEl = (i) => {
     const e = rail[i];
     const el = listRef.current;
-    if (!e || !el || !paging) return;
-    let m = e.seq != null ? el.querySelector(`:scope > .msg[data-seq="${e.seq}"]`) : e.id ? el.querySelector(`:scope > .msg[data-msg-id="${CSS.escape(e.id)}"]`) : null;
+    if (!e || !el) return null;
+    return e.seq != null ? el.querySelector(`:scope > .msg[data-seq="${e.seq}"]`) : e.id ? el.querySelector(`:scope > .msg[data-msg-id="${CSS.escape(e.id)}"]`) : null;
+  };
+  // A turn: the batch around its prompt only (when not loaded), then the prompt at the top, highlighted on a click.
+  const railGo = async (i, { flash = true } = {}) => {
+    const e = rail[i];
+    if (!e || !listRef.current || !paging) return;
+    let m = promptEl(i);
     if (!m && e.seq != null) m = await paging.goTo({ seq: e.seq });
     if (!m) return;
-    markIntent();
-    programmatic.current = true;
-    m.scrollIntoView({ block: 'start' });
-    requestAnimationFrame(() => { programmatic.current = false; });
+    const place = (x) => { programmatic.current = true; x.scrollIntoView({ block: 'start' }); requestAnimationFrame(() => { programmatic.current = false; }); };
+    place(m);
+    // A window too short below to bring the prompt to the top: the batch after it too.
+    const el = listRef.current;
+    if (el && paging.bottomCollapsed && !paging.loadingNewer && m.getBoundingClientRect().top - el.getBoundingClientRect().top > 2) {
+      await paging.onNewer();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const again = promptEl(i);
+      if (again) { m = again; place(m); }
+    }
     const l = listRef.current;
     atBottom.current = !!l && l.scrollHeight - l.scrollTop - l.clientHeight < BOTTOM_PX && !paging.bottomCollapsed;
     setDown(!atBottom.current);
-    setReadSeq(e.seq != null ? e.seq : null);
-    m.classList.add('flash');
-    setTimeout(() => m.classList.remove('flash'), 1600);
+    if (l) readPosition(l);
+    if (flash) {
+      m.classList.remove('flash');
+      void m.offsetWidth;
+      m.classList.add('flash');
+      setTimeout(() => m.classList.remove('flash'), 1600);
+    }
+  };
+  const railDragging = (on) => {
+    railDrag.current = on;
+    // Released at the bottom: it goes now.
+    if (!on) { const l = listRef.current; if (l && !(l.scrollHeight - l.scrollTop - l.clientHeight >= BOTTOM_PX || (paging && paging.bottomCollapsed))) hideRail(); }
   };
 
   // A different conversation opens at its end.
   useEffect(() => {
+    hideRail(false);
     atBottom.current = true;
     setSaved(null);
     setDown(false);
@@ -314,7 +370,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const key = keyLabel(keyBinding('returnSwap'));
   return (
     <div class={`messages-wrap agent-${agent}`} data-agent={agent}>
-      {find && paging && <ChatFind listRef={listRef} focusAt={find} version={version} search={paging.search} goTo={paging.goTo} onClose={() => setFind(null)} />}
+      {find && paging && <ChatFind listRef={listRef} focusAt={find} version={version} search={paging.search} goTo={paging.goTo} onPicked={searchPicked} onClose={() => setFind(null)} />}
       <div class="messages" ref={listRef} onCopy={onCopy} onScroll={onScroll} onWheel={onWheel} onTouchMove={markIntent} onPointerDown={(e) => { if (e.target === e.currentTarget) markIntent(); /* the scroll bar */ }}
         onKeyDown={(e) => { if (/^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(e.key)) markIntent(); }}>
         {paging && paging.start > 0 && (
@@ -338,16 +394,9 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
           <IconArrowDown size={16} />
         </button>
       )}
-      {railOpen && rail.length > RAIL_MIN_USERS && (
-        <ChatRail key={railKey} entries={rail} current={currentEntry(rail, readSeq)} onJump={railJump} onClose={() => setRail(false)} />
-      )}
-      {(down || (paging && paging.bottomCollapsed)) && rail.length > RAIL_MIN_USERS && (
-        <button class={`chat-nav-btn${railOpen ? ' on' : ''}`} data-action="chat-rail" aria-pressed={railOpen ? 'true' : 'false'}
-          title={railOpen ? t('Close the message navigation (Esc)') : t('Navigate the messages of this conversation')}
-          aria-label={railOpen ? t('Close the message navigation') : t('Navigate the messages of this conversation')}
-          onClick={() => setRail(!railOpen)}>
-          <IconOutline size={15} />
-        </button>
+      {railShown && paging && rail.length > 0 && (
+        <ChatRail turns={rail} expanded={railExpanded} onToggle={setRailExpanded} leaving={railLeaving} listRef={listRef} reading={reading}
+          isLoaded={(i) => !!promptEl(i)} onGo={railGo} onDrag={railDragging} />
       )}
       {showUp && (
         <button class={`chat-arrow up ${phase === 'fading' ? 'fading' : ''}`} data-chat-arrow="up" title={t('Back to where you were reading ({k})', { k: key })} aria-label={t('Back to where you were reading')}

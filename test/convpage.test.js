@@ -54,3 +54,19 @@ test('a parsed history is kept until the conversation changes', async () => {
   await fullHistory('claude', 'x', opts);
   assert.equal(reads, 3);
 });
+
+test('the rail index: each prompt with its turn\'s message weights; messages before the first prompt belong to no turn; kept until the history grows (update31)', async () => {
+  const { userIndex } = await import('../server/convpage.js');
+  const data = { messages: [
+    { role: 'assistant', items: [{ kind: 'tool' }] },
+    { role: 'user', text: 'First\nsecond\nthird line' },
+    { role: 'assistant', items: [{ kind: 'assistant', text: 'x'.repeat(700) }, { kind: 'tool' }] },
+    { role: 'user', text: 'Again' },
+  ] };
+  data.messages.forEach((m, i) => { m.seq = i; });
+  const ix = userIndex(data);
+  assert.deepEqual(ix.map((e) => [e.seq, e.text, e.ws]), [[1, 'First\nsecond', [3, 11]], [3, 'Again', [1]]]);
+  assert.equal(userIndex(data), ix, 'kept');
+  data.messages.push({ role: 'assistant', seq: 4, items: [{ kind: 'tool' }] });
+  assert.deepEqual(userIndex(data)[1].ws, [1, 1], 'recomputed once the history grows');
+});

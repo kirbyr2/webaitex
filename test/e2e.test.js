@@ -3416,10 +3416,10 @@ test('Note cards: two rows as displayed until expanded; Expand / Collapse only w
   const s0 = await state(0);
   const s1 = await state(1);
   const s2 = await state(2);
-  // update24: a block of about three lines that scrolls with the wheel; no Expand.
-  assert.ok(s0.kind === 'text' && s0.rows <= 3 && s0.scrolls && !s0.more, JSON.stringify(s0));
+  // update24: a block that scrolls with the wheel; no Expand. Compact, two lines tall (update31).
+  assert.ok(s0.kind === 'text' && s0.rows <= 2 && s0.scrolls && !s0.more, JSON.stringify(s0));
   assert.ok(!s0.text.includes('\n'), 'a single line of PDF text');
-  assert.ok(s1.kind === 'code' && s1.rows === 3 && s1.cut && s1.scrolls && !s1.more, JSON.stringify(s1));
+  assert.ok(s1.kind === 'code' && s1.rows === 2 && s1.cut && s1.scrolls && !s1.more, JSON.stringify(s1));
   assert.ok(s1.text.split('\n').length >= 3, 'many source lines');
   assert.deepEqual([s2.kind, s2.more, s2.rows], ['code', false, 1], JSON.stringify(s2));
   // update29: two states by focus. Compact (smaller than 0.4.4) until the question field has the focus;
@@ -5007,48 +5007,185 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="11"]')`);
   assert.ok(await page.eval(`!document.querySelector('${list} .msg[data-seq="149"]') && !!document.querySelector('${list} [data-history-edge=bottom]')`), 'the newer messages are left unloaded after the jump');
   assert.ok(await page.eval(`document.querySelectorAll('${list} .msg[data-seq]').length < 20`), 'only a few messages around the match');
-  // Jump to the latest message: the latest batch at once, the pages between skipped.
+  // The search result took the view away from the bottom: the navigation rail appears, collapsed (update31).
+  await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.chatRail === 'collapsed'`);
+  assert.ok(await page.eval(`!document.querySelector('.chat-rail-mark') && !!document.querySelector('[data-action=chat-rail-toggle]')`), 'only the Expand button');
+  // Jump to the latest message: the latest batch at once, the pages between skipped; the rail goes.
   await page.key('Escape', 'Escape', 27);
   await page.click('.agent-panel[data-agent=claude] [data-chat-arrow=down]');
   await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="149"]') && !document.querySelector('${list} [data-history-edge=bottom]')`);
+  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
   assert.ok(!(await page.eval(`!!document.querySelector('${list} .msg[data-seq="11"]')`)), 'the pages between are skipped');
   assert.equal(await page.eval(`document.querySelectorAll('${list} .msg[data-seq]').length`), 40);
   await page.waitFor(`(() => { const l = document.querySelector('${list}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
-  // The reader scrolls up with the wheel: near the top the batch before arrives above, and what was being read stays in place.
+  // The reader scrolls up with the wheel: less than two screens shows no rail; near the top the batch before arrives
+  // above, and what was being read stays in place.
   const lr = await page.eval(`(() => { const r = document.querySelector('${list}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await page.wheel(lr.x, lr.y, 0, -150);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(await page.eval(`(() => { const l = document.querySelector('${list}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 2 * l.clientHeight; })()`));
+  assert.equal(await page.eval(`document.querySelector('[data-chat-rail]')`), null, 'less than two screens: no rail');
   for (let i = 0; i < 60 && !(await page.eval(`document.querySelector('${list}').scrollTop < 250 || !!document.querySelector('${list} .msg[data-seq="70"]')`)); i++) { await page.wheel(lr.x, lr.y, 0, -150); await new Promise((r) => setTimeout(r, 120)); }
   await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="70"]')`);
   await new Promise((r) => setTimeout(r, 300));
   await page.waitFor(`!document.querySelector('${list} [data-history-edge=top]')?.textContent.includes('Loading')`);
   const anchorSeq = await page.eval(`(() => { const l = document.querySelector('${list}').getBoundingClientRect(); const m = [...document.querySelectorAll('${list} .msg[data-seq]')].find((x) => x.getBoundingClientRect().bottom > l.top + 1); return +m.dataset.seq; })()`);
   assert.ok(anchorSeq >= 100, `the view stays on what was being read, not at the start of the new batch: ${anchorSeq}`);
-  // No estimated heights (update30): the scroll bar covers what is loaded; the rail's index instead.
+  // No estimated heights (update30): the scroll bar covers what is loaded; the rail's index instead, with each
+  // turn's message weights (update31), sent only when the page's copy is out of date.
   assert.equal(latest.heights, undefined);
-  assert.deepEqual([latest.railCount, latest.rail.length, latest.rail[0].seq, latest.rail[0].text, latest.rail[74].seq], [75, 75, 0, 'Question 0 about the topic.', 148]);
-  const again = await (await fetch(`${base}/api/agents/session?agent=claude&id=${id}&page=before&before=110&railHave=75`)).json();
-  assert.deepEqual([again.rail, again.railCount], [undefined, 75], 'the index is sent only when the page lacks it');
-  // Reading back: the navigation button beside Jump to the latest message opens the rail (more than 10 user messages).
+  assert.deepEqual([latest.railTotal, latest.rail.length, latest.rail[0].seq, latest.rail[0].text, latest.rail[0].ws, latest.rail[74].seq], [150, 75, 0, 'Question 0 about the topic.', [1, 1], 148]);
+  const again = await (await fetch(`${base}/api/agents/session?agent=claude&id=${id}&page=before&before=110&railHave=150`)).json();
+  assert.deepEqual([again.rail, again.railTotal], [undefined, undefined], 'the index is sent only when the page lacks it');
+  // Scrolled up two screens: the rail appears collapsed, just outside the sidebar on the document side.
   const panel = '.agent-panel[data-agent=claude]';
-  await page.waitFor(`!!document.querySelector('${panel} [data-action=chat-rail]')`);
-  const before = await page.eval(`document.querySelector('${list}').clientWidth`);
-  await page.click(`${panel} [data-action=chat-rail]`);
-  await page.waitFor(`!!document.querySelector('${panel} [data-chat-rail] .chat-rail-mark.current')`);
-  assert.equal(await page.eval(`document.querySelector('${list}').clientWidth`), before, 'the chat keeps its width');
-  const marks = await page.eval(`document.querySelectorAll('${panel} .chat-rail-mark').length`);
-  assert.ok(marks <= 50 && marks > 0, `at most 50 marks: ${marks}`);
-  // Hover the top: the first prompt previews; a click loads only the batch around it and jumps there.
-  const rr = await page.eval(`(() => { const r = document.querySelector('${panel} .chat-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);
-  await page.mouseMove(rr.x, rr.top + 1);
-  await page.waitFor(`/Question 0 about the topic/.test(document.querySelector('${panel} .chat-rail-preview')?.textContent || '')`);
+  await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.chatRail === 'collapsed'`);
+  const geo = () => page.eval(`(() => { const s = document.querySelector('.sidebar').getBoundingClientRect(); const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); const l = document.querySelector('${list}').getBoundingClientRect(); return { side: s.right, left: w.left, right: w.right, top: w.top, listTop: l.top, h: w.height, listH: l.height }; })()`);
+  const g0 = await geo();
+  assert.ok(g0.left >= g0.side + 2 && g0.left < g0.side + 12, `right of the sidebar, clear of its resize handle: ${JSON.stringify(g0)}`);
+  assert.ok(g0.h < 40, 'collapsed: only the button');
+  // Expand: the whole rail, as tall as the chat history; the button turns into Collapse.
+  await page.click('[data-action=chat-rail-toggle]');
+  await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.chatRail === 'expanded' && !!document.querySelector('.chat-rail-mark')`);
+  const g1 = await geo();
+  assert.ok(g1.h > g1.listH - 20, `as tall as the chat: ${JSON.stringify(g1)}`);
+  assert.equal(await page.eval(`document.querySelector('[data-action=chat-rail-toggle]').getAttribute('aria-expanded')`), 'true');
+  await page.waitFor(`!!document.querySelector('[data-rail-pos]')`);
+  const marks = await page.eval(`document.querySelectorAll('.chat-rail-mark').length`);
+  assert.ok(marks > 0 && marks <= 75, `marks: ${marks}`);
+  // Dense marks (less than 8 px per prompt) bring the step arrows; otherwise none.
+  const trackH = await page.eval(`document.querySelector('.chat-rail').getBoundingClientRect().height`);
+  const hasSteps = await page.eval(`!!document.querySelector('[data-rail-step]')`);
+  assert.equal(hasSteps, (g1.h - 26 - 36) / 75 < 8, `steps ${hasSteps} for a track of ${trackH}`);
+  // Hover the top: the first prompt previews over the document area; a click loads only the batch around it.
+  const rr = await page.eval(`(() => { const r = document.querySelector('.chat-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);
+  await page.mouseTo(rr.x, rr.top + 1);
+  await page.waitFor(`/Question 0 about the topic/.test(document.querySelector('.chat-rail-preview')?.textContent || '')`);
+  assert.match(await page.eval(`document.querySelector('.chat-rail-preview').textContent`), /Prompt 1 of 75/);
+  assert.ok(await page.eval(`document.querySelector('.chat-rail-preview').getBoundingClientRect().left >= document.querySelector('[data-chat-rail]').getBoundingClientRect().right`), 'the preview opens toward the document');
   await page.clickAt(rr.x, rr.top + 1);
   await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="0"]')`);
   assert.ok(await page.eval(`!document.querySelector('${list} .msg[data-seq="60"]') && !document.querySelector('${list} .msg[data-seq="149"]')`), 'only the batch near the beginning');
-  await page.waitFor(`document.querySelector('${panel} .chat-rail-mark.current')?.dataset.railMark === '0'`);
-  // Esc closes the rail.
-  await page.mouseMove(rr.x - 200, rr.top + rr.h / 2);
+  await page.waitFor(`document.querySelector('[data-rail-pos]')?.dataset.railPos === '0'`);
+  // Esc is left alone: the rail stays.
+  await page.mouseTo(rr.x - 200, rr.top + rr.h / 2);
   await page.key('Escape', 'Escape', 27);
-  await page.waitFor(`!document.querySelector('${panel} [data-chat-rail]')`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await page.eval(`document.querySelector('[data-chat-rail]')?.dataset.chatRail`), 'expanded');
+  // Press and drag: the chat follows the turn under the pointer; an unloaded one loads after a rest; no text selected.
+  await page.mouseDown(rr.x, rr.top + 1);
+  await page.mouseMove(rr.x, rr.top + 6);
+  await page.mouseMove(rr.x + 40, rr.top + rr.h * 0.6); // off the rail: still captured
+  const target = await page.eval(`+document.querySelector('.chat-rail-preview').dataset.railPreview`);
+  await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="${target * 2}"]')`);
+  await page.waitFor(`document.querySelector('[data-rail-pos]')?.dataset.railPos === '${target}'`);
+  await page.mouseUp(rr.x + 40, rr.top + rr.h * 0.6);
+  assert.equal(await page.eval(`String(getSelection())`), '', 'no text selected');
+  assert.ok(target > 20 && target < 60, `a turn in the middle: ${target}`);
+  if (hasSteps) {
+    // The down arrow: the next prompt, highlighted.
+    await page.click('[data-rail-step=down]');
+    await page.waitFor(`document.querySelector('[data-rail-pos]')?.dataset.railPos === '${target + 1}' && !!document.querySelector('${list} .msg.flash[data-seq="${(target + 1) * 2}"]')`);
+    assert.equal(await page.eval(`document.querySelector('[data-rail-step=up]').disabled`), false);
+  }
+  // Collapse: only Expand remains.
+  await page.click('[data-action=chat-rail-toggle]');
+  await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.chatRail === 'collapsed' && !document.querySelector('.chat-rail-mark')`);
+  // Back at the bottom: it goes; it isn't in the phone layout's way either (desktop only).
+  await page.click(`${panel} [data-chat-arrow=down]`);
+  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
   assert.deepEqual(page.errors, []);
+});
+
+test('the navigation rail: never in a conversation of 8 messages; a long reply takes most of it; left of a sidebar on the right; inside the chat with the document hidden; not with the sidebar auto-hidden (update31)', { skip }, async () => {
+  const dir = path.join(tmp, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const write = (id, n, long) => {
+    const lines = [];
+    let parent = null;
+    for (let i = 0; i < n; i++) {
+      const uuid = `${id}-u${i}`;
+      const timestamp = new Date(Date.now() - (n - i) * 1000).toISOString();
+      const text = i === long ? Array.from({ length: 400 }, (_, k) => `Line ${k} of the long answer, long enough to wrap a little in the sidebar.`).join('\n\n') : `Answer ${i} to that.`;
+      const message = i % 2 === 0 ? { role: 'user', content: `Question ${i} about the topic.` } : { id: `msg_${id}_${i}`, role: 'assistant', model: 'fake', content: [{ type: 'text', text }] };
+      lines.push(JSON.stringify({ type: message.role, message, uuid, parentUuid: parent, sessionId: id, cwd: repo, timestamp }));
+      parent = uuid;
+    }
+    fs.writeFileSync(path.join(dir, `${id}.jsonl`), `${lines.join('\n')}\n`);
+  };
+  const short = `rail-short-${Date.now().toString(36)}`;
+  const longId = `rail-long-${Date.now().toString(36)}`;
+  write(short, 8, 3);
+  write(longId, 12, 3);
+  fs.writeFileSync(path.join(repo, 'rail-doc.md'), '# Rail\n');
+  const api = (body) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  const page = await openPage(['rail-doc.md']);
+  await showClaudePanel(page);
+  const panel = '.agent-panel[data-agent=claude]';
+  const list = `${panel} .messages`;
+  const open = async (id) => {
+    await page.click(`${panel} button[aria-label="Start a new conversation"]`);
+    await page.waitFor(`!!document.querySelector('${panel} .sessions-list [data-session=${q(id)}]')`);
+    await page.click(`${panel} .sessions-list [data-session=${q(id)}]`);
+    await page.waitFor(`(() => { const l = document.querySelector('${list}'); return !!l && !!l.querySelector('.msg[data-seq]') && l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
+  };
+  const up = async (screens) => {
+    const lr = await page.eval(`(() => { const r = document.querySelector('${list}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    for (let i = 0; i < 80 && (await page.eval(`(() => { const l = document.querySelector('${list}'); return l.scrollTop > 0 && l.scrollHeight - l.scrollTop - l.clientHeight < ${screens} * l.clientHeight; })()`)); i++) { await page.wheel(lr.x, lr.y, 0, -200); await new Promise((r) => setTimeout(r, 60)); }
+    await new Promise((r) => setTimeout(r, 200));
+  };
+  // 8 messages: never, however far it is scrolled.
+  await open(short);
+  await up(3);
+  assert.ok(await page.eval(`document.querySelector('${list}').scrollHeight - document.querySelector('${list}').scrollTop - document.querySelector('${list}').clientHeight > 2 * document.querySelector('${list}').clientHeight`), 'scrolled two screens up');
+  assert.equal(await page.eval(`document.querySelector('[data-chat-rail]')`), null, '8 messages: no rail');
+  // 12 messages, one very long reply: it appears; expanded, that turn takes most of the rail.
+  await open(longId);
+  await up(2.5);
+  await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.toward === 'right'`);
+  await page.click('[data-action=chat-rail-toggle]');
+  await page.waitFor(`!!document.querySelector('.chat-rail-mark')`);
+  const rr = await page.eval(`(() => { const r = document.querySelector('.chat-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);
+  for (const f of [0.25, 0.5, 0.75]) {
+    await page.mouseTo(rr.x, rr.top + rr.h * f);
+    await page.waitFor(`/Prompt 2 of 6/.test(document.querySelector('.chat-rail-preview')?.textContent || '')`);
+  }
+  assert.equal(await page.eval(`!!document.querySelector('[data-rail-step]')`), false, 'no step arrows when marks are not dense');
+  // Reading down the long reply: the position line moves within its stretch.
+  await page.clickAt(rr.x, rr.top + rr.h * 0.5);
+  await page.waitFor(`document.querySelector('[data-rail-pos]')?.dataset.railPos === '1'`);
+  const y0 = await page.eval(`parseFloat(document.querySelector('[data-rail-pos]').style.top)`);
+  await page.eval(`document.querySelector('${list}').scrollTop += 3000`);
+  await page.waitFor(`parseFloat(document.querySelector('[data-rail-pos]').style.top) > ${y0} + 20`);
+  // The sidebar on the right: the rail left of it, the preview to the left.
+  await page.mouseTo(rr.x + 300, rr.top + 50);
+  assert.ok((await api({ swapPanels: true })).ok);
+  await page.waitFor(`!!document.querySelector('.workbench.swapped')`);
+  await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.toward === 'left'`);
+  assert.ok(await page.eval(`document.querySelector('[data-chat-rail]').getBoundingClientRect().right <= document.querySelector('.sidebar').getBoundingClientRect().left - 2`));
+  const sr = await page.eval(`(() => { const r = document.querySelector('.chat-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 20 }; })()`);
+  await page.mouseTo(sr.x, sr.y);
+  await page.waitFor(`!!document.querySelector('.chat-rail-preview')`);
+  assert.ok(await page.eval(`document.querySelector('.chat-rail-preview').getBoundingClientRect().right <= document.querySelector('[data-chat-rail]').getBoundingClientRect().left`), 'the preview opens toward the document');
+  await page.mouseTo(sr.x - 300, sr.y);
+  assert.ok((await api({ swapPanels: false })).ok);
+  await page.waitFor(`!document.querySelector('.workbench.swapped') && document.querySelector('[data-chat-rail]')?.dataset.toward === 'right'`);
+  // The document area hidden: inside the chat at its right edge, the preview to the left.
+  await page.click('[data-action=hide-doc]');
+  await page.waitFor(`!!document.querySelector('.workbench.doc-hidden') && document.querySelector('[data-chat-rail]')?.dataset.toward === 'left'`);
+  assert.ok(await page.eval(`(() => { const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); const l = document.querySelector('${list}').getBoundingClientRect(); return w.left > l.left && w.right <= l.right; })()`), 'inside the chat');
+  await page.click('[data-action=show-doc]');
+  await page.waitFor(`!document.querySelector('.workbench.doc-hidden')`);
+  // The sidebar auto-hidden: no rail.
+  await page.click('[data-action=sidebar-pin]');
+  await page.waitFor(`!!document.querySelector('.workbench.sidebar-auto')`);
+  await page.mouseTo(700, 300);
+  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
+  await page.eval(`document.querySelector('[data-action=sidebar-pin]').click()`);
+  await page.waitFor(`!document.querySelector('.workbench.sidebar-auto') && !!document.querySelector('[data-chat-rail]')`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  opened.splice(opened.indexOf(page), 1);
 });
 
 test('conversation tabs are the agent panel\'s top row: ＋ opens a New conversation tab listing the history; a conversation opened there takes that tab; the conversation tab shortcuts switch them; closing every tab leaves New conversation (update29)', { skip }, async () => {
@@ -5200,21 +5337,24 @@ test('Beamer: Notes use only PDF and Screenshot; Code is grayed out with its rea
   assert.deepEqual(page.errors, []);
 });
 
-test('macOS full screen hides the title bar and gives its room to the workspace; the pointer at the top edge shows it, moving away hides it (update30)', { skip }, async () => {
-  const init = `window.webaitexDesktop = new Proxy({
-    version: '0.4.6', titleBar: 'darwin',
-    titleInfo: async () => ({ appName: 'WebAiTeX', repo: 'paper', fullScreen: true, server: { id: 'a', display: 'vps.example.org', kind: 'remote', run: false, phase: null }, servers: [{ id: 'a', display: 'vps.example.org', current: true }] }),
-    onTitleChanged: () => () => {},
+test('macOS full screen shows no page title bar: the workspace takes its room, the top edge brings nothing down; leaving full screen restores it (update31)', { skip }, async () => {
+  const init = `window.__fs = true; window.webaitexDesktop = new Proxy({
+    version: '0.4.7', titleBar: 'darwin',
+    titleInfo: async () => ({ appName: 'WebAiTeX', repo: 'paper', fullScreen: window.__fs, server: { id: 'a', display: 'vps.example.org', kind: 'remote', run: false, phase: null }, servers: [{ id: 'a', display: 'vps.example.org', current: true }] }),
+    onTitleChanged: (fn) => { window.__titleChanged = fn; return () => {}; },
   }, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' && /^on[A-Z]/.test(k) ? () => () => {} : typeof k === 'string' ? () => Promise.resolve(null) : undefined) });`;
   const page = await newPage(workbench(), { init });
   await page.waitFor('document.body.classList.contains("titlebar-fullscreen")');
   assert.equal(await page.eval(`Math.round(document.querySelector('#app').getBoundingClientRect().top)`), 0, 'the workspace takes the room');
-  await page.waitFor(`document.querySelector('.app-titlebar').getBoundingClientRect().bottom <= 1`);
+  assert.equal(await page.eval(`document.querySelector('.app-titlebar')`), null, 'no page title bar');
   await page.mouseMove(400, 1);
-  await page.waitFor(`document.querySelector('.app-titlebar').classList.contains('revealed')`);
-  await page.waitFor(`document.querySelector('.app-titlebar').getBoundingClientRect().top >= 0`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await page.eval(`document.querySelector('.app-titlebar')`), null, 'the top edge brings nothing down');
   await page.mouseMove(400, 300);
-  await page.waitFor(`!document.querySelector('.app-titlebar').classList.contains('revealed')`);
+  // Leaving full screen: the bar is back and stays.
+  await page.eval(`window.__fs = false; window.__titleChanged()`);
+  await page.waitFor(`!document.body.classList.contains('titlebar-fullscreen') && !!document.querySelector('.app-titlebar [data-action=titlebar-servers]')`);
+  assert.ok(await page.eval(`document.querySelector('#app').getBoundingClientRect().top >= document.querySelector('.app-titlebar').getBoundingClientRect().bottom - 1`));
   assert.deepEqual(page.errors, []);
 });
 

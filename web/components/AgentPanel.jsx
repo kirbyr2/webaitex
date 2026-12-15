@@ -37,7 +37,7 @@ import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
 import { layoutTabs } from '../tabfit.js';
 import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
-import { railEntries } from '../chatrail.js';
+import { railTurns } from '../chatrail.js';
 
 
 function timeAgo(ms) {
@@ -940,8 +940,8 @@ export function AgentPanel({ agent }) {
     start: chat.start || 0, bottomCollapsed: !!chat.bottomCollapsed,
     loadingOlder: !!chat.loadingOlder, olderError: chat.olderError || null, loadingNewer: !!chat.loadingNewer, newerError: chat.newerError || null,
     olderVersion: chat.olderVersion || 0, jumpVersion: chat.jumpVersion || 0,
-    // The navigation rail (update30): the server's index of user messages and those sent since; open per tab.
-    rail: railEntries(chat.rail, msgs), railKey: chatKey(agent, sessionId), sentCount: chat.sentCount || 0,
+    // The navigation rail (update31): the turns, from the server's index and what was shown since; the messages in all.
+    rail: railTurns(chat.rail, chat.railTotal, msgs), total: Math.max(chat.total || 0, chat.railTotal || 0) + msgs.filter((m) => m.seq == null).length, sentCount: chat.sentCount || 0,
     onOlder: () => loadOlder(agent, sessionId), onNewer: () => loadNewer(agent, sessionId), onLatest: () => jumpToLatest(agent, sessionId),
     onTrim: () => trimChatTop(agent, sessionId),
     search: (q) => api.get('/api/agents/session/search', { agent, id: sessionId, q }),

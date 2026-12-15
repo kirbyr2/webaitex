@@ -1,60 +1,121 @@
-// The chat's navigation rail (update30): one mark per user message, evenly
-// spaced by order (not by pixels), at most MAX_MARKS and at least MIN_GAP px
-// apart; past that each mark stands for an equal run of messages, and the
-// pointer's position maps to one exact message, like scrubbing a timeline.
+// The chat's navigation rail (update31). Counted by prompt: a turn runs from
+// a user message up to the next one, and its share of the rail follows its
+// length (the weights of its messages, from the server's index; the ones
+// shown since are weighed here). Every turn gets at least MIN_TURN_PX; when
+// the rail is too short for that, turns get equal lengths. Marks sit at the
+// turns' starts, at least MIN_GAP apart (some are left out when denser; every
+// turn stays reachable by the pointer). The pointer's position stands for the
+// turn under it, like scrubbing a video timeline.
+import { messageWeight } from '../shared/chatweight.js';
 
-export const RAIL_MIN_USERS = 10; // the rail is offered only above this many user messages
-export const MAX_MARKS = 50;
+export const RAIL_MIN_MESSAGES = 8; // it appears only above this many messages in all
+export const APPEAR_SCREENS = 2; // scrolled up this many screens from the bottom
+export const MIN_TURN_PX = 4;
 export const MIN_GAP = 8;
+export const REST_MS = 250; // dragging: an unloaded turn loads once the pointer rests this long
 
-/** How many marks a rail of `px` shows for n messages. */
-export function markCount(n, px) {
-  return Math.max(0, Math.min(n, MAX_MARKS, Math.floor(Math.max(0, px) / MIN_GAP)));
-}
-
-/** The marks: [{ k, from, to, y }] with [from, to) the messages it stands for and y its centre (px). */
-export function railMarks(n, px) {
-  const m = markCount(n, px);
-  const out = [];
-  for (let k = 0; k < m; k++) out.push({ k, from: Math.floor((k * n) / m), to: Math.floor(((k + 1) * n) / m), y: ((k + 0.5) / m) * px });
-  return out;
-}
-
-/** The message (0..n-1) at a pointer position y on a rail of px. */
-export function indexAt(y, n, px) {
-  if (!(n > 0) || !(px > 0)) return -1;
-  return Math.max(0, Math.min(n - 1, Math.floor((y / px) * n)));
-}
-
-/** The centre (px) of message i's place on the rail. */
-export const yOf = (i, n, px) => ((i + 0.5) / n) * px;
-
-/** The mark standing for message i. */
-export function markOf(i, n, px) {
-  const m = markCount(n, px);
-  return m ? Math.min(m - 1, Math.floor((i * m) / n)) : -1;
-}
+const opening = (m) => {
+  let text = typeof m.text === 'string' ? m.text : '';
+  if (!text && Array.isArray(m.parts)) text = m.parts.filter((p) => p && p.type === 'text').map((p) => p.text || '').join('\n');
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('\n');
+  return lines.length > 160 ? `${lines.slice(0, 159)}…` : lines;
+};
 
 /**
- * The rail's entries: the server's index of user messages, then the user
- * messages shown since (sent here, not in the index yet), by position or id.
+ * The turns: the server's index ([{ seq, at, text, ws }], covering the first
+ * `covered` messages), then what is shown past it (sent or received since):
+ * a user message starts a turn, any other adds its weight to the last one.
+ * Messages without a position (live ones) follow the last positioned one.
  */
-export function railEntries(index, loaded) {
-  const out = [...(index || [])];
-  const last = out.length ? out[out.length - 1].seq : -1;
+export function railTurns(index, covered, loaded) {
+  const out = (index || []).map((e) => ({ ...e, ws: e.ws && e.ws.length ? e.ws : [1] }));
+  let copied = false;
+  let next = -1;
+  const upto = covered != null ? covered : out.length ? out[out.length - 1].seq + out[out.length - 1].ws.length : 0;
   for (const m of loaded || []) {
-    if (!m || m.role !== 'user') continue;
-    if (m.seq != null ? m.seq > last : !out.some((x) => x.id && x.id === m.id)) {
-      out.push({ seq: m.seq != null ? m.seq : null, id: m.id || null, at: m.at || null, text: String(m.text || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('\n').slice(0, 160) });
+    if (!m) continue;
+    const seq = m.seq != null ? m.seq : next + 1;
+    next = seq;
+    if (seq < upto) continue;
+    const w = messageWeight(m);
+    if (m.role === 'user') {
+      out.push({ seq: m.seq != null ? m.seq : null, id: m.id || null, at: m.at || null, text: opening(m), ws: [w] });
+      copied = true;
+    } else if (out.length) {
+      const last = out[out.length - 1];
+      if (!copied) { out[out.length - 1] = { ...last, ws: [...last.ws] }; copied = true; }
+      out[out.length - 1].ws.push(w);
     }
   }
   return out;
 }
 
-/** The turn being read: the last user message at or above the message at the top of the view (by position). */
+const weightOf = (turn) => turn.ws.reduce((a, b) => a + b, 0);
+
+/** Each turn's place on a rail of px: [{ top, h }], by weight (at least MIN_TURN_PX each), or equal when too short. */
+export function turnLayout(turns, px) {
+  const n = turns.length;
+  if (!n || !(px > 0)) return [];
+  const ws = turns.map(weightOf);
+  const total = ws.reduce((a, b) => a + b, 0);
+  const spare = px - n * MIN_TURN_PX;
+  const out = [];
+  let top = 0;
+  for (let i = 0; i < n; i++) {
+    const h = spare >= 0 && total > 0 ? MIN_TURN_PX + (spare * ws[i]) / total : px / n;
+    out.push({ top, h });
+    top += h;
+  }
+  return out;
+}
+
+/** The turn under y. */
+export function turnAt(y, layout) {
+  if (!layout.length) return -1;
+  let lo = 0;
+  let hi = layout.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (layout[mid].top <= y) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** The marks drawn: [{ i, y }] at the turns' starts, at least MIN_GAP apart. */
+export function railMarks(layout) {
+  const out = [];
+  let last = -Infinity;
+  for (let i = 0; i < layout.length; i++) {
+    const y = layout[i].top;
+    if (y - last >= MIN_GAP) { out.push({ i, y }); last = y; }
+  }
+  return out;
+}
+
+/** Marks are too dense to draw them all: less than MIN_GAP per prompt. */
+export const isDense = (n, px) => n > 1 && px / n < MIN_GAP;
+
+/** The turn being read: the last prompt at or above the message at the top of the view (by position). */
 export function currentEntry(entries, seq) {
   if (seq == null) return -1;
   let cur = -1;
   for (let i = 0; i < entries.length; i++) { if (entries[i].seq != null && entries[i].seq <= seq) cur = i; else if (entries[i].seq != null) break; }
   return cur;
+}
+
+/**
+ * The reading position on the rail: the message at the top of the view (seq)
+ * and how much of it has scrolled past (frac, 0..1), placed within its turn
+ * by weight. { i, y } or null.
+ */
+export function positionOf(turns, layout, seq, frac = 0) {
+  const i = currentEntry(turns, seq);
+  if (i < 0 || !layout[i]) return null;
+  const ws = turns[i].ws;
+  const k = Math.max(0, Math.min(ws.length - 1, seq - turns[i].seq));
+  let before = 0;
+  for (let j = 0; j < k; j++) before += ws[j];
+  const total = weightOf(turns[i]) || 1;
+  const f = Math.max(0, Math.min(1, frac));
+  return { i, y: layout[i].top + (layout[i].h * (before + f * ws[k])) / total };
 }

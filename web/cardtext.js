@@ -9,7 +9,7 @@
 /** Font sizes (px) and the most lines shown before scrolling, per state. */
 export const CARD_STATES = {
   typing: { input: 15, preview: 15, previewCode: 13, inputLines: 8, previewLines: 8 },
-  compact: { input: 12, preview: 12, previewCode: 11.5, inputLines: 2, previewLines: 3 },
+  compact: { input: 12, preview: 12, previewCode: 11.5, inputLines: 2, previewLines: 2 },
 };
 
 /** The state of an expanded card: typing while its question field has the focus. */

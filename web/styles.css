@@ -2472,10 +2472,10 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .note-notice { display: inline-flex; color: var(--c-warning-diag-sev-text); cursor: help; }
 /* Two states (update29, web/cardtext.js CARD_STATES): compact (smaller, three preview lines, two
    question lines) once the focus has left the card; normal size and taller while typing in it. */
-.note-card.card .note-preview-text { cursor: text; user-select: text; font-size: 12px; line-height: 1.4; max-height: calc(3 * 1.4em + 12px); overflow-y: auto; padding: 6px 10px; }
+.note-card.card .note-preview-text { cursor: text; user-select: text; font-size: 12px; line-height: 1.4; max-height: calc(2 * 1.4em + 12px); overflow-y: auto; padding: 6px 10px; }
 .note-card.card .note-preview-text.code { font-size: 11.5px; line-height: 1.4; }
 .note-card.card .note-preview-text:hover { outline: none; }
-.note-card.card .note-preview.shot { cursor: default; max-height: calc(3 * 1.4 * 12px + 12px); overflow-y: auto; border-radius: 6px; }
+.note-card.card .note-preview.shot { cursor: default; max-height: calc(2 * 1.4 * 12px + 12px); overflow-y: auto; border-radius: 6px; }
 .note-card.card .note-preview.shot .note-shot { width: 100%; height: auto; }
 .note-card.card > .note-input { font-size: 12px; line-height: 1.4; min-height: 0; padding: 5px 8px; overflow-y: auto; }
 .note-card.card.typing .note-preview-text { font-size: 15px; max-height: calc(8 * 1.4em + 12px); }
@@ -2673,24 +2673,29 @@ html.phone .mobile-app { top: var(--vv-top, 0px); bottom: auto; height: var(--vv
 ::highlight(md-note-dim) { background-color: color-mix(in srgb, var(--accent) 12%, transparent); }
 .cm-note-other { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .cm-note-num { display: inline-grid; place-items: center; min-width: 16px; height: 16px; margin-right: 4px; padding: 0 3px; border-radius: 8px; color: var(--c-button-on-text); font-size: 10.5px; font-weight: 700; cursor: pointer; vertical-align: 1px; }
-/* macOS full screen (update30): the title bar's room goes to the workspace; the pointer at the top edge brings it back over the page. */
+/* macOS full screen (update31): no page title bar; the workspace takes its room and the native menu bar stands in for it. */
 body.has-titlebar.titlebar-fullscreen #app { height: 100%; margin-top: 0; }
 body.has-titlebar.titlebar-fullscreen .notify-stack { top: 10px; }
 body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
-body.titlebar-fullscreen .app-titlebar { transform: translateY(-100%); transition: transform .16s ease; box-shadow: none; }
-body.titlebar-fullscreen .app-titlebar.revealed { transform: none; box-shadow: var(--shadow); }
-/* The chat's navigation rail (update30): floats on the right, beside the scroll bar; the messages keep their width. */
-.chat-nav-btn { position: absolute; right: 56px; bottom: 15px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); background: var(--bg-soft); color: var(--text); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 2px 8px var(--c-chat-arrow-shadow); z-index: 5; padding: 0; }
-.chat-nav-btn:hover { background: var(--bg-sunken); }
-.chat-nav-btn.on { background: var(--accent); border-color: var(--accent); color: var(--c-button-on-text); }
-.chat-rail-wrap { position: absolute; top: 10px; bottom: 56px; right: 12px; width: 18px; z-index: 6; pointer-events: none; }
-.chat-rail { position: absolute; inset: 0; pointer-events: auto; cursor: pointer; border-radius: 9px; background: color-mix(in srgb, var(--bg-soft) 82%, transparent); box-shadow: 0 1px 6px var(--c-chat-arrow-shadow); touch-action: none; }
-.chat-rail-mark { position: absolute; left: 5px; width: 8px; height: 2px; border-radius: 1px; transform: translateY(-50%); background: var(--muted); opacity: .65; pointer-events: none; }
+/* The chat's navigation rail (update31): fixed just outside the sidebar's edge facing the document area (placed by
+   ChatRail.jsx), over the document area's edge, which keeps its width; the preview opens toward the document area. */
+.chat-rail-wrap { position: fixed; z-index: 60; display: flex; flex-direction: column; align-items: stretch; border-radius: 11px; background: color-mix(in srgb, var(--bg-soft) 88%, transparent); box-shadow: 0 1px 6px var(--c-chat-arrow-shadow); animation: chat-rail-in .16s ease; transition: opacity .16s ease; }
+.chat-rail-wrap.leaving { opacity: 0; pointer-events: none; }
+@keyframes chat-rail-in { from { opacity: 0; } to { opacity: 1; } }
+.chat-rail-toggle { flex: none; height: 26px; width: 100%; border: 0; border-radius: 11px; padding: 0; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.chat-rail-toggle:hover { color: var(--text); background: var(--bg-sunken); }
+.chat-rail-toggle.on { color: var(--accent); }
+.chat-rail-step { position: absolute; left: 0; right: 0; height: 18px; border: 0; padding: 0; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.chat-rail-step.up { top: 26px; }
+.chat-rail-step.down { bottom: 0; }
+.chat-rail-step:hover:not(:disabled) { color: var(--text); background: var(--bg-sunken); }
+.chat-rail-step:disabled { opacity: .35; cursor: default; }
+.chat-rail { position: absolute; left: 0; right: 0; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.chat-rail-band { position: absolute; left: 3px; right: 3px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 16%, transparent); pointer-events: none; }
+.chat-rail-mark { position: absolute; left: 6px; width: 10px; height: 2px; border-radius: 1px; background: var(--muted); opacity: .6; pointer-events: none; }
 .chat-rail-mark.hover { opacity: 1; background: var(--text); }
-.chat-rail-mark.current { left: 3px; width: 12px; height: 3px; opacity: 1; background: var(--accent); }
-.chat-rail-pointer { position: absolute; left: 1px; right: 1px; height: 0; border-top: 1px solid var(--accent); pointer-events: none; }
-.chat-rail-preview { position: absolute; right: 26px; width: min(300px, calc(100vw - 80px)); transform: translateY(-50%); pointer-events: auto; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font: inherit; font-size: 12.5px; cursor: pointer; }
+.chat-rail-mark.current { left: 4px; width: 14px; opacity: 1; background: var(--accent); }
+.chat-rail-pos { position: absolute; left: 1px; right: 1px; height: 0; border-top: 1.5px solid var(--accent); pointer-events: none; }
+.chat-rail-preview { position: fixed; width: 300px; max-width: calc(100vw - 80px); transform: translateY(-50%); text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font: inherit; font-size: 12.5px; cursor: pointer; }
 .chat-rail-meta { color: var(--muted); font-size: 11.5px; }
 .chat-rail-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
-.mobile-app .chat-rail-wrap { width: 14px; right: 4px; }
-.mobile-app .chat-rail-preview { right: 22px; }

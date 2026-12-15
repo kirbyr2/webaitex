@@ -1829,10 +1829,10 @@ export function selectConversation(agent, _tab, sessionId) {
 
 export const CHAT_BATCH = 40;
 export const MAX_WINDOW = 240;
-/** The navigation rail's index from a batch answer (update30): sent when it changed, else the one kept. */
-const railOf = (r, cur) => ({ rail: r.rail || (cur && cur.rail) || [] });
+/** The navigation rail's index from a batch answer (update31): sent when the conversation changed, else the one kept. */
+const railOf = (r, cur) => (r.rail ? { rail: r.rail, railTotal: r.railTotal } : { rail: (cur && cur.rail) || [], railTotal: cur ? cur.railTotal : null });
 /** Ask for the index only when the page's copy is out of date. */
-const railHave = (agent, sessionId) => { const c = getState().chats[chatKey(agent, sessionId)]; return c && c.rail ? { railHave: c.rail.length } : {}; };
+const railHave = (agent, sessionId) => { const c = getState().chats[chatKey(agent, sessionId)]; return c && c.rail && c.railTotal != null ? { railHave: c.railTotal } : {}; };
 const withDetails = (msgs, details) => msgs.map((m) => (m.role === 'user' && details[m.text] ? { ...m, details: details[m.text] } : m));
 
 /** The batch before the window, above it (the view keeps the reading position). */

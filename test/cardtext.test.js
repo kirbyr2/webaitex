@@ -15,7 +15,7 @@ test('two fixed states: normal size and taller while typing, smaller than 0.4.4 
   assert.ok(typing.inputLines > compact.inputLines && typing.previewLines > compact.previewLines);
   // After: smaller than 0.4.4's smallest steps (question 12.5px; preview 12.5px text, 12px code).
   assert.ok(compact.input < 12.5 && compact.preview < 12.5 && compact.previewCode < 12);
-  assert.deepEqual([compact.inputLines, compact.previewLines], [2, 3]);
+  assert.deepEqual([compact.inputLines, compact.previewLines], [2, 2]);
 });
 
 test('the question field\'s height: its content, at most the state\'s lines', () => {
