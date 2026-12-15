@@ -51,7 +51,7 @@ test('the names: six files; Linux says x86_64 / aarch64, Windows and macOS x64 /
   assert.equal(cfg.publish, null);
 });
 
-test('the installer is a wizard: the folder (changeable, current user only, no elevation), a desktop shortcut page, Run WebAiTeX at the end; six languages', () => {
+test('the installer is a wizard: the folder (changeable, current user only, no elevation), a desktop shortcut page, Run WebAiTeX at the end; seven languages', () => {
   const { nsis } = installerConfig({ version: '0.3.2', out: '/x', icon: null, arch: 'x64' });
   assert.equal(nsis.oneClick, false, 'a wizard');
   assert.equal(nsis.allowToChangeInstallationDirectory, true, 'the folder can be changed');
@@ -59,7 +59,7 @@ test('the installer is a wizard: the folder (changeable, current user only, no e
   assert.deepEqual([nsis.createStartMenuShortcut, nsis.createDesktopShortcut, nsis.runAfterFinish], [true, false, true], 'the Start menu always; the desktop shortcut is installer.nsh\'s');
   assert.equal(nsis.uninstallDisplayName, 'WebAiTeX', 'the name the docs\' commands look for in the registry');
   assert.deepEqual(nsis.installerLanguages, INSTALLER_LANGUAGES);
-  assert.deepEqual(INSTALLER_LANGUAGES, ['en_US', 'zh_CN', 'zh_TW', 'ja_JP', 'fr_FR', 'de_DE']);
+  assert.deepEqual(INSTALLER_LANGUAGES, ['en_US', 'zh_CN', 'zh_TW', 'ja_JP', 'fr_FR', 'de_DE', 'ru_RU']);
   const raw = fs.readFileSync(path.join(root, 'electron', 'scripts', 'installer.nsh'));
   assert.deepEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 with a BOM, for the translations');
   const nsh = raw.toString('utf8');
@@ -75,7 +75,7 @@ test('the installer is a wizard: the folder (changeable, current user only, no e
   assert.match(nsh, /!macro customUnInstall[\s\S]*\$\{ifNot\} \$\{isUpdated\}\s+WinShell::UninstShortcut "\$DESKTOP[^\n]*\s+Delete "\$DESKTOP/);
   // Each string in each language; installer-only parts stay out of the uninstaller (-WX makes an unused one an error).
   for (const name of ['webaitexShortcutsTitle', 'webaitexShortcutsSubtitle', 'webaitexDesktopShortcut', 'webaitexStartMenuNote', 'webaitexNotWritable']) {
-    for (const lang of ['ENGLISH', 'SIMPCHINESE', 'TRADCHINESE', 'JAPANESE', 'FRENCH', 'GERMAN']) assert.match(nsh, new RegExp(`LangString ${name} \\$\\{LANG_${lang}\\} "[^"\\n]+"`), `${name} ${lang}`);
+    for (const lang of ['ENGLISH', 'SIMPCHINESE', 'TRADCHINESE', 'JAPANESE', 'FRENCH', 'GERMAN', 'RUSSIAN']) assert.match(nsh, new RegExp(`LangString ${name} \\$\\{LANG_${lang}\\} "[^"\\n]+"`), `${name} ${lang}`);
   }
   assert.match(nsh, /!ifndef BUILD_UNINSTALLER\s+Var webaitexDesktopShortcut/);
   assert.match(nsh, /!macro customHeader\s+!ifndef BUILD_UNINSTALLER/);
@@ -323,7 +323,7 @@ test('the workflow adds the install section to the release notes once: on create
 });
 
 test('the install guides give the same lines for each platform', () => {
-  for (const lang of ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de']) {
+  for (const lang of ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru']) {
     const doc = read(`docs/install/${lang}.md`);
     for (const p of PLATFORMS) {
       const { lines } = installLines({ platform: p.platform, arch: p.arch, version: '<version>' });

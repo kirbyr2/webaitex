@@ -8,7 +8,7 @@
 //     20261206T113512-k3f9/   deletion time + a random suffix (sorted by time, never colliding)
 //       meta.json             { path, type, deletedAt, size, by?, title? }: path relative to
 //                             the repository (absolute in the server's trash); the only
-//                             record. by: 'claude' | 'codex' for a file an agent deleted
+//                             record. by: 'claude' | 'codex' | 'antigravity' for a file an agent deleted
 //                             (written from the content its task's snapshot held), with
 //                             the conversation's title
 //       content/<name>        the deleted file or folder under its own name
@@ -20,6 +20,7 @@
 // trusted. Cleanup (cleanTrash) removes items 30 days after deletedAt and
 // keeps each trash under 1 GB (oldest first); the server runs it at start,
 // daily over the recent repositories, and when a repository is opened.
+import { AGENT_IDS } from '../shared/activity.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -126,7 +127,7 @@ export async function purgeAgentItems(dir, relOrAbs, { since = 0 } = {}) {
   return ids;
 }
 
-const AGENTS = ['claude', 'codex'];
+const AGENTS = AGENT_IDS;
 const validMeta = (m) => isObject(m) && typeof m.path === 'string' && m.path && ['file', 'dir'].includes(m.type)
   && Number.isFinite(m.deletedAt) && Number.isFinite(m.size) && m.size >= 0;
 

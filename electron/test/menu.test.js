@@ -82,16 +82,16 @@ test('File: New Window on Server ▸, Servers ▸ with the current one checked a
   assert.deepEqual(byId(list, 'servers').submenu.map((i) => i.id || i.type), ['server-none', 'separator', 'manage-servers']);
 });
 
-test('View → Language: System Default first, then the six languages in their own names, the choice checked', () => {
+test('View → Language: System Default first, then the seven languages in their own names, the choice checked', () => {
   const picked = [];
   const actions = { ...baseActions(), setLanguage: (c) => picked.push(c) };
   for (const lang of LANGUAGES) {
     const system = byId(build('linux', null, { lang, actions }), 'language').submenu.filter((i) => i.type === 'radio');
-    assert.deepEqual(system.map((i) => i.checked), [true, false, false, false, false, false, false], 'no choice: System Default');
-    assert.deepEqual(system.slice(1).map((i) => i.label), ['English', '简体中文', '繁體中文', '日本語', 'Français', 'Deutsch'], lang);
+    assert.deepEqual(system.map((i) => i.checked), [true, false, false, false, false, false, false, false], 'no choice: System Default');
+    assert.deepEqual(system.slice(1).map((i) => i.label), ['English', '简体中文', '繁體中文', '日本語', 'Français', 'Deutsch', 'Русский'], lang);
   }
   const ja = byId(build('darwin', null, { language: 'ja', actions }), 'language').submenu.filter((i) => i.type === 'radio');
-  assert.deepEqual(ja.map((i) => i.checked), [false, false, false, false, true, false, false]);
+  assert.deepEqual(ja.map((i) => i.checked), [false, false, false, false, true, false, false, false]);
   ja[0].click();
   ja[2].click();
   assert.deepEqual(picked, [null, 'zh']);

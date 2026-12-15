@@ -27,8 +27,10 @@ function Shell({ cwd, visible, onExit, command }) {
   useEffect(() => {
     if (!command || command.at === ranAt.current) return;
     ranAt.current = command.at;
-    if (ws.current && ws.current.readyState === 1) sendRef.current({ type: 'input', data: `${command.text}\r` });
-    else pendingCommand.current = command.text;
+    // run: false types the command at the prompt for the user to read and run with Enter.
+    const data = command.run === false ? command.text : `${command.text}\r`;
+    if (ws.current && ws.current.readyState === 1) sendRef.current({ type: 'input', data });
+    else pendingCommand.current = data;
   }, [command && command.at]);
   useEffect(() => {
     // The theme's terminal colors (light or dark with the device), switched live.
@@ -51,9 +53,9 @@ function Shell({ cwd, visible, onExit, command }) {
     const send = (m) => { if (sock.readyState === 1) sock.send(JSON.stringify(m)); };
     sendRef.current = send;
     sock.addEventListener('open', () => {
-      // A command handed over before the shell connected (e.g. an agent sign-in).
-      const c = pendingCommand.current;
-      if (c) { pendingCommand.current = null; setTimeout(() => send({ type: 'input', data: `${c}\r` }), 300); }
+      // A command handed over before the shell connected (an agent sign-in, or an install command to type).
+      const data = pendingCommand.current;
+      if (data) { pendingCommand.current = null; setTimeout(() => send({ type: 'input', data }), 300); }
     });
     sock.onmessage = (e) => {
       if (typeof e.data !== 'string') { x.write(new Uint8Array(e.data)); return; }

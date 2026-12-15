@@ -20,6 +20,7 @@
 // hold's own switches), paused. A queue emptied while held keeps the hold
 // (the agent is still limited) until its time, then it ends quietly; a paused
 // hold emptied is unpaused first.
+import { AGENT_IDS } from '../shared/activity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -64,7 +65,7 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
     try { data = JSON.parse(fs.readFileSync(where(), 'utf8')); } catch { data = null; }
     if (!data || typeof data !== 'object') return;
     for (const c of Object.values(data.conversations || {})) {
-      if (!c || !['claude', 'codex'].includes(c.agent) || typeof c.repo !== 'string' || !Array.isArray(c.items)) continue;
+      if (!c || !AGENT_IDS.includes(c.agent) || typeof c.repo !== 'string' || !Array.isArray(c.items)) continue;
       // A task the server waited for is gone after a restart: such a queue starts a new conversation.
       const key = c.sessionId ? `${c.agent}:${c.sessionId}` : c.key;
       convs.set(key, { ...c, key, items: c.items.map((i) => (i.status === 'steering' ? { ...i, status: 'queued' } : i)) });

@@ -7,12 +7,12 @@ import { api } from '../api.js';
 import { clearDirectoryCache } from '../repository-browser/core.js';
 import { useStore, setState, getState } from '../store.js';
 import { allAgentsOrdered, activityLayout } from '../../shared/activity.js';
-import { t, LANGUAGES, deviceLanguage } from '../i18n.js';
+import { t, LANGUAGES, deviceLanguage, uiLocale } from '../i18n.js';
 import { deviceDark, onDeviceSchemeChange } from '../colorscheme.js';
 import { BrowserNotificationSwitch } from './Notifications.jsx';
 import { shareUrl } from './ShareDialog.jsx';
 import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode, resetRepoState } from '../actions.js';
-import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconClaudeCode, IconTerminal, IconCopy } from './icons.jsx';
+import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconAntigravity, IconClaudeCode, IconTerminal, IconCopy } from './icons.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
 import { useSettingScope, ScopeProvider, ScopeBar, Mark, GlobalOnly, useScope, leaveRepoMode } from './SettingScope.jsx';
 import { READER_DEFAULTS, EDITOR_DEFAULTS } from '../prefs.js';
@@ -30,8 +30,10 @@ import { pickAndUploadIcon } from '../iconupload.js';
 import { NATIVE_NAMES, agentListParts } from '../agentnames.js';
 import { AgentIcon, UserMark, userAvatar } from './AgentIcon.jsx';
 import { ipPairValue } from '../../shared/ip.js';
+import { can } from '../../shared/agentfeatures.js';
 
-const AGENT_NAME = { codex: 'Codex', claude: 'Claude Code' };
+const AGENT_NAME = NATIVE_NAMES;
+const HARNESS_ICONS = { codex: IconCodex, claude: IconClaudeCode, antigravity: IconAntigravity };
 const EFFORT_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
 const ENGINES = [['project', 'Use project engine'], ['pdflatex', 'pdfLaTeX'], ['xelatex', 'XeLaTeX'], ['lualatex', 'LuaLaTeX']];
 
@@ -42,7 +44,7 @@ function browserTakes(what) {
   return t('May be taken by the browser: Chrome and Safari use this key for their own settings. It always works in the desktop app.');
 }
 
-function fmt(ms) { return ms ? new Date(ms).toLocaleString() : '—'; }
+function fmt(ms) { return ms ? new Date(ms).toLocaleString(uiLocale()) : '—'; }
 
 const go = (page) => setState({ settingsPage: page, settingsAnchor: null });
 
@@ -157,7 +159,7 @@ function CategoryList() {
   const cats = [
     { id: 'ui', label: t('UI'), help: t('Language, appearance, toolbar, layout, reader and editor defaults') },
     { id: 'shortcuts', label: t('Shortcuts and gestures'), help: t('Mouse gestures for Notes, keyboard shortcuts and tab switching') },
-    { id: 'agents', label: t('Agents'), help: t('Codex and Claude Code: sign-in, default model, effort and speed') },
+    { id: 'agents', label: t('Agents'), help: t('Codex, Claude Code and Antigravity: sign-in, default model, effort and speed') },
     { id: 'latex', label: t('LaTeX'), help: t('Build and review mode, TeX and BibTeX paths, templates for new repositories and new files') },
     { id: 'login', label: t('Login and Security'), help: localMode() ? t('Local mode and the listening address') : t('Browser sign-in, signed-in devices, server and cookies') },
     { id: 'notifications', label: t('Notifications'), help: t('Telegram and email: verification codes, sign-in logs and agent events') },
@@ -554,15 +556,17 @@ function AgentList() {
       {/* Both agents, also a hidden one (it can still be signed in and configured), in the sidebar's order. */}
       {allAgentsOrdered(activityLayout(getState())).map((a) => {
         const st = agentAuth && agentAuth[a];
-        const Harness = a === 'codex' ? IconCodex : IconClaudeCode;
+        const Harness = HARNESS_ICONS[a];
         const parts = agentListParts(a, { settings });
+        // Antigravity is its own model's name: one part, unless a custom model name or icon is set.
+        const single = parts.harness === parts.model && !parts.icon;
         return (
           <button key={a} class={`settings-cat agent-entry ${a}`} data-agent={a} onClick={() => go(`agent:${a}`)} title={t('Open {x} settings', { x: AGENT_NAME[a] })}>
             {/* "harness + model", each with its icon; an uploaded icon is the model's. */}
             <span class="settings-cat-text"><b data-agent-label class="agent-parts">
               <Harness size={18} data-icon="harness" /><span data-part="harness">{parts.harness}</span>
-              <span class="plus">+</span>
-              <AgentIcon agent={a} size={18} data-icon="model" /><span data-part="model">{parts.model}</span>
+              {!single && <><span class="plus">+</span>
+                <AgentIcon agent={a} size={18} data-icon="model" /><span data-part="model">{parts.model}</span></>}
             </b>
               <span class={`status-pill ${st && st.signedIn ? 'accepted' : 'rejected'}`}>{st ? (st.signedIn ? t('Signed in') : t('Not signed in')) : '…'}</span>
             </span>
@@ -570,7 +574,7 @@ function AgentList() {
           </button>
         );
       })}
-      <div class="muted small pad">{t('Sandbox: Claude Code — {c}; Codex — {x}.', { c: info.sandbox ? info.sandbox.claude : '…', x: info.sandbox ? info.sandbox.codex : '…' })}</div>
+      <div class="muted small pad">{t('Sandbox: Claude Code — {c}; Codex — {x}; Antigravity — its own (agy acp --sandbox with Allow all).', { c: info.sandbox ? info.sandbox.claude : '…', x: info.sandbox ? info.sandbox.codex : '…' })}</div>
     </section>
   );
 }
@@ -581,6 +585,24 @@ function SignIn({ agent }) {
   const [checking, setChecking] = useState(false);
   const check = async () => { setChecking(true); await loadCapabilities(); setChecking(false); };
   if (!st) return <div class="muted small">…</div>;
+  // Not installed (Antigravity reports it): the official installer, run in the Terminal.
+  if (st.installed === false && st.installCommand) {
+    return (
+      <section class="agent-signin" id="sign-in" data-installed="false">
+        <h4>{t('Installation')}</h4>
+        <div class="agent-status"><span class="status-pill rejected">{t('Not installed')}</span></div>
+        <p class="muted small">{t('The {a} CLI is not installed on this server. Install it with the official installer in the Terminal panel, then sign in.', { a: AGENT_NAME[agent] })}</p>
+        <div class="signin-command"><code>{st.installCommand}</code>
+          <button class="btn icon tiny" title={t('Copy the install command')} aria-label={t('Copy the install command')} onClick={() => copyText(st.installCommand)}><IconCopy size={13} /></button>
+        </div>
+        <p class="muted small">{t('The button types this command into the Terminal panel; it runs when you press Enter there.')}</p>
+        <div class="row-actions">
+          <button class="btn small primary" data-action="install-cli" onClick={() => setState({ activity: 'terminal', terminalCommand: { text: st.installCommand, run: false, at: Date.now() } })}><IconTerminal size={13} /> {t('Type in the Terminal')}</button>
+          <button class="btn small" disabled={checking} onClick={check}><IconRefresh size={13} /> {checking ? t('Checking…') : t('Check again')}</button>
+        </div>
+      </section>
+    );
+  }
   return (
     <section class="agent-signin" id="sign-in">
       <h4>{t('Sign-in')}</h4>
@@ -763,22 +785,22 @@ function AgentPage({ agent }) {
           </div>
         )}
       </section>
-      <section id="context-reminder" data-agent={agent}>
+      {can(agent, 'compact') && <section id="context-reminder" data-agent={agent}>
         <h4>{t('Context reminder')}</h4>
         <label class="field inline"><span>{t('Remind me when context usage exceeds')}</span>
           <input type="number" min="1" max="100" step="1" style={{ width: '5em' }} data-context-threshold
             value={((settings.contextReminder || {})[agent]) || 80}
             onChange={(e) => { const v = Math.round(Number(e.currentTarget.value)); if (v >= 1 && v <= 100) saveSettings({ contextReminder: { [agent]: v } }); else e.currentTarget.value = String(((settings.contextReminder || {})[agent]) || 80); }} /> %
         </label>
-        <p class="muted small">{t('Measured by the agent itself; without its figures there is no reminder. The reminder offers Compact now or another reminder after a number of your messages; it never compacts by itself.')}</p>
-      </section>
-      <section id="predict-next">
+        <p class="muted small">{t('Measured by the agent itself; without its figures there is no reminder. The reminder offers Compact now or a reminder at a higher usage; it never compacts by itself. Compact conversation… in the Send menu opens it at any time.')}</p>
+      </section>}
+      {can(agent, 'suggestions') && <section id="predict-next">
         <h4>{t('Predict next message')}</h4>
         <Check checked={predict} onChange={(v) => { saveSettings({ predictNext: { [agent]: v } }); if (!v) clearSuggestions(agent); }}>
           {t('Suggest my next message in the empty composer')}
         </Check>
         <p class="muted small">{t('After each reply, a likely next message appears as faint text. Tab or a click accepts it (on a phone: a space or a tap); typing anything else dismisses it.')}</p>
-      </section>
+      </section>}
     </>
   );
 }
@@ -988,7 +1010,7 @@ function SignInPage() {
                   <span data-ip="first">{t('First visit')} — {t('Browser outbound IP (Cloudflare)')}/{t('Request source IP')} : <b>{ipPairValue(s.browserIp, s.peerIp, t('Unavailable'))}</b></span>
                   <span data-ip="current">{t('Current visit')} — {t('Browser outbound IP (Cloudflare)')}/{t('Request source IP')} : <b>{ipPairValue(s.currentIp, s.currentPeerIp, t('Unavailable'))}</b></span>
                 </div>
-                {s.activity && s.activity.length > 0 && <div class="muted small">{s.activity.slice(0, 3).map((a) => `${new Date(a.at).toLocaleTimeString()} ${a.what}`).join(' · ')}</div>}
+                {s.activity && s.activity.length > 0 && <div class="muted small">{s.activity.slice(0, 3).map((a) => `${new Date(a.at).toLocaleTimeString(uiLocale())} ${a.what}`).join(' · ')}</div>}
               </div>
             </label>
           ))}
@@ -1050,7 +1072,7 @@ function SharingPage() {
         {(list || []).map((s) => (
           <div key={s.id} class="share-row" data-share-id={s.id}>
             <div class="share-target"><b>{s.file}</b><span class="muted small ellipsis" title={s.repo}>{s.repo}</span>
-              <span class="small">{s.expiresAt ? t('Expires {d}', { d: new Date(s.expiresAt).toLocaleString() }) : t('Never expires')}</span></div>
+              <span class="small">{s.expiresAt ? t('Expires {d}', { d: new Date(s.expiresAt).toLocaleString(uiLocale()) }) : t('Never expires')}</span></div>
             <button class="btn small" onClick={() => copyText(shareUrl(s.id), t('Share link copied'))}>{t('Copy')}</button>
             <button class="btn small danger" data-action="revoke-share" onClick={() => revoke(s)}>{t('Revoke')}</button>
           </div>
@@ -1074,7 +1096,7 @@ function AboutPage() {
   const [handler, setHandler] = useState(false);
   useEffect(() => { api.get('/api/auth').then((a) => setLatest(a.latest || null), () => {}); }, []);
   const lang = (getState().settings && getState().settings.language) || 'en';
-  const docLang = ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de'].includes(lang) ? lang : 'en';
+  const docLang = ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru'].includes(lang) ? lang : 'en';
   const guide = `https://github.com/kirbyr2/webaitex/blob/main/docs/install/${docLang}.md#update`;
   const appGuide = `https://github.com/kirbyr2/webaitex/blob/main/docs/install/${docLang}.md`;
   const address = typeof location !== 'undefined' ? location.host : '';

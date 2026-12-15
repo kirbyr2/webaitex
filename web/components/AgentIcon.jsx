@@ -1,13 +1,13 @@
 // An agent's model icon: the uploaded one (Settings → Agents → Customize
 // third-party model name and icon), else the native model's mark (the OpenAI
-// mark for GPT, Claude's star for Claude). And the user's avatar on their chat
+// mark for GPT, Claude's star for Claude, Antigravity's arch). And the user's avatar on their chat
 // messages: the built-in one, an uploaded one, or none. In dark mode an
 // uploaded image sits on a light disc, so that even a black logo shows. See
 // agentnames.js and iconupload.js.
 import { useStore } from '../store.js';
 import { agentIcon } from '../agentnames.js';
 import { iconUrl } from '../iconupload.js';
-import { IconGpt, IconClaude } from './icons.jsx';
+import { IconGpt, IconClaude, IconAntigravity } from './icons.jsx';
 
 /** An uploaded image (by name) at the given size. */
 export function UploadedIcon({ name, size = 18, class: cls = '', ...p }) {
@@ -22,7 +22,7 @@ export function UploadedIcon({ name, size = 18, class: cls = '', ...p }) {
 export function AgentIcon({ agent, size = 18, class: cls = '', ...p }) {
   const icon = useStore((s) => agentIcon(agent, s));
   if (icon) return <UploadedIcon name={icon} size={size} class={cls} {...p} />;
-  const Icon = agent === 'claude' ? IconClaude : IconGpt;
+  const Icon = agent === 'claude' ? IconClaude : agent === 'antigravity' ? IconAntigravity : IconGpt;
   return <Icon size={size} class={cls || undefined} {...p} />;
 }
 

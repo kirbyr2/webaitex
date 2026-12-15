@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
-import { t, fmtOpened } from '../i18n.js';
+import { t, fmtOpened, uiLocale } from '../i18n.js';
 import { openRepo, openResolved, openTarget, openDirectoryWorkspace, closeRepo, flushWorkspaceSave, errorToast, toast } from '../actions.js';
 import { MoveDialog } from '../repository-browser/transfer.jsx';
 import { NewRepoScreen } from '../repository-browser/NewRepo.jsx';
@@ -252,6 +252,7 @@ async function openLocalFolder({ path, native }) {
     actions: [
       { label: agentName('codex'), id: 'codex', run: () => openDirectoryWorkspace(info.path, 'codex') },
       { label: agentName('claude'), id: 'claude', run: () => openDirectoryWorkspace(info.path, 'claude') },
+      { label: agentName('antigravity'), id: 'antigravity', run: () => openDirectoryWorkspace(info.path, 'antigravity') },
       ...(info.writable ? [{ label: t('Initialize as Git repository…'), id: 'init', primary: true, run: () => setState({ newRepoDialog: { path: info.path } }) }] : []),
     ],
   });
@@ -353,7 +354,7 @@ export function DesktopHome() {
           {(recent || []).map((p) => (
             <div key={p} class="desktop-recent-row" data-repo={p} onContextMenu={(ev) => menu(ev, p)}>
               <button class="desktop-recent-main" title={p} onClick={() => openRecent(p)}><IconRepo size={16} /><span class="tree-name">{base(p)}</span></button>
-              <span class="muted small recent-time" data-recent-time title={opened[p] ? new Date(opened[p]).toLocaleString() : ''}>{fmtOpened(opened[p])}</span>
+              <span class="muted small recent-time" data-recent-time title={opened[p] ? new Date(opened[p]).toLocaleString(uiLocale()) : ''}>{fmtOpened(opened[p])}</span>
               <button class="btn icon" aria-label={t('More actions for {n}', { n: base(p) })} onClick={(ev) => menu(ev, p)}><IconMore size={16} /></button>
             </div>
           ))}

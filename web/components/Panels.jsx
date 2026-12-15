@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
-import { t } from '../i18n.js';
+import { t, uiLocale } from '../i18n.js';
 import { openPath, errorToast, toast, confirmDialog, promptText, buildPaper, activeTab, copyText, appendToDraft } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { visibleAgents, activityLayout } from '../../shared/activity.js';
@@ -240,7 +240,7 @@ export function GitPanel() {
             }}>
               {openCommit && openCommit.sha === c.sha ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
               <span class="commit-subj">{c.subject}</span>
-              <span class="muted small">{c.short} · {c.author} · {new Date(c.date).toLocaleDateString()}</span>
+              <span class="muted small">{c.short} · {c.author} · {new Date(c.date).toLocaleDateString(uiLocale())}</span>
             </button>
             {openCommit && openCommit.sha === c.sha && openCommit.files.map((f) => (
               <div key={f.path} class="git-row sub">

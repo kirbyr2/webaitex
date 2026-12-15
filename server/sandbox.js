@@ -25,7 +25,7 @@ export function bwrapAvailable() {
 }
 
 export function sandboxStatus() {
-  return { claude: bwrapAvailable() ? 'bubblewrap' : 'none', codex: 'codex-native-workspace-write' };
+  return { claude: bwrapAvailable() ? 'bubblewrap' : 'none', codex: 'codex-native-workspace-write', antigravity: 'agy-native' };
 }
 
 /** Wrap a command so that it can only write to `repo` (plus CLI state dirs). */
@@ -62,7 +62,7 @@ export function sweepOrphanTempDirs() {
   let names = [];
   try { names = fs.readdirSync(tempBase()); } catch { return; }
   for (const name of names) {
-    const m = /^(?:claude|codex)-(\d+)-/.exec(name);
+    const m = /^(?:claude|codex|antigravity)-(\d+)-/.exec(name);
     if (!m || Number(m[1]) === process.pid) continue;
     try { process.kill(Number(m[1]), 0); continue; } catch (e) { if (e.code === 'EPERM') continue; }
     try { fs.rmSync(path.join(tempBase(), name), { recursive: true, force: true }); } catch { /* best effort */ }

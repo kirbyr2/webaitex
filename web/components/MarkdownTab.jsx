@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { api } from '../api.js';
 import { loadText } from '../doccache.js';
 import { useStore, setState, getState } from '../store.js';
-import { t } from '../i18n.js';
+import { t, uiLocale } from '../i18n.js';
 import { updateTab, openPath, openIndependentPreview, updateNote, getDraft, markMarkdownSeen } from '../actions.js';
 import { ReturnControl } from './ReturnControl.jsx';
 import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
@@ -856,7 +856,7 @@ function MarkdownChanges({ tab }) {
   const head = (
     <div class="dock-head">
       <span class="dock-title">{t('Changes in the latest round')}</span>
-      {data && data.round && <span class="muted small">{agentName(data.round.agent)} · {new Date(data.round.endedAt).toLocaleString()}</span>}
+      {data && data.round && <span class="muted small">{agentName(data.round.agent)} · {new Date(data.round.endedAt).toLocaleString(uiLocale())}</span>}
       <span class="spacer" />
       {data && data.change && <button class={`btn small ${showSource ? 'on' : ''}`} onClick={() => setShowSource(!showSource)}>{showSource ? t('Rendered first') : t('Source first')}</button>}
       <button class="btn icon tiny" title={t('Close')} aria-label={t('Close the comparison')} onClick={close}>×</button>

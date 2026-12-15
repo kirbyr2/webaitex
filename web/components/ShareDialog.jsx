@@ -3,7 +3,7 @@
 import { useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
-import { t } from '../i18n.js';
+import { t, uiLocale } from '../i18n.js';
 import { copyText, errorToast } from '../actions.js';
 
 export const SHARE_LIFETIMES = [
@@ -47,7 +47,7 @@ export function ShareDialog() {
         {link && (
           <>
             <div class="share-link-row"><input class="share-link" readOnly value={link.url} onFocus={(e) => e.currentTarget.select()} /><button class="btn small" onClick={() => copyText(link.url, t('Share link copied'))}>{t('Copy')}</button></div>
-            <p class="muted small">{link.expiresAt ? t('Expires {d}', { d: new Date(link.expiresAt).toLocaleString() }) : t('Never expires')}</p>
+            <p class="muted small">{link.expiresAt ? t('Expires {d}', { d: new Date(link.expiresAt).toLocaleString(uiLocale()) }) : t('Never expires')}</p>
           </>
         )}
         <div class="modal-actions">

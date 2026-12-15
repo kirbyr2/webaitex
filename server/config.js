@@ -39,7 +39,7 @@ export const LATEXMKRC_TEMPLATE = [
 /** A repository's default trim for PDFs with nothing saved: Trim top and bottom, Trim all sides, No trim (web/pdf/trim.js sides). */
 export const TRIM_DEFAULTS = ['whole', 'auto', 'none'];
 /** Settings → UI Language (0.4.0 §2): 'browser' (Follow browser: each device's own) or a language for every device. */
-export const UI_LANGUAGES = ['browser', 'en', 'zh', 'zh-Hant', 'ja', 'fr', 'de'];
+export const UI_LANGUAGES = ['browser', 'en', 'zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru'];
 /** Settings → UI Appearance: 'browser' (Follow browser) or light or dark for every device. Not the UI style (`theme`). */
 export const UI_APPEARANCES = ['browser', 'light', 'dark'];
 
@@ -70,6 +70,7 @@ export const DEFAULTS = {
   synctexPath: 'synctex',
   claudePath: 'claude',
   codexPath: 'codex',
+  antigravityPath: 'agy',
   sandbox: 'auto', // 'auto' | 'bwrap' | 'off'
   // The UI style (one of THEMES); light or dark follows each device.
   theme: DEFAULT_THEME,
@@ -77,13 +78,13 @@ export const DEFAULTS = {
   swapPanels: false,
   swapSplit: false,
   // Model, effort and speed for new agent conversations; null = the CLI's own default.
-  agentDefaults: { codex: { model: null, effort: null, speed: null }, claude: { model: null, effort: null, speed: null } },
+  agentDefaults: { codex: { model: null, effort: null, speed: null }, claude: { model: null, effort: null, speed: null }, antigravity: { model: null, effort: null, speed: null } },
   // Next-message suggestions after each assistant turn, per agent.
-  predictNext: { codex: true, claude: true },
+  predictNext: { codex: true, claude: true, antigravity: true },
   // Remind about a long conversation when its context usage exceeds this percentage (update28).
-  contextReminder: { codex: 80, claude: 80 },
+  contextReminder: { codex: 80, claude: 80, antigravity: 80 },
   // Per harness: a display name and icon (an uploaded image's name, icons.js) for a third-party model behind it (appearance only; off by default, values kept when off).
-  agentAppearance: { codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' } },
+  agentAppearance: { codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' }, antigravity: { enabled: false, name: '', icon: '' } },
   // Defaults for newly opened views (each view's … menu can override them).
   readerDefaults: { ...READER_DEFAULTS },
   // Source editors (TeX and Markdown).
@@ -130,7 +131,8 @@ export function loadConfig() {
   const pct = (v, d) => (Number.isFinite(v) && v >= 1 && v <= 100 ? Math.round(v) : d);
   cache.contextReminder = Object.fromEntries(Object.entries(DEFAULTS.contextReminder).map(([a, d]) => [a, pct((data.contextReminder || {})[a], d)]));
   const appearance = (a) => { const v = { ...a }; for (const k of Object.keys(v)) if (!(k in DEFAULTS.agentAppearance.codex)) delete v[k]; return v; };
-  cache.agentAppearance = { codex: { ...DEFAULTS.agentAppearance.codex, ...appearance((data.agentAppearance || {}).codex) }, claude: { ...DEFAULTS.agentAppearance.claude, ...appearance((data.agentAppearance || {}).claude) } };
+  cache.agentAppearance = Object.fromEntries(Object.keys(DEFAULTS.agentAppearance).map((a) => [a, { ...DEFAULTS.agentAppearance[a], ...appearance((data.agentAppearance || {})[a]) }]));
+  cache.agentDefaults = Object.fromEntries(Object.keys(DEFAULTS.agentDefaults).map((a) => [a, { ...DEFAULTS.agentDefaults[a], ...((data.agentDefaults || {})[a] || {}) }]));
   cache.newTexDefaults = { ...DEFAULTS.newTexDefaults, ...(data.newTexDefaults || {}) };
   cache.gestures = { enabled: true, bindings: {}, ...(data.gestures || {}) };
   // The two shortcut sets; anything else stored (the earlier map shared by every client) is not read.

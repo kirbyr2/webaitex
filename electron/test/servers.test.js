@@ -171,7 +171,7 @@ test('Set Up a Server: the prompts name INSTALL_AGENT.md\'s case; the guides quo
   }
   const agent = fs.readFileSync(path.join(__dirname, '..', '..', 'INSTALL_AGENT.md'), 'utf8');
   assert.match(agent, /a server for the desktop app/i);
-  for (const lang of ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de']) {
+  for (const lang of ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru']) {
     const doc = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'install', `${lang}.md`), 'utf8');
     for (const k of ['local', 'vps']) assert.ok(doc.includes(PROMPTS[k]), `${lang}: ${k}`);
   }

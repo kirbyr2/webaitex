@@ -10,6 +10,7 @@ import { getState, setState, useStore } from '../store.js';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
 import { copyText, editSentMessage, retryReply, branchAtReply, toast } from '../actions.js';
+import { can } from '../../shared/agentfeatures.js';
 import { copyMathSource } from '../math.js';
 import { redact } from '../../shared/message.js';
 import { openLightbox } from './Chrome.jsx';
@@ -114,7 +115,7 @@ export function UserMessage({ msg, agent, sessionId, cwd = null }) {
       <UserMark />
       <UserMessageBody text={msg.text} images={images} cwd={cwd} foldKey={msg.id} />
       <div class="msg-actions" data-ui>
-        {sessionId && !msg.pending && (
+        {sessionId && !msg.pending && can(agent, 'rewind') && (
           <button class="btn icon tiny" data-action="edit-message" title={t('Edit message')} aria-label={t('Edit message')}
             onClick={() => editSentMessage({ agent, sessionId, msg })}><IconEdit size={14} /></button>
         )}
@@ -401,8 +402,8 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
       {done && original && (
         <div class="msg-tools reply-tools" data-ui>
           <button class="btn icon tiny" data-action="copy-reply" title={t('Copy original text')} aria-label={t('Copy original text')} onClick={() => copyText(original)}><IconCopy size={14} /></button>
-          {sessionId && <button class="btn icon tiny" data-action="retry" title={t('Retry')} aria-label={t('Retry')} onClick={() => setState({ retryDialog: { agent, sessionId, msgId: msg.id, later } })}><IconRefresh size={14} /></button>}
-          {sessionId && <button class="btn icon tiny" data-action="branch" title={t('Branch conversation')} aria-label={t('Branch conversation')} disabled={running && agent === 'codex'} onClick={() => branchAtReply({ agent, sessionId, msg })}><IconBranch /></button>}
+          {sessionId && can(agent, 'rewind') && <button class="btn icon tiny" data-action="retry" title={t('Retry')} aria-label={t('Retry')} onClick={() => setState({ retryDialog: { agent, sessionId, msgId: msg.id, later } })}><IconRefresh size={14} /></button>}
+          {sessionId && can(agent, 'branch') && <button class="btn icon tiny" data-action="branch" title={t('Branch conversation')} aria-label={t('Branch conversation')} disabled={running && agent === 'codex'} onClick={() => branchAtReply({ agent, sessionId, msg })}><IconBranch /></button>}
         </div>
       )}
     </div>

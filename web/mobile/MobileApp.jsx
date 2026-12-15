@@ -230,7 +230,7 @@ function MobileDrawer({ repo, onClose }) {
   ].filter(Boolean);
   const current = pane === 'agent' ? agent : pane;
   const pick = (p) => {
-    if (p === 'codex' || p === 'claude') setState({ activity: p, lastAgent: p, mobilePane: 'agent' });
+    if (AGENT_IDS.includes(p)) setState({ activity: p, lastAgent: p, mobilePane: 'agent' });
     else setState({ mobilePane: p });
   };
   useEffect(() => {

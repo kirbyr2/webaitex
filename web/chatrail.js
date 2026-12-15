@@ -1,16 +1,15 @@
-// The chat's navigation rail (update31). Counted by prompt: a turn runs from
-// a user message up to the next one, and its share of the rail follows its
-// length (the weights of its messages, from the server's index; the ones
-// shown since are weighed here). Every turn gets at least MIN_TURN_PX; when
-// the rail is too short for that, turns get equal lengths. Marks sit at the
-// turns' starts, at least MIN_GAP apart (some are left out when denser; every
-// turn stays reachable by the pointer). The pointer's position stands for the
-// turn under it, like scrubbing a video timeline.
+// The chat's navigation rail (update31, update33). Counted by prompt: a turn
+// runs from a user message up to the next one, and every turn gets the same
+// length, so the marks are evenly spaced (update33). The weights of a turn's
+// messages (from the server's index; the ones shown since are weighed here)
+// only place the reading position within its turn. Marks sit at the turns'
+// starts, at least MIN_GAP apart (some are left out when denser; every turn
+// stays reachable by the pointer). The pointer's position stands for the turn
+// under it, like scrubbing a video timeline.
 import { messageWeight } from '../shared/chatweight.js';
 
 export const RAIL_MIN_MESSAGES = 8; // it appears only above this many messages in all
 export const APPEAR_SCREENS = 2; // scrolled up this many screens from the bottom
-export const MIN_TURN_PX = 4;
 export const MIN_GAP = 8;
 export const REST_MS = 250; // dragging: an unloaded turn loads once the pointer rests this long
 
@@ -52,20 +51,22 @@ export function railTurns(index, covered, loaded) {
 
 const weightOf = (turn) => turn.ws.reduce((a, b) => a + b, 0);
 
-/** Each turn's place on a rail of px: [{ top, h }], by weight (at least MIN_TURN_PX each), or equal when too short. */
+/** Each turn's place on a rail of px: [{ top, h }], all the same length. */
 export function turnLayout(turns, px) {
   const n = turns.length;
   if (!n || !(px > 0)) return [];
-  const ws = turns.map(weightOf);
-  const total = ws.reduce((a, b) => a + b, 0);
-  const spare = px - n * MIN_TURN_PX;
+  const h = px / n;
+  return turns.map((_, i) => ({ top: i * h, h }));
+}
+
+/** Prompt lines while pressing (update33): LINE_PX each; which turns get text, evenly, the one under the pointer always (its neighbours too close give way). */
+export const LINE_PX = 16;
+export function labelledTurns(n, px, pointed = -1) {
+  if (!n || !(px > 0)) return [];
+  const step = Math.max(1, Math.ceil(LINE_PX / (px / n)));
   const out = [];
-  let top = 0;
-  for (let i = 0; i < n; i++) {
-    const h = spare >= 0 && total > 0 ? MIN_TURN_PX + (spare * ws[i]) / total : px / n;
-    out.push({ top, h });
-    top += h;
-  }
+  for (let i = 0; i < n; i += step) if (pointed < 0 || i === pointed || Math.abs(i - pointed) >= step) out.push(i);
+  if (pointed >= 0 && pointed < n && !out.includes(pointed)) { out.push(pointed); out.sort((a, b) => a - b); }
   return out;
 }
 

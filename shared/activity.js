@@ -1,7 +1,7 @@
 // Icons at the top of the left panel whose order and visibility the user can
 // change (Settings → Panel icon layout). The Settings gear is not part of the
 // layout: it always stays at the end of the row.
-export const activityIds = ['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git'];
+export const activityIds = ['files', 'search', 'diagnostics', 'codex', 'claude', 'antigravity', 'terminal', 'git'];
 
 export function validActivityLayout(ids) {
   return Array.isArray(ids) && ids.length === new Set(ids).size && ids.every((id) => activityIds.includes(id));
@@ -13,7 +13,7 @@ export function visibleActivities(saved) {
   return saved.filter((id, i) => activityIds.includes(id) && saved.indexOf(id) === i);
 }
 
-export const AGENT_IDS = ['codex', 'claude'];
+export const AGENT_IDS = ['codex', 'claude', 'antigravity'];
 
 /**
  * The visible agents in the sidebar's order: the leftmost is the main agent.

@@ -9,7 +9,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, getState, setState } from '../store.js';
-import { t, fmtAgo } from '../i18n.js';
+import { t, fmtAgo, uiLocale } from '../i18n.js';
 import { activateTab, updateTab } from '../actions.js';
 import { IconArrowDown, IconArrowUp } from './icons.jsx';
 import { agentName } from '../agentnames.js';
@@ -103,7 +103,7 @@ export function CompareTab({ tab }) {
   };
   const timeLabel = (time, which) => {
     if (!time) return null;
-    const exact = new Date(time.at).toLocaleString();
+    const exact = new Date(time.at).toLocaleString(uiLocale());
     return time.kind === 'mtime'
       ? <span class="muted small" title={t('Last modified {d}', { d: exact })}>{t('modified {a}', { a: fmtAgo(time.at, { seconds: true }) })}</span>
       : <span class="muted small" title={t('No file modification time was recorded for this version; this is when the agent task {w} ({d}).', { w: which === 'before' ? t('started') : t('ended'), d: exact })}>{which === 'before' ? t('snapshot at task start, {a}', { a: fmtAgo(time.at, { seconds: true }) }) : t('snapshot at task end, {a}', { a: fmtAgo(time.at, { seconds: true }) })}</span>;

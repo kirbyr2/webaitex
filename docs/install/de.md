@@ -1,6 +1,6 @@
 # WebAiTeX installieren
 
-[English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md)
+[English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 WebAiTeX besteht aus zwei Teilen: der **Desktop-App**, die Sie herunterladen, und einem **Server**, der die Arbeit erledigt (Kompilieren, Agenten, Terminal). Der Server kann auf Ihrem Computer laufen, auf einem VPS oder auf beiden; die App führt eine Liste von Servern und öffnet jeden in eigenen Fenstern. Auch ein Browser kann einen Server nutzen.
 
@@ -118,7 +118,7 @@ Voraussetzungen:
 - **macOS:** die Command Line Tools (`xcode-select --install`), [Node.js](https://nodejs.org/) (zum Beispiel `brew install node`) und TeX ([MacTeX](https://tug.org/mactex/) oder [TinyTeX](https://yihui.org/tinytex/)).
 - **Linux:** Git, Python 3, Node.js (ein aktuelles LTS-Release, zum Beispiel mit [nvm](https://github.com/nvm-sh/nvm)), TeX Live mit `latexmk` und optional bubblewrap.
 - **Windows:** WSL 2 mit Ubuntu (`wsl --install -d Ubuntu` in einer Administrator-PowerShell), als Standarddistribution; dann alles Weitere wie unter Linux, **in WSL**.
-- Überall optional: die KI-CLIs [Claude Code](https://docs.anthropic.com/en/docs/claude-code) und [Codex](https://github.com/openai/codex), einmal in einem Terminal angemeldet.
+- Überall optional: die KI-CLIs [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex) und [Antigravity](https://antigravity.google/) (`curl -fsSL https://antigravity.google/cli/install.sh | bash`), einmal in einem Terminal angemeldet.
 
 Node.js muss mindestens die Version aus WebAiTeXs `package.json` (`engines`) haben und von einer neuen Login-Shell gefunden werden: Die App startet den Server mit dem `PATH` Ihrer Login-Shell.
 

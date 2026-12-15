@@ -11,7 +11,7 @@ import { IconRefresh, IconCopy } from './icons.jsx';
 
 const lang = () => (getState().settings && getState().settings.language) || 'en';
 export const updateGuideUrl = () => {
-  const l = ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de'].includes(lang()) ? lang() : 'en';
+  const l = ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru'].includes(lang()) ? lang() : 'en';
   return `https://github.com/kirbyr2/webaitex/blob/main/docs/install/${l}.md#update`;
 };
 
@@ -22,7 +22,7 @@ export async function reloadCli(agent) {
   return r;
 }
 
-/** One check, now (bypassing the 6-hour schedule): 'webaitex', 'codex' or 'claude'. */
+/** One check, now (bypassing the 6-hour schedule): 'webaitex', 'codex', 'claude' or 'antigravity'. */
 export function useUpdateCheck(target) {
   const [st, setSt] = useState({ phase: 'idle' });
   const run = async () => {

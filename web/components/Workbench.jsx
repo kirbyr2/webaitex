@@ -2,7 +2,7 @@
 // document area, resizable side by side or vertically; global shortcuts.
 import { lastZone } from '../focuszone.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { visibleActivities, visibleAgents, activityIds, activityLayout } from '../../shared/activity.js';
+import { visibleActivities, visibleAgents, activityIds, activityLayout, AGENT_IDS } from '../../shared/activity.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath, openDirectoryWorkspace, saveActivityLayout } from '../actions.js';
@@ -107,10 +107,11 @@ function ActivityBar({ onMoveStart }) {
     { id: 'diagnostics', icon: <IconWarning size={20} />, label: t('Build Diagnostics'), badge: errorCount, needsRepo: true },
     { id: 'codex', icon: <AgentIcon agent="codex" size={20} />, label: agentName('codex'), needsRepo: true, busy: running.includes('codex') },
     { id: 'claude', icon: <AgentIcon agent="claude" size={20} />, label: agentName('claude'), needsRepo: true, busy: running.includes('claude') },
+    { id: 'antigravity', icon: <AgentIcon agent="antigravity" size={20} />, label: agentName('antigravity'), needsRepo: true, busy: running.includes('antigravity') },
     { id: 'terminal', icon: <IconTerminal size={20} />, label: t('Terminal') },
     { id: 'git', icon: <IconGit size={20} />, label: t('Git'), needsRepo: true },
   ];
-  const isAgent = (id) => id === 'codex' || id === 'claude';
+  const isAgent = (id) => AGENT_IDS.includes(id);
   const isDisabled = (it) => {
     if (!it.needsRepo) return false;
     if (!repo) return !(isAgent(it.id) && browserPath); // Repositories screen: agents work in the shown directory
@@ -224,6 +225,7 @@ function SidebarPanel() {
     case 'diagnostics': return <DiagnosticsPanel />;
     case 'codex': return <AgentPanel key="codex" agent="codex" />;
     case 'claude': return <AgentPanel key="claude" agent="claude" />;
+    case 'antigravity': return <AgentPanel key="antigravity" agent="antigravity" />;
     case 'git': return <GitPanel />;
     case 'settings': return <SettingsPanel />;
     default: return null;

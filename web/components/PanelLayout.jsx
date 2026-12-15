@@ -14,7 +14,7 @@ const icons = { files: IconFiles, search: IconSearch, diagnostics: IconWarning, 
 const MIME = 'application/x-webaitex-activity';
 
 export function activityLabel(id) {
-  return { files: t('Files'), search: t('Search'), diagnostics: t('Build Diagnostics'), codex: agentName('codex'), claude: agentName('claude'), terminal: t('Terminal'), git: t('Git') }[id];
+  return { files: t('Files'), search: t('Search'), diagnostics: t('Build Diagnostics'), codex: agentName('codex'), claude: agentName('claude'), antigravity: agentName('antigravity'), terminal: t('Terminal'), git: t('Git') }[id];
 }
 
 /** Drag icons within Visible to reorder, to Hidden to hide, and back to restore. */
@@ -28,7 +28,7 @@ export function PanelLayout() {
   const anchor = useStore((s) => s.settingsAnchor);
   const [editing, setEditing] = useState(!!(anchor && anchor.id === 'activity-layout'));
   useEffect(() => { if (anchor && anchor.id === 'activity-layout') setEditing(true); }, [anchor && anchor.at]);
-  const iconOf = (id) => { const Icon = icons[id]; return id === 'codex' || id === 'claude' ? <AgentIcon agent={id} size={16} /> : <Icon size={16} />; };
+  const iconOf = (id) => { const Icon = icons[id]; return id === 'codex' || id === 'claude' || id === 'antigravity' ? <AgentIcon agent={id} size={16} /> : <Icon size={16} />; };
   const [over, setOver] = useState(null);
   function drop(e, show) {
     e.preventDefault();

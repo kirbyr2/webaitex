@@ -9,7 +9,7 @@ const path = require('node:path');
 
 /** The install guide's section for a server on this computer, in a language (else English). */
 const GUIDE = 'https://github.com/kirbyr2/webaitex/blob/main/docs/install';
-const GUIDE_LANGS = ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de'];
+const GUIDE_LANGS = ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru'];
 function guideUrl(lang, section = 'this-computer') {
   const l = GUIDE_LANGS.includes(lang) ? lang : 'en';
   // Each guide marks its sections with the same anchors (<a id="…"></a>), in every language.

@@ -5,12 +5,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { useStore, getState, setState, updateIn } from '../store.js';
 import { api } from '../api.js';
 import { ContextReminder } from './ContextReminder.jsx';
-import { t } from '../i18n.js';
+import { t, uiLocale } from '../i18n.js';
 import {
   CONV_KEY, convTabs, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
-  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState, holdLineState,
+  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState, holdLineState, openContextPanel,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { clickTip, isMac } from '../prefs.js';
@@ -30,6 +30,7 @@ import { ModelListUpdateCheck } from './Updates.jsx';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
+import { can } from '../../shared/agentfeatures.js';
 import { registerPromptSend } from '../promptsend.js';
 import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';
 import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
@@ -46,7 +47,7 @@ function timeAgo(ms) {
   if (d < 60) return t('just now');
   if (d < 3600) return t('{n} min ago', { n: Math.round(d / 60) });
   if (d < 86400) return t('{n} h ago', { n: Math.round(d / 3600) });
-  return new Date(ms).toLocaleDateString();
+  return new Date(ms).toLocaleDateString(uiLocale());
 }
 
 /** Re-render every half minute while a usage-limit hold shows its relative time. */
@@ -214,7 +215,8 @@ function ApprovalCard({ agent, sessionId, req }) {
 // Pickers.
 
 const EFFORT_LABELS = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
-export const effortLabel = (e) => (e ? t(EFFORT_LABELS[e] || (e.charAt(0).toUpperCase() + e.slice(1))) : t('Default effort'));
+/** An effort's name: WebAiTeX's for the usual levels, else the CLI's own (Antigravity names its levels), else the value. */
+export const effortLabel = (e, entry) => (e ? (EFFORT_LABELS[e] ? t(EFFORT_LABELS[e]) : (entry && entry.effortNames && entry.effortNames[e]) || t(e.charAt(0).toUpperCase() + e.slice(1))) : t('Default effort'));
 
 /** "1.5x speed" → "1.5×" (the native multiplier, when the CLI states one). */
 const speedFactor = (tier) => { const m = /(\d+(?:\.\d+)?)\s*x\b/i.exec((tier && (tier.description || tier.name)) || ''); return m ? `${m[1]}×` : null; };
@@ -245,7 +247,7 @@ export function resolveAgentSettings(agent, caps, settings, native) {
 
 const speedText = (r) => (r.fast ? `${t(r.tier ? r.tier.name : 'Fast')}${r.tier && r.tier.description ? ` (${r.tier.description})` : ''}` : t('Standard'));
 
-function EffortSlider({ efforts, value, onChange, agent }) {
+function EffortSlider({ efforts, value, onChange, agent, entry }) {
   const track = useRef();
   const [drag, setDrag] = useState(null);
   const n = efforts.length;
@@ -259,7 +261,7 @@ function EffortSlider({ efforts, value, onChange, agent }) {
   if (!n) return <div class="effort-slider empty muted small">{t('This model has no effort levels.')}</div>;
   return (
     <div class={`effort-slider agent-${agent}`} ref={track} role="slider" tabIndex={0} aria-label={t('Reasoning effort')}
-      aria-valuemin={0} aria-valuemax={n - 1} aria-valuenow={idx < 0 ? undefined : idx} aria-valuetext={effortLabel(efforts[idx])}
+      aria-valuemin={0} aria-valuemax={n - 1} aria-valuenow={idx < 0 ? undefined : idx} aria-valuetext={effortLabel(efforts[idx], entry)}
       onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDrag(at(e.clientX)); }}
       onPointerMove={(e) => { if (drag != null && e.currentTarget.hasPointerCapture(e.pointerId)) setDrag(at(e.clientX)); }}
       onPointerUp={(e) => { if (drag == null) return; const i = at(e.clientX); setDrag(null); if (efforts[i] !== value) onChange(efforts[i]); }}
@@ -273,7 +275,7 @@ function EffortSlider({ efforts, value, onChange, agent }) {
       }}>
       <div class="effort-rail">
         <div class="effort-fill" style={{ width: idx < 0 ? '0' : `calc(${pos(idx)}% * (100% - 28px) / 100% + 14px)` }} />
-        {efforts.map((e, i) => <span key={e} class={`effort-tick ${i <= idx ? 'in' : ''}`} style={{ left: `calc(14px + (100% - 28px) * ${pos(i) / 100})` }} title={effortLabel(e)} />)}
+        {efforts.map((e, i) => <span key={e} class={`effort-tick ${i <= idx ? 'in' : ''}`} style={{ left: `calc(14px + (100% - 28px) * ${pos(i) / 100})` }} title={effortLabel(e, entry)} />)}
         {idx >= 0 && <span class="effort-thumb" style={{ left: `calc(14px + (100% - 28px) * ${pos(idx) / 100})` }} />}
       </div>
     </div>
@@ -289,7 +291,7 @@ function ModelSelector({ agent, sessionId }) {
   const [list, setList] = useState(false);
   const settings = own || agentSettingsFor(agent, sessionId);
   const r = resolveAgentSettings(agent, caps, settings, native);
-  const label = `${r.modelName} · ${effortLabel(r.effort)}`;
+  const label = `${r.modelName} · ${effortLabel(r.effort, r.entry)}`;
   const speedLabel = t('Speed: {s}', { s: speedText(r) });
   const c = (caps && caps[agent]) || {};
   const nd = c.nativeDefaults || {};
@@ -313,7 +315,7 @@ function ModelSelector({ agent, sessionId }) {
   const factor = r.fast ? speedFactor(r.tier) : null;
   return (
     <div class="picker model-picker">
-      <button class={`picker-btn model-btn agent-${agent}`} {...hint(`${label} · ${speedLabel}\n${clickTip(t('open model, effort and speed settings'), t('open the full model list'))}`)} aria-label={t('Model: {m}, effort: {e}, {s}', { m: r.modelName, e: effortLabel(r.effort), s: speedLabel })} aria-haspopup="dialog" aria-expanded={open}
+      <button class={`picker-btn model-btn agent-${agent}`} {...hint(`${label} · ${speedLabel}\n${clickTip(t('open model, effort and speed settings'), t('open the full model list'))}`)} aria-label={t('Model: {m}, effort: {e}, {s}', { m: r.modelName, e: effortLabel(r.effort, r.entry), s: speedLabel })} aria-haspopup="dialog" aria-expanded={open}
         onClick={() => { setOpen(!open); setList(false); if (!open) refreshModels(agent); }}
         onContextMenu={(e) => { e.preventDefault(); setOpen(true); setList(true); refreshModels(agent); }}>
         <span class="ellipsis">{label} ·</span>
@@ -330,14 +332,14 @@ function ModelSelector({ agent, sessionId }) {
                 <span class="speed-caption">{r.fast ? (factor || t(r.tier ? r.tier.name : 'Fast')) : (r.speeds.length ? t('Standard') : '')}</span>
               </button>
               <div class="model-center">
-                <div class="effort-name">{effortLabel(r.effort)}</div>
+                <div class="effort-name">{effortLabel(r.effort, r.entry)}</div>
                 <button class="model-name" title={t('Choose a model')} onClick={() => setList(true)} aria-haspopup="listbox">{r.modelName} <IconChevronRight size={14} /></button>
               </div>
               <button class="set-default" title={t('Restore the model, effort and speed set in Agent defaults')} onClick={() => restoreAgentDefaults(agent, sessionId)}>
                 <IconUndo size={16} /> {t('Set default')}
               </button>
             </div>
-            <EffortSlider agent={agent} efforts={r.efforts} value={r.effort} onChange={(e) => setAgentSettings(agent, sessionId, { effort: e })} />
+            <EffortSlider agent={agent} entry={r.entry} efforts={r.efforts} value={r.effort} onChange={(e) => setAgentSettings(agent, sessionId, { effort: e })} />
             <div class="model-foot muted small">
               {[settings.model ? null : t('model: CLI default'), settings.effort ? null : t('effort: CLI default'), settings.speed ? null : t('speed: CLI default')].filter(Boolean).join(' · ')}
             </div>
@@ -382,12 +384,14 @@ export function ModeIcon({ kind, size = 17 }) {
 /** One line explaining how a level works. */
 function levelHelp(agent, level) {
   if (level === 'allow') {
+    if (agent === 'antigravity') return t('Antigravity runs in its own sandbox (agy acp --sandbox) and WebAiTeX approves every request without asking.');
     return agent === 'codex'
       ? t('Codex stays in its workspace-write sandbox and WebAiTeX approves every request without asking. Codex’s requests are mostly sandbox escalations, so an approved command runs outside the sandbox.')
       : t('Claude Code stays in WebAiTeX’s sandbox (it writes only inside this folder) and its tool requests are approved without asking.');
   }
   if (level === 'full') return t('No sandbox at all: the agent can read and write anything this account can. From the next turn.');
   if (level === 'deny') {
+    if (agent === 'antigravity') return t('WebAiTeX denies every request of Antigravity without asking; what its own permission rules allow still runs. Open requests are denied.');
     return agent === 'codex'
       ? t('Codex never asks: anything that needs approval fails and goes back to Codex. Requests still open in this turn are denied.')
       : t('Anything your Claude Code settings do not already allow is denied without asking. Open requests are denied.');
@@ -495,11 +499,13 @@ function PermissionsMenu({ agent, sessionId, variant = 'composer' }) {
             {nativeItem}
             {items}
           </div>
-          <div class="pop-sep" />
-          <NetworkSwitch agent={agent} settings={settings} selected={selected} workMode={workMode} onChange={setMode} />
+          {can(agent, 'network') && <><div class="pop-sep" />
+            <NetworkSwitch agent={agent} settings={settings} selected={selected} workMode={workMode} onChange={setMode} /></>}
           <div class="muted small pad perm-note">
             {t('These settings apply to this conversation only.')}{' '}
-            {agent === 'codex'
+            {agent === 'antigravity'
+              ? <>{t('Modes offered by the installed Antigravity CLI. It works in {f} under its own permission rules (~/.gemini/antigravity-cli/settings.json).', { f: folder })}{' '}{t('Permission requests appear in this chat for you to allow or deny.')}</>
+              : agent === 'codex'
               ? <>{workMode === 'plan'
                 ? t('Plan: Codex plans without editing. WebAiTeX runs the turn in Codex’s read-only sandbox under every approval policy.')
                 : t('Default: Codex runs in its workspace-write sandbox. It can write only inside {f} and a private temporary directory.', { f: folder })}
@@ -540,13 +546,13 @@ function SettingsHint({ agent, sessionId, chat }) {
   const view = permissionView(agent, settings, chat, caps);
   const speedLabel = t('Speed: {s}', { s: speedText(r) });
   const net = networkOn(settings, agent);
-  const netText = agent === 'codex'
+  const netText = !can(agent, 'network') ? null : agent === 'codex'
     ? (view.selected === FULL_ACCESS ? t('Network access: on (Full access)') : view.workMode === 'plan' ? t('Network access: off (Plan is read-only)') : net ? t('Network access: on') : t('Network access: off'))
     : (net ? t('Web tools: on') : t('Web tools: off'));
   const permission = agent === 'codex' ? `${t(view.workMode === 'plan' ? 'Plan' : 'Default')} · ${selectedText(agent, view)}` : selectedText(agent, view);
   return (
     <>
-      <span class="settings-hint-line" data-row="settings">{r.modelName} · {effortLabel(r.effort)} · <span class={`speed-mark ${r.fast ? 'on' : 'off'}`}><IconBolt size={12} filled={r.fast} /><span class="sr-only">{speedLabel}</span></span> · {permission} · {netText}</span>
+      <span class="settings-hint-line" data-row="settings">{r.modelName} · {effortLabel(r.effort, r.entry)} · <span class={`speed-mark ${r.fast ? 'on' : 'off'}`}><IconBolt size={12} filled={r.fast} /><span class="sr-only">{speedLabel}</span></span> · {permission}{netText ? ` · ${netText}` : ''}</span>
       <span class="settings-hint-foot">{t('These settings apply to this conversation only.')}</span>
     </>
   );
@@ -818,7 +824,7 @@ export function AgentPanel({ agent }) {
   const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
   const resumeCommand = (s0) => {
     const dir = s0.cwd || repo.path;
-    return `cd ${shq(dir)} && ${agent === 'codex' ? `codex resume ${shq(s0.id)}` : `claude --resume ${shq(s0.id)}`}`;
+    return `cd ${shq(dir)} && ${agent === 'codex' ? `codex resume ${shq(s0.id)}` : agent === 'antigravity' ? `agy --conversation ${shq(s0.id)}` : `claude --resume ${shq(s0.id)}`}`;
   };
   const openContaining = async (s0) => {
     const dir = s0.cwd;
@@ -904,7 +910,12 @@ export function AgentPanel({ agent }) {
     const items = [
       { label: t('Preview & edit message'), onClick: () => setPreview(true) },
       // The Goal submenu: the native goal's state and the agent's own operations (also during execution).
-      { label: t('Goal'), action: 'goal', openAt: (at) => openGoalMenu(at, agent) },
+      ...(can(agent, 'goal') ? [{ label: t('Goal'), action: 'goal', openAt: (at) => openGoalMenu(at, agent) }] : []),
+      // The context reminder's panel, opened at any time (update34): only in a conversation that exists.
+      ...(sessionId && can(agent, 'compact') ? [{
+        label: chat && chat.context ? t('Compact conversation… ({p}% used)', { p: Math.round(chat.context.percent) }) : t('Compact conversation…'),
+        action: 'compact-conversation', disabled: !!(chat && chat.compacting), onClick: () => openContextPanel(agent, sessionId),
+      }] : []),
       { label: t('Task notification settings…'), action: 'task-settings', disabled: !running, title: running ? undefined : t('Available while a task runs in this conversation'), onClick: () => openTaskSettings(agent, sessionId) },
       // Closes at once, without asking (update30): Reopen in its notice, or Reopen closed tab, brings it back.
       { label: t('Delete current draft'), action: 'delete-draft', onClick: () => closeDraft(activeDraftId()) },
@@ -1024,8 +1035,8 @@ export function AgentPanel({ agent }) {
         {running && <div class="running-line"><span class="spinner" /> {t('{a} is working…', { a: AGENT_NAMES[agent] })} {chat.task && chat.task.paper ? <span class="muted small">({chat.task.paper})</span> : ''}</div>}
         {sessionId && <ReplyMarkers listRef={listRef} agent={agent} sessionId={sessionId} version={historyVersion} />}
       </ChatHistory>
-      <GoalIndicator agent={agent} sessionId={sessionId} />
-      {sessionId && <ContextReminder agent={agent} sessionId={sessionId} />}
+      {can(agent, 'goal') && <GoalIndicator agent={agent} sessionId={sessionId} />}
+      {sessionId && can(agent, 'compact') && <ContextReminder agent={agent} sessionId={sessionId} />}
       {foreign && <div class="file-banner warn">{t('This conversation belongs to {p}. Open that repository to continue it.', { p: chat.cwd })}</div>}
       {chat && chat.btw && (
         <div class={`btw-view ${chat.btw.status}`} role="status" data-btw>

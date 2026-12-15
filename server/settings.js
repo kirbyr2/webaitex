@@ -1,6 +1,7 @@
 // Checking changes to the server's settings: one set of rules for web
 // Settings (PUT /api/settings) and the command line (`webaitex config set`).
 // Also which settings need a restart and which can lock the user out.
+import { AGENT_IDS } from '../shared/activity.js';
 import fs from 'node:fs';
 import { validActivityLayout } from '../shared/activity.js';
 import { isIconName } from './icons.js';
@@ -18,10 +19,10 @@ export const EDITABLE_SETTINGS = new Set(['activityIcons', 'swapPanels', 'swapSp
   'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar', 'agentAppearance']);
 
 /** Settings only the command line (or config.json) changes. */
-export const CLI_ONLY_SETTINGS = new Set(['tlsCert', 'tlsKey', 'trustedProxies', 'sandbox', 'latexmkPath', 'synctexPath', 'claudePath', 'codexPath', 'passkey', 'recentRepositories']);
+export const CLI_ONLY_SETTINGS = new Set(['tlsCert', 'tlsKey', 'trustedProxies', 'sandbox', 'latexmkPath', 'synctexPath', 'claudePath', 'codexPath', 'antigravityPath', 'passkey', 'recentRepositories']);
 
 /** Settings that take effect only after the server restarts. */
-export const RESTART_SETTINGS = new Set(['host', 'port', 'tlsCert', 'tlsKey', 'sandbox', 'claudePath', 'codexPath']);
+export const RESTART_SETTINGS = new Set(['host', 'port', 'tlsCert', 'tlsKey', 'sandbox', 'claudePath', 'codexPath', 'antigravityPath']);
 
 /** Settings whose change can make WebAiTeX unreachable or sign everyone out. */
 export const LOCKOUT_SETTINGS = new Set(['host', 'port', 'trustProxy', 'trustedProxies', 'cookieSecure', 'sessionDays', 'tlsCert', 'tlsKey', 'passkey']);
@@ -36,12 +37,12 @@ function checkPreferences(patch) {
   const cur = loadConfig();
   if ('predictNext' in patch) {
     const v = patch.predictNext;
-    if (!plainObject(v) || !Object.entries(v).every(([k, x]) => ['codex', 'claude'].includes(k) && typeof x === 'boolean')) throw bad('Invalid prediction setting');
+    if (!plainObject(v) || !Object.entries(v).every(([k, x]) => AGENT_IDS.includes(k) && typeof x === 'boolean')) throw bad('Invalid prediction setting');
     patch.predictNext = { ...cur.predictNext, ...v };
   }
   if ('contextReminder' in patch) {
     const v = patch.contextReminder;
-    if (!plainObject(v) || !Object.entries(v).every(([k, x]) => ['codex', 'claude'].includes(k) && Number.isInteger(x) && x >= 1 && x <= 100)) throw bad('The context reminder threshold is a whole percentage from 1 to 100');
+    if (!plainObject(v) || !Object.entries(v).every(([k, x]) => AGENT_IDS.includes(k) && Number.isInteger(x) && x >= 1 && x <= 100)) throw bad('The context reminder threshold is a whole percentage from 1 to 100');
     patch.contextReminder = { ...cur.contextReminder, ...v };
   }
   // The groups a repository may also set (reposettings.js): the same check for each field.
@@ -95,7 +96,7 @@ function checkPreferences(patch) {
   // { codex?: { enabled?, name?, icon? }, claude?: … }: merged per harness; a blank icon is the native one, else an uploaded image's name.
   if ('agentAppearance' in patch) {
     const v = patch.agentAppearance;
-    if (!plainObject(v) || !Object.keys(v).every((k) => ['codex', 'claude'].includes(k) && plainObject(v[k]))) throw bad('Invalid model name and icon');
+    if (!plainObject(v) || !Object.keys(v).every((k) => AGENT_IDS.includes(k) && plainObject(v[k]))) throw bad('Invalid model name and icon');
     const next = { ...cur.agentAppearance };
     for (const [agent, a] of Object.entries(v)) {
       if (!Object.keys(a).every((k) => ['enabled', 'name', 'icon'].includes(k))) throw bad('Invalid model name and icon');
@@ -111,7 +112,7 @@ function checkPreferences(patch) {
 function validAgentDefaults(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const value = (x) => x === null || (typeof x === 'string' && x.length > 0 && x.length < 200);
-  return Object.entries(v).every(([agent, d]) => ['codex', 'claude'].includes(agent) && d && typeof d === 'object'
+  return Object.entries(v).every(([agent, d]) => AGENT_IDS.includes(agent) && d && typeof d === 'object'
     && Object.entries(d).every(([k, x]) => (k === 'at' ? x == null || Number.isFinite(x) : ['model', 'effort', 'speed'].includes(k) && value(x))));
 }
 
@@ -124,7 +125,7 @@ async function checkCliOnly(patch) {
   }
   if ('trustedProxies' in patch && !(Array.isArray(patch.trustedProxies) && patch.trustedProxies.every((x) => typeof x === 'string' && x.length < 64))) throw bad('trustedProxies must be a JSON array of addresses, such as ["127.0.0.1","::1"]');
   if ('sandbox' in patch && !['auto', 'bwrap', 'off'].includes(patch.sandbox)) throw bad('sandbox must be auto, bwrap or off');
-  for (const k of ['latexmkPath', 'synctexPath', 'claudePath', 'codexPath']) {
+  for (const k of ['latexmkPath', 'synctexPath', 'claudePath', 'codexPath', 'antigravityPath']) {
     if (k in patch && (typeof patch[k] !== 'string' || !patch[k].trim())) throw bad(`${k} must be a program name or path`);
   }
   if ('passkey' in patch && patch.passkey !== null) {
@@ -173,7 +174,7 @@ export async function checkSettings(body, { local = false, cli = false } = {}) {
     // `at`: when the defaults were last chosen; a repository's own model
     // preferences apply only when they were chosen later.
     const stamp = (agent) => (patch.agentDefaults[agent] ? { at: Date.now() } : {});
-    patch.agentDefaults = { codex: { ...DEFAULTS.agentDefaults.codex, ...cur.codex, ...patch.agentDefaults.codex, ...stamp('codex') }, claude: { ...DEFAULTS.agentDefaults.claude, ...cur.claude, ...patch.agentDefaults.claude, ...stamp('claude') } };
+    patch.agentDefaults = Object.fromEntries(AGENT_IDS.map((a) => [a, { ...DEFAULTS.agentDefaults[a], ...cur[a], ...patch.agentDefaults[a], ...stamp(a) }]));
   }
   if ('host' in patch && (typeof patch.host !== 'string' || !patch.host.trim() || /[\s/]/.test(patch.host.trim()))) throw bad('Invalid host');
   if ('host' in patch) patch.host = patch.host.trim();

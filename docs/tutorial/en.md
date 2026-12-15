@@ -1,6 +1,6 @@
 # WebAiTeX: mouse, trackpad and keyboard
 
-**Languages:** [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md)
+**Languages:** [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 This guide lists the **installation defaults**. To see or change the bindings that are active on your installation, open **Settings → Shortcuts and gestures**. That page always shows the current bindings, and **Restore default gestures** brings back the defaults described here.
 
@@ -89,7 +89,7 @@ In **Review** mode, **Other changes** lists every change of the round as cards i
 - **Note popups** have no send buttons: **Enter** in a popup is a new line. Choosing **Text Note** or **Rectangle Note**, or starting a Note in a document, opens the leftmost visible agent of the icon row unless an agent panel is already open; send the Note from its prompt box on the left.
 - **While an agent is working:** **Send** (or Enter) queues the message: it appears above the composer as **Queued** and the composer clears. When the reply finishes, queued messages are sent in order, one per turn. **Steer** delivers a queued message to the running reply at once, so the agent can use it while it keeps working.
 - **Composer keys:** **↑** in the empty composer brings back your last prompt in this conversation for editing. A faint suggested next message is accepted only with **Tab**; clicking it simply places the caret, so you can type or paste over it.
-- **New repository with an agent:** opening Codex or Claude Code from the Repositories screen, or **Create with an agent**, fills the composer with an editable request that includes the `.gitignore` and `.latexmkrc` templates. Nothing is sent until you press **Send**.
+- **New repository with an agent:** opening Codex, Claude Code or Antigravity from the Repositories screen, or **Create with an agent**, fills the composer with an editable request that includes the `.gitignore` and `.latexmkrc` templates. Nothing is sent until you press **Send**.
 - **Conversation tabs:** open conversations are tabs along the top of the agent panel; double-click or **F2** renames, a right-click opens the same menu as the history, and **＋** starts a new conversation, whose empty page lists the recent chat history.
 - **History:** on a new conversation's page, right-click a row to **Pin**, **Rename**, **Copy terminal resume command**, **Open containing repository** or **Hide conversation**. **Hidden** lists hidden conversations with **Restore**.
 - **Download a file:** right-click it in the file tree and choose **Download to device**. The **…** menu of an open document offers **Download source** and **Download PDF**.

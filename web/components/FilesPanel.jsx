@@ -303,9 +303,9 @@ export async function openRepoMenu(ev, repo) {
 function sendItems(items) {
   // A custom display name (Settings → Agents) replaces the native one: Send to Qwen.
   const named = (a) => (hasCustomName(a) ? t('Send to {a}', { a: agentName(a) }) : null);
-  const label = { claude: named('claude') || t('Send to Claude'), codex: named('codex') || t('Send to Codex') };
+  const label = { claude: named('claude') || t('Send to Claude'), codex: named('codex') || t('Send to Codex'), antigravity: named('antigravity') || t('Send to Antigravity') };
   // The sidebar's logos (or uploaded icons), in its order, without a hidden agent.
-  const icon = { claude: <AgentIcon agent="claude" size={15} />, codex: <AgentIcon agent="codex" size={15} /> };
+  const icon = { claude: <AgentIcon agent="claude" size={15} />, codex: <AgentIcon agent="codex" size={15} />, antigravity: <AgentIcon agent="antigravity" size={15} /> };
   return visibleAgents(activityLayout(getState()))
     .map((a) => ({ label: label[a], icon: icon[a], action: `send-to-${a}`, onClick: () => { setState({ treePicked: [] }); sendToAgent(a, items); } }));
 }

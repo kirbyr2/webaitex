@@ -1,6 +1,7 @@
 // Silent update checks (update28): WebAiTeX's latest GitHub Release (latest.js)
 // and the official stable versions of the installed CLIs (Codex and Claude
-// Code, from the npm registry's `latest` tag), at startup and every 6 hours;
+// Code, from the npm registry's `latest` tag; Antigravity, from the release
+// manifest its installer reads), at startup and every 6 hours;
 // a failed check waits for the next one. Nothing is downloaded, and no
 // conversation or model call is made. The result is shared by every client
 // and saved (updates.json in the configuration directory).
@@ -16,9 +17,14 @@ import { compareVersions, CHECK_EVERY } from './latest.js';
 
 // WEBAITEX_NPM_REGISTRY: only for the tests (a local stand-in for the registry).
 const REGISTRY = (process.env.WEBAITEX_NPM_REGISTRY || 'https://registry.npmjs.org').replace(/\/$/, '');
+// WEBAITEX_AGY_MANIFESTS: likewise for Antigravity's release manifests.
+const AGY_MANIFESTS = (process.env.WEBAITEX_AGY_MANIFESTS || 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests').replace(/\/$/, '');
+/** This server's platform as Antigravity's manifests name it (darwin_arm64, linux_amd64, windows_amd64, …). */
+export const agyPlatform = (platform = process.platform, arch = process.arch) => `${platform === 'win32' ? 'windows' : platform}_${arch === 'x64' ? 'amd64' : arch}`;
 export const CLIS = {
   codex: { name: 'Codex', pkg: '@openai/codex', path: () => loadConfig().codexPath || 'codex', command: 'npm install -g @openai/codex@latest' },
   claude: { name: 'Claude Code', pkg: '@anthropic-ai/claude-code', path: () => loadConfig().claudePath || 'claude', command: 'claude update' },
+  antigravity: { name: 'Antigravity', manifest: () => `${AGY_MANIFESTS}/${agyPlatform()}.json`, path: () => loadConfig().antigravityPath || 'agy', command: 'agy update' },
 };
 const FILE = path.join(CONFIG_DIR, 'updates.json');
 
@@ -56,7 +62,7 @@ export async function checkCli(agent, { fetchImpl = globalThis.fetch, timeoutMs 
   const c = CLIS[agent];
   if (!c) return { ok: false, error: 'unknown agent' };
   try {
-    const res = await fetchImpl(`${REGISTRY}/${c.pkg.replace('/', '%2F')}/latest`, { headers: { accept: 'application/json', 'user-agent': 'WebAiTeX' }, credentials: 'omit', signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetchImpl(c.manifest ? c.manifest() : `${REGISTRY}/${c.pkg.replace('/', '%2F')}/latest`, { headers: { accept: 'application/json', 'user-agent': 'WebAiTeX' }, credentials: 'omit', signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const j = await res.json();
     const m = /^(\d+\.\d+\.\d+)$/.exec(String((j && j.version) || ''));

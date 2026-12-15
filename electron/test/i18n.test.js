@@ -25,7 +25,7 @@ test('every language has every string, with the same placeholders', () => {
 });
 
 test('locale tags map to WebAiTeX languages', () => {
-  const cases = { en: 'en', 'en-US': 'en', 'en_GB': 'en', zh: 'zh', 'zh-CN': 'zh', 'zh-Hans': 'zh', 'zh-SG': 'zh', 'zh-TW': 'zh-Hant', 'zh-HK': 'zh-Hant', 'zh-Hant': 'zh-Hant', 'zh-Hant-TW': 'zh-Hant', 'ja-JP': 'ja', 'fr-CA': 'fr', 'de-AT': 'de', 'es-ES': null, '': null, undefined: null };
+  const cases = { en: 'en', 'en-US': 'en', 'en_GB': 'en', zh: 'zh', 'zh-CN': 'zh', 'zh-Hans': 'zh', 'zh-SG': 'zh', 'zh-TW': 'zh-Hant', 'zh-HK': 'zh-Hant', 'zh-Hant': 'zh-Hant', 'zh-Hant-TW': 'zh-Hant', 'ja-JP': 'ja', 'fr-CA': 'fr', 'de-AT': 'de', ru: 'ru', 'ru-RU': 'ru', 'es-ES': null, '': null, undefined: null };
   for (const [tag, want] of Object.entries(cases)) assert.equal(normalizeLanguage(tag === 'undefined' ? undefined : tag), want, tag);
   assert.equal(pickLanguage(['es-ES', 'de-DE', 'fr']), 'de');
   assert.equal(pickLanguage(['es-ES']), 'en');
@@ -36,4 +36,5 @@ test('translate fills placeholders and falls back to English', () => {
   assert.equal(translate('fr', 'quit', { app: 'WebAiTeX' }), 'Quitter WebAiTeX');
   assert.equal(translate('xx', 'quit', { app: 'A' }), 'Quit A');
   assert.equal(translate('de', 'no-such-key'), 'no-such-key');
+  assert.equal(translate('ru', 'quit', { app: 'WebAiTeX' }), 'Завершить WebAiTeX');
 });

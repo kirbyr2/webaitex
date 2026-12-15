@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
-import { t, fmtOpened } from '../i18n.js';
+import { t, fmtOpened, uiLocale } from '../i18n.js';
 import { resetRepoState, copyText, errorToast } from '../actions.js';
 import { pathsText } from '../copypath.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
@@ -59,7 +59,7 @@ export function RecentPanel() {
             <button class="hb-recent-open" {...hint(`${r}\n${clickTip(t('open the workbench'), t('open the repository menu'), t('open it in a new window'))}`)} {...openGesture(r)}>
               <IconRepo size={16} /><span class="tree-name">{r.split('/').pop()}</span>
             </button>
-            <span class="muted small recent-time" data-recent-time title={opened[r] ? new Date(opened[r]).toLocaleString() : ''}>{fmtOpened(opened[r])}</span>
+            <span class="muted small recent-time" data-recent-time title={opened[r] ? new Date(opened[r]).toLocaleString(uiLocale()) : ''}>{fmtOpened(opened[r])}</span>
             <button class="btn icon tiny" data-action="recent-more" aria-label={t('More actions for {n}', { n: r.split('/').pop() })} onClick={(ev) => { ev.stopPropagation(); recentMenu(ev, r); }}><IconMore size={15} /></button>
           </div>
         ))}

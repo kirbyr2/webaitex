@@ -14,10 +14,11 @@ test('the visible agents in sidebar order, a hidden one left out', () => {
   assert.deepEqual(visibleAgents(['files', 'search']), []);
 });
 
-test('Settings lists both agents, in sidebar order, a hidden one last', () => {
-  assert.deepEqual(allAgentsOrdered(['files', 'claude', 'codex']), ['claude', 'codex']);
-  assert.deepEqual(allAgentsOrdered(['files', 'codex']), ['codex', 'claude']);
-  assert.deepEqual(allAgentsOrdered(['files', 'claude']), ['claude', 'codex']);
+test('Settings lists every agent, in sidebar order, hidden ones last', () => {
+  assert.deepEqual(allAgentsOrdered(['files', 'claude', 'codex']), ['claude', 'codex', 'antigravity']);
+  assert.deepEqual(allAgentsOrdered(['files', 'codex']), ['codex', 'claude', 'antigravity']);
+  assert.deepEqual(allAgentsOrdered(['files', 'antigravity', 'claude']), ['antigravity', 'claude', 'codex']);
+  assert.deepEqual(allAgentsOrdered(undefined), ['codex', 'claude', 'antigravity']);
   assert.match(src('components/Settings.jsx'), /allAgentsOrdered\(/);
 });
 

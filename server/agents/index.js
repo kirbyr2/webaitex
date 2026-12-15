@@ -1,18 +1,23 @@
-// Agent service: live sessions for Codex and Claude Code, model lists,
+// Agent service: live sessions for Codex, Claude Code and Antigravity, model lists,
 // native history and rounds of edits for the review workflow.
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import * as claude from './claude.js';
 import * as codex from './codex.js';
 import { codexServer } from './codex.js';
+import * as antigravity from './antigravity.js';
+import { AGENT_IDS } from '../../shared/activity.js';
+import { FEATURES } from '../../shared/agentfeatures.js';
 
-export const AGENTS = ['codex', 'claude'];
+export { FEATURES };
+
+export const AGENTS = AGENT_IDS;
 
 class AgentService extends EventEmitter {
   constructor() {
     super();
     this.sessions = new Map(); // key -> { session, repo, agent, task }
-    this.models = { claude: claude.cachedModels(), codex: { models: [], fetchedAt: 0 } };
+    this.models = { claude: claude.cachedModels(), codex: { models: [], fetchedAt: 0 }, antigravity: antigravity.shared.models };
     this.permissionModes = { claude: [], codex: ['untrusted', 'on-request', 'never'] };
     // Close idle native processes; a later message resumes the session from history.
     this.reaper = setInterval(() => this.reapIdle(), 60_000);
@@ -42,6 +47,9 @@ class AgentService extends EventEmitter {
     if (!agent || agent === 'codex') {
       this.models.codex = await codexServer.fetchModels();
     }
+    if (!agent || agent === 'antigravity') {
+      this.models.antigravity = await antigravity.shared.fetchModels();
+    }
     this.emit('models', this.capabilities());
     return this.capabilities();
   }
@@ -55,6 +63,7 @@ class AgentService extends EventEmitter {
    */
   async reloadCli(agent) {
     if (agent === 'codex') await codexServer.stop();
+    if (agent === 'antigravity') await antigravity.shared.stop();
     for (const [k, e] of this.sessions) {
       if (e.agent !== agent) continue;
       const busy = e.session.running || e.session.goalActive || (e.session.pendingApproval && e.session.pendingApproval());
@@ -85,12 +94,22 @@ class AgentService extends EventEmitter {
         nativeDefaults: this.models.codex.nativeDefaults || null,
         permissionModes: this.permissionModes.codex, workModes: ['default', 'plan'], plan: true, goal: true,
       },
+      antigravity: {
+        models: this.models.antigravity.models || [], error: this.models.antigravity.error || null, fetchedAt: this.models.antigravity.fetchedAt,
+        nativeDefaults: this.models.antigravity.nativeDefaults || null,
+        nativePermissionMode: (this.models.antigravity.nativeDefaults || {}).permissionMode || null,
+        permissionModes: this.models.antigravity.modes || [], modeNames: this.models.antigravity.modeNames || {},
+        plan: (this.models.antigravity.modes || []).includes('plan'), goal: false,
+      },
     };
   }
 
   async authStatus() {
-    const [c, x] = await Promise.all([claude.authStatus(), codexServer.authStatus()]);
-    return { claude: { ...c, signInCommand: 'claude auth login' }, codex: { ...x, signInCommand: 'codex login --device-auth' } };
+    const [c, x, g] = await Promise.all([claude.authStatus(), codexServer.authStatus(), antigravity.authStatus()]);
+    return {
+      claude: { ...c, signInCommand: 'claude auth login' }, codex: { ...x, signInCommand: 'codex login --device-auth' },
+      antigravity: { ...g, signInCommand: antigravity.SIGN_IN_COMMAND, installCommand: antigravity.INSTALL_COMMAND },
+    };
   }
 
   key(agent, id) { return `${agent}:${id}`; }
@@ -101,7 +120,7 @@ class AgentService extends EventEmitter {
       const s = this.sessions.get(this.key(agent, id));
       if (s) { s.lastActive = Date.now(); if (settings) s.session.applySettings(settings); return s; }
     }
-    const Cls = agent === 'claude' ? claude.ClaudeSession : codex.CodexSession;
+    const Cls = agent === 'claude' ? claude.ClaudeSession : agent === 'antigravity' ? antigravity.AntigravitySession : codex.CodexSession;
     return this.adopt(agent, repo, new Cls({ repo, sessionId: id || null, settings: settings || {} }));
   }
 
@@ -205,6 +224,7 @@ class AgentService extends EventEmitter {
    * 'send' (rewound; the submission alone can be retried).
    */
   async rewindSend({ agent, repo, sessionId, target, parts, settings, onStart, clientTaskId }) {
+    if (!FEATURES[agent] || !FEATURES[agent].rewind) throw new Error('This agent cannot rewrite a conversation');
     if (!sessionId) throw new Error('The conversation has not started yet');
     return this.serial(agent, sessionId, async () => {
       const entry = this.getSession(agent, repo, sessionId, settings);
@@ -227,6 +247,7 @@ class AgentService extends EventEmitter {
    * conversation's first message starts it (--fork-session).
    */
   async branch({ agent, repo, sessionId, at }) {
+    if (!FEATURES[agent] || !FEATURES[agent].branch) throw new Error('This agent cannot branch a conversation');
     if (!sessionId || !at) throw new Error('This reply has no native id; reload the conversation and try again');
     if (agent === 'codex') {
       // The fork runs on the branch's own app-server (the original's may be
@@ -268,6 +289,7 @@ class AgentService extends EventEmitter {
    * like any other, see the send route.
    */
   async goalAction({ agent, repo, sessionId, action, objective, settings }) {
+    if (!FEATURES[agent] || !FEATURES[agent].goal) throw new Error('This agent has no goals');
     if (agent === 'codex') {
       if (!sessionId && action !== 'set') throw new Error('No goal is set in this conversation');
       const entry = this.getSession(agent, repo, sessionId, settings);
@@ -283,6 +305,7 @@ class AgentService extends EventEmitter {
 
   /** Native compaction of a conversation (update28): Codex thread/compact/start, Claude Code /compact. */
   async compact({ agent, repo, sessionId, settings }) {
+    if (!FEATURES[agent] || !FEATURES[agent].compact) throw new Error('This agent cannot compact a conversation');
     if (!sessionId) throw new Error('This conversation has no messages yet');
     const entry = this.getSession(agent, repo, sessionId, settings);
     entry.lastActive = Date.now();
@@ -303,7 +326,7 @@ class AgentService extends EventEmitter {
    * state, else Codex's thread/goal/get or Claude Code's transcript.
    */
   async goalState(agent, sessionId) {
-    if (!sessionId) return null;
+    if (!sessionId || !FEATURES[agent] || !FEATURES[agent].goal) return null;
     const e = this.find(agent, sessionId);
     if (e && e.goal !== undefined) return e.goal;
     if (agent === 'codex') {
@@ -365,11 +388,12 @@ class AgentService extends EventEmitter {
 
   async listSessions(agent, repo) {
     if (agent === 'claude') return { sessions: await claude.listSessions(repo) };
+    if (agent === 'antigravity') return antigravity.listSessions(repo);
     return codex.listSessions(repo);
   }
 
   async readSession(agent, id) {
-    const r = agent === 'claude' ? await claude.readSession(id) : await codex.readSession(id);
+    const r = agent === 'claude' ? await claude.readSession(id) : agent === 'antigravity' ? await antigravity.readSession(id, (this.find(agent, id) || {}).repo || null) : await codex.readSession(id);
     // Automatic answers of the live session: the chat shows them after a reload too.
     const e = this.find(agent, id);
     if (e && e.session.autoLog && e.session.autoLog.length && r) r.autoNotes = e.session.autoLog;
@@ -379,6 +403,7 @@ class AgentService extends EventEmitter {
 
   shutdown() {
     for (const e of this.sessions.values()) e.session.close();
+    antigravity.shared.stop().catch(() => {});
   }
 }
 

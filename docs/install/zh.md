@@ -1,6 +1,6 @@
 # 安装 WebAiTeX
 
-[English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md)
+[English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 WebAiTeX 由两部分组成：你下载的**桌面应用**，以及完成实际工作（编译、智能体、终端）的**服务器**。服务器可以运行在你的电脑上、VPS 上，或两者都有；应用保存一个服务器列表，并在各自的窗口中打开每台服务器。浏览器也可以使用服务器。
 
@@ -118,7 +118,7 @@ Install a WebAiTeX server on this computer for the WebAiTeX desktop app, followi
 - **macOS：**命令行工具（`xcode-select --install`）、[Node.js](https://nodejs.org/)（例如 `brew install node`）以及 TeX（[MacTeX](https://tug.org/mactex/) 或 [TinyTeX](https://yihui.org/tinytex/)）。
 - **Linux：**Git、Python 3、Node.js（当前 LTS 版本，例如通过 [nvm](https://github.com/nvm-sh/nvm) 安装）、带 `latexmk` 的 TeX Live，以及可选的 bubblewrap。
 - **Windows：**WSL 2 和 Ubuntu（在管理员 PowerShell 中运行 `wsl --install -d Ubuntu`），并设为默认发行版；然后**在 WSL 中**按 Linux 的方式安装其余部分。
-- 各平台可选：AI 命令行工具 [Claude Code](https://docs.anthropic.com/en/docs/claude-code) 和 [Codex](https://github.com/openai/codex)，在终端中登录一次。
+- 各平台可选：AI 命令行工具 [Claude Code](https://docs.anthropic.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex) 和 [Antigravity](https://antigravity.google/) (`curl -fsSL https://antigravity.google/cli/install.sh | bash`)，在终端中登录一次。
 
 Node.js 必须满足 WebAiTeX `package.json` 中 `engines` 的版本要求，并且新的登录 shell 能找到它：应用使用你的登录 shell 的 `PATH` 启动服务器。
 

@@ -1,24 +1,28 @@
 // The chat's navigation rail (update31). It floats just outside the sidebar's
 // edge facing the document area (left of it when the sidebar is on the right;
-// inside the chat at its right edge when the document area is hidden), as
-// tall as the chat history, clear of the chat and of the resize handle; its
+// inside the chat at its right edge when the document area is hidden), from
+// the chat history's top down to the window's bottom (to the chat history's
+// bottom inside the chat), clear of the chat and of the resize handle; its
 // preview opens toward the document area. It appears collapsed (only the
 // Expand button at its top); expanded it shows the conversation by prompt,
-// each turn's stretch as long as its messages. Hovering previews the turn
-// under the pointer (↑ ↓ step, Enter jumps); a click jumps to its prompt;
-// press and drag scrubs the chat (a turn not loaded yet loads once the
-// pointer rests on it, or on release). A line marks the reading position.
+// every prompt the same length. Hovering previews the turn under the pointer
+// (↑ ↓ step, Enter jumps). Pressing lists every prompt's first line beside
+// the rail (update33); releasing without moving jumps to the pressed prompt,
+// dragging scrubs the chat (a turn not loaded yet loads once the pointer
+// rests on it, or on release). A line marks the reading position.
 // Dense rails get step arrows.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { t, fmtOpened } from '../i18n.js';
-import { turnLayout, turnAt, railMarks, isDense, positionOf, REST_MS } from '../chatrail.js';
+import { turnLayout, turnAt, railMarks, isDense, positionOf, labelledTurns, REST_MS } from '../chatrail.js';
 import { IconOutline } from './icons.jsx';
 
 const W = 22; // the rail's width
 const GAP = 4; // from the sidebar's edge (clear of its resize handle)
+const EDGE = 6; // the margin at the top and the bottom
 const BTN = 26; // the Expand / Collapse button
 const ARROW = 18; // a step arrow
+const COLUMN_W = 220; // the prompt lines while pressing (update33)
 const HOLD_MS = 400; // holding a step arrow: the first repeat
 const REPEAT_MS = 160;
 
@@ -43,12 +47,13 @@ function placeOf(list) {
   if (!wb || !side) return null;
   const c = wb.classList;
   if (c.contains('sidebar-auto') && !c.contains('sidebar-peek')) return null;
-  const top = r.top + 6;
-  const height = r.height - 12;
+  const top = r.top + EDGE;
   if (c.contains('doc-hidden') && !c.contains('sidebar-auto')) {
     const bar = list.offsetWidth - list.clientWidth;
-    return { x: r.right - bar - W - 4, top, height, toward: 'left' };
+    return { x: r.right - bar - W - 4, top, height: r.height - 2 * EDGE, toward: 'left' };
   }
+  // Over the document area it reaches down to the window's bottom (update33), clear of the prompt box.
+  const height = window.innerHeight - EDGE - top;
   const s = side.getBoundingClientRect();
   if (c.contains('swapped')) return { x: s.left - GAP - W, top, height, toward: 'left' };
   return { x: s.right + GAP, top, height, toward: 'right' };
@@ -63,6 +68,8 @@ function placeOf(list) {
 export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading, isLoaded, onGo, onDrag }) {
   const [place, setPlace] = useState(null);
   const [preview, setPreview] = useState(null); // { i, y } the turn previewed and where
+  const [column, setColumn] = useState(null); // pressing (update33): 'on', then 'leaving' while it fades
+  const columnT = useRef(0);
   const drag = useRef(null);
   const hold = useRef(null);
   const leaveT = useRef(0);
@@ -103,7 +110,7 @@ export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading,
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
   }, [preview && preview.i, n, px]);
-  useEffect(() => () => { clearTimeout(hold.current && hold.current.timer); clearTimeout(leaveT.current); if (drag.current) clearTimeout(drag.current.rest); }, []);
+  useEffect(() => () => { clearTimeout(hold.current && hold.current.timer); clearTimeout(leaveT.current); clearTimeout(columnT.current); if (drag.current) clearTimeout(drag.current.rest); }, []);
   if (!place || !n) return null;
 
   const yIn = (e) => {
@@ -130,6 +137,7 @@ export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading,
     }
     const r = trackRef.current && trackRef.current.getBoundingClientRect();
     if (!r || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) setPreview(null);
+    setColumn('leaving'); clearTimeout(columnT.current); columnT.current = setTimeout(() => setColumn(null), 160);
     onDrag(false);
   };
   const track = {
@@ -140,6 +148,8 @@ export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading,
       const y = yIn(e);
       const i = turnAt(y, layout);
       drag.current = { startY: e.clientY, moved: false, target: i, shown: -1, rest: 0 };
+      clearTimeout(columnT.current);
+      setColumn('on');
       onDrag(true);
       show(i, y);
     },
@@ -195,7 +205,8 @@ export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading,
 
   const marks = expanded ? railMarks(layout) : [];
   const p = preview && expanded && turns[preview.i] ? preview : null;
-  const e = p ? turns[p.i] : null;
+  // While pressing, the column of prompt lines stands in for the single preview.
+  const e = p && !column ? turns[p.i] : null;
   const trackTop = BTN + (dense ? ARROW : 0);
   const previewTop = p ? place.top + trackTop + p.y : 0;
   const side = place.toward === 'right' ? { left: `${place.x + W + 6}px` } : { right: `${window.innerWidth - place.x + 6}px` };
@@ -219,6 +230,23 @@ export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading,
         </div>
       )}
       {expanded && dense && arrow(1)}
+      {column && expanded && (() => {
+        // Every prompt's first line beside its mark, on the document side; narrower when that side is short.
+        const room = place.toward === 'right' ? window.innerWidth - (place.x + W + 6) - 6 : place.x - 6 - 6;
+        const width = Math.max(60, Math.min(COLUMN_W, room));
+        const pointed = p ? p.i : -1;
+        const pos0 = place.toward === 'right' ? { left: `${place.x + W + 6}px` } : { left: `${place.x - 6 - width}px` };
+        return (
+          <div class={`chat-rail-column toward-${place.toward}${column === 'leaving' ? ' leaving' : ''}`} data-rail-column aria-hidden="true"
+            style={{ ...pos0, width: `${width}px`, top: `${place.top + trackTop}px`, height: `${px}px` }}>
+            {labelledTurns(n, px, pointed).map((i) => (
+              <span key={i} class={`chat-rail-line${i === pointed ? ' on' : ''}`} data-rail-line={i} style={{ top: `${layout[i].top + 1}px` }}>
+                {String(turns[i].text || '…').split('\n')[0]}
+              </span>
+            ))}
+          </div>
+        );
+      })()}
       {e && (
         <button type="button" class={`chat-rail-preview toward-${place.toward}`} data-rail-preview={p.i}
           style={{ ...side, top: `${Math.max(8, Math.min(window.innerHeight - 8, previewTop))}px` }}

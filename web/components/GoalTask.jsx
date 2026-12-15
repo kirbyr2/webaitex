@@ -13,7 +13,7 @@
 //  - the ongoing-task notice shown after five minutes of active work.
 import { useEffect, useState } from 'preact/hooks';
 import { useStore, getState, setState } from '../store.js';
-import { t } from '../i18n.js';
+import { t, uiLocale } from '../i18n.js';
 import {
   chatKey, currentConversation, goalAction, setGoalMessage, refreshGoal, promptText, confirmDialog, taskOf, taskActiveMs, updateTask, dismissTaskNotice, openTaskSettings,
 } from '../actions.js';
@@ -37,7 +37,7 @@ export function fmtElapsed(ms) {
 }
 const minutesLabel = (m) => (m % 60 === 0 ? t('{n} h', { n: m / 60 }) : t('{n} min', { n: m }));
 const durationLabel = (ms) => fmtElapsed(ms).replace(/^(\d+):(\d\d):\d\d$/, (_, h, m) => (Number(m) ? `${h} h ${Number(m)} min` : `${h} h`)).replace(/^(\d+):\d\d$/, (_, m) => `${m} min`);
-const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const clock = (at) => new Date(at).toLocaleTimeString(uiLocale(), { hour: '2-digit', minute: '2-digit' });
 
 /** Ticks once a second while mounted (live elapsed times). */
 function useTick(on = true) {
@@ -54,7 +54,7 @@ export function goalStatusLabel(goal) {
   return (goal.agent === 'claude' ? claude : codex)[goal.status] || goal.status;
 }
 
-const fmtTokens = (n) => (n == null ? '—' : Number(n).toLocaleString());
+const fmtTokens = (n) => (n == null ? '—' : Number(n).toLocaleString(uiLocale()));
 
 /** The Goal menu's rows: the Goal checkbox, what the native record says, then the agent's operations. */
 function goalItems(agent, sessionId) {

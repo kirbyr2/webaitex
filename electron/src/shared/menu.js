@@ -26,7 +26,7 @@ const FIXED_KEYS = { save: 'Mod+S', find: 'Mod+F', print: 'Mod+P' };
 /** View → Appearance: Electron's nativeTheme.themeSource values, like Chrome's Mode. */
 const APPEARANCES = ['system', 'light', 'dark'];
 /** View → Language: System default, then each language in its own name (web/i18n.js has the same list). */
-const LANGUAGE_NAMES = { en: 'English', zh: '简体中文', 'zh-Hant': '繁體中文', ja: '日本語', fr: 'Français', de: 'Deutsch' };
+const LANGUAGE_NAMES = { en: 'English', zh: '简体中文', 'zh-Hant': '繁體中文', ja: '日本語', fr: 'Français', de: 'Deutsch', ru: 'Русский' };
 
 /**
  * A WebAiTeX key string ('Mod+Ctrl+J'; Mod = Command on macOS, Ctrl elsewhere;

@@ -9,7 +9,7 @@
 ;   - the webaitex:// link handler for the current user, as the app's File menu
 ;     integration writes it (src/shared/integration.js; WebAiTeXApp names its owner);
 ;   - uninstalling (not updating) removes the desktop shortcut.
-; Strings in WebAiTeX's six languages (installer.mjs's INSTALLER_LANGUAGES).
+; Strings in WebAiTeX's seven languages (installer.mjs's INSTALLER_LANGUAGES).
 
 !ifndef BUILD_UNINSTALLER
   Var webaitexDesktopShortcut ; "1": create it
@@ -48,6 +48,11 @@
     LangString webaitexDesktopShortcut ${LANG_GERMAN} "Desktopverknüpfung erstellen"
     LangString webaitexStartMenuNote ${LANG_GERMAN} "WebAiTeX wird immer zum Startmenü hinzugefügt: Windows-Benachrichtigungen brauchen es."
     LangString webaitexNotWritable ${LANG_GERMAN} "In diesen Ordner können Sie ohne Administratorrechte nicht schreiben, und WebAiTeX wird ohne sie installiert. Wählen Sie einen anderen Ordner."
+    LangString webaitexShortcutsTitle ${LANG_RUSSIAN} "Ярлыки"
+    LangString webaitexShortcutsSubtitle ${LANG_RUSSIAN} "Выберите, откуда можно запускать WebAiTeX."
+    LangString webaitexDesktopShortcut ${LANG_RUSSIAN} "Создать ярлык на рабочем столе"
+    LangString webaitexStartMenuNote ${LANG_RUSSIAN} "WebAiTeX всегда добавляется в меню «Пуск»: это нужно для уведомлений Windows."
+    LangString webaitexNotWritable ${LANG_RUSSIAN} "В эту папку нельзя записывать без прав администратора, а WebAiTeX устанавливается без них. Выберите другую папку."
   !endif
 !macroend
 

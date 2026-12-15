@@ -16,7 +16,7 @@ import { t, withLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { newViewPrefs, newTabView, KEY_SET } from './prefs.js';
-import { visibleActivities, visibleAgents, activityLayout } from '../shared/activity.js';
+import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
 import { sendQueues, sendButtonState, holdLineState, btwAvailable } from './sendstate.js';
@@ -1746,7 +1746,7 @@ export function convTabRow(s, agent) {
 }
 
 /** The agent whose panel is shown (the conversation tab shortcuts act on it), or null. */
-const shownAgent = (s = getState()) => (s.activity === 'claude' || s.activity === 'codex' ? s.activity : null);
+const shownAgent = (s = getState()) => (AGENT_IDS.includes(s.activity) ? s.activity : null);
 
 /** Previous / next conversation tab of the shown agent panel, wrapping around at the ends (update29). */
 export function stepConversationTab(dir, agent = shownAgent()) {
@@ -1927,20 +1927,35 @@ export async function jumpToLatest(agent, sessionId) {
 }
 
 // ---------------------------------------------------------------------------
-// Context reminders (update28): the agent's own context usage; above the
-// agent's threshold (Settings → Agents, default 80%) a reminder offers
-// Compact now or Remind me after N more messages (counting the user's
-// messages in this conversation). At or below the threshold the count clears.
+// Context reminders (update28, update34): the agent's own context usage.
+// Above the threshold in force — this conversation's Remind me at X%, else
+// the agent's threshold in Settings → Agents (default 80%) — a reminder
+// offers Compact now or Remind me at X%. Compact conversation… in the Send
+// menu opens the same panel at any time, with Close as well (ctxPanel).
+// One rule per conversation (ctxRemind): a new choice replaces it, and a
+// compaction ends it (ours, or the agent's own: the usage drops below where
+// it was chosen).
 
 export const contextThreshold = (agent, s = getState()) => {
   const v = ((s.settings || {}).contextReminder || {})[agent];
   return Number.isFinite(v) && v >= 1 && v <= 100 ? v : 80;
 };
 
+/** The reminder threshold in force for this conversation. */
+export const contextThresholdFor = (agent, chat, s = getState()) => (chat && chat.ctxRemind ? chat.ctxRemind.at : contextThreshold(agent, s));
+
+/** Remind me at's default: the Settings threshold or the usage + 5, whichever is higher (at most 100). */
+export function contextRemindDefault(agent, chat, s = getState()) {
+  const p = chat && chat.context ? chat.context.percent : null;
+  return Math.min(100, Math.max(contextThreshold(agent, s), p == null ? 0 : Math.ceil(p + 5)));
+}
+
 function setChatContext(key, agent, context) {
   if (!context || !(context.max > 0)) return;
-  const below = context.percent <= contextThreshold(agent);
-  updateIn('chats', key, (cur) => ({ ...(cur || {}), context, ...(below ? { ctxSnooze: null } : {}) }));
+  updateIn('chats', key, (cur) => {
+    const r = cur && cur.ctxRemind;
+    return { ...(cur || {}), context, ...(r && context.percent < r.from - 5 ? { ctxRemind: null } : {}) };
+  });
 }
 
 /** The context usage a live conversation last reported (none: no reminder). */
@@ -1952,17 +1967,21 @@ export async function refreshChatContext(agent, sessionId) {
   } catch { /* unavailable */ }
 }
 
-/** Whether the reminder shows now. */
+/** Whether the reminder shows by itself now. */
 export function contextReminderDue(agent, chat, s = getState()) {
   const c = chat && chat.context;
-  if (!c || !(c.percent > contextThreshold(agent, s)) || chat.compacting) return false;
-  const z = chat.ctxSnooze;
-  return !(z && ((chat.sentCount || 0) - z.at) < z.n);
+  return !!(c && !chat.compacting && c.percent > contextThresholdFor(agent, chat, s));
 }
 
-/** Remind me after N more messages. */
-export function snoozeContextReminder(agent, sessionId, n) {
-  updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), ctxSnooze: { at: (c && c.sentCount) || 0, n } }));
+/** Compact conversation… (the Send menu): the reminder's panel, opened or closed. */
+export function openContextPanel(agent, sessionId, open = true) {
+  updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), ctxPanel: open }));
+  if (open) refreshChatContext(agent, sessionId);
+}
+
+/** Remind me at X%: this conversation's reminder appears once its usage passes X% (replacing an earlier choice). */
+export function remindContextAt(agent, sessionId, at) {
+  updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), ctxPanel: false, ctxRemind: { at, from: (c && c.context && c.context.percent) || 0 } }));
 }
 
 /** Compact now: the agent's native compaction of this conversation; usage is reported again after it. */
@@ -1972,7 +1991,7 @@ export async function compactConversation(agent, sessionId) {
   updateIn('chats', key, (c) => ({ ...(c || {}), compacting: true, compactError: null }));
   try {
     const r = await api.post('/api/agents/compact', { agent, sessionId, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, settings: agentSettingsFor(agent, sessionId) });
-    updateIn('chats', key, (c) => ({ ...(c || {}), compacting: false }));
+    updateIn('chats', key, (c) => ({ ...(c || {}), compacting: false, ctxPanel: false, ctxRemind: null }));
     if (r.context) setChatContext(key, agent, r.context);
     toast(t('Conversation compacted'), 'success');
     // The record gains the compaction; earlier messages stay readable.
@@ -2175,7 +2194,8 @@ function onAgentEvent(msg) {
       setChatContext(key, msg.agent, msg.context);
       break;
     case 'compacting':
-      updateIn('chats', key, (cur) => ({ ...(cur || {}), compacting: !!msg.active }));
+      // A compaction ends the conversation's Remind me at rule.
+      updateIn('chats', key, (cur) => ({ ...(cur || {}), compacting: !!msg.active, ...(msg.active ? { ctxRemind: null } : {}) }));
       if (msg.context) setChatContext(key, msg.agent, msg.context);
       break;
     case 'turn_started':
@@ -2351,13 +2371,13 @@ export function openNoteAgent() {
  */
 export function noteRecipient(s = getState()) {
   const vis = visibleActivities(activityLayout(s));
-  if ((s.activity === 'codex' || s.activity === 'claude') && vis.includes(s.activity)) return s.activity;
+  if (AGENT_IDS.includes(s.activity) && vis.includes(s.activity)) return s.activity;
   return firstVisibleAgent(s);
 }
 
 /** The agent a PDF Note's Send goes to: the open agent panel, else the last one used. */
 export function targetAgent(s = getState()) {
-  return s.activity === 'codex' || s.activity === 'claude' ? s.activity : (s.lastAgent || 'claude');
+  return AGENT_IDS.includes(s.activity) ? s.activity : (s.lastAgent || 'claude');
 }
 
 /** The message of a draft as the chat shows it while it is being sent: its Markdown and image URLs. */
@@ -2610,7 +2630,7 @@ export async function steerQueued(agent, key, id) {
 // ---------------------------------------------------------------------------
 // Rewriting sent messages (pencil), Retry, Branch conversation, /btw.
 
-const nativeUserId = (agent, m) => (agent === 'codex' ? (m.turnId ? { turnId: m.turnId } : null) : (m.id && /^[0-9a-f-]{36}$/i.test(m.id) ? { messageUuid: m.id } : null));
+const nativeUserId = (agent, m) => (agent === 'antigravity' ? null : agent === 'codex' ? (m.turnId ? { turnId: m.turnId } : null) : (m.id && /^[0-9a-f-]{36}$/i.test(m.id) ? { messageUuid: m.id } : null));
 
 /** A sent user message with its native target id, read from native history when the live view lacks it. */
 async function nativeMessage(agent, sessionId, msg) {

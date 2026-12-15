@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// A stand-in for `codex app-server` (JSON-RPC over stdio) for the demo
+// recordings (scripts/demo-gifs.mjs): one signed-in account, one model, and
+// threads kept as JSON files in $FAKE_CODEX_DIR, so a thread survives the
+// app-server being stopped between turns, as WebAiTeX does. Each turn streams
+// a reply: the next entry of the JSON list in $FAKE_CODEX_SCRIPT
+// ({ text, pause: ms between words }), else "Codex reply to: <message>".
+// `--version` prints a version. Anything else it doesn't know is an error.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+
+const args = process.argv.slice(2);
+if (args.includes('--version')) { process.stdout.write('codex-cli 0.99.0\n'); process.exit(0); }
+if (args[0] !== 'app-server') { process.stderr.write('fake-codex: only app-server\n'); process.exit(2); }
+
+const DIR = process.env.FAKE_CODEX_DIR || path.join(process.cwd(), '.fake-codex');
+fs.mkdirSync(DIR, { recursive: true });
+const MODEL = 'gpt-5.5';
+const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+const notify = (method, params) => out({ jsonrpc: '2.0', method, params });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const now = () => Math.floor(Date.now() / 1000);
+const file = (id) => path.join(DIR, `${id.replace(/[^\w-]/g, '')}.json`);
+const load = (id) => { try { return JSON.parse(fs.readFileSync(file(id), 'utf8')); } catch { return null; } };
+const save = (t) => fs.writeFileSync(file(t.id), JSON.stringify(t));
+let seq = 0;
+const newId = (p) => `${p}-${Date.now().toString(36)}-${(seq++).toString(36)}-${process.pid}`;
+
+/** The next scripted reply, if any. */
+function nextScript() {
+  const f = process.env.FAKE_CODEX_SCRIPT;
+  if (!f) return null;
+  let list;
+  try { list = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; }
+  if (!Array.isArray(list) || !list.length) return null;
+  const s = list.shift();
+  fs.writeFileSync(f, JSON.stringify(list));
+  return s;
+}
+
+const running = new Map(); // threadId -> { turnId, interrupted }
+
+async function runTurn(t, turnId, text) {
+  const st = { turnId, interrupted: false };
+  running.set(t.id, st);
+  notify('turn/started', { threadId: t.id, turn: { id: turnId, status: 'inProgress' } });
+  const userItem = { type: 'userMessage', id: newId('u'), content: [{ type: 'text', text }] };
+  const script = nextScript() || { text: `Codex reply to: ${text.split('\n')[0]}` };
+  const reply = String(script.text);
+  const itemId = newId('a');
+  notify('item/started', { threadId: t.id, turnId, item: { type: 'agentMessage', id: itemId, text: '' } });
+  await wait(script.delay || 300);
+  let said = '';
+  for (const w of reply.split(/(?<= )/)) {
+    if (st.interrupted) break;
+    said += w;
+    notify('item/agentMessage/delta', { threadId: t.id, turnId, itemId, delta: w });
+    await wait(script.pause == null ? 40 : script.pause);
+  }
+  notify('item/completed', { threadId: t.id, turnId, item: { type: 'agentMessage', id: itemId, text: said } });
+  const status = st.interrupted ? 'interrupted' : 'completed';
+  t.turns.push({ id: turnId, startedAt: now(), status, items: [userItem, { type: 'agentMessage', id: itemId, text: said }] });
+  t.updatedAt = now();
+  if (!t.preview) t.preview = text.slice(0, 120);
+  save(t);
+  running.delete(t.id);
+  notify('turn/completed', { threadId: t.id, turn: { id: turnId, status } });
+}
+
+const threadInfo = (t) => ({ thread: { id: t.id, cwd: t.cwd, preview: t.preview || '' }, model: MODEL, reasoningEffort: 'medium', serviceTier: null, approvalPolicy: 'on-request' });
+const mustLoad = (id) => { const t = load(id || ''); if (!t) throw new Error(`thread not found: ${id}`); return t; };
+
+const handlers = {
+  initialize: () => ({ userAgent: 'fake-codex/0.99.0' }),
+  'account/read': () => ({ account: { type: 'chatgpt' }, requiresOpenaiAuth: true }),
+  'config/read': () => ({ config: {} }),
+  'model/list': () => ({ data: [{ id: MODEL, model: MODEL, displayName: 'GPT-5.5', description: 'Fake model', hidden: false, isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'medium', inputModalities: ['text', 'image'], serviceTiers: [] }], nextCursor: null }),
+  'thread/start': (p) => { const t = { id: newId('thread'), cwd: p.cwd, createdAt: now(), updatedAt: now(), preview: '', turns: [] }; save(t); return threadInfo(t); },
+  'thread/resume': (p) => threadInfo(mustLoad(p.threadId)),
+  'thread/read': (p) => { const t = mustLoad(p.threadId); return { thread: { id: t.id, cwd: t.cwd, model: MODEL, reasoningEffort: 'medium', turns: p.includeTurns ? t.turns : [] } }; },
+  'thread/list': (p) => {
+    const cwds = Array.isArray(p.cwd) ? p.cwd : p.cwd ? [p.cwd] : null;
+    const data = fs.readdirSync(DIR).filter((f) => f.endsWith('.json')).map((f) => load(f.slice(0, -5))).filter((t) => t && t.turns.length && (!cwds || cwds.includes(t.cwd)))
+      .sort((a, b) => b.updatedAt - a.updatedAt).map((t) => ({ id: t.id, name: null, preview: t.preview, cwd: t.cwd, createdAt: t.createdAt, updatedAt: t.updatedAt }));
+    return { data, nextCursor: null };
+  },
+  'thread/goal/get': () => ({ goal: null }),
+  'turn/start': (p) => {
+    const t = mustLoad(p.threadId);
+    const text = (p.input || []).filter((i) => i.type === 'text').map((i) => i.text).join('\n');
+    const turnId = newId('turn');
+    setImmediate(() => runTurn(t, turnId, text));
+    return { turn: { id: turnId, status: 'inProgress' } };
+  },
+  'turn/interrupt': (p) => { const st = running.get(p.threadId); if (st) st.interrupted = true; return {}; },
+};
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  let m;
+  try { m = JSON.parse(line); } catch { return; }
+  if (m.id == null || !m.method) return; // notifications (initialized) and responses
+  const h = handlers[m.method];
+  if (!h) { out({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `unknown method ${m.method}` } }); return; }
+  try { out({ jsonrpc: '2.0', id: m.id, result: h(m.params || {}) }); } catch (e) { out({ jsonrpc: '2.0', id: m.id, error: { code: -32600, message: e.message } }); }
+});
+rl.on('close', () => process.exit(0));

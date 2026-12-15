@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
-import { t, watchLanguage } from '../i18n.js';
+import { t, watchLanguage, uiLocale } from '../i18n.js';
 import { ReadOnlyDoc, zoomStep } from '../repository-browser/preview.jsx';
 import { PdfNavigation } from '../components/PdfNavigation.jsx';
 import { PdfViewer } from '../pdf/PdfViewer.jsx';
@@ -20,7 +20,7 @@ const STATUS_TEXT = {
   missing: 'The shared file no longer exists',
   invalid: 'This share link is invalid or no longer available',
 };
-const fmt = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' });
+const fmt = (ms) => new Date(ms).toLocaleString(uiLocale(), { dateStyle: 'long', timeStyle: 'short' });
 
 /** The downloads a file type offers (welcome page and reader alike). */
 function downloadsFor(info) {

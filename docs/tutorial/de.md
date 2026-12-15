@@ -1,6 +1,6 @@
 # WebAiTeX: Maus, Trackpad und Tastatur
 
-**Sprachen:** [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md)
+**Sprachen:** [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 Diese Anleitung beschreibt die **Standards der Installation**. Um die aktiven Belegungen anzusehen oder zu ändern, öffnen Sie **Einstellungen → Tastenkürzel und Gesten**. Diese Seite zeigt immer die aktuellen Belegungen; **Standardgesten wiederherstellen** stellt die hier beschriebenen wieder her.
 
@@ -89,7 +89,7 @@ Im Modus **Prüfen** listet **Weitere Änderungen** alle Änderungen der Runde a
 - **Notiz-Popups** haben keine Senden-Schaltflächen: **Enter** in einem Popup ist ein Zeilenumbruch. Wählen Sie **Text-Notiz** oder **Rechteck-Notiz** oder beginnen Sie eine Notiz in einem Dokument, öffnet sich der am weitesten links sichtbare Agent der Symbolleiste, sofern noch kein Agentenbereich offen ist; gesendet wird die Notiz aus dessen Eingabefeld links.
 - **Während ein Agent arbeitet:** **Senden** (oder Enter) reiht die Nachricht ein: Sie erscheint über dem Eingabefeld als **In Warteschlange**, und das Feld wird geleert. Ist die Antwort fertig, werden die eingereihten Nachrichten der Reihe nach gesendet, eine pro Runde. **Steuern** liefert eine eingereihte Nachricht sofort an die laufende Antwort, sodass der Agent sie beim Weiterarbeiten nutzen kann.
 - **Tasten im Eingabefeld:** **↑** im leeren Eingabefeld holt Ihre letzte Eingabe dieser Unterhaltung zum Bearbeiten zurück. Ein blass angezeigter Vorschlag für die nächste Nachricht wird nur mit **Tab** übernommen; ein Klick darauf setzt nur den Cursor, sodass Sie tippen oder einfügen können.
-- **Neues Repository mit einem Agenten:** Öffnen Sie Codex oder Claude Code im Bildschirm **Repositorys** oder über **Mit einem Agenten erstellen**, enthält das Eingabefeld eine bearbeitbare Anfrage mit den Vorlagen `.gitignore` und `.latexmkrc`. Gesendet wird erst, wenn Sie **Senden** drücken.
+- **Neues Repository mit einem Agenten:** Öffnen Sie Codex, Claude Code oder Antigravity im Bildschirm **Repositorys** oder über **Mit einem Agenten erstellen**, enthält das Eingabefeld eine bearbeitbare Anfrage mit den Vorlagen `.gitignore` und `.latexmkrc`. Gesendet wird erst, wenn Sie **Senden** drücken.
 - **Unterhaltungs-Tabs:** Offene Unterhaltungen sind Tabs oben im Agentenbereich; Doppelklick oder **F2** benennt um, ein Rechtsklick öffnet dasselbe Menü wie der Verlauf, und **＋** beginnt eine neue Unterhaltung, deren leere Seite den letzten Chatverlauf listet.
 - **Verlauf:** Klicken Sie auf der Seite einer neuen Unterhaltung mit rechts auf eine Zeile für **Anheften**, **Umbenennen**, **Terminal-Fortsetzungsbefehl kopieren**, **Zugehöriges Repository öffnen** oder **Unterhaltung ausblenden**. **Ausgeblendet** listet ausgeblendete Unterhaltungen mit **Wiederherstellen**.
 - **Datei herunterladen:** Rechtsklick im Dateibaum, dann **Auf das Gerät herunterladen**. Das **…**-Menü eines geöffneten Dokuments bietet **Quelltext herunterladen** und **PDF herunterladen**.

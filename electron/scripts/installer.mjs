@@ -31,7 +31,7 @@ const { APP_NAME, BUNDLE_ID, EXECUTABLE } = require('../src/shared/identity.js')
 const { fileName, platformOf } = require('../src/shared/releasefiles.js');
 
 /** WebAiTeX's languages (installer.nsh has its strings in each). */
-export const INSTALLER_LANGUAGES = ['en_US', 'zh_CN', 'zh_TW', 'ja_JP', 'fr_FR', 'de_DE'];
+export const INSTALLER_LANGUAGES = ['en_US', 'zh_CN', 'zh_TW', 'ja_JP', 'fr_FR', 'de_DE', 'ru_RU'];
 
 /** The Windows build of a Node arch (releasefiles.js's table), or an error. */
 function windowsBuild(arch) {

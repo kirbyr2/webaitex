@@ -1,11 +1,15 @@
 // Interface translations. English strings are the keys; other languages map
 // them to translations and fall back to English when a string is missing.
+// A translation that depends on a count (Russian's one / few / many) is an
+// object of plural forms (Intl.PluralRules categories), chosen by the count
+// in `vars` (its `var`, else n).
 import { getState, setState } from './store.js';
 import zh from './locales/zh.js';
 import ja from './locales/ja.js';
 import zhHant from './locales/zh-Hant.js';
 import fr from './locales/fr.js';
 import de from './locales/de.js';
+import ru from './locales/ru.js';
 
 /** The languages, each in its own language, in the order every language list shows them (after System default). */
 export const LANGUAGES = [
@@ -15,18 +19,28 @@ export const LANGUAGES = [
   { id: 'ja', label: '日本語' },
   { id: 'fr', label: 'Français' },
   { id: 'de', label: 'Deutsch' },
+  { id: 'ru', label: 'Русский' },
 ];
 
-const DICTS = { zh, ja, 'zh-Hant': zhHant, fr, de };
+const DICTS = { zh, ja, 'zh-Hant': zhHant, fr, de, ru };
 
 export function t(key, vars) {
   const lang = (getState().settings && getState().settings.language) || 'en';
   let s = (DICTS[lang] && DICTS[lang][key]) || key;
+  if (typeof s === 'object') s = pluralForm(s, vars, lang);
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
   return s;
 }
 
-const LOCALES = { en: 'en', zh: 'zh-CN', 'zh-Hant': 'zh-TW', ja: 'ja', fr: 'fr', de: 'de' };
+/** The plural form of a translation for the count in vars ({ var?, one, few, many, other }). */
+export function pluralForm(forms, vars, lang) {
+  const n = Number(vars ? vars[forms.var || 'n'] : NaN);
+  let cat = 'other';
+  try { cat = new Intl.PluralRules(LOCALES[lang] || lang || 'en').select(Number.isFinite(n) ? n : 0); } catch { /* other */ }
+  return forms[cat] || forms.other || forms.many || '';
+}
+
+const LOCALES = { en: 'en', zh: 'zh-CN', 'zh-Hant': 'zh-TW', ja: 'ja', fr: 'fr', de: 'de', ru: 'ru' };
 /** The BCP 47 locale of the interface language (dates, times, numbers). */
 export const uiLocale = () => LOCALES[(getState().settings && getState().settings.language) || 'en'] || 'en';
 

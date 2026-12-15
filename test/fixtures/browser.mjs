@@ -122,10 +122,11 @@ export async function launchBrowser(exe = findChrome()) {
       async center(selector) {
         return page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       },
-      /** The page as painted: a PNG (Buffer) of the whole viewport. */
-      async screenshot() {
+      /** The page as painted: a PNG (Buffer) of the whole viewport; scale: of its device pixels (a phone's are 2 per CSS pixel). */
+      async screenshot({ scale = null } = {}) {
         await toFront();
-        const { data } = await call('Page.captureScreenshot', { format: 'png' });
+        const clip = scale ? await page.eval('({ x: 0, y: 0, width: innerWidth, height: innerHeight })') : null;
+        const { data } = await call('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale } } : {}) });
         return Buffer.from(data, 'base64');
       },
       /** The colour on screen at a point (CSS pixels), as painted: [r, g, b]. */

@@ -1,6 +1,6 @@
 # WebAiTeX のインストール
 
-[English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md)
+[English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 WebAiTeX は 2 つの部分からなります。ダウンロードする**デスクトップアプリ**と、実際の処理（ビルド、エージェント、ターミナル）を行う**サーバー**です。サーバーは自分のコンピュータ、VPS、またはその両方で動かせます。アプリはサーバーの一覧を持ち、サーバーごとに専用のウインドウで開きます。ブラウザからもサーバーを使えます。
 
@@ -118,7 +118,7 @@ Install a WebAiTeX server on this computer for the WebAiTeX desktop app, followi
 - **macOS：**コマンドラインツール（`xcode-select --install`）、[Node.js](https://nodejs.org/)（例：`brew install node`）、TeX（[MacTeX](https://tug.org/mactex/) または [TinyTeX](https://yihui.org/tinytex/)）。
 - **Linux：**Git、Python 3、Node.js（現在の LTS。例：[nvm](https://github.com/nvm-sh/nvm) で）、`latexmk` を含む TeX Live、必要なら bubblewrap。
 - **Windows：**WSL 2 と Ubuntu（管理者の PowerShell で `wsl --install -d Ubuntu`）を既定のディストリビューションにし、残りは Linux と同じく **WSL の中で** インストールします。
-- どのプラットフォームでも任意：AI CLI の [Claude Code](https://docs.anthropic.com/en/docs/claude-code) と [Codex](https://github.com/openai/codex)。ターミナルで一度サインインします。
+- どのプラットフォームでも任意：AI CLI の [Claude Code](https://docs.anthropic.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[Antigravity](https://antigravity.google/) (`curl -fsSL https://antigravity.google/cli/install.sh | bash`)。ターミナルで一度サインインします。
 
 Node.js は WebAiTeX の `package.json`（`engines`）のバージョン以上で、新しいログインシェルから見つかる必要があります。アプリはログインシェルの `PATH` でサーバーを起動するためです。
 

@@ -303,7 +303,7 @@ test('agentAppearance: per harness, off by default, merged, validated; switching
   const { base, cfg } = await startServer(['--local']);
   const put = async (v) => fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentAppearance: v }) });
   const initial = (await (await get(`${base}/api/settings`)).json()).settings.agentAppearance;
-  assert.deepEqual(initial, { codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' } });
+  assert.deepEqual(initial, { codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' }, antigravity: { enabled: false, name: '', icon: '' } });
   const icon = (await (await fetch(`${base}/api/icons`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: png(256, 256) })).json()).name;
   assert.match(icon, /^[0-9a-f]{20}\.png$/);
   let r = await put({ codex: { enabled: true, name: '  Qwen ', icon } });
@@ -370,5 +370,5 @@ test('Restore all default settings: the default avatar, no uploaded model icons 
   await fetch(`${base}/api/settings`, { method: 'PUT', headers: json, body: JSON.stringify({ userAvatar: a, agentAppearance: { codex: { icon: b }, claude: { enabled: true, icon: b } } }) });
   const r = await (await fetch(`${base}/api/settings/restore-defaults`, { method: 'POST', headers: json, body: '{}' })).json();
   assert.equal(r.settings.userAvatar, 'default');
-  assert.deepEqual(r.settings.agentAppearance, { codex: { enabled: true, name: 'Qwen', icon: '' }, claude: { enabled: true, name: '', icon: '' } });
+  assert.deepEqual(r.settings.agentAppearance, { codex: { enabled: true, name: 'Qwen', icon: '' }, claude: { enabled: true, name: '', icon: '' }, antigravity: { enabled: false, name: '', icon: '' } });
 });

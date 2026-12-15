@@ -1,6 +1,6 @@
 # WebAiTeX : souris, pavé tactile et clavier
 
-**Langues :** [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md)
+**Langues :** [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 Ce guide décrit les **valeurs par défaut de l’installation**. Pour voir ou modifier les associations actives, ouvrez **Paramètres → Raccourcis et gestes**. Cette page affiche toujours les associations en vigueur, et **Rétablir les gestes par défaut** ramène celles décrites ici.
 
@@ -89,7 +89,7 @@ En mode **Relecture**, **Autres modifications** présente toutes les modificatio
 - **Les fenêtres de Note** n’ont pas de boutons d’envoi : **Entrée** dans une fenêtre insère un saut de ligne. Choisir **Note de texte** ou **Note rectangulaire**, ou commencer une Note dans un document, ouvre l’agent visible le plus à gauche de la rangée d’icônes si aucun panneau d’agent n’est ouvert ; la Note s’envoie depuis sa zone de saisie à gauche.
 - **Pendant qu’un agent travaille :** **Envoyer** (ou Entrée) met le message en file : il apparaît au-dessus de la zone de saisie comme **En file**, et la zone se vide. Quand la réponse se termine, les messages en file partent dans l’ordre, un par tour. **Orienter** livre aussitôt un message en file à la réponse en cours, pour que l’agent l’utilise en continuant son travail.
 - **Touches de la zone de saisie :** **↑** dans la zone vide rappelle votre dernière invite de cette conversation pour la modifier. Une suggestion de message suivant, en gris clair, ne s’accepte qu’avec **Tab** ; un clic dessus place simplement le curseur pour taper ou coller.
-- **Nouveau dépôt avec un agent :** ouvrir Codex ou Claude Code depuis l’écran **Dépôts**, ou **Créer avec un agent**, remplit la zone de saisie avec une demande modifiable qui contient les modèles `.gitignore` et `.latexmkrc`. Rien n’est envoyé avant que vous appuyiez sur **Envoyer**.
+- **Nouveau dépôt avec un agent :** ouvrir Codex, Claude Code ou Antigravity depuis l’écran **Dépôts**, ou **Créer avec un agent**, remplit la zone de saisie avec une demande modifiable qui contient les modèles `.gitignore` et `.latexmkrc`. Rien n’est envoyé avant que vous appuyiez sur **Envoyer**.
 - **Onglets de conversation :** les conversations ouvertes sont des onglets en haut du panneau de l’agent ; double-clic ou **F2** pour renommer, clic droit pour le même menu que l’historique, et **＋** démarre une nouvelle conversation, dont la page vide liste l’historique récent.
 - **Historique :** sur la page d’une nouvelle conversation, clic droit sur une ligne pour **Épingler**, **Renommer**, **Copier la commande de reprise**, **Ouvrir le dépôt correspondant** ou **Masquer la conversation**. **Masquées** liste les conversations masquées avec **Restaurer**.
 - **Télécharger un fichier :** clic droit dessus dans l’arborescence, puis **Télécharger sur l’appareil**. Le menu **…** d’un document ouvert propose **Télécharger la source** et **Télécharger le PDF**.

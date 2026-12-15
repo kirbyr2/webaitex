@@ -162,6 +162,11 @@
   --codex-dark: #1453cc;
   --claude: #b5652b;
   --claude-dark: #9a5321;
+  /* Antigravity (update33): a gradient from its logo, blue → violet → red (white text at least 4.5:1 on every stop); solid violet where a gradient would smudge. */
+  --agy: #7b4fd6;
+  --agy-fill: linear-gradient(90deg, #2a6be8, #7b4fd6, #c8403a);
+  --agy-hover: linear-gradient(90deg, #2259c9, #6339b8, #ad3530);
+  --agy-arrow: linear-gradient(135deg, #2a6be8, #7b4fd6, #c8403a);
   --c-shield-btn-plan-on-text: #8a5a00;
   --c-speed-mark-off-text: #9aa1ac;
   --c-effort-slider-effort-thumb-shadow: rgba(26, 95, 240, .3);
@@ -402,6 +407,10 @@
   --codex-dark: #3b78e8;
   --claude: #e39a66;
   --claude-dark: #b8652c;
+  --agy: #a98bf2;
+  --agy-fill: linear-gradient(90deg, #306fe9, #865dd9, #cb4a45);
+  --agy-hover: linear-gradient(90deg, #3d78ea, #8d67dc, #ce5651);
+  --agy-arrow: linear-gradient(135deg, #306fe9, #865dd9, #cb4a45);
   --c-shield-btn-plan-on-text: #f3d395;
   --c-speed-mark-off-text: #a6acb5;
   --c-effort-slider-effort-thumb-shadow: rgba(108, 156, 246, .4);
@@ -1265,6 +1274,7 @@ code, pre { font-family: var(--mono); }
 .speed-mark.off { color: var(--c-speed-mark-off-text); }
 .agent-codex .speed-mark.on, .model-pop.agent-codex .speed-toggle.on { color: var(--codex); }
 .agent-claude .speed-mark.on, .model-pop.agent-claude .speed-toggle.on { color: var(--claude); }
+.agent-antigravity .speed-mark.on, .model-pop.agent-antigravity .speed-toggle.on { color: var(--agy); }
 .model-pop { padding: 10px 12px 12px; }
 .model-top { display: grid; grid-template-columns: 64px 1fr auto; align-items: start; gap: 6px; }
 .speed-toggle { display: flex; flex-direction: column; align-items: center; gap: 1px; border: 0; background: none; color: var(--c-speed-mark-off-text); cursor: pointer; padding: 4px; border-radius: 8px; min-height: 44px; }
@@ -1275,6 +1285,7 @@ code, pre { font-family: var(--mono); }
 .effort-name { font-size: 20px; font-weight: 600; line-height: 1.2; }
 .model-pop.agent-codex .effort-name { color: var(--codex); }
 .model-pop.agent-claude .effort-name { color: var(--claude); }
+.model-pop.agent-antigravity .effort-name { color: var(--agy); }
 .model-name { border: 0; background: none; color: var(--muted); font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 2px 4px; border-radius: 6px; }
 .model-name:hover { background: var(--bg-soft); color: var(--text); }
 .set-default { border: 0; background: none; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; padding: 4px 6px; border-radius: 6px; font-size: 12.5px; white-space: nowrap; }
@@ -1285,6 +1296,7 @@ code, pre { font-family: var(--mono); }
 .effort-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 14px; }
 .effort-slider.agent-codex .effort-fill { background: var(--codex-fill); }
 .effort-slider.agent-claude .effort-fill { background: var(--claude-fill); }
+.effort-slider.agent-antigravity .effort-fill { background: var(--agy-fill); }
 .effort-tick { position: absolute; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--c-effort-tick-bg); }
 .effort-tick.in { background: var(--c-effort-tick-in-bg); }
 .effort-thumb { position: absolute; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; background: var(--c-effort-thumb-bg); box-shadow: 0 1px 4px var(--c-effort-slider-effort-thumb-shadow-2); }
@@ -1325,6 +1337,9 @@ code, pre { font-family: var(--mono); }
 .split-btn.send-claude .btn.primary { background: var(--claude-fill); border-color: var(--claude); color: var(--c-button-on-text); }
 .split-btn.send-claude .btn.primary:hover:not(:disabled) { background: var(--claude-dark); }
 .split-btn.send-codex .btn.primary { background: var(--codex-fill); border-color: var(--codex); color: var(--c-button-on-text); }
+/* Antigravity: the gradient as the fill (a border can't take it: transparent); disabled fades like the others'. */
+.split-btn.send-antigravity .btn.primary { background: var(--agy-fill) border-box; border-color: transparent; color: var(--c-button-on-text); }
+.split-btn.send-antigravity .btn.primary:hover:not(:disabled) { background: var(--agy-hover) border-box; }
 .split-btn .arrow { color: var(--c-button-on-text); }
 
 /* ---- Notes ---- */
@@ -1632,6 +1647,7 @@ code, pre { font-family: var(--mono); }
 .chat-arrow.fading { opacity: 0; }
 .agent-codex .chat-arrow { background: linear-gradient(135deg, var(--c-agent-codex-chat-arrow-bg), var(--codex-dark)); }
 .agent-claude .chat-arrow { background: linear-gradient(135deg, var(--c-agent-claude-chat-arrow-bg), var(--claude-dark)); }
+.agent-antigravity .chat-arrow { background: var(--agy-arrow) border-box; border: 1px solid transparent; }
 .chat-find { position: absolute; top: 6px; right: 10px; z-index: 6; display: flex; align-items: center; gap: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px; box-shadow: var(--shadow); }
 .chat-find input { width: 170px; padding: 3px 6px; }
 .chat-find .find-count { min-width: 3.6em; text-align: center; }
@@ -1913,6 +1929,7 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .run-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-right: 4px; animation: pulse 1.2s infinite; background: var(--accent-fill); }
 .run-dot.agent-codex { background: var(--codex, var(--accent-fill)); }
 .run-dot.agent-claude { background: var(--claude, var(--accent-fill)); }
+.run-dot.agent-antigravity { background: var(--agy-fill); }
 .session-item { display: flex; align-items: center; }
 
 /* /btw answers, the Codex lock banner, Release session. */
@@ -2498,6 +2515,8 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .note-send.send-codex:hover:not(:disabled) { background: var(--codex-dark); }
 .note-send.send-claude { background: var(--claude-fill); }
 .note-send.send-claude:hover:not(:disabled) { background: var(--claude-dark); }
+.note-send.send-antigravity { background: var(--agy-fill) border-box; border: 1px solid transparent; }
+.note-send.send-antigravity:hover:not(:disabled) { background: var(--agy-hover) border-box; }
 .note-send:disabled { background: var(--muted); opacity: .45; cursor: default; }
 /* Preview (update25): a Markdown box's text with a copy button in its corner. */
 .note-quote.with-copy { position: relative; padding-right: 30px; }
@@ -2616,7 +2635,9 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .context-reminder.working { flex-direction: row; align-items: center; gap: 8px; border-left-color: var(--border); }
 .context-reminder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .context-remind-later { display: inline-flex; align-items: center; gap: 4px; }
-.context-remind-later select { font-size: 12px; }
+.context-remind-later input { width: 4.2em; font-size: 12px; }
+.context-remind-later input.invalid { border-color: var(--red); }
+.context-reminder-actions [data-action=close-context-panel] { margin-left: auto; }
 
 /* The selected rectangle Note's edges and corners resize it with any tool (update28). */
 .rect-resize-hover .pdf-page, .rect-resize-hover .pdf-page *, .rect-resize-hover .pdf-note-anchor,
@@ -2698,4 +2719,10 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .chat-rail-pos { position: absolute; left: 1px; right: 1px; height: 0; border-top: 1.5px solid var(--accent); pointer-events: none; }
 .chat-rail-preview { position: fixed; width: 300px; max-width: calc(100vw - 80px); transform: translateY(-50%); text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font: inherit; font-size: 12.5px; cursor: pointer; }
 .chat-rail-meta { color: var(--muted); font-size: 11.5px; }
+/* Pressing the rail (update33): every prompt's first line beside its mark, on the document side. */
+.chat-rail-column { position: fixed; pointer-events: none; border-radius: 8px; background: color-mix(in srgb, var(--bg) 82%, transparent); box-shadow: 0 1px 8px var(--c-chat-arrow-shadow); backdrop-filter: blur(2px); animation: chat-rail-in .12s ease; transition: opacity .16s ease; }
+.chat-rail-column.leaving { opacity: 0; }
+.chat-rail-line { position: absolute; left: 8px; right: 8px; height: 16px; line-height: 16px; transform: translateY(-50%); font-size: 11.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .8; }
+.chat-rail-column.toward-left .chat-rail-line { text-align: right; }
+.chat-rail-line.on { opacity: 1; font-weight: 600; color: var(--accent); }
 .chat-rail-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }

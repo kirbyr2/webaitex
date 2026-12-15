@@ -6,7 +6,7 @@ import { desktop } from '../desktop.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
-import { t } from '../i18n.js';
+import { t, uiLocale } from '../i18n.js';
 import { errorToast, toast, showDialog, confirmDialog, openRepo, selectConversation, activeTab } from '../actions.js';
 import { IconClose, IconSettings, IconBell } from './icons.jsx';
 import { TaskNoticePopup } from './GoalTask.jsx';
@@ -210,7 +210,7 @@ function SmtpForm({ view }) {
   );
 }
 
-function fmtUntil(ms) { return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+function fmtUntil(ms) { return new Date(ms).toLocaleTimeString(uiLocale(), { hour: '2-digit', minute: '2-digit' }); }
 
 /**
  * This browser's switch for desktop notifications while its tab is in the
@@ -287,7 +287,7 @@ function EventTable({ view }) {
       </table>
       <div class="muted small">{t('Without a selected channel, a browser away for more than 30 days verifies over SSH.')}</div>
       {['telegram', 'smtp'].map((c) => view.lastErrors && view.lastErrors[c] && (
-        <div key={c} class="channel-result bad small" data-delivery-error={c} role="alert">{c === 'telegram' ? 'Telegram' : t('Email')} · {new Date(view.lastErrors[c].at).toLocaleString()}: {view.lastErrors[c].message}</div>
+        <div key={c} class="channel-result bad small" data-delivery-error={c} role="alert">{c === 'telegram' ? 'Telegram' : t('Email')} · {new Date(view.lastErrors[c].at).toLocaleString(uiLocale())}: {view.lastErrors[c].message}</div>
       ))}
       <label class="check"><input type="checkbox" role="switch" data-setting="sound" checked={view.sound} onChange={(e) => put({}, { sound: e.currentTarget.checked })} /> {t('Play a sound with workbench popups')}</label>
       {/* This browser's background notifications: Settings → UI → This device (0.4.0 §2); the desktop app's are in its menu bar. */}

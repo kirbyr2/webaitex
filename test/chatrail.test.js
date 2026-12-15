@@ -1,7 +1,7 @@
-// The chat's navigation rail (update31): counted by prompt, lengths by the replies.
+// The chat's navigation rail (update31, update33): counted by prompt, evenly spaced.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { railTurns, turnLayout, turnAt, railMarks, isDense, currentEntry, positionOf, MIN_TURN_PX, MIN_GAP } from '../web/chatrail.js';
+import { railTurns, turnLayout, turnAt, railMarks, isDense, currentEntry, positionOf, labelledTurns, MIN_GAP, LINE_PX } from '../web/chatrail.js';
 import { messageWeight, textLines, IMAGE_LINES } from '../shared/chatweight.js';
 
 test('a message weighs about the lines it shows: text by length, one line per tool, an image a fixed number, at least one', () => {
@@ -14,25 +14,34 @@ test('a message weighs about the lines it shows: text by length, one line per to
   assert.equal(messageWeight({ role: 'assistant', items: [] }), 1);
 });
 
-test('a turn\'s share follows its weight, at least 4 px each; equal lengths when the rail is too short', () => {
+test('every prompt gets the same length, whatever its reply (update33); every turn reachable', () => {
   const turns = [{ seq: 0, ws: [1, 1] }, { seq: 2, ws: [1, 97] }, { seq: 4, ws: [1, 1] }];
   const l = turnLayout(turns, 412);
   assert.equal(l.length, 3);
-  assert.ok(Math.abs(l[0].h - (MIN_TURN_PX + 400 * 2 / 102)) < 1e-9);
-  assert.ok(l[1].h > 0.9 * 412, 'the long turn takes most of the rail');
-  assert.ok(Math.abs(l[2].top + l[2].h - 412) < 1e-9);
-  // Too short for 4 px each: equal.
-  const many = Array.from({ length: 200 }, (_, i) => ({ seq: i * 2, ws: [1, i === 5 ? 1000 : 1] }));
-  const eq = turnLayout(many, 600);
-  assert.ok(eq.every((x) => Math.abs(x.h - 3) < 1e-9));
-  // Hovering anywhere along a turn's stretch stands for its prompt; every turn is reachable.
+  assert.ok(l.every((x, i) => Math.abs(x.h - 412 / 3) < 1e-9 && Math.abs(x.top - (i * 412) / 3) < 1e-9));
   assert.equal(turnAt(l[1].top + 1, l), 1);
   assert.equal(turnAt(l[1].top + l[1].h - 0.5, l), 1);
   assert.equal(turnAt(-3, l), 0);
   assert.equal(turnAt(999, l), 2);
+  const many = Array.from({ length: 200 }, (_, i) => ({ seq: i * 2, ws: [1, i === 5 ? 1000 : 1] }));
+  const eq = turnLayout(many, 600);
+  assert.ok(eq.every((x) => Math.abs(x.h - 3) < 1e-9));
   const seen = new Set();
   for (let y = 0; y < 600; y += 1) seen.add(turnAt(y, eq));
   assert.equal(seen.size, 200);
+});
+
+test('prompt lines while dragging: all when they fit; else evenly, at least a line apart, the pointed one always (update33)', () => {
+  assert.deepEqual(labelledTurns(10, 400), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const some = labelledTurns(200, 600); // 3 px each
+  const step = Math.ceil(LINE_PX / 3);
+  assert.ok(some.every((i, k) => k === 0 || (i - some[k - 1]) * 3 >= LINE_PX));
+  assert.equal(some[0], 0);
+  const p = labelledTurns(200, 600, 7);
+  assert.ok(p.includes(7));
+  assert.ok(p.every((i) => i === 7 || Math.abs(i - 7) >= step), 'neighbours give way');
+  assert.ok(p.every((i, k) => k === 0 || (i - p[k - 1]) * 3 >= LINE_PX));
+  assert.deepEqual(labelledTurns(0, 600), []);
 });
 
 test('marks at the turns\' starts, at least 8 px apart; dense below 8 px per prompt', () => {

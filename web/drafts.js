@@ -5,6 +5,7 @@
 // creation, closing, reordering, merging, sending in and out of the strip)
 // and moves elements: one move operation serves drag-and-drop, the context
 // menu's "Move to draft…" and merging a whole draft.
+import { AGENT_IDS } from '../shared/activity.js';
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
 import { skipEnterAnimation, cyclicIndex } from './tabstrip.js';
@@ -164,8 +165,8 @@ export function reopenClosedDraft() {
  */
 function inAgentPanel() {
   const s = getState();
-  if (s.activity !== 'claude' && s.activity !== 'codex') {
-    const agent = s.lastAgent === 'codex' ? 'codex' : 'claude';
+  if (!AGENT_IDS.includes(s.activity)) {
+    const agent = AGENT_IDS.includes(s.lastAgent) ? s.lastAgent : 'claude';
     setState({ activity: agent, lastAgent: agent });
   }
   if (getState().sidebarAutoHide) setState({ sidebarPeek: true });

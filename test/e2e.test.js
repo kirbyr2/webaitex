@@ -34,6 +34,7 @@ import { PNG } from 'pngjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE = path.join(ROOT, 'test', 'fixtures', 'fake-claude.mjs');
+const FAKE_AGY = path.join(ROOT, 'test', 'fixtures', 'fake-agy.mjs');
 const CHROME = findChrome();
 const skip = !CHROME ? 'no Chrome or Chromium on this machine (set CHROME to one)' : !fs.existsSync(path.join(ROOT, 'dist', 'index.html')) ? 'the web app is not built (npm run build)' : false;
 
@@ -83,9 +84,9 @@ before(async () => {
   fs.mkdirSync(cfg);
   fs.writeFileSync(scripts, '[]');
   fs.mkdirSync(path.join(tmp, 'empty'));
-  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: FAKE, sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: tmp }));
+  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: FAKE, antigravityPath: FAKE_AGY, sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: tmp }));
   const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'webaitex.js'), 'serve', '--local', '--port', '0'], {
-    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_CONTEXT: contextFile }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_CONTEXT: contextFile, FAKE_AGY_DIR: path.join(tmp, 'agy') }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   server = child;
   base = await new Promise((resolve, reject) => {
@@ -465,7 +466,7 @@ test('Send to and the folder buttons follow the sidebar order; a hidden agent is
     // Each with its agent's logo, the sidebar's icon.
     const logos = await page.eval(`[...document.querySelectorAll('[data-action^="send-to-"]')].map((b) => { const svg = b.querySelector('svg'); const side = document.querySelector('[data-activity=' + b.dataset.action.slice(8) + '] svg'); return !!svg && !!side && svg.innerHTML === side.innerHTML; })`);
     assert.ok(logos.every(Boolean), `logos ${logos}`);
-    await page.key('Escape');
+    await page.key('Escape', 'Escape', 27);
     return items;
   };
   const homeButtons = (page) => page.eval(`[...document.querySelectorAll('.browser-actions [data-agent]')].map((b) => b.dataset.agent)`);
@@ -4176,7 +4177,7 @@ test('hiding Codex for repository A (Set for repository) leaves it in repository
   fs.mkdirSync(other, { recursive: true });
   if (!fs.existsSync(path.join(other, '.git'))) execFileSync('git', ['init', '-q', other]);
   fs.writeFileSync(path.join(other, 'b.md'), '# B\n');
-  const all = ['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git'];
+  const all = ['files', 'search', 'diagnostics', 'codex', 'claude', 'antigravity', 'terminal', 'git'];
   const api = (url, body) => fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
   await api('/api/settings', { activityIcons: all });
   await api('/api/repo/settings', { repo, unset: ['activityIcons'] });
@@ -4793,7 +4794,7 @@ test('a Markdown box\'s Code: edited in place and undone in the source tab; both
 });
 
 // update25: a document Note's send icon.
-const AGENT_LAYOUT = ['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git'];
+const AGENT_LAYOUT = ['files', 'search', 'diagnostics', 'codex', 'claude', 'antigravity', 'terminal', 'git'];
 const putJson = (url, body) => fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) }).then(async (r) => { const text = await r.text(); assert.ok(r.ok, `${url}: ${r.status} ${text}`); return JSON.parse(text); });
 const sendIcon = (page) => page.eval(`(() => { const b = document.querySelector('.note-popup [data-action=note-send]'); if (!b) return null; return { agent: b.dataset.agent || null, state: b.dataset.sendState || null, title: b.title, label: b.getAttribute('aria-label'), disabled: b.disabled, bg: getComputedStyle(b).backgroundColor }; })()`);
 /** The colour a CSS variable gives as a background. */
@@ -5059,6 +5060,9 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   assert.equal(hasSteps, (g1.h - 26 - 36) / 75 < 8, `steps ${hasSteps} for a track of ${trackH}`);
   // Hover the top: the first prompt previews over the document area; a click loads only the batch around it.
   const rr = await page.eval(`(() => { const r = document.querySelector('.chat-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);
+  // Over the document area it reaches down to the window's bottom (update33), its top at the chat history's.
+  const reach = await page.eval(`(() => { const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); const l = document.querySelector('${list}').getBoundingClientRect(); return { top: w.top - l.top, bottom: innerHeight - w.bottom, below: w.bottom - l.bottom }; })()`);
+  assert.ok(Math.abs(reach.top - 6) < 1.5 && Math.abs(reach.bottom - 6) < 1.5 && reach.below > 40, `top to bottom: ${JSON.stringify(reach)}`);
   await page.mouseTo(rr.x, rr.top + 1);
   await page.waitFor(`/Question 0 about the topic/.test(document.querySelector('.chat-rail-preview')?.textContent || '')`);
   assert.match(await page.eval(`document.querySelector('.chat-rail-preview').textContent`), /Prompt 1 of 75/);
@@ -5073,13 +5077,26 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(await page.eval(`document.querySelector('[data-chat-rail]')?.dataset.chatRail`), 'expanded');
   // Press and drag: the chat follows the turn under the pointer; an unloaded one loads after a rest; no text selected.
+  // Only hovering: the single preview, no column of prompts.
+  assert.equal(await page.eval(`document.querySelector('[data-rail-column]')`), null, 'hovering: no column');
   await page.mouseDown(rr.x, rr.top + 1);
+  // A press alone (update33): the column at once, the pressed prompt highlighted, no single preview.
+  await page.waitFor(`document.querySelector('[data-rail-column] .chat-rail-line.on')?.dataset.railLine === '0'`);
+  assert.equal(await page.eval(`document.querySelector('.chat-rail-preview')`), null, 'no single preview while pressing');
   await page.mouseMove(rr.x, rr.top + 6);
   await page.mouseMove(rr.x + 40, rr.top + rr.h * 0.6); // off the rail: still captured
-  const target = await page.eval(`+document.querySelector('.chat-rail-preview').dataset.railPreview`);
+  // While dragging (update33): every prompt (some, when dense) beside its mark, the one under the pointer highlighted; no single preview.
+  await page.waitFor(`!!document.querySelector('[data-rail-column] .chat-rail-line.on')`);
+  const target = await page.eval(`+document.querySelector('[data-rail-column] .chat-rail-line.on').dataset.railLine`);
+  assert.equal(await page.eval(`document.querySelector('.chat-rail-preview')`), null, 'no single preview while dragging');
+  const col = await page.eval(`(() => { const c = document.querySelector('[data-rail-column]').getBoundingClientRect(); const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); const ls = [...document.querySelectorAll('.chat-rail-line')].map((l) => l.getBoundingClientRect()); return { gap: c.left - w.right, width: c.width, n: ls.length, overlap: ls.some((r, k) => k > 0 && r.top < ls[k - 1].bottom - 0.5), text: document.querySelector('.chat-rail-line.on').textContent }; })()`);
+  assert.ok(col.gap >= 0 && col.gap < 12 && col.width <= 220, `right of the rail: ${JSON.stringify(col)}`);
+  assert.ok(!col.overlap && col.n > 5 && col.n < 75, `some lines, none overlapping: ${JSON.stringify(col)}`);
+  assert.equal(col.text, `Question ${target * 2} about the topic.`);
   await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="${target * 2}"]')`);
   await page.waitFor(`document.querySelector('[data-rail-pos]')?.dataset.railPos === '${target}'`);
   await page.mouseUp(rr.x + 40, rr.top + rr.h * 0.6);
+  await page.waitFor(`!document.querySelector('[data-rail-column]')`);
   assert.equal(await page.eval(`String(getSelection())`), '', 'no text selected');
   assert.ok(target > 20 && target < 60, `a turn in the middle: ${target}`);
   if (hasSteps) {
@@ -5097,7 +5114,7 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   assert.deepEqual(page.errors, []);
 });
 
-test('the navigation rail: never in a conversation of 8 messages; a long reply takes most of it; left of a sidebar on the right; inside the chat with the document hidden; not with the sidebar auto-hidden (update31)', { skip }, async () => {
+test('the navigation rail: never in a conversation of 8 messages; evenly spaced marks, the position moving within a long turn\'s slot (update33); left of a sidebar on the right; inside the chat with the document hidden, the drag column on the document side; not with the sidebar auto-hidden (update31)', { skip }, async () => {
   const dir = path.join(tmp, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
   fs.mkdirSync(dir, { recursive: true });
   const write = (id, n, long) => {
@@ -5146,17 +5163,24 @@ test('the navigation rail: never in a conversation of 8 messages; a long reply t
   await page.click('[data-action=chat-rail-toggle]');
   await page.waitFor(`!!document.querySelector('.chat-rail-mark')`);
   const rr = await page.eval(`(() => { const r = document.querySelector('.chat-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);
-  for (const f of [0.25, 0.5, 0.75]) {
-    await page.mouseTo(rr.x, rr.top + rr.h * f);
-    await page.waitFor(`/Prompt 2 of 6/.test(document.querySelector('.chat-rail-preview')?.textContent || '')`);
+  // Evenly spaced (update33), the long turn no longer taking more.
+  const ys = await page.eval(`[...document.querySelectorAll('.chat-rail-mark')].map((m) => parseFloat(m.style.top))`);
+  assert.equal(ys.length, 6);
+  assert.ok(ys.every((y, k) => k < 2 || Math.abs((y - ys[k - 1]) - (ys[1] - ys[0])) < 0.01), `even: ${ys}`);
+  for (const k of [0, 1, 4]) {
+    await page.mouseTo(rr.x, rr.top + (rr.h * (k + 0.5)) / 6);
+    await page.waitFor(`new RegExp('Prompt ${k + 1} of 6').test(document.querySelector('.chat-rail-preview')?.textContent || '')`);
   }
   assert.equal(await page.eval(`!!document.querySelector('[data-rail-step]')`), false, 'no step arrows when marks are not dense');
   // Reading down the long reply: the position line moves within its stretch.
-  await page.clickAt(rr.x, rr.top + rr.h * 0.5);
+  await page.clickAt(rr.x, rr.top + (rr.h * 1.5) / 6);
   await page.waitFor(`document.querySelector('[data-rail-pos]')?.dataset.railPos === '1'`);
   const y0 = await page.eval(`parseFloat(document.querySelector('[data-rail-pos]').style.top)`);
   await page.eval(`document.querySelector('${list}').scrollTop += 3000`);
-  await page.waitFor(`parseFloat(document.querySelector('[data-rail-pos]').style.top) > ${y0} + 20`);
+  await page.waitFor(`parseFloat(document.querySelector('[data-rail-pos]').style.top) > ${y0} + 5`);
+  assert.ok(await page.eval(`parseFloat(document.querySelector('[data-rail-pos]').style.top) <= ${ys[2]}`), 'within its slot');
+  const drag = async (x, y0, y1) => { await page.mouseDown(x, y0); await page.mouseMove(x, y0 + 6); await page.mouseMove(x, y1); await page.waitFor(`!!document.querySelector('[data-rail-column] .chat-rail-line.on')`); };
+  const release = async (x, y) => { await page.mouseUp(x, y); await page.waitFor(`!document.querySelector('[data-rail-column]')`); };
   // The sidebar on the right: the rail left of it, the preview to the left.
   await page.mouseTo(rr.x + 300, rr.top + 50);
   assert.ok((await api({ swapPanels: true })).ok);
@@ -5167,13 +5191,23 @@ test('the navigation rail: never in a conversation of 8 messages; a long reply t
   await page.mouseTo(sr.x, sr.y);
   await page.waitFor(`!!document.querySelector('.chat-rail-preview')`);
   assert.ok(await page.eval(`document.querySelector('.chat-rail-preview').getBoundingClientRect().right <= document.querySelector('[data-chat-rail]').getBoundingClientRect().left`), 'the preview opens toward the document');
+  // The drag column: left of the rail, its right edge against it, the text right-aligned.
+  await drag(sr.x, sr.y, sr.y + 120);
+  assert.ok(await page.eval(`(() => { const c = document.querySelector('[data-rail-column]'); const r = c.getBoundingClientRect(); const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); return r.right <= w.left && w.left - r.right < 12 && getComputedStyle(c.querySelector('.chat-rail-line')).textAlign === 'right'; })()`), 'left of the rail, right-aligned');
+  assert.equal(await page.eval(`document.querySelectorAll('.chat-rail-line').length`), 6, 'every prompt when they fit');
+  await release(sr.x, sr.y + 120);
   await page.mouseTo(sr.x - 300, sr.y);
   assert.ok((await api({ swapPanels: false })).ok);
   await page.waitFor(`!document.querySelector('.workbench.swapped') && document.querySelector('[data-chat-rail]')?.dataset.toward === 'right'`);
   // The document area hidden: inside the chat at its right edge, the preview to the left.
   await page.click('[data-action=hide-doc]');
   await page.waitFor(`!!document.querySelector('.workbench.doc-hidden') && document.querySelector('[data-chat-rail]')?.dataset.toward === 'left'`);
-  assert.ok(await page.eval(`(() => { const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); const l = document.querySelector('${list}').getBoundingClientRect(); return w.left > l.left && w.right <= l.right; })()`), 'inside the chat');
+  assert.ok(await page.eval(`(() => { const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); const l = document.querySelector('${list}').getBoundingClientRect(); return w.left > l.left && w.right <= l.right && w.bottom <= l.bottom; })()`), 'inside the chat, above the prompt box');
+  // The drag column opens to the left over the chat, only while dragging.
+  const hr = await page.eval(`(() => { const r = document.querySelector('.chat-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 20 }; })()`);
+  await drag(hr.x, hr.y, hr.y + 100);
+  assert.ok(await page.eval(`(() => { const r = document.querySelector('[data-rail-column]').getBoundingClientRect(); const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); return r.right <= w.left && r.left >= 0; })()`), 'to the left, inside the window');
+  await release(hr.x, hr.y + 100);
   await page.click('[data-action=show-doc]');
   await page.waitFor(`!document.querySelector('.workbench.doc-hidden')`);
   // The sidebar auto-hidden: no rail.
@@ -5238,42 +5272,128 @@ test('conversation tabs are the agent panel\'s top row: ＋ opens a New conversa
   await page.close();
 });
 
-test('context reminder: above the threshold it offers Compact now or Remind me after N more messages; the count is the user\'s messages; Compact now runs /compact in the same conversation (update28)', { skip }, async () => {
-  fs.writeFileSync(contextFile, JSON.stringify({ used: 85000, max: 100000 }));
-  fs.writeFileSync(scripts, JSON.stringify([{ blocks: [{ type: 'text', text: 'Reply one.' }] }, { blocks: [{ type: 'text', text: 'Reply two.' }] }]));
-  const replied = (text) => page.waitFor(`[...document.querySelectorAll('.agent-panel[data-agent=claude] .msg')].some((m) => m.textContent.includes(${q(text)}))`, 20000);
+test('context reminder: Compact conversation… in the Send menu and the draft tab menu opens the reminder\'s panel at any time; Remind me at X% sets this conversation\'s threshold; Compact now runs /compact and ends the rule (update28, update34)', { skip }, async () => {
+  const setUsed = (used) => fs.writeFileSync(contextFile, JSON.stringify({ used, max: 100000 }));
+  setUsed(20000);
+  fs.writeFileSync(scripts, JSON.stringify([1, 2, 3, 4, 5, 6].map((i) => ({ blocks: [{ type: 'text', text: `Reply ${i}.` }] }))));
+  const panel = '.agent-panel[data-agent=claude]';
+  const reminder = `${panel} [data-context-reminder]`;
   let page;
+  let n = 0;
+  const turn = async () => { n += 1; await sendToClaude(page, `Message ${n} in a long conversation.`); await page.waitFor(`[...document.querySelectorAll('${panel} .msg')].some((m) => m.textContent.includes('Reply ${n}.'))`, 20000); await idle(page); };
+  const sendMenu = async () => {
+    await page.eval(`document.querySelector('${panel} .split-btn .arrow').click()`);
+    await page.waitFor(`!!document.querySelector('.send-menu [data-action=compact-conversation]')`);
+    return page.eval(`document.querySelector('.send-menu [data-action=compact-conversation]').textContent`);
+  };
+  const setAt = (v) => page.eval(`(() => { const i = document.querySelector('${reminder} [data-remind-at]'); i.value = ${q(String(v))}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  const atValue = () => page.eval(`document.querySelector('${reminder} [data-remind-at]').value`);
   try {
     page = await openPage([]);
-    // A conversation of its own (not the one an earlier test left open).
     await showClaudePanel(page);
-    await page.click('.agent-panel[data-agent=claude] button[aria-label="Start a new conversation"]');
-    await page.waitFor(`!document.querySelector('.agent-panel[data-agent=claude] .messages .msg')`);
-    await sendToClaude(page, 'A message in a long conversation.');
-    await replied('Reply one.');
-    await idle(page);
-    const reminder = '.agent-panel[data-agent=claude] [data-context-reminder]';
-    await page.waitFor(`!!document.querySelector('${reminder} [data-action=compact-now]')`);
-    assert.match(await page.eval(`document.querySelector('${reminder}').textContent`), /85%.*80%/);
-    // Remind me after 1 more message.
-    await page.eval(`(() => { const s = document.querySelector('${reminder} [data-remind-count]'); s.value = '1'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-    await page.click(`${reminder} [data-action=remind-later]`);
+    await page.click(`${panel} button[aria-label="Start a new conversation"]`);
+    await page.waitFor(`!document.querySelector('${panel} .messages .msg')`);
+    // A new conversation: no entry.
+    await page.eval(`document.querySelector('${panel} .split-btn .arrow').click()`);
+    await page.waitFor(`!!document.querySelector('.send-menu .pop-item')`);
+    assert.equal(await page.eval(`!!document.querySelector('.send-menu [data-action=compact-conversation]')`), false);
+    await page.key('Escape', 'Escape', 27);
+    await turn();
+    // 20%: no reminder by itself; the Send menu's entry shows the usage and opens the panel, with Close.
+    assert.equal(await page.eval(`!!document.querySelector('${reminder}')`), false);
+    assert.match(await sendMenu(), /\(20% used\)/);
+    await page.eval(`document.querySelector('.send-menu [data-action=compact-conversation]').click()`);
+    await page.waitFor(`document.querySelector('${reminder}')?.dataset.contextReminder === 'menu'`);
+    assert.match(await page.eval(`document.querySelector('${reminder}').textContent`), /20%.*80%/);
+    assert.equal(await atValue(), '80', 'the Settings threshold');
+    assert.equal(await page.eval(`!!document.querySelector('${reminder} [data-action=remind-later], ${reminder} [data-remind-count]')`), false, 'no Remind me after N more messages');
+    // Close: nothing changes.
+    await page.click(`${reminder} [data-action=close-context-panel]`);
     await page.waitFor(`!document.querySelector('${reminder}')`);
-    await sendToClaude(page, 'One more message.');
-    await replied('Reply two.');
-    await idle(page);
+    // The draft tab's context menu lists the same entry.
+    await page.eval(`document.querySelector('${panel} .draft-tab[role=tab]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }))`);
+    await page.waitFor(`[...document.querySelectorAll('.context-menu button, .context-menu [role=menuitem]')].some((b) => b.textContent.includes('Compact conversation… (20% used)'))`);
+    await page.key('Escape', 'Escape', 27);
+    // Remind me at refuses a value at or below the usage; 30% sets this conversation's threshold.
+    await sendMenu();
+    await page.eval(`document.querySelector('.send-menu [data-action=compact-conversation]').click()`);
+    await page.waitFor(`!!document.querySelector('${reminder} [data-remind-at]')`);
+    await setAt(20);
+    await page.waitFor(`document.querySelector('${reminder} [data-action=remind-at]').disabled`);
+    await setAt(30);
+    await page.waitFor(`!document.querySelector('${reminder} [data-action=remind-at]').disabled`);
+    await page.click(`${reminder} [data-action=remind-at]`);
+    await page.waitFor(`!document.querySelector('${reminder}')`);
+    // Past 30%: it appears by itself, without Close, naming 30%; its default is back to the Settings threshold.
+    setUsed(35000);
+    await turn();
+    await page.waitFor(`document.querySelector('${reminder}')?.dataset.contextReminder === 'due'`);
+    assert.match(await page.eval(`document.querySelector('${reminder}').textContent`), /35%.*reminder above 30%/);
+    assert.equal(await page.eval(`!!document.querySelector('${reminder} [data-action=close-context-panel]')`), false);
+    assert.equal(await atValue(), '80');
+    // Compact now: the agent's own compaction; usage drops, the reminder goes and the rule ends.
     await page.waitFor(`!!document.querySelector('${reminder} [data-action=compact-now]:not([disabled])')`);
-    // Compact now: the agent's own compaction; usage drops and the reminder goes.
     await page.click(`${reminder} [data-action=compact-now]`);
     await page.waitFor(`!document.querySelector('${reminder}')`, 20000);
     assert.equal(JSON.parse(fs.readFileSync(contextFile, 'utf8')).used, 10000);
-    // A threshold above the usage: no reminder.
+    // The automatic reminder at 83% (Settings 80%): Remind me at defaults to 88%, and hides it until then.
+    setUsed(83000);
+    await turn();
+    await page.waitFor(`document.querySelector('${reminder}')?.dataset.contextReminder === 'due'`);
+    assert.match(await page.eval(`document.querySelector('${reminder}').textContent`), /83%.*reminder above 80%/);
+    assert.equal(await atValue(), '88');
+    await page.click(`${reminder} [data-action=remind-at]`);
+    await page.waitFor(`!document.querySelector('${reminder}')`);
+    setUsed(86000);
+    await turn();
+    assert.equal(await page.eval(`!!document.querySelector('${reminder}')`), false, 'below 88%');
+    setUsed(89000);
+    await turn();
+    await page.waitFor(`document.querySelector('${reminder}')?.dataset.contextReminder === 'due'`);
+    assert.match(await page.eval(`document.querySelector('${reminder}').textContent`), /89%.*reminder above 88%/);
+    // 99% or more: only Compact now.
+    setUsed(99500);
+    await turn();
+    await page.waitFor(`document.querySelector('${reminder} [data-action=remind-at]')?.disabled === true`);
+    // A threshold above 100 is refused.
     const put = await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ contextReminder: { claude: 101 } }) });
     assert.equal(put.status, 400, 'only 1–100');
     assert.deepEqual(page.errors, []);
   } finally {
     fs.rmSync(contextFile, { force: true });
   }
+});
+
+test('Settings → Agents: Type in the Terminal types a missing CLI\'s install command at the prompt without running it; Enter runs it (update34)', { skip }, async () => {
+  const page = await openPage([]);
+  // The server reports Antigravity as not installed, with a harmless command in place of its installer.
+  await page.eval(`(() => {
+    const real = window.fetch;
+    window.fetch = async (url, init) => {
+      const r = await real(url, init);
+      if (!String(url).includes('/api/agents/capabilities')) return r;
+      const j = await r.json();
+      j.auth.antigravity = { ...j.auth.antigravity, installed: false, signedIn: false, installCommand: 'echo typed-$((40+2))' };
+      return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+  })()`);
+  await openAgentList(page);
+  await page.eval(`document.querySelector('.settings-cat.agent-entry[data-agent=antigravity]').click()`);
+  await page.waitFor(`!!document.querySelector('[data-installed=false] [data-action=install-cli]')`);
+  assert.match(await page.eval(`document.querySelector('[data-action=install-cli]').textContent`), /Type in the Terminal/);
+  assert.match(await page.eval(`document.querySelector('[data-installed=false]').textContent`), /runs when you press Enter/);
+  // Before the Terminal has ever been opened: typed once the shell is ready.
+  await page.eval(`document.querySelector('[data-action=install-cli]').click()`);
+  const rows = `(document.querySelector('.terminal-panel .xterm-rows') || {}).textContent || ''`;
+  await page.waitFor(`(${rows}).includes('echo typed-$((40+2))')`, 15000);
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(await page.eval(`(${rows}).includes('typed-42')`), false, 'not run');
+  // Enter runs it.
+  await page.eval(`document.querySelector('.terminal-panel .xterm-helper-textarea').focus()`);
+  await page.key('Enter', 'Enter', 13);
+  await page.waitFor(`(${rows}).includes('typed-42')`, 10000);
+  assert.deepEqual(page.errors, []);
+  await page.close();
 });
 
 test('a selected box Note on a PDF resizes from its edge and corner with the pointer tool: the same Note, no extra one (update28)', { skip }, async () => {
@@ -5385,5 +5505,105 @@ test('desktop title bar (a stand-in for the app\'s bridge): the title, the serve
   await page.click('[data-titlebar-menu] [data-action=manage-servers]');
   assert.deepEqual(await page.eval('window.__calls'), [['switch', 'b'], ['manage']]);
   assert.equal(await page.eval(`document.querySelector('.app-titlebar [data-action=titlebar-reload]').getAttribute('aria-label')`), 'Reload entire page');
+  assert.deepEqual(page.errors, []);
+});
+
+test('Antigravity, the third agent (update33): its panel sends through agy acp, its approval card offers the CLI\'s options, the reply streams in; its gradient on the send button and the running dot, violet where a gradient would smudge; the conversation continues after a reload', { skip }, async () => {
+  // Every icon shown (earlier tests leave layouts of their own).
+  const putJson = (url, body) => fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  await putJson('/api/settings', { activityIcons: AGENT_LAYOUT });
+  await putJson('/api/repo/settings', { repo, unset: ['activityIcons'] });
+  const page = await openPage(['notes.md']);
+  const panel = '.agent-panel[data-agent=antigravity]';
+  await page.click('[data-activity=antigravity]');
+  await page.waitFor(`!!document.querySelector('${panel} textarea.general-input')`);
+  // The gradient: the send button (no border color of its own); Claude Code's stays solid.
+  const look = await page.eval(`(() => { const b = getComputedStyle(document.querySelector('${panel} .split-btn .btn.primary')); return { bg: b.backgroundImage, border: b.borderTopColor }; })()`);
+  assert.match(look.bg, /linear-gradient\(90deg, rgb\(42, 107, 232\), rgb\(123, 79, 214\), rgb\(200, 64, 58\)\)/);
+  assert.equal(look.border, 'rgba(0, 0, 0, 0)');
+  const dark = await page.eval(`(() => { const r = document.documentElement; const was = r.dataset.scheme; r.dataset.scheme = 'dark'; const v = getComputedStyle(r).getPropertyValue('--agy-fill').trim() + ' | ' + getComputedStyle(r).getPropertyValue('--agy').trim(); r.dataset.scheme = was; return v; })()`);
+  assert.equal(dark, 'linear-gradient(90deg, #306fe9, #865dd9, #cb4a45) | #a98bf2', 'brighter in the dark theme');
+  // A tool request: the card shows Allow / Always allow / Deny; Deny, and the reply comes.
+  await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`);
+  await page.type('tools: run');
+  await page.click(`${panel} [data-action=send]`);
+  await page.waitFor(`!!document.querySelector('${panel} [data-running]')`);
+  assert.match(await page.eval(`getComputedStyle(document.querySelector('${panel} [data-running]')).backgroundImage`), /linear-gradient/);
+  await page.waitFor(`!!document.querySelector('${panel} [data-option=deny]')`);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('${panel} [data-option]')].map((b) => b.dataset.option)`), ['allow', 'always', 'deny']);
+  await page.click(`${panel} [data-option=deny]`);
+  await page.waitFor(`/Antigravity reply to: tools: run/.test(document.querySelector('${panel} .messages')?.textContent || '')`);
+  await idle(page);
+  // No pencil edit, Retry or Branch (ACP has no rewind or branch); the model popover's effort name is violet.
+  assert.equal(await page.eval(`document.querySelectorAll('${panel} [data-action=edit-message], ${panel} [data-action=retry], ${panel} [data-action=branch]').length`), 0);
+  await page.click(`${panel} .model-btn`);
+  await page.waitFor(`!!document.querySelector('.model-pop.agent-antigravity .effort-name')`);
+  assert.equal(await page.eval(`getComputedStyle(document.querySelector('.model-pop.agent-antigravity .effort-name')).color`), 'rgb(123, 79, 214)');
+  await page.key('Escape', 'Escape', 27);
+  // Reload: the same conversation, from Antigravity's own history, continues.
+  await page.goto(workbench());
+  await page.waitFor(`!!document.querySelector('${panel} .messages')`, 15000);
+  await page.waitFor(`/Antigravity reply to: tools: run/.test(document.querySelector('${panel} .messages')?.textContent || '')`, 15000);
+  await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`);
+  await page.type('And a follow-up');
+  await page.click(`${panel} [data-action=send]`);
+  await page.waitFor(`/Antigravity reply to: And a follow-up/.test(document.querySelector('${panel} .messages')?.textContent || '')`);
+  await idle(page);
+  // While it works: Send queues, Steer hands the queued message to the running turn; Stop ends a turn.
+  await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`);
+  await page.type('slow please');
+  await page.click(`${panel} [data-action=send]`);
+  const count = (re) => `((document.querySelector('${panel} .messages')?.textContent || '').match(${re}) || []).length`;
+  await page.waitFor(`${count('/\\.2\\.3/g')} === 1`);
+  await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`);
+  await page.type('mind the margins');
+  await page.click(`${panel} [data-action=send]`);
+  await page.waitFor(`!!document.querySelector('${panel} .steer-btn')`);
+  await page.click(`${panel} .steer-btn`);
+  await page.waitFor(`/\\(steered: mind the margins\\)/.test(document.querySelector('${panel} .messages')?.textContent || '')`, 15000);
+  await idle(page);
+  await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`);
+  await page.type('slow again');
+  await page.click(`${panel} [data-action=send]`);
+  await page.waitFor(`${count('/\\.2\\.3/g')} === 2`);
+  await page.click(`${panel} [data-action=stop]`);
+  await idle(page);
+  assert.equal(await page.eval(count('/\\.39/g')), 1, 'the second slow reply stopped before its end');
+  const sessions = fs.readdirSync(path.join(tmp, 'agy')).map((f) => JSON.parse(fs.readFileSync(path.join(tmp, 'agy', f), 'utf8'))).filter((x) => x.cwd === repo && x.updates.length);
+  assert.equal(sessions.length, 1, 'one conversation, continued');
+  assert.deepEqual(page.errors, []);
+});
+
+test('Russian in a narrow window (update33): a browser in ru-RU gets Russian; buttons, tabs and settings labels show their whole text', { skip }, async () => {
+  const page = await openPage(['notes.md'], { languages: ['ru-RU', 'ru'], width: 900, height: 760 });
+  await page.waitFor(`document.documentElement.lang === 'ru'`, 10000);
+  // A control whose text is cut without an ellipsis of its own, or that runs out of its box.
+  const clipped = () => page.eval(`(() => {
+    const out = [];
+    for (const el of document.querySelectorAll('button, [role=tab], label, .settings-nav a, .settings-nav button, h2, h3')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') continue;
+      const cs = getComputedStyle(el);
+      if (cs.textOverflow === 'ellipsis' || el.closest('[style*="ellipsis"], .tab, [role=tablist]')) continue;
+      if (el.scrollWidth > el.clientWidth + 1 && cs.overflowX !== 'visible') out.push((el.textContent || '').trim().slice(0, 60));
+      if (r.right > innerWidth + 1) out.push('off screen: ' + (el.textContent || '').trim().slice(0, 60));
+    }
+    return out;
+  })()`);
+  assert.deepEqual(await clipped(), [], 'workbench');
+  await page.click('[data-activity=claude]');
+  await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=claude] textarea.general-input')`);
+  assert.deepEqual(await clipped(), [], 'agent panel');
+  await page.click('.act.settings'); // its label is Russian here
+  await page.waitFor('!!document.querySelector(".settings-cat")');
+  assert.deepEqual(await clipped(), [], 'settings');
+  for (const section of ['ui', 'shortcuts', 'agents', 'latex', 'login', 'notifications', 'about']) {
+    await page.click(`.settings-cat[data-page="${section}"]`);
+    await page.waitFor('!!document.querySelector(".settings-back")');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(await clipped(), [], `settings ${section}`);
+    await page.click('.settings-back');
+    await page.waitFor('!!document.querySelector(".settings-cat")');
+  }
   assert.deepEqual(page.errors, []);
 });

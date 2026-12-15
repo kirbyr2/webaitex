@@ -81,8 +81,8 @@ export function permissionView(agent, settings, chat, caps) {
   const selected = settings.permissionMode || null;
   const workMode = agent === 'codex' ? settings.workMode || 'default' : null;
   const native = (chat && chat.native) || null;
-  const nativeMode = agent === 'claude'
-    ? (native && native.permissionMode) || (caps && caps.claude && caps.claude.nativePermissionMode) || null
+  const nativeMode = agent === 'claude' || agent === 'antigravity'
+    ? (native && native.permissionMode) || (caps && caps[agent] && caps[agent].nativePermissionMode) || null
     : (native && native.approvalPolicy) || (caps && caps.codex && caps.codex.nativeDefaults && caps.codex.nativeDefaults.approvalPolicy) || null;
   const ps = chat && chat.running && chat.permState && chat.permState.running ? chat.permState : null;
   const active = ps && ps.active ? ps.active : null;

@@ -4,6 +4,7 @@
 // SyncTeX); the tab and view actions live in shortcuts.js. Also: what each
 // action applies to right now, which the desktop app's menu shows as enabled
 // or disabled items.
+import { AGENT_IDS } from '../shared/activity.js';
 import { getState } from './store.js';
 import { targetTab } from './shortcuts.js';
 import { stepDocumentTab, switchView, stepConversationTab } from './actions.js';
@@ -20,7 +21,7 @@ export function registerKeyAction(id, run) {
 }
 
 const VIEW_TYPES = new Set(['paper', 'markdown', 'html']);
-const AGENT_PANELS = new Set(['claude', 'codex']);
+const AGENT_PANELS = new Set(AGENT_IDS);
 runners.set('prevTab', () => stepDocumentTab(-1));
 runners.set('nextTab', () => stepDocumentTab(1));
 runners.set('prevPromptTab', () => stepDraftTab(-1));

@@ -85,7 +85,7 @@ test('checkout detection: valid, missing, not installed, not built, each with it
 test('guide links: the app\'s language when that guide exists, else English, at the section', () => {
   assert.equal(guideUrl('zh-Hant', 'this-computer'), 'https://github.com/kirbyr2/webaitex/blob/main/docs/install/zh-Hant.md#this-computer');
   assert.equal(guideUrl('es', 'vps'), 'https://github.com/kirbyr2/webaitex/blob/main/docs/install/en.md#vps');
-  for (const lang of ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de']) {
+  for (const lang of ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru']) {
     const doc = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'install', `${lang}.md`), 'utf8');
     for (const id of ['app', 'this-computer', 'vps', 'update']) assert.ok(doc.includes(`<a id="${id}"></a>`), `${lang}.md has the anchor ${id}`);
   }

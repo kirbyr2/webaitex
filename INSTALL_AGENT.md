@@ -211,6 +211,7 @@ Install the official versions on the server (inside WSL on Windows). Check the v
 
 - Claude Code: <https://docs.anthropic.com/en/docs/claude-code>. For example, use the native installer (`curl -fsSL https://claude.ai/install.sh | bash`) or `npm install -g @anthropic-ai/claude-code`. Check with `claude --version`.
 - Codex CLI: <https://github.com/openai/codex>. For example, `npm install -g @openai/codex`, or `brew install --cask codex` on macOS. Check with `codex --version`.
+- Antigravity CLI: <https://antigravity.google/>. The official installer is `curl -fsSL https://antigravity.google/cli/install.sh | bash` (it installs `agy` into `~/.local/bin`, which must be on `PATH`). Check with `agy --version`. WebAiTeX runs it as `agy acp`.
 
 With an npm-based install, make sure the npm global bin directory is on `PATH` and does not need sudo. With nvm it does not.
 
@@ -219,9 +220,10 @@ With an npm-based install, make sure the npm global bin directory is on `PATH` a
 ```sh
 claude                       # then follow the login prompt (/login)
 codex login                  # or, without a local browser: codex login --device-auth
+agy login --no-browser       # Antigravity
 ```
 
-Check sign-in without printing secrets: run `codex login status`. For Claude Code, the agent panels and Settings → Agents in WebAiTeX show whether each CLI is signed in.
+Check sign-in without printing secrets: run `codex login status` and `agy login --status` (exit status 0 when signed in). For Claude Code, the agent panels and Settings → Agents in WebAiTeX show whether each CLI is signed in.
 
 A service uses the CLIs as they are found on the `PATH` recorded at setup: if you install a CLI later, rerun `scripts/install.sh --service`. A server the app runs finds them on the login shell's `PATH` at its next start.
 

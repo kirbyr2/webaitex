@@ -6,7 +6,7 @@ You read the typeset paper, mark a step of a proof, and ask **Codex** or **Claud
 
 WebAiTeX drives the official `codex` and `claude` command-line tools you already have. It adds no prompt of its own (only one sentence about where to compile), and it keeps no chat database: conversations are the CLIs' own history, so you can continue any of them in a terminal.
 
-The interface is available in English, 简体中文, 繁體中文, 日本語, Français and Deutsch.
+The interface is available in English, 简体中文, 繁體中文, 日本語, Français, Deutsch and Русский.
 
 - [Features](#features)
 - [Requirements](#requirements)
@@ -23,19 +23,19 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 
 ## Demo
 
-![Ask about a passage](docs/demo/note.gif)
-Select an area of the PDF to make a Note, type a question, send it from the prompt box on the left and read the reply.
+![Ask where you point](docs/demo/note.gif)
+Box passages of the PDF to make several Notes, each with its TeX source and question; drag a Note card onto ＋ for a draft tab of its own, then send a Note from the first draft.
 
-![Review an agent's change](docs/demo/review.gif)
-The agent changes one place in the paper; the before and after open side by side, and one click accepts it.
+![A Note on the agent's reply, and the review](docs/demo/review.gif)
+A right-click quotes the agent's reply in a Note; its edit of formula (1) shows before and after side by side, and one click accepts it.
 
-![Jump between the PDF and the TeX source](docs/demo/sync.gif)
-Cmd/Ctrl+click a word in the PDF to open the TeX source at that line; Cmd+Control+J (Ctrl+Alt+J) from a line goes back to the PDF.
+![Reading a long conversation](docs/demo/focus.gif)
+Focus mode tucks the bars away; the navigation rail scrubs a long conversation to a prompt, and the reply's `paper/paper.tex:<line>` link moves the PDF there.
 
-![Trim the margins](docs/demo/trim.gif)
-The Trim buttons in the ⋯ menu: Trim all sides, No trim, and back to Trim top and bottom.
+![One backend, several devices and agents](docs/demo/devices.gif)
+The backend runs apart from its windows: a question to GPT (Codex) from the phone shows on the computer at once, and Claude keeps its own conversation.
 
-The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm run demo-gifs`) on a generated demo paper, with the agent's replies replayed from a fixed script.
+The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm run demo-gifs`) on a generated demo paper, with the agents' replies replayed from fixed scripts and the long conversation written as a fixed transcript.
 
 ## Features
 
@@ -84,8 +84,8 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
 
 ### Agents
 
-- **Codex** and **Claude Code** each have their own panel with the conversation and a composer. Open conversations are tabs along the panel's top, like document and draft tabs (running dot, pin, ×; double-click or F2 renames, right-click for the menu; drag to reorder; **＋** for a new conversation, whose empty page lists the recent chat history). **Conversations: Previous tab** and **Next tab** (⌘⌃⌥A / ⌘⌃⌥S on macOS, Alt+Shift+1 / Alt+Shift+2 elsewhere) step through them, and Ctrl+Tab does so while a conversation is focused. Conversations can be renamed, pinned or hidden, and their terminal resume command can be copied.
-- **Long conversations** open at their latest batch, and earlier batches load above as you scroll up, keeping the line you are reading in place; the scroll bar covers what is loaded. In a conversation of more than 8 messages, scrolling up two screens (or a chat search result away from the bottom) brings a **navigation rail** just outside the sidebar, on the document side (left of a sidebar on the right; inside the chat at its right edge with the document area hidden). It appears collapsed, as one button; the button expands the whole rail and collapses it again. The rail counts your prompts: each turn (a prompt and its replies) takes a stretch as long as its messages, so a long reply takes a long stretch, and a line marks where you are reading, moving down within a long turn. Hovering previews the prompt of the turn under the pointer ("Prompt k of N", its time and first lines; ↑ ↓ step, Enter jumps) over the document area, a click jumps there, loading only the part around it, and pressing and dragging scrubs the chat (parts not loaded yet load after a short pause or on release). When marks are too dense, arrows at both ends step one prompt (hold to keep stepping). The rail goes when you are back at the bottom or send a message; it isn't shown with the sidebar hidden or on a phone.
+- **Codex**, **Claude Code** and **Antigravity** each have their own panel with the conversation and a composer. Open conversations are tabs along the panel's top, like document and draft tabs (running dot, pin, ×; double-click or F2 renames, right-click for the menu; drag to reorder; **＋** for a new conversation, whose empty page lists the recent chat history). **Conversations: Previous tab** and **Next tab** (⌘⌃⌥A / ⌘⌃⌥S on macOS, Alt+Shift+1 / Alt+Shift+2 elsewhere) step through them, and Ctrl+Tab does so while a conversation is focused. Conversations can be renamed, pinned or hidden, and their terminal resume command can be copied.
+- **Long conversations** open at their latest batch, and earlier batches load above as you scroll up, keeping the line you are reading in place; the scroll bar covers what is loaded. In a conversation of more than 8 messages, scrolling up two screens (or a chat search result away from the bottom) brings a **navigation rail** just outside the sidebar, on the document side (left of a sidebar on the right), reaching from the top of the chat history down to the bottom of the window (inside the chat at its right edge, above the prompt box, with the document area hidden). It appears collapsed, as one button; the button expands the whole rail and collapses it again. The rail counts your prompts, evenly spaced, and a line marks where you are reading, moving down within a turn's slot as you read its replies. Hovering previews the prompt of the turn under the pointer ("Prompt k of N", its time and first lines; ↑ ↓ step, Enter jumps) over the document area, and pressing the rail lists every prompt's first line beside its mark (some of them when they don't fit), the one under the pointer highlighted, until you release. Releasing where you pressed jumps there, loading only the part around it; dragging scrubs the chat (parts not loaded yet load after a short pause or on release) and leaves it at the last prompt pointed to. When marks are too dense, arrows at both ends step one prompt (hold to keep stepping). The rail goes when you are back at the bottom or send a message; it isn't shown with the sidebar hidden or on a phone.
 - **Model, effort and speed** for each conversation, read from the installed CLIs. Every setting belongs to its conversation: model, effort, speed, the permission mode, Codex's working mode and the network switches. Changing one never changes other conversations. A new conversation starts from **Settings → Agent defaults** (model, effort, speed; anything not set there is the CLI's own default), with the permission mode at *Native session setting* and both network switches on. While a conversation is empty, a notice in its history shows the settings it will use.
 - **Permissions.** The shield button under the composer shows the conversation's mode as an icon (gray for the asking modes, Accept edits, Auto and Deny all; a clipboard for Plan; amber for Allow all; a red warning for Full access). Each mode is listed once:
   - Codex: a working mode (Default, or Plan, which is read-only) and an approval policy: *Ask for untrusted commands* (`untrusted`), *Ask when needed* (`on-request`), **Allow all (in sandbox)**, **Deny all** (`never`) and **Full access (no sandbox)**.
@@ -109,7 +109,7 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
   - Notices: the event **Usage limit** in Settings → Notifications (Telegram on by default; its help text says when each fires) sends *limit hit* (once per agent and reset, naming where it happened first, with the limit, the start time and the queue's first line; a limit without a reset time also notifies, at most once per agent per hour), *started* (not when the queue was emptied) and *paused*; *finished* goes through the channels of Long task finished. Each names the agent, repository and conversation, with a link that opens it, and shows times as "11:51 PM (in 3 h 20 min)" in the time zone of the browser last used with the server.
   - A limit without a reset time is shown, and nothing is held. WebAiTeX never lets the CLI wait inside a request (`CLAUDE_CODE_RETRY_WATCHDOG` is removed from its environment), so every limit ends the turn.
   - Queued messages use the conversation's settings at the moment they go out. For runs that should finish unattended, choose **Allow all (in sandbox)**: a request that needs approval otherwise waits for you, with the usual notification.
-- **Send to Claude / Send to Codex** in the file tree's context menu (also for several items picked with ⌘/Ctrl-click or Shift-click, and for folders) puts each path into the prompt as a link (`[name](<path>)`), at the cursor of the agent's last focused prompt or Note, else at the end of the prompt. The agent reads the files itself; nothing is attached.
+- **Send to Claude / Send to Codex / Send to Antigravity** in the file tree's context menu (also for several items picked with ⌘/Ctrl-click or Shift-click, and for folders) puts each path into the prompt as a link (`[name](<path>)`), at the cursor of the agent's last focused prompt or Note, else at the end of the prompt. The agent reads the files itself; nothing is attached.
 - **Goals.** The agents' native goal mode (`/goal`): set a completion condition and the agent keeps working until it is met. An indicator shows the goal's state, and the Goal menu sets, edits or clears it (Codex goals can also be paused and resumed).
 - **Suggestions.** A suggested next message after each reply; press **Tab** to accept it. This can be turned off per agent.
 - **Editing, retrying and branching.** Edit and resend an earlier message, retry a reply with another model or effort (both rewind the conversation natively), branch a conversation from a reply, or recall your last prompt with ↑.
@@ -152,9 +152,9 @@ Light or dark comes in two layers. **Settings → UI → Appearance** on the ser
 
 ### Language
 
-The interface is in English, 简体中文, 繁體中文, 日本語, Français or Deutsch, chosen in two layers like the appearance. **Settings → UI → Language** on the server is **Follow browser** by default (the first of the browser's languages that WebAiTeX has, else English), or one language for every device, the sign-in and share pages included. Settings shows the language the device itself is using. The desktop app chooses its own under **View → Language** (Follow system, or one language), which counts as its browser language; when the server fixes the language, that menu says so, with **Open Settings…**. Guests on a share page follow the server's choice, else their browser's languages.
+The interface is in English, 简体中文, 繁體中文, 日本語, Français, Deutsch or Русский, chosen in two layers like the appearance. **Settings → UI → Language** on the server is **Follow browser** by default (the first of the browser's languages that WebAiTeX has, else English), or one language for every device, the sign-in and share pages included. Settings shows the language the device itself is using. The desktop app chooses its own under **View → Language** (Follow system, or one language), which counts as its browser language; when the server fixes the language, that menu says so, with **Open Settings…**. Guests on a share page follow the server's choice, else their browser's languages.
 
-The [mouse, trackpad and keyboard guide](docs/tutorial/en.md) describes every gesture and shortcut. It is also available in [简体中文](docs/tutorial/zh.md), [繁體中文](docs/tutorial/zh-Hant.md), [日本語](docs/tutorial/ja.md), [Français](docs/tutorial/fr.md) and [Deutsch](docs/tutorial/de.md).
+The [mouse, trackpad and keyboard guide](docs/tutorial/en.md) describes every gesture and shortcut. It is also available in [简体中文](docs/tutorial/zh.md), [繁體中文](docs/tutorial/zh-Hant.md), [日本語](docs/tutorial/ja.md), [Français](docs/tutorial/fr.md), [Deutsch](docs/tutorial/de.md) and [Русский](docs/tutorial/ru.md).
 
 ## Requirements
 
@@ -170,14 +170,14 @@ The WebAiTeX server runs on Linux, macOS and, on Windows, inside a WSL 2 distrib
 - Node.js 20 or newer (the `engines` field of `package.json`; the current LTS release is recommended), npm, Git and Python 3.9 or newer (for the built-in terminal). On Apple Silicon, use a native arm64 Node.js.
 - TeX Live, MacTeX or TinyTeX with `latexmk` and `synctex`. The installer does not require them: if they are not on `PATH`, it finishes with a note, and you can set the TeX bin directory later in **Settings → LaTeX → LaTeX environment**.
 - Optional:
-  - The agents: [Codex CLI](https://github.com/openai/codex) and/or [Claude Code](https://docs.anthropic.com/en/docs/claude-code).
+  - The agents: [Codex CLI](https://github.com/openai/codex), [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and/or the [Antigravity CLI](https://antigravity.google/) (`agy`).
   - `bubblewrap` (`bwrap`, Linux and WSL), which confines Claude Code's writes to the repository.
 
 The server and the web app are installed from source: there are no prebuilt packages or installers for them, you build them on your own machine, which takes a minute. The desktop app is downloaded from this repository's [GitHub Releases](https://github.com/kirbyr2/webaitex/releases) and nowhere else. The core project has no Electron dependency.
 
 ## Installation
 
-**Start with the install guide: [docs/install/en.md](docs/install/en.md)** (also in [简体中文](docs/install/zh.md), [繁體中文](docs/install/zh-Hant.md), [日本語](docs/install/ja.md), [Français](docs/install/fr.md) and [Deutsch](docs/install/de.md)). It covers the app, a server on your computer, a server on a VPS and updating, each with a coding agent first and by hand after.
+**Start with the install guide: [docs/install/en.md](docs/install/en.md)** (also in [简体中文](docs/install/zh.md), [繁體中文](docs/install/zh-Hant.md), [日本語](docs/install/ja.md), [Français](docs/install/fr.md), [Deutsch](docs/install/de.md) and [Русский](docs/install/ru.md)). It covers the app, a server on your computer, a server on a VPS and updating, each with a coding agent first and by hand after.
 
 ### With a coding agent
 
@@ -477,14 +477,17 @@ Each CLI handles its own sign-in, so sign in once on the server over SSH:
 ```sh
 claude                    # follow the login prompt
 codex login --device-auth
+agy login --no-browser    # Antigravity
 ```
 
-The agent panels and Settings show whether each CLI is signed in.
+The agent panels and Settings show whether each CLI is signed in. **Settings → Agents → Antigravity** also shows whether `agy` is installed: when it isn't, it offers the official install command (copy it, or run it in the Terminal panel) and **Check again**; then **Sign in in the Terminal** runs `agy login --no-browser`.
+
+- **Antigravity** (Google's Antigravity CLI, `agy`) talks to WebAiTeX over the Agent Client Protocol (`agy acp`), one process per conversation. Its panel works like the others: new conversations, the history (`session/list`), resuming after a reload or in a terminal (`agy --conversation <id>`), streamed replies and thinking, tool cards, approve/deny cards with the CLI's own options (Allow, Always allow, Deny), Stop, the queue and steering, Notes, screenshots, attachments and prompt tabs; its edits go through automatic builds and the before/after review. The models, their effort levels and the modes (Default, Accept edits, Auto, Plan) are the ones the installed CLI reports. **Allow all (in sandbox)** runs it as `agy acp --sandbox` and approves every request; **Full access (no sandbox)** is `--dangerously-skip-permissions`. ACP has no rewind, branch, goal, compaction or side questions, so those controls aren't shown for it, and it has no network switch (its own settings, `~/.gemini/antigravity-cli/settings.json`, decide). Its send buttons, the Note's send button, the chat's jump arrows, the effort slider and the running dot use its blue–violet–red gradient (brighter in the dark theme), with violet for the effort name, the speed toggle and borders. A CLI error or an expired sign-in ends the turn with the error in the conversation. Its version is checked like the others' (against Antigravity's release manifest), and the update command is `agy update`.
 
 - **Messages are exactly what you see.** **Send ▾ → Preview & edit message** shows the Markdown and images that will be sent. WebAiTeX adds no system prompt; its only addition to the agents' instructions is one sentence, given at the start of every session (Claude Code: `--append-system-prompt`; Codex: the thread's developer instructions): "WebAiTeX compiles the paper by itself after your changes; to check that it compiles, run latexmk with -outdir in your temporary directory ($TMPDIR), never in the paper's output directory."
   - A message with one Note starts with `File: path:line` (or `path:first–last`), followed by the quoted passage as `> ` lines and your question.
   - With several Notes, each is numbered `[1]`, `[2]`, … and an optional general comment comes last.
-- **History is the CLIs' own**: Claude Code sessions in `~/.claude/projects/` and Codex threads through `codex app-server`.
+- **History is the CLIs' own**: Claude Code sessions in `~/.claude/projects/`, Codex threads through `codex app-server`, and Antigravity's conversations through `agy acp`.
   - A conversation started in the browser can be continued in a terminal, and the other way round. The history menu copies the exact resume command.
   - A Codex conversation is released after each turn, so the terminal can resume it.
 - **Third-party models.** A compatible model provider, endpoint and credentials configured in the native CLI on the server (for example Claude Code with another Anthropic-compatible endpoint, or a Codex model provider) work in that harness's panel as they do in a terminal. **Settings → Agents → Codex / Claude Code → Customize third-party model name and icon** (off by default) gives the harness a display name and an icon, such as *Qwen* with Qwen's logo: the icon replaces the model's icon in the sidebar, the panel, the phone layout and beside its replies, and the name appears in the chat panel, tooltips, accessible labels and send actions (**Send to Qwen**); the Settings list shows **Codex + Qwen**, each with its icon. **Upload…** takes an SVG, PNG, JPEG or WebP of up to 5 MB (an SVG logo from an open icon library such as [LobeHub Icons](https://lobehub.com/icons) works well); the browser turns it into a 256 × 256 PNG, which the server keeps in its settings directory (`icons/`), so every device shows the same. **Remove** brings back the native icon. It changes appearance only: sign-in, models, execution and conversations stay the harness's. Blank values use the native name and icon; switching it off restores them and keeps the values.

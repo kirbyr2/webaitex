@@ -76,3 +76,30 @@ test('one control per layer: Settings → UI → Language saves uiLanguage and n
     assert.doesNotMatch(read(p), /localStorage[\s\S]{0,40}language|saveSettings\(\{\s*language/, p);
   }
 });
+
+test('Russian (update33): ru and ru-RU pick it; counts take the plural form Intl.PluralRules names; dates follow the language', () => {
+  assert.equal(i18n.detectLanguage(['ru-RU', 'en']), 'ru');
+  assert.equal(i18n.detectLanguage(['ru']), 'ru');
+  setState({ settings: { uiLanguage: 'ru', language: 'ru' } });
+  const files = (n) => i18n.t('{n} files', { n });
+  assert.deepEqual([1, 3, 5, 11, 21, 22, 25].map(files), ['1 файл', '3 файла', '5 файлов', '11 файлов', '21 файл', '22 файла', '25 файлов']);
+  // The count can be another variable (var), and the others are still filled in.
+  assert.equal(i18n.t('{n} results in {f} files', { n: 7, f: 2 }), 'Результатов: 7 в 2 файлах');
+  assert.equal(i18n.uiLocale(), 'ru');
+  // Another language keeps its plain string.
+  setState({ settings: { uiLanguage: 'de', language: 'de' } });
+  assert.equal(typeof i18n.t('{n} files', { n: 2 }), 'string');
+});
+
+test('every locale has the strings of the others, with the same placeholders in every plural form', async () => {
+  const vars = (s) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort();
+  const dicts = {};
+  for (const id of ['zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru']) dicts[id] = (await import(`../web/locales/${id}.js`)).default;
+  for (const [id, d] of Object.entries(dicts)) {
+    assert.deepEqual(Object.keys(d).sort(), Object.keys(dicts.de).sort(), id);
+    for (const [k, v] of Object.entries(d)) {
+      const forms = typeof v === 'string' ? [v] : (assert.ok(v.other, `${id}: ${k} has an "other" form`), Object.entries(v).filter(([c]) => c !== 'var').map(([, s]) => s));
+      for (const s of forms) assert.deepEqual(vars(s), vars(k), `${id}: ${k}`);
+    }
+  }
+});

@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { startAuthentication, startRegistration, browserSupportsWebAuthn } from '@simplewebauthn/browser';
 import { api } from '../api.js';
-import { t } from '../i18n.js';
+import { t, uiLocale } from '../i18n.js';
 import { errorToast, toast, confirmDialog, promptText, copyText } from '../actions.js';
 import { pageOutboundIp } from './Chrome.jsx';
 import { confirmRisky, cliValue } from './risky.jsx';
@@ -208,7 +208,7 @@ export function PasskeyHandoffPage({ id }) {
 // ---------------------------------------------------------------------------
 // Settings → Login and Security.
 
-const fmt = (ms) => (ms ? new Date(ms).toLocaleString() : t('Never'));
+const fmt = (ms) => (ms ? new Date(ms).toLocaleString(uiLocale()) : t('Never'));
 
 /** A default name: browser and system of this device, as the user would recognize it. */
 function defaultName() {

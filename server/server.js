@@ -33,7 +33,9 @@ import { getRepoContext, allContexts, dropRepoContext } from './repos.js';
 import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
 import * as git from './git.js';
 import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './search.js';
-import { agents } from './agents/index.js';
+import { agents, AGENTS } from './agents/index.js';
+import { NATIVE_NAMES } from '../shared/agentnames.js';
+import { historyStamp as antigravityStamp } from './agents/antigravity.js';
 import { sandboxStatus, removeSessionTempDirsSync, sweepOrphanTempDirs } from './sandbox.js';
 import { attachTerminal, closeTerminals, terminalDirectory } from './terminal.js';
 import { temDir, alignRows } from './review.js';
@@ -1506,7 +1508,7 @@ route('POST', '/api/fs/agent-workspace', async ({ body }) => {
 const lastSignedIn = {};
 route('GET', '/api/agents/capabilities', async () => {
   const auth = await agents.authStatus();
-  for (const a of ['codex', 'claude']) {
+  for (const a of AGENTS) {
     const now = !!(auth[a] && auth[a].signedIn);
     if (now && lastSignedIn[a] === false) await agents.refreshModels(a).catch(() => {});
     lastSignedIn[a] = now;
@@ -1528,11 +1530,13 @@ route('GET', '/api/agents/sessions', async ({ url }) => {
   return { ...r, sessions };
 });
 route('PUT', '/api/agents/conversation-meta', async ({ body }) => {
-  if (!['codex', 'claude'].includes(body.agent) || typeof body.id !== 'string' || !/^[\w.-]{1,128}$/.test(body.id)) throw new HttpError(400, 'Unknown conversation');
+  if (!AGENTS.includes(body.agent) || typeof body.id !== 'string' || !/^[\w.-]{1,128}$/.test(body.id)) throw new HttpError(400, 'Unknown conversation');
   return { meta: setConversationMeta(body.agent, body.id, body.patch || {}) };
 });
 // A conversation: whole (internal uses), or in batches (page=latest|before|after|around, update28).
 const historyStamp = async (agent, id) => {
+  // Antigravity: changed by each turn WebAiTeX ran (a reader process replays the history).
+  if (agent === 'antigravity') return antigravityStamp(id);
   if (agent !== 'claude') return null;
   try { const f = await claudeSessionFile(id); if (!f) return null; const st = await fsp.stat(f); return `${st.mtimeMs}:${st.size}`; } catch { return null; }
 };
@@ -1599,10 +1603,10 @@ route('GET', '/api/agents/running', async ({ url }) => ({ running: agents.runnin
 route('POST', '/api/agents/send', async ({ body, session, req }) => {
   const { dir: repo, directoryOnly } = workspaceDir(body);
   if (directoryOnly && body.paper) throw new HttpError(400, 'Paper review requires an open repository');
-  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   const msg = await draftMessage(repo, directoryOnly, body.draftId);
   const ctx = body.paper ? getRepoContext(repo) : null;
-  auth.touch(session, clientIp(req), `Sent a message to ${body.agent === 'claude' ? 'Claude Code' : 'Codex'}`);
+  auth.touch(session, clientIp(req), `Sent a message to ${NATIVE_NAMES[body.agent]}`);
   try {
     const r = await agents.send({
       agent: body.agent, repo, sessionId: body.sessionId || null, pendingKey: typeof body.pendingKey === 'string' ? body.pendingKey : null, paper: body.paper || null, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId,
@@ -1627,24 +1631,24 @@ function taskRounds({ repo, directoryOnly, paper, agent, sessionId, ctx }) {
 // Context usage and native compaction (update28).
 route('GET', '/api/agents/context', async ({ url }) => ({ context: await agents.contextUsage(q(url, 'agent'), q(url, 'sessionId')) }));
 route('POST', '/api/agents/compact', async ({ body, session, req }) => {
-  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   if (!body.sessionId) throw new HttpError(400, 'This conversation has no messages yet');
   const { dir: repo } = workspaceDir(body);
-  auth.touch(session, clientIp(req), `Compact (${body.agent === 'claude' ? 'Claude Code' : 'Codex'})`);
+  auth.touch(session, clientIp(req), `Compact (${NATIVE_NAMES[body.agent]})`);
   try { return await agents.compact({ agent: body.agent, repo, sessionId: body.sessionId, settings: body.settings || {} }); } catch (e) { throw new HttpError(409, e.message); }
 });
 route('GET', '/api/agents/goal', async ({ url }) => {
   try { return { goal: await agents.goalState(q(url, 'agent'), q(url, 'sessionId')) }; } catch (e) { throw new HttpError(502, e.message); }
 });
 route('POST', '/api/agents/goal', async ({ body, session, req }) => {
-  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   const action = String(body.action || '');
   if (!['set', 'edit', 'pause', 'resume', 'clear', 'get'].includes(action)) throw new HttpError(400, 'Unknown goal operation');
   const objective = typeof body.objective === 'string' ? body.objective.trim() : '';
   if ((action === 'set' || action === 'edit') && !objective) throw new HttpError(400, 'The goal condition is empty');
   if (objective.length > 4000) throw new HttpError(400, 'The goal condition is limited to 4000 characters');
   const { dir: repo, directoryOnly } = workspaceDir(body);
-  auth.touch(session, clientIp(req), `Goal ${action} (${body.agent === 'claude' ? 'Claude Code' : 'Codex'})`);
+  auth.touch(session, clientIp(req), `Goal ${action} (${NATIVE_NAMES[body.agent]})`);
   const paper = !directoryOnly && typeof body.paper === 'string' ? body.paper : null;
   try {
     // Claude Code sets (or replaces) a goal with its /goal message, which starts working at once.
@@ -1660,13 +1664,13 @@ route('POST', '/api/agents/goal', async ({ body, session, req }) => {
   } catch (e) { throw new HttpError(409, e.message); }
 });
 route('POST', '/api/agents/steer', async ({ body, session, req }) => {
-  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   if (typeof body.sessionId !== 'string' || !body.sessionId) throw new HttpError(400, 'Steering needs a started conversation');
   const clientId = typeof body.clientId === 'string' && /^[\w-]{1,64}$/.test(body.clientId) ? body.clientId : null;
   if (!clientId) throw new HttpError(400, 'Missing message id');
   const { dir, directoryOnly } = workspaceDir(body);
   const msg = await draftMessage(dir, directoryOnly, body.draftId);
-  auth.touch(session, clientIp(req), `Steered ${body.agent === 'claude' ? 'Claude Code' : 'Codex'}`);
+  auth.touch(session, clientIp(req), `Steered ${NATIVE_NAMES[body.agent]}`);
   const key = `${body.agent}:${body.sessionId}`;
   queues.setStatus(key, clientId, 'steering');
   try {
@@ -1681,7 +1685,7 @@ route('POST', '/api/agents/steer', async ({ body, session, req }) => {
 // original input of that turn read from native history.
 route('POST', '/api/agents/rewind-send', async ({ body, session, req }) => {
   const { dir: repo, directoryOnly } = workspaceDir(body);
-  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   if (typeof body.sessionId !== 'string' || !body.sessionId) throw new HttpError(400, 'Missing conversation');
   const target = body.target && typeof body.target === 'object' ? body.target : null;
   if (!target) throw new HttpError(400, 'Missing target message');
@@ -1695,7 +1699,7 @@ route('POST', '/api/agents/rewind-send', async ({ body, session, req }) => {
     if (!parts.length) throw new HttpError(409, 'The original input of this turn is not available', { stage: 'rewind' });
     msg = { parts, imageCount: parts.filter((p) => p.type === 'image').length, release: () => {} };
   }
-  auth.touch(session, clientIp(req), `Rewrote a conversation of ${body.agent === 'claude' ? 'Claude Code' : 'Codex'}`);
+  auth.touch(session, clientIp(req), `Rewrote a conversation of ${NATIVE_NAMES[body.agent]}`);
   try {
     const r = await agents.rewindSend({ agent: body.agent, repo, sessionId: body.sessionId, target, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId });
     return { sessionId: r.sessionId, task: r.task, rewound: true, details: { ...r.details, images: msg.imageCount } };
@@ -1705,7 +1709,7 @@ route('POST', '/api/agents/rewind-send', async ({ body, session, req }) => {
 });
 route('POST', '/api/agents/branch', async ({ body }) => {
   const { dir: repo } = workspaceDir(body);
-  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   try { return await agents.branch({ agent: body.agent, repo, sessionId: body.sessionId, at: body.at || null }); } catch (e) { throw new HttpError(409, e.message); }
 });
 route('POST', '/api/agents/btw', async ({ body }) => {
@@ -1732,7 +1736,7 @@ route('POST', '/api/agents/task/dismiss-notice', async ({ body }) => ({ task: ta
 // A conversation's settings changed: the running session follows (permission mode, network switches).
 const SETTING_KEYS = ['model', 'effort', 'speed', 'workMode', 'permissionMode', 'networkAccess', 'webTools', 'useDefaults'];
 route('POST', '/api/agents/settings', async ({ body }) => {
-  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   const src = body.settings && typeof body.settings === 'object' ? body.settings : {};
   const settings = Object.fromEntries(SETTING_KEYS.filter((k) => k in src).map((k) => [k, src[k] == null ? null : (typeof src[k] === 'boolean' ? src[k] : String(src[k]))]));
   return agents.changeSettings({ agent: body.agent, sessionId: typeof body.sessionId === 'string' ? body.sessionId : null, taskId: typeof body.taskId === 'string' ? body.taskId : null, settings });
@@ -1869,7 +1873,7 @@ route('GET', '/api/agents/queues', async ({ url }) => {
  * (a hold's notification switches).
  */
 route('POST', '/api/agents/queue', async ({ body }) => {
-  if (!['claude', 'codex'].includes(body.agent)) throw new HttpError(400, 'Unknown agent');
+  if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   const { dir, directoryOnly } = workspaceDir(body);
   const key = typeof body.key === 'string' ? body.key : null;
   const own = () => { const c = key && queues.get(key); if (!c || c.repo !== dir) throw new HttpError(404, 'This queue no longer exists'); return c; };
