@@ -4,38 +4,42 @@
 // sign-in). The installed app must be that version; nothing else is
 // compared. Each server is checked on its own, so the notice names the
 // server it is about. Only updates are asked for, never an older app:
-//   - a server run with the app: one paste in a terminal (PowerShell on
-//     Windows) updates its checkout to the latest release and installs the
-//     desktop version it then requires; Update Guide… opens the setup guide
-//     on its This computer tab;
+//   - a server run with the app: its server update command (a server
+//     command, in a terminal; PowerShell through WSL on Windows), and when
+//     the app is older than the server requires, Download as below; Update
+//     Guide… opens the setup guide on its This computer tab;
 //   - a server not run with the app, when the app is newer than it requires:
 //     the server is the old one and needs updating, on the server: Update
 //     Guide… opens the setup guide (the VPS tab for Another server);
-//   - a server not run with the app, when the app is older: one paste
-//     installs the desktop version it requires (releasefiles.js).
+//   - a server not run with the app, when the app is older: Download opens
+//     the required version's file for this computer in the browser, with a
+//     few words of what to do with it; no commands (releasefiles.js).
 // Nothing here runs an update.
 'use strict';
 
-const { installLines, runUpdateLines, releasePage, unsignedNote } = require('./releasefiles');
+const { platformOf, downloadUrl, serverUpdateLines, releasePage, AGENT_PROMPT } = require('./releasefiles');
 const { compareVersions } = require('./versions');
 
-/** The line to copy for an agent in the setup guide opened as Update the Server. */
-const AGENT_PROMPT = 'Update WebAiTeX following INSTALL_AGENT.md section 9';
 
 /** The one comparison: the installed desktop version is the server's required one. */
 const matches = ({ desktop, required }) => !!required && desktop === required;
 
+/** What to do with the downloaded file, per platform (the message keys; releasefiles.js HOWTO_EN in English). */
+const HOWTO = { darwin: 'downloadMac', win32: 'downloadWin', linux: 'downloadLinux' };
+
 /**
- * The update commands for a server: { shell, lines, releaseUrl } (lines null
- * when nothing is built for this platform: only the release page helps).
+ * What a mismatch offers: { shell, lines, download, noBuild, releaseUrl }. lines: the
+ * server's update command (a server the app runs), else null. download: the
+ * URL of the required version's file for this computer, or null (none built
+ * for it: noBuild, or the app is not the older one).
  */
-function updateSteps({ platform, arch, run = false, checkout = null, server, required = null, exe = null }) {
-  if (run) {
-    const r = runUpdateLines({ platform, arch, checkout, exe });
-    return { shell: r ? r.shell : null, lines: r ? r.lines : null, releaseUrl: releasePage(null) };
-  }
-  const r = installLines({ platform, arch, version: required || server, exe });
-  return { shell: r ? r.shell : null, lines: r ? r.lines : null, releaseUrl: releasePage(required || server) };
+function updateSteps({ platform, arch, run = false, checkout = null, desktop = null, server = null, required = null }) {
+  const version = required || server;
+  const build = platformOf({ platform, arch });
+  const older = !run || !required || compareVersions(desktop, required) !== 1;
+  const download = build && version && older ? downloadUrl(version, build.key) : null;
+  const r = run ? serverUpdateLines({ platform, checkout }) : null;
+  return { shell: r ? r.shell : null, lines: r ? r.lines : null, download, noBuild: older && !build, releaseUrl: releasePage(run && !download ? null : version) };
 }
 
 /** The two labeled lines of About: the desktop app and the window's server. */
@@ -55,13 +59,12 @@ function aboutLines(t, s) {
  *   state: { desktop, server, required, status, address } (versions.js, plus the server's shown address)
  *   run, checkout: the server is run with the app, from that checkout
  *   kind: the server's ('local': This computer, 'remote': Another server)
- *   exe: the running app's executable (process.execPath): the Windows update commands open it from there
- * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch, shell, releaseUrl, guide }
- * where actions[i] names what buttons[i] does: ok | copy | guide | release | later | ignore | server
+ * Returns { title, message, detail, buttons, actions, defaultId, cancelId, commands, mismatch, shell, releaseUrl, downloadUrl, guide }
+ * where actions[i] names what buttons[i] does: ok | copy | download | guide | release | later | ignore | server
  * (About Current Server: `about`, the About window, with a server whose version is known), and
  * guide is the setup guide's tab Update Guide… opens ('local' or 'vps'), or null.
  */
-function appDialog(t, { platform, arch = null, run = false, checkout = null, kind = 'remote', appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null, exe = null, latest = null, configDir = null, about = false }) {
+function appDialog(t, { platform, arch = null, run = false, checkout = null, kind = 'remote', appName = 'WebAiTeX', desktop, server = null, required = null, status = 'known', address = null, latest = null, configDir = null, about = false }) {
   const lines = aboutLines(t, { desktop, server, status, address });
   const known = status === 'known';
   const mismatch = known && !matches({ desktop, required });
@@ -95,21 +98,20 @@ function appDialog(t, { platform, arch = null, run = false, checkout = null, kin
       defaultId: 0, cancelId: actions.indexOf('later'), commands: null, mismatch: true, shell: null, releaseUrl: null, guide: tab,
     };
   }
-  const steps = updateSteps({ platform, arch, run, checkout, server, required, exe });
+  const steps = updateSteps({ platform, arch, run, checkout, desktop, server, required });
   const commands = steps.lines ? steps.lines.join('\n') : null;
-  const note = unsignedNote(platform);
   const detail = [
     ...lines,
     '',
-    run ? t('compatRunUpdate', { address, checkout: checkout || '~/.local/share/webaitex' }) : t('compatDownload', { required, address }),
-    ...(commands ? [t(steps.shell === 'powershell' ? 'compatOnePastePowerShell' : 'compatOnePaste'), commands] : [t('compatNoBuild')]),
-    ...(commands && !run && note ? [t(note.key, note.vars)] : []),
+    ...(run ? [t('compatRunUpdate', { address, checkout: checkout || '~/.local/share/webaitex' }), t(steps.shell === 'powershell' ? 'compatOnePastePowerShell' : 'compatOnePaste'), commands] : []),
+    ...(steps.download ? [...(run ? [''] : []), t('compatDownload', { required: required || server, address }), t(HOWTO[platform])] : []),
+    ...(steps.noBuild ? [t('compatNoBuild')] : []),
   ].join('\n');
-  const buttons = [...(commands ? [t('copyUpdateCommands')] : []), ...(run ? [t('updateGuide')] : []), t('openReleasePage'), t('later'), t('ignoreVersion')];
-  const actions = [...(commands ? ['copy'] : []), ...(run ? ['guide'] : []), 'release', 'later', 'ignore'];
+  const buttons = [...(commands ? [t('copyUpdateCommands')] : []), ...(steps.download ? [t('download')] : []), ...(run ? [t('updateGuide')] : []), t('openReleasePage'), t('later'), t('ignoreVersion')];
+  const actions = [...(commands ? ['copy'] : []), ...(steps.download ? ['download'] : []), ...(run ? ['guide'] : []), 'release', 'later', 'ignore'];
   return {
     title: t('compatMismatchTitle'), message: appName, detail, buttons, actions,
-    defaultId: 0, cancelId: actions.indexOf('later'), commands, mismatch: true, shell: steps.shell, releaseUrl: steps.releaseUrl, guide: run ? 'local' : null,
+    defaultId: 0, cancelId: actions.indexOf('later'), commands, mismatch: true, shell: steps.shell, releaseUrl: steps.releaseUrl, downloadUrl: steps.download, guide: run ? 'local' : null,
   };
 }
 
@@ -124,4 +126,4 @@ function copiedDialog(t, { platform }) {
     : { message, buttons: [t('ok')], actions: ['ok'], defaultId: 0, cancelId: 0 };
 }
 
-module.exports = { matches, updateSteps, aboutLines, appDialog, copiedDialog, AGENT_PROMPT };
+module.exports = { matches, updateSteps, aboutLines, appDialog, copiedDialog, AGENT_PROMPT, HOWTO };

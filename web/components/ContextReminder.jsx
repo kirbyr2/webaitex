@@ -3,12 +3,72 @@
 // (this conversation's Remind me at X%, else Settings → Agents), or opened
 // from the Send menu's Compact conversation…. The same choices either way:
 // Compact now (the agent's native compaction, same conversation) or Remind me
-// at X%; opened from the menu it has Close as well.
-import { useEffect, useState } from 'preact/hooks';
+// at X%; opened from the menu it has Close as well. A circled question mark
+// after the text explains the percentage, Compact now and Remind me (update35).
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { createPortal } from 'preact/compat';
 import { useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { chatKey, contextReminderDue, contextThresholdFor, contextRemindDefault, compactConversation, remindContextAt, openContextPanel, refreshChatContext } from '../actions.js';
 import { AGENT_NAMES } from '../agentnames.js';
+
+/** The explanation of context usage, in the agent's name: one paragraph per point. */
+export function contextHelpText(name) {
+  return [
+    t('The percentage is how much of {a}’s context window this conversation fills: the messages, tool output and files the agent rereads at every turn.', { a: name }),
+    t('The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.', { a: name }),
+    t('Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.', { a: name }),
+    t('Remind me at X%: hides this reminder until the conversation passes X%.'),
+  ];
+}
+
+/**
+ * The circled question mark: hover, keyboard focus or a tap shows the
+ * explanation beside it (inside the window); leaving, Escape or a tap
+ * elsewhere closes it.
+ */
+function ContextHelp({ name }) {
+  const btn = useRef(null);
+  const pop = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
+  useLayoutEffect(() => {
+    if (!open) { setPos(null); return; }
+    const b = btn.current && btn.current.getBoundingClientRect();
+    const el = pop.current;
+    if (!b || !el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, b.left + b.width / 2 - w / 2));
+    let top = b.top - h - 8;
+    if (top < 8) top = Math.min(window.innerHeight - h - 8, b.bottom + 8);
+    setPos({ left, top });
+  }, [open]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    const away = (e) => { if (btn.current && !btn.current.contains(e.target) && !(pop.current && pop.current.contains(e.target))) setOpen(false); };
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('pointerdown', away, true);
+    return () => { window.removeEventListener('keydown', key, true); window.removeEventListener('pointerdown', away, true); };
+  }, [open]);
+  const mouse = (e) => e.pointerType === 'mouse';
+  return (
+    <>
+      <button type="button" ref={btn} class="context-help" data-context-help aria-label={t('About context usage')} aria-expanded={open} aria-describedby={open ? 'context-help-pop' : undefined}
+        onPointerEnter={(e) => { if (mouse(e)) setOpen(true); }} onPointerLeave={(e) => { if (mouse(e)) setOpen(false); }}
+        onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+        onClick={(e) => { e.preventDefault(); setOpen(true); }}>?</button>
+      {open && createPortal(
+        <div ref={pop} id="context-help-pop" class="context-help-pop" role="tooltip" data-context-help-pop
+          style={pos ? { left: `${pos.left}px`, top: `${pos.top}px` } : { left: '-9999px', top: '0px' }}>
+          {contextHelpText(name).map((x, i) => <p key={i}>{x}</p>)}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
 
 export function ContextReminder({ agent, sessionId }) {
   const key = chatKey(agent, sessionId);
@@ -38,6 +98,7 @@ export function ContextReminder({ agent, sessionId }) {
         {p == null
           ? t('This conversation’s use of {a}’s context is unknown (reminder above {th}%).', { a: name, th: threshold })
           : t('This conversation uses {p}% of {a}’s context (reminder above {th}%).', { p: Math.round(p), a: name, th: threshold })}
+        {' '}<ContextHelp name={name} />
       </div>
       <div class="context-reminder-actions">
         <button class="btn small primary" data-action="compact-now" disabled={chat.running} title={chat.running ? t('Available when the reply has finished') : undefined}

@@ -46,6 +46,7 @@ import * as notify from './notify.js';
 import { watchAgents } from './notify-agents.js';
 import { startMarkdownRound, endMarkdownRound, markdownChange, markdownSources, markdownCounts, markMarkdownSeen } from './mdrounds.js';
 import { refPreview, linePreview } from './texrefpreview.js';
+import { displayTable } from './texdisplay.js';
 import { lockOwner, releaseLock } from './codexlock.js';
 import * as fsops from './fsops.js';
 import * as shares from './shares.js';
@@ -1385,6 +1386,11 @@ route('POST', '/api/paper/completions', async ({ body }) => {
 route('POST', '/api/paper/ref-preview', async ({ body }) => {
   const { repo, p } = await paperOf(body);
   return refPreview(repo, p, { kind: body.kind === 'cite' ? 'cite' : 'ref', key: String(body.key || '') });
+});
+// The tables the chat and the Markdown preview display formulas and references with (update35).
+route('POST', '/api/paper/display', async ({ body }) => {
+  const { repo, p } = await paperOf(body);
+  return displayTable(repo, p);
 });
 // A file link's hover excerpt for a TeX line: its paper, and the PDF region.
 route('POST', '/api/paper/line-preview', async ({ body }) => {

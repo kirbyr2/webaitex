@@ -2041,4 +2041,9 @@ export default {
   "The button types this command into the Terminal panel; it runs when you press Enter there.": "Le bouton saisit cette commande dans le panneau Terminal ; elle s’exécute quand vous appuyez sur Entrée.",
   "Allow this tool?": "Autoriser cet outil ?",
   "Always allow": "Toujours autoriser",
+  "About context usage": "À propos de l’utilisation du contexte",
+  "The percentage is how much of {a}’s context window this conversation fills: the messages, tool output and files the agent rereads at every turn.": "Le pourcentage indique quelle part de la fenêtre de contexte de {a} cette conversation occupe : les messages, les sorties d’outils et les fichiers que l’agent relit à chaque tour.",
+  "The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.": "Plus elle est remplie, plus chaque nouveau message consomme de jetons : les limites d’utilisation s’épuisent plus vite et les réponses ralentissent. Près de la limite, {a} compacte de lui-même, à un moment que vous ne choisissez pas.",
+  "Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.": "Compacter maintenant : {a} remplace la partie ancienne de son contexte par un résumé. Tout reste visible ici, mais ensuite {a} ne se souvient de cette partie que par ce résumé ; des détails peuvent se perdre. Le bon moment est entre deux tâches.",
+  "Remind me at X%: hides this reminder until the conversation passes X%.": "Me rappeler à X % : masque ce rappel jusqu’à ce que la conversation dépasse X %.",
 };

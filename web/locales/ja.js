@@ -2041,4 +2041,9 @@ export default {
   "The button types this command into the Terminal panel; it runs when you press Enter there.": "このボタンはコマンドをターミナルパネルに入力します。そこで Enter キーを押すと実行されます。",
   "Allow this tool?": "このツールを許可しますか？",
   "Always allow": "常に許可",
+  "About context usage": "コンテキスト使用量について",
+  "The percentage is how much of {a}’s context window this conversation fills: the messages, tool output and files the agent rereads at every turn.": "パーセンテージは、この会話が {a} のコンテキストウィンドウをどれだけ占めているかを示します。エージェントが毎ターン読み直すメッセージ、ツールの出力、ファイルです。",
+  "The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.": "多くなるほど新しいメッセージごとに使うトークンが増え、使用量の上限に早く達し、返信も遅くなります。上限に近づくと、{a} はあなたが選ばないタイミングで自動的に圧縮します。",
+  "Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.": "今すぐ圧縮：{a} はコンテキストの前半を要約に置き換えます。ここではすべてが表示されたままですが、以後 {a} は前半をその要約としてしか覚えていないため、細部が失われることがあります。タスクの合間が適しています。",
+  "Remind me at X%: hides this reminder until the conversation passes X%.": "X% で通知：会話が X% を超えるまでこの通知を表示しません。",
 };

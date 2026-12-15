@@ -22,77 +22,11 @@ WebAiTeX は 2 つの部分からなります。ダウンロードする**デス
 
 どれを選ぶか：Windows では **設定 → システム → バージョン情報 → システムの種類** に「x64 ベース プロセッサ」または「ARM ベース プロセッサ」と表示されます。Linux では `uname -m` が `x86_64` または `aarch64` を出力します。Mac では **Apple メニュー → この Mac について** にチップが表示されます（Apple M… なら Apple Silicon）。
 
-**コマンドで**（推奨）：`<version>` を `0.3.1` のようなリリースのバージョンに置き換え、プラットフォームに合ったブロックをターミナル（Windows では PowerShell）に貼り付けます。アプリをダウンロードしてインストールし、開きます。あとでもう一度実行すると、設定を残したままアプリを置き換えます。
+ブラウザでファイルをダウンロードします（またはアプリの **ダウンロード** ボタン、第 4 節を参照）。コマンドは要りません。そのあと：
 
-**macOS（Apple Silicon）:**
-
-```sh
-pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/' && osascript -e 'quit app "WebAiTeX"'; while pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/'; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-curl -fLO "$base/WebAiTeX-$v-mac-arm64.zip" && rm -rf ~/Applications/"WebAiTeX.app" && ditto -x -k "WebAiTeX-$v-mac-arm64.zip" ~/Applications
-open ~/Applications/"WebAiTeX.app"
-```
-
-**macOS（Intel）:**
-
-```sh
-pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/' && osascript -e 'quit app "WebAiTeX"'; while pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/'; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-curl -fLO "$base/WebAiTeX-$v-mac-x64.zip" && rm -rf ~/Applications/"WebAiTeX.app" && ditto -x -k "WebAiTeX-$v-mac-x64.zip" ~/Applications
-open ~/Applications/"WebAiTeX.app"
-```
-
-**Windows（x64）:**
-
-```powershell
-Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
-$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"
-Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f
-Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
-Start-Process (Join-Path $d 'webaitex-desktop.exe')
-```
-
-**Windows（arm64）:**
-
-```powershell
-Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
-$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
-Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
-Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
-Start-Process (Join-Path $d 'webaitex-desktop.exe')
-```
-
-**Linux（x86_64）:**
-
-```sh
-pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-x86_64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x86_64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x86_64 ~/.local/share/webaitex-desktop/app
-printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
-nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
-```
-
-**Linux（aarch64）:**
-
-```sh
-pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-aarch64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-aarch64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-aarch64 ~/.local/share/webaitex-desktop/app
-printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
-nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
-```
-
-**手作業で：**
-
-- **macOS：**ファイルを展開し、`WebAiTeX.app` を `~/Applications` に移動します。アプリは登録済みの開発者によって署名されていないため、ブラウザでダウンロードすると macOS は開くのを拒否します。「ターミナル」で `xattr -cr ~/Applications/"WebAiTeX.app"` を一度実行してから開いてください。
+- **macOS：**ファイルを展開し、`WebAiTeX.app` を「アプリケーション」（または `~/Applications`）に移動して開きます。アプリは登録済みの開発者によって署名されていません。macOS が開くのを拒否した場合は、**システム設定 → プライバシーとセキュリティ** で **このまま開く** を選んでください。
 - **Windows：**インストーラを実行します。管理者権限なしで自分のユーザーだけに、既定では `%LOCALAPPDATA%\Programs\WebAiTeX` にインストールします（インストール時に変更できます）。スタートメニューに WebAiTeX を追加し、チェックを外さない限りデスクトップにショートカットも作ります。署名がないため Windows SmartScreen が一度警告します。**詳細情報 → 実行** を選んでください。
-- **Linux：**アーカイブを `~/.local/share/webaitex-desktop/app` に展開し、そこにある `webaitex-desktop` を起動します。*SUID sandbox helper* に関するメッセージで止まる場合は、[INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app) を参照してください（AppArmor プロファイル。`--no-sandbox` は使わないでください）。
+- **Linux：**フォルダを任意の場所（例：`~/.local/share/webaitex-desktop/app`）に展開し、その中の `webaitex-desktop` を起動します。アプリは起動するたびにアプリケーションメニューに自分を追加し、`webaitex://` リンクと `.webaitex` エントリもそこから開きます。*SUID sandbox helper* に関するメッセージで止まる場合は、[INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app) を参照してください（AppArmor プロファイル。`--no-sandbox` は使わないでください）。
 
 アプリを初めて開くと、サーバーの一覧は空です。一覧の下の **サーバーをセットアップ…** を選び、サーバーを動かす場所を選びます：このコンピュータ（第 2 節）か VPS（第 3 節）です。インストールできたら × でガイドを閉じ、**+ サーバーを追加** で追加します。
 
@@ -180,7 +114,7 @@ IP アドレスだけではパスキーを使えません。ブラウザはド�
 <a id="update"></a>
 ## 4. アップデート
 
-**アプリ。**サーバーはそれぞれ特定のアプリのバージョンを必要とします。アプリがあるサーバーと合わないと、そのサーバーについて通知し、**アップデートコマンドをコピー** を示します。ターミナル（Windows では PowerShell）に貼り付けると、アプリが終了し、アップデートされ、再び開きます。アプリと一緒に実行するサーバーでは、同じ貼り付けで先にサーバーのチェックアウトもアップデートされます。**リリースページを開く** にも同じコマンドがあります。
+**アプリ。**サーバーはそれぞれ特定のアプリのバージョンを必要とします。アプリがあるサーバーと合わないと、そのサーバーについて通知し、**ダウンロード** を示します。そのバージョンのこのコンピュータ用ファイルがブラウザで開くので、第 1 節のとおりアプリを置き換えます（設定は残ります）。**リリースページを開く** にも同じファイルがあります。アプリと一緒に実行するサーバーでは、通知にそのサーバーのアップデートコマンド（下記）と **アップデートコマンドをコピー** もあります。実行したらバックエンドを再起動してください。
 
 **サーバー。**そのチェックアウトで（Windows では WSL の中で）：
 

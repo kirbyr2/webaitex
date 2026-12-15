@@ -26,6 +26,7 @@ import { useEditHistory, editFile, onFileEdit } from '../edithistory.js';
 import { usePreviewGestures, usePopupDismissOnPress, selectFromLink } from '../gestures.js';
 import { quoteInRect, textBetween, lettersBefore } from '../rectquote.js';
 import { copyMathSource } from '../math.js';
+import { texRefOf, openTexRef } from '../filerefs.js';
 import { NoteEditor } from './NoteEditor.jsx';
 import { Toolbar, SplitBody } from './DocToolbar.jsx';
 import { DocFind } from './DocFind.jsx';
@@ -107,6 +108,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const zoom = tab.mdZoom || 1;
   const tool = tab.tool || 'normal';
   useNoTouchPan(scrollRef, tool === 'rect');
+  const texVersion = useStore((s) => s.texDisplayVersion); // the papers' macros and numbers (update35)
   const html = useMemo(() => renderMarkdownDocument(text || '', {
     resolveImage: (u) => {
       if (!u) return '';
@@ -115,7 +117,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       if (rel == null) return '';
       return tab.source ? tab.source.raw(rel) : api.rawUrl({ repo: repo.path, path: rel });
     },
-  }), [text, tab.path, repo && repo.path]);
+  }), [text, tab.path, repo && repo.path, texVersion]);
 
   // Task-list checkboxes: clickable in a writable file (not read-only, not a
   // guest's view); a click writes the tick into that item's source line.
@@ -643,6 +645,9 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   };
   const onClick = (e) => {
     if (e.target instanceof HTMLInputElement && e.target.classList.contains('md-task')) { toggleTask(e.target); return; }
+    // A reference into the paper (\ref, \cite…): its PDF at the place (update35).
+    const tref = texRefOf(e.target);
+    if (tref) { e.preventDefault(); if (!e.altKey) { const mod = isMac ? e.metaKey : e.ctrlKey; openTexRef(tref, { background: mod && !e.shiftKey }); } return; }
     const p = press.current;
     const a = e.target.closest('a') || (p && p.link);
     if (!a) return;
@@ -654,6 +659,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   };
   const onAuxClick = (e) => {
     if (e.button !== 1) return;
+    const tref = texRefOf(e.target);
+    if (tref) { e.preventDefault(); openTexRef(tref, { background: !e.shiftKey }); return; }
     const p = press.current;
     const a = (p && p.link) || e.target.closest('a');
     if (!a || e.altKey) return;

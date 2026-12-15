@@ -1,5 +1,6 @@
 // Application actions: repository/tab management, workspace persistence,
 // live server events, drafts and agent conversations.
+import { texPaperBuilt, texFilesChanged } from './texdisplay.js';
 import { writeClipboard } from './clipboard.js';
 import { newDraftWithText, newBlankDraft, releaseDraft, restoreDraftTab, takeOutDraft, focusInput } from './drafts.js';
 import { filesChanged, everythingChanged, releaseClosedTabs } from './doccache.js';
@@ -1231,6 +1232,7 @@ export function handleLive(msg) {
       break;
     case 'built':
       applyPaperStatus(msg.root, msg.status);
+      if (s.repo) texPaperBuilt(s.repo.path, msg.root); // numbers and links follow the new .aux
       updateIn('diagnostics', msg.root, () => msg.diagnostics || []);
       if (!msg.ok) {
         const errors = (msg.diagnostics || []).filter((d) => d.severity === 'error').length;
@@ -1245,7 +1247,7 @@ export function handleLive(msg) {
       setState((st) => ({ trashVersion: (st.trashVersion || 0) + 1 }));
       break;
     case 'fs':
-      if (s.repo) { filesChanged(s.repo.path, msg.paths); historyFilesChanged(s.repo.path, msg.paths); checkDeleted(msg.paths); }
+      if (s.repo) { filesChanged(s.repo.path, msg.paths); historyFilesChanged(s.repo.path, msg.paths); checkDeleted(msg.paths); texFilesChanged(s.repo.path, msg.paths); }
       // A computed repository size (overview) is out of date after a change.
       setState((st) => ({ treeVersion: (st.treeVersion || 0) + 1, fsChange: { paths: msg.paths, at: Date.now() }, ...(st.repo && st.repoSizes && st.repoSizes[st.repo.path] != null ? { repoSizes: { ...st.repoSizes, [st.repo.path]: undefined } } : {}) }));
       break;

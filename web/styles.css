@@ -1819,6 +1819,11 @@ code, pre { font-family: var(--mono); }
 .md .chat-table th { background: var(--bg-soft); font-weight: 600; }
 /* Links to repository files in chat replies. */
 .md a.file-ref { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
+/* References into the paper (update35): the PDF's numbers as links; an unknown key upright and muted. */
+.md a.tex-ref, .md-preview a.tex-ref, .md .tex-ref, .md-math .tex-ref { color: var(--accent); text-decoration: none; cursor: pointer; }
+.md a.tex-ref:hover, [data-texref]:hover .tex-ref { text-decoration: underline; }
+[data-texref] { cursor: pointer; }
+.tex-ref-unknown { color: var(--muted); font-style: normal; }
 .file-ref-preview { position: fixed; z-index: 9000; max-width: 560px; max-height: 360px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow); font-size: 13px; }
 .file-ref-preview .frp-head { font: 600 11px/1.4 var(--mono); color: var(--muted); margin-bottom: 6px; }
 .file-ref-preview pre { margin: 0; font: 12px/1.45 var(--mono); white-space: pre-wrap; }
@@ -2634,6 +2639,12 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .context-reminder { margin: 4px 10px; padding: 8px 10px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--bg-soft); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .context-reminder.working { flex-direction: row; align-items: center; gap: 8px; border-left-color: var(--border); }
 .context-reminder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* The context reminder's help (update35): a circled question mark and its popover. */
+.context-help { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; padding: 0; margin-left: 2px; vertical-align: -2px; border: 1px solid var(--muted); border-radius: 50%; background: none; color: var(--muted); font-size: 10px; font-weight: 600; line-height: 1; cursor: help; }
+.context-help:hover, .context-help:focus-visible, .context-help[aria-expanded=true] { color: var(--text); border-color: var(--text); }
+.context-help-pop { position: fixed; z-index: 400; max-width: min(360px, calc(100vw - 16px)); background: var(--c-quote-tip-bg); color: var(--c-quote-tip-text); font-size: 12px; line-height: 1.45; padding: 8px 11px; border-radius: 8px; box-shadow: var(--shadow); }
+.context-help-pop p { margin: 0 0 6px; }
+.context-help-pop p:last-child { margin-bottom: 0; }
 .context-remind-later { display: inline-flex; align-items: center; gap: 4px; }
 .context-remind-later input { width: 4.2em; font-size: 12px; }
 .context-remind-later input.invalid { border-color: var(--red); }

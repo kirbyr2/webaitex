@@ -13,7 +13,7 @@ import { extractLabels, environmentAround, bibEntrySource, bibitemSource } from 
 const MAX_LINES = 40;
 
 /** The .aux text of the build, following \@input{chapter.aux}. */
-async function auxText(p) {
+export async function auxText(p) {
   const out = [];
   const seen = new Set();
   const read = async (f) => {

@@ -4,7 +4,8 @@
 // lines) so that notes, navigation and synchronised scrolling can map between
 // the source and the rendered document. Raw HTML is escaped, never rendered.
 
-import { replaceMath, displayBlock } from './math.js';
+import { replaceMath, displayBlock, displayOpenAt } from './math.js';
+import { replaceProseRefs } from './texdisplay.js';
 import { t } from './i18n.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -26,6 +27,7 @@ export function inline(src, ctx) {
   let s = String(src);
   s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, _t, code) => hold(`<code>${esc(code.trim() === '' ? code : code.replace(/^ (.*) $/, '$1'))}</code>`));
   s = replaceMath(s, hold);
+  s = replaceProseRefs(s, hold);
   s = s.replace(/\\([\\`*_{}[\]()#+\-.!|~<>$])/g, (_, c) => hold(esc(c)));
   s = s.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"([^"]*)")?\s*\)/g, (_, alt, url, title) => {
     const src2 = ctx.resolveImage(safeUrl(url));
@@ -108,7 +110,12 @@ function blocks(lines, base, ctx) {
       continue;
     }
     const dm = displayBlock(lines, i);
-    if (dm) { out.push(`<div class="md-math"${attrs(lineNo(i), lineNo(dm.next - 1))}>${dm.html}</div>`); i = dm.next; continue; }
+    if (dm) {
+      out.push(`<div class="md-math"${attrs(lineNo(i), lineNo(dm.next - 1))}>${dm.html}</div>`);
+      // Text after the closing continues as a new paragraph.
+      if (dm.tail) { lines[dm.next - 1] = dm.tail; i = dm.next - 1; } else i = dm.next;
+      continue;
+    }
     const h = HEADING.exec(l);
     if (h) {
       const text = h[2] || '';
@@ -212,6 +219,10 @@ function blocks(lines, base, ctx) {
         i += 1;
         break;
       }
+      // A display formula interrupts the paragraph, also when it opens after text on the line.
+      if (buf.length && displayBlock(lines, i)) break;
+      const at = displayOpenAt(lines, i);
+      if (at > 0) { buf.push(cur.slice(0, at).replace(/^ {1,3}/, '')); lines[i] = cur.slice(at); break; }
       buf.push(cur.replace(/^ {1,3}/, ''));
       i += 1;
     }

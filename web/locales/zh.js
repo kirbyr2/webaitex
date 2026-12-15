@@ -2041,4 +2041,9 @@ export default {
   "The button types this command into the Terminal panel; it runs when you press Enter there.": "此按钮把命令输入到终端面板；在那里按 Enter 才会运行。",
   "Allow this tool?": "允许此工具？",
   "Always allow": "始终允许",
+  "About context usage": "关于上下文用量",
+  "The percentage is how much of {a}’s context window this conversation fills: the messages, tool output and files the agent rereads at every turn.": "百分比表示这段对话占用了 {a} 上下文窗口的多少：代理每一轮都会重新读取的消息、工具输出和文件。",
+  "The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.": "占用越多，每条新消息消耗的 token 就越多，用量上限会更快用完，回复也会变慢。接近上限时，{a} 会自行压缩，时机不由你决定。",
+  "Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.": "立即压缩：{a} 用一份摘要替换其上下文中较早的部分。这里的所有内容仍然可见，但此后 {a} 只通过这份摘要记得较早的部分，细节可能丢失。适合在两个任务之间进行。",
+  "Remind me at X%: hides this reminder until the conversation passes X%.": "用量达到 X% 时提醒：在对话超过 X% 之前隐藏此提醒。",
 };

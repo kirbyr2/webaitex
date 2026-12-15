@@ -27,6 +27,7 @@
 const electron = require('electron');
 const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell, clipboard, net } = electron;
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
@@ -41,6 +42,7 @@ const { setupProjects } = require('./projects');
 const { createVersionTracker } = require('./versions');
 const { appDialog, copiedDialog, AGENT_PROMPT } = require('./compat');
 const { machineArch } = require('./releasefiles');
+const { ensureLauncher, launcherIcon } = require('./linuxlauncher');
 const { createNotice } = require('./notice');
 const { createRegistry, chooseForActivate, offsetFrom } = require('./windows');
 const { parseLink, writeDirectLink } = require('./links');
@@ -229,7 +231,7 @@ function createApp() {
       // The machine's architecture: an x64 app on arm64 hardware moves to the arm64 build.
       // The server's configuration directory, as a window on it reported it (signed in).
       const configDir = (liveEntries().filter((e) => e.serverId === id).map((e) => reports.get(e.id)).find((r) => r && r.configDir) || {}).configDir || null;
-      const d = appDialog(t, { configDir, platform: process.platform, arch: machineArch({ arch: process.arch, translated: !!app.runningUnderARM64Translation }), run: !!(s && s.run), kind: kindOf(s), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, exe: app.isPackaged ? process.execPath : null, about: kind === 'about', ...state });
+      const d = appDialog(t, { configDir, platform: process.platform, arch: machineArch({ arch: process.arch, translated: !!app.runningUnderARM64Translation }), run: !!(s && s.run), kind: kindOf(s), checkout: s && (s.checkout || DEFAULT_CHECKOUT), appName: APP_NAME, address: id ? display(id) : null, about: kind === 'about', ...state });
       // The window: the focused one when it shows this server, else the last used one on it.
       const f = focusedEntry();
       const onServer = liveEntries().filter((e) => e.serverId === id).sort((a, b) => b.lastUsed - a.lastUsed);
@@ -251,6 +253,7 @@ function createApp() {
           const cr = await dialog.showMessageBox(win || undefined, { type: 'info', message: c.message, buttons: c.buttons, defaultId: c.defaultId, cancelId: c.cancelId, noLink: true, ...(icon ? { icon } : {}) });
           if (c.actions[cr.response] === 'terminal') execFile('open', ['-a', 'Terminal'], () => {});
         } else if (action === 'guide' && d.guide) openManager({ guide: d.guide, update: true });
+        else if (action === 'download' && d.downloadUrl) shell.openExternal(d.downloadUrl);
         else if (action === 'release' && d.releaseUrl) shell.openExternal(d.releaseUrl);
         // About Current Server: Settings → About Server in the window About came from.
         else if (action === 'server' && win && !win.isDestroyed()) { showEntry(entryOf(win)); win.webContents.send('desktop:menu-action', 'openAboutServer'); }
@@ -1139,6 +1142,12 @@ function createApp() {
     systemLanguage = pickLanguage(app.getPreferredSystemLanguages());
     if (process.platform === 'win32' && app.isPackaged) {
       try { ensureShortcut({ electronShell: shell, appData: app.getPath('appData'), exe: process.execPath }); } catch { /* best effort */ }
+    }
+    // Linux: the applications-menu launcher of this copy (no command installs the app).
+    if (process.platform === 'linux' && app.isPackaged) {
+      const exe = process.env.APPIMAGE || process.execPath;
+      const runCmd = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { timeout: 15000 }, (err, stdout) => resolve({ code: err ? 1 : 0, stdout: String(stdout || '') })));
+      ensureLauncher({ home: os.homedir(), exe, icon: launcherIcon(process.execPath, appIcon() || null), run: runCmd }).catch(() => {});
     }
     rebuildMenu();
     const copyOnly = process.argv.includes('--copy-webaitex-link');

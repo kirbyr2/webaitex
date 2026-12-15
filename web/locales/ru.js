@@ -2040,4 +2040,9 @@ export default {
   "The button types this command into the Terminal panel; it runs when you press Enter there.": "Кнопка вводит эту команду в панели «Терминал»; она выполнится, когда вы нажмёте там Enter.",
   "Allow this tool?": "Разрешить этот инструмент?",
   "Always allow": "Всегда разрешать",
+  "About context usage": "Об использовании контекста",
+  "The percentage is how much of {a}’s context window this conversation fills: the messages, tool output and files the agent rereads at every turn.": "Процент показывает, какую часть окна контекста {a} занимает эта беседа: сообщения, вывод инструментов и файлы, которые агент перечитывает на каждом шаге.",
+  "The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.": "Чем он полнее, тем больше токенов тратит каждое новое сообщение: лимиты использования расходуются быстрее, а ответы становятся медленнее. У предела {a} сжимает беседу сам, в момент, который выбираете не вы.",
+  "Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.": "Сжать сейчас: {a} заменяет раннюю часть своего контекста кратким изложением. Здесь всё остаётся видно, но после этого {a} помнит раннюю часть только по этому изложению, поэтому детали могут потеряться. Лучше делать это между задачами.",
+  "Remind me at X%: hides this reminder until the conversation passes X%.": "Напомнить при X%: скрывает это напоминание, пока беседа не превысит X%.",
 };

@@ -3,7 +3,8 @@
 // Pipe tables use the Markdown preview's recognition (mdrender.js); labeled
 // links to files (relative or absolute paths, :line, #L12, #anchor) and bare
 // paths of the repository become workbench links handled by filerefs.js.
-import { replaceMath, displayBlock } from './math.js';
+import { replaceMath, displayBlock, displayOpenAt } from './math.js';
+import { replaceProseRefs } from './texdisplay.js';
 import { tableAt } from './mdrender.js';
 import { t } from './i18n.js';
 
@@ -34,6 +35,8 @@ function inline(src) {
   // A code span holding just a path links the path (keeping the code style).
   let s = String(src).replace(/`([^`\n]+)`/g, (_, c) => (PATH_ONLY.test(c.trim()) && linkablePath(c.trim()) ? fileLink(esc(c.trim()), `<code>${esc(c)}</code>`) : hold(`<code>${esc(c)}</code>`)));
   s = replaceMath(s, hold);
+  // \ref, \eqref, \cite… in prose: the paper's numbers as links (display only, update35).
+  s = replaceProseRefs(s, hold);
   let out = esc(s);
   out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>');
@@ -98,6 +101,10 @@ function quoteUnits(lines) {
     }
     const dm = displayBlock(lines, i);
     if (dm) { units.push([i, dm.next]); i = dm.next; continue; }
+    // A formula opening after text on the line: the line and the formula are one unit.
+    const at = displayOpenAt(lines, i);
+    const mid = at > 0 ? displayBlock([lines[i].slice(at), ...lines.slice(i + 1)], 0) : null;
+    if (mid) { units.push([i, i + mid.next]); i += mid.next; continue; }
     units.push([i, i + 1]);
     i += 1;
   }
@@ -142,7 +149,8 @@ export function renderMarkdown(src, opts = {}) {
   return renderBlocks(lines, opts, { quotes: 0 });
 }
 
-function renderBlocks(lines, opts, state) {
+function renderBlocks(src, opts, state) {
+  const lines = src.slice(); // a display formula's tail or opening splits lines in place
   const html = [];
   let i = 0;
   let para = [];
@@ -165,7 +173,13 @@ function renderBlocks(lines, opts, state) {
       continue;
     }
     const dm = displayBlock(lines, i);
-    if (dm) { flush(); html.push(dm.html); i = dm.next; continue; }
+    if (dm) {
+      flush();
+      html.push(dm.html);
+      // Text after the closing continues as a new paragraph.
+      if (dm.tail) { lines[dm.next - 1] = dm.tail; i = dm.next - 1; } else i = dm.next;
+      continue;
+    }
     // A table renders once its header and complete delimiter row are there (also while streaming).
     const tbl = tableAt(lines, i, { strict: true });
     if (tbl) {
@@ -199,6 +213,9 @@ function renderBlocks(lines, opts, state) {
     }
     if (/^\s*$/.test(l)) { flush(); i += 1; continue; }
     if (/^(-{3,}|\*{3,})\s*$/.test(l)) { flush(); html.push('<hr>'); i += 1; continue; }
+    // A display formula opening after text: the text stays in the paragraph, the formula is a block.
+    const at = displayOpenAt(lines, i);
+    if (at > 0) { para.push(l.slice(0, at)); lines[i] = l.slice(at); continue; }
     para.push(l);
     i += 1;
   }

@@ -22,77 +22,11 @@ Téléchargez l’app pour votre plateforme depuis la [dernière version](https:
 
 Lequel choisir : sous Windows, **Paramètres → Système → Informations système → Type du système** indique *processeur x64* ou *processeur ARM* ; sous Linux, `uname -m` affiche `x86_64` ou `aarch64` ; sur un Mac, **menu Pomme → À propos de ce Mac** indique la puce (*Apple M…* : Apple Silicon).
 
-**Avec les commandes** (recommandé) : remplacez `<version>` par le numéro de la version, par exemple `0.3.1`, et collez le bloc de votre plateforme dans un terminal (PowerShell sous Windows). Il télécharge l’app, l’installe et l’ouvre ; relancé plus tard, il remplace l’app et garde vos réglages.
+Téléchargez le fichier avec votre navigateur (ou le bouton **Télécharger** de l’app, voir la section 4) ; aucune commande n’est nécessaire. Ensuite :
 
-**macOS (Apple Silicon):**
-
-```sh
-pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/' && osascript -e 'quit app "WebAiTeX"'; while pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/'; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-curl -fLO "$base/WebAiTeX-$v-mac-arm64.zip" && rm -rf ~/Applications/"WebAiTeX.app" && ditto -x -k "WebAiTeX-$v-mac-arm64.zip" ~/Applications
-open ~/Applications/"WebAiTeX.app"
-```
-
-**macOS (Intel):**
-
-```sh
-pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/' && osascript -e 'quit app "WebAiTeX"'; while pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/'; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-curl -fLO "$base/WebAiTeX-$v-mac-x64.zip" && rm -rf ~/Applications/"WebAiTeX.app" && ditto -x -k "WebAiTeX-$v-mac-x64.zip" ~/Applications
-open ~/Applications/"WebAiTeX.app"
-```
-
-**Windows (x64):**
-
-```powershell
-Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
-$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"
-Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f
-Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
-Start-Process (Join-Path $d 'webaitex-desktop.exe')
-```
-
-**Windows (arm64):**
-
-```powershell
-Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
-$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
-Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
-Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
-Start-Process (Join-Path $d 'webaitex-desktop.exe')
-```
-
-**Linux (x86_64):**
-
-```sh
-pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-x86_64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x86_64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x86_64 ~/.local/share/webaitex-desktop/app
-printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
-nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
-```
-
-**Linux (aarch64):**
-
-```sh
-pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-aarch64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-aarch64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-aarch64 ~/.local/share/webaitex-desktop/app
-printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
-nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
-```
-
-**À la main :**
-
-- **macOS :** décompressez le fichier et déplacez `WebAiTeX.app` dans `~/Applications`. L’app n’est pas signée par un développeur enregistré, donc macOS refuse de l’ouvrir après un téléchargement par le navigateur ; lancez une fois `xattr -cr ~/Applications/"WebAiTeX.app"` dans le Terminal, puis ouvrez-la.
+- **macOS :** décompressez le fichier, placez `WebAiTeX.app` dans Applications (ou `~/Applications`) et ouvrez-la. L’app n’est pas signée par un développeur enregistré : si macOS refuse de l’ouvrir, allez dans **Réglages Système → Confidentialité et sécurité** et choisissez **Ouvrir quand même**.
 - **Windows :** lancez le programme d’installation. Il installe pour vous seul, sans droits d’administrateur, dans `%LOCALAPPDATA%\Programs\WebAiTeX` par défaut (modifiable pendant l’installation), ajoute WebAiTeX au menu Démarrer et, sauf si vous décochez la case, place un raccourci sur le bureau. Comme il n’est pas signé, Windows SmartScreen avertit une fois : choisissez **Informations complémentaires → Exécuter quand même**.
-- **Linux :** décompressez l’archive dans `~/.local/share/webaitex-desktop/app` et lancez `webaitex-desktop` qui s’y trouve. S’il s’arrête avec un message sur le *SUID sandbox helper*, voyez [INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app) (un profil AppArmor ; n’utilisez jamais `--no-sandbox`).
+- **Linux :** décompressez le dossier où vous voulez, par exemple dans `~/.local/share/webaitex-desktop/app`, et lancez `webaitex-desktop` qui s’y trouve. À chaque démarrage, l’app s’ajoute au menu des applications, qui ouvre aussi les liens `webaitex://` et les entrées `.webaitex`. S’il s’arrête avec un message sur le *SUID sandbox helper*, voyez [INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app) (un profil AppArmor ; n’utilisez jamais `--no-sandbox`).
 
 À sa première ouverture, la liste des serveurs de l’app est vide. Choisissez **Installer un serveur…** sous la liste, puis où tourne votre serveur : sur cet ordinateur (section 2) ou sur un VPS (section 3). Une fois installé, fermez le guide avec × et ajoutez le serveur avec **+ Ajouter un serveur**.
 
@@ -180,7 +114,7 @@ Une simple adresse IP ne permet pas les clés d’accès : les navigateurs ne le
 <a id="update"></a>
 ## 4. Mettre à jour
 
-**L’app.** Chaque serveur exige une version exacte de l’app. Quand l’app ne correspond pas à un serveur, elle le signale pour ce serveur et propose **Copier les commandes de mise à jour** : collez-les dans un terminal (PowerShell sous Windows) et l’app se ferme, se met à jour et se rouvre. Pour un serveur lancé par l’app, le même collage met d’abord à jour le dépôt du serveur. **Ouvrir la page de la version** montre les mêmes commandes.
+**L’app.** Chaque serveur exige une version exacte de l’app. Quand l’app ne correspond pas à un serveur, elle le signale pour ce serveur et propose **Télécharger** : le fichier de cette version pour votre ordinateur s’ouvre dans le navigateur ; remplacez l’app comme à la section 1 (vos réglages sont gardés). **Ouvrir la page de la version** a les mêmes fichiers. Pour un serveur lancé par l’app, l’avis donne aussi la commande de mise à jour de ce serveur (ci-dessous), avec **Copier les commandes de mise à jour** ; après l’avoir lancée, redémarrez le backend.
 
 **Un serveur.** Dans son dépôt (sous Windows : dans WSL) :
 

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { compareVersions, createVersionTracker } = require('../src/shared/versions');
 const { matches, appDialog, updateSteps, copiedDialog, aboutLines, AGENT_PROMPT } = require('../src/shared/compat');
-const { releasePage, installLines, runUpdateLines } = require('../src/shared/releasefiles');
+const { releasePage, downloadUrl, serverUpdateLines } = require('../src/shared/releasefiles');
 const { LANGUAGES, translate } = require('../src/shared/i18n');
 
 const en = (k, v) => translate('en', k, v);
@@ -53,35 +53,47 @@ test('one comparison: the installed desktop is exactly the server\'s required ve
   assert.equal(matches({ desktop: '0.2.10', required: '0.2.9' }), false);
 });
 
-test('About and the notice: one window per server; a mismatch names the server and gives one paste', () => {
+test('About and the notice: one window per server; a mismatch names the server and offers the download, no commands', () => {
   const vps = appDialog(en, { platform: 'darwin', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'tex.example.org' });
   assert.equal(vps.title, 'Desktop version mismatch');
   assert.equal(vps.message, 'WebAiTeX');
   assert.equal(vps.mismatch, true);
   assert.ok(vps.detail.startsWith('Desktop app: 0.2.8\nServer tex.example.org: 0.2.10\nRequired desktop app: 0.2.9\n'));
   assert.ok(vps.detail.includes('Desktop app 0.2.8 doesn’t match tex.example.org (release 0.2.10), which requires desktop app 0.2.9.'));
-  assert.ok(vps.detail.includes('Install desktop app 0.2.9, which tex.example.org requires.'));
-  assert.equal(vps.commands, installLines({ platform: 'darwin', arch: 'arm64', version: '0.2.9' }).lines.join('\n'));
-  assert.ok(vps.detail.includes(vps.commands));
-  assert.ok(vps.detail.includes('xattr -cr'), 'the browser-download note');
+  assert.ok(vps.detail.includes('Download desktop app 0.2.9, which tex.example.org requires'));
+  assert.equal(vps.commands, null, 'no commands for the desktop app');
+  assert.doesNotMatch(vps.detail, /curl|xattr|ditto|osascript/);
+  assert.ok(vps.detail.includes(en('downloadMac')));
+  assert.match(en('downloadMac'), /Open Anyway/);
+  assert.equal(vps.downloadUrl, downloadUrl('0.2.9', 'mac-arm64'));
   assert.ok(!vps.detail.includes(AGENT_PROMPT), 'no agent line in the notice: the guide has it');
   assert.equal(vps.guide, null, 'the app older than required: no guide button');
-  assert.deepEqual(vps.actions, ['copy', 'release', 'later', 'ignore']);
-  assert.deepEqual(vps.buttons, ['Copy Update Commands', 'Open Release Page', 'Later', 'Ignore This Version']);
+  assert.deepEqual(vps.actions, ['download', 'release', 'later', 'ignore']);
+  assert.deepEqual(vps.buttons, ['Download', 'Open Release Page', 'Later', 'Ignore This Version']);
   assert.equal(vps.defaultId, 0);
   assert.equal(vps.cancelId, 2);
   assert.equal(vps.releaseUrl, releasePage('0.2.9'));
-  // A server run with the app: update its checkout first, then the desktop it requires.
+  // The machine's file: Intel Mac, Windows on Arm, Linux on aarch64.
+  assert.equal(appDialog(en, { platform: 'darwin', arch: 'x64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).downloadUrl, downloadUrl('0.2.9', 'mac-x64'));
+  assert.equal(appDialog(en, { platform: 'win32', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).downloadUrl, downloadUrl('0.2.9', 'win-arm64'));
+  assert.equal(appDialog(en, { platform: 'linux', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9' }).downloadUrl, downloadUrl('0.2.9', 'linux-aarch64'));
+  // A server run with the app: its server update command stays (a server command), and Download for the desktop app.
   const here = appDialog(en, { platform: 'darwin', arch: 'x64', run: true, checkout: '~/src/webaitex', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'localhost:9328' });
-  assert.equal(here.commands, runUpdateLines({ platform: 'darwin', arch: 'x64', checkout: '~/src/webaitex' }).lines.join('\n'));
+  assert.equal(here.commands, 'cd ~/src/webaitex && git pull --ff-only && scripts/install.sh');
+  assert.equal(here.commands, serverUpdateLines({ platform: 'darwin', checkout: '~/src/webaitex' }).lines.join('\n'));
+  assert.ok(here.detail.includes(here.commands));
   assert.ok(here.detail.includes('localhost:9328 runs with this app from ~/src/webaitex'));
-  assert.ok(!here.detail.includes('xattr'), 'curl adds no quarantine: no browser note for the checkout route');
-  assert.equal(here.releaseUrl, releasePage(null));
+  assert.equal(here.downloadUrl, downloadUrl('0.2.9', 'mac-x64'));
   assert.ok(!here.detail.includes(AGENT_PROMPT));
   // … with Update Guide…, opening the guide's This computer tab; Copy Update Commands stays first.
-  assert.deepEqual(here.actions, ['copy', 'guide', 'release', 'later', 'ignore']);
-  assert.equal(here.buttons[1], 'Update Guide…');
+  assert.deepEqual(here.actions, ['copy', 'download', 'guide', 'release', 'later', 'ignore']);
+  assert.equal(here.buttons[2], 'Update Guide…');
   assert.equal(here.guide, 'local');
+  // The app newer than the checkout requires: only the server's command.
+  const hereOld = appDialog(en, { platform: 'darwin', arch: 'arm64', run: true, checkout: '~/w', desktop: '0.3.1', server: '0.3.0', required: '0.3.0', address: 'localhost:9328' });
+  assert.deepEqual(hereOld.actions, ['copy', 'guide', 'release', 'later', 'ignore']);
+  assert.equal(hereOld.downloadUrl, null);
+  assert.equal(hereOld.releaseUrl, releasePage(null));
   // Another server, the app newer than it requires: the server needs updating; Update Guide… opens the VPS tab, no commands, no way back.
   const old = appDialog(en, { platform: 'darwin', arch: 'arm64', kind: 'remote', desktop: '0.3.1', server: '0.3.0', required: '0.3.0', address: 'tex.example.org' });
   assert.equal(old.mismatch, true);
@@ -91,17 +103,18 @@ test('About and the notice: one window per server; a mismatch names the server a
   assert.deepEqual([old.guide, old.commands, old.releaseUrl], ['vps', null, null]);
   assert.ok(!old.detail.includes(AGENT_PROMPT));
   assert.equal(AGENT_PROMPT, 'Update WebAiTeX following INSTALL_AGENT.md section 9');
-  // Windows: PowerShell.
+  // Windows: the installer's note; a server run with the app updates in WSL from PowerShell.
   const win = appDialog(en, { platform: 'win32', arch: 'x64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'tex.example.org' });
-  assert.equal(win.shell, 'powershell');
-  assert.ok(win.detail.includes('paste them into PowerShell'));
+  assert.equal(win.commands, null);
   assert.ok(win.detail.includes('SmartScreen'));
-  // Linux on arm64 has its build now.
-  const aarch = appDialog(en, { platform: 'linux', arch: 'arm64', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'tex.example.org' });
-  assert.ok(aarch.commands.includes('WebAiTeX-$v-linux-aarch64.tar.gz'));
+  const winRun = appDialog(en, { platform: 'win32', arch: 'x64', run: true, checkout: '~/w', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'localhost:9328' });
+  assert.equal(winRun.shell, 'powershell');
+  assert.equal(winRun.commands, "wsl.exe -e bash -lc 'cd ~/w && git pull --ff-only && scripts/install.sh'");
+  assert.ok(winRun.detail.includes('PowerShell'));
   // Nothing built for this computer (32-bit Linux): only the release page.
   const arm = appDialog(en, { platform: 'linux', arch: 'ia32', desktop: '0.2.8', server: '0.2.10', required: '0.2.9', address: 'tex.example.org' });
   assert.equal(arm.commands, null);
+  assert.equal(arm.downloadUrl, null);
   assert.deepEqual(arm.actions, ['release', 'later', 'ignore']);
   assert.equal(arm.cancelId, 1);
   assert.ok(arm.detail.includes(en('compatNoBuild')));
@@ -121,7 +134,9 @@ test('About and the notice: one window per server; a mismatch names the server a
   assert.deepEqual(about.actions, ['ok', 'server', 'check']);
   assert.equal(about.buttons[1], 'About Current Server');
   assert.equal(about.buttons[2], 'Check for Updates Now');
-  assert.deepEqual(updateSteps({ platform: 'linux', arch: 'x64', server: '0.2.10', required: '0.2.9' }).lines, installLines({ platform: 'linux', arch: 'x64', version: '0.2.9' }).lines);
+  assert.equal(updateSteps({ platform: 'linux', arch: 'x64', server: '0.2.10', required: '0.2.9' }).download, downloadUrl('0.2.9', 'linux-x86_64'));
+  // Download opens the file in the browser.
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'shared', 'app.js'), 'utf8'), /action === 'download' && d\.downloadUrl\) shell\.openExternal\(d\.downloadUrl\)/);
 });
 
 test('after Copy Update Commands: a confirmation, with Open Terminal (the default) on macOS', () => {
@@ -217,7 +232,7 @@ test('About and the update dialog are translated in every language', () => {
       const ok = appDialog(t, { platform, arch, desktop: '0.2.9', server: '0.2.10', required: '0.2.9', address: 'x.example' });
       assert.ok(!/\{\w+\}/.test(ok.detail + ok.title), lang);
     }
-    for (const k of ['copyUpdateCommands', 'openReleasePage', 'later', 'ignoreVersion', 'updateCopied', 'updateCopiedPowerShell', 'openTerminal', 'compatOnePaste', 'compatOnePastePowerShell', 'compatNoBuild']) assert.ok(t(k).trim() && (lang === 'en' || t(k) !== en(k)), `${lang}: ${k}`);
+    for (const k of ['copyUpdateCommands', 'openReleasePage', 'later', 'ignoreVersion', 'updateCopied', 'updateCopiedPowerShell', 'openTerminal', 'compatOnePaste', 'compatOnePastePowerShell', 'compatNoBuild', 'download', 'downloadMac', 'downloadWin', 'downloadLinux']) assert.ok(t(k).trim() && (lang === 'en' || t(k) !== en(k)), `${lang}: ${k}`);
     for (const platform of ['darwin', 'win32', 'linux']) { const c = copiedDialog(t, { platform }); assert.ok(!/\{\w+\}/.test(c.message + c.buttons.join()), lang); }
   }
 });

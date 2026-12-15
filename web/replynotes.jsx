@@ -7,8 +7,10 @@
 // UTF-16 offsets into the reply's visible text (#text=a-b, several ranges
 // separated by ';', a point when a = b): the text of the rendered blocks in
 // reading order, block boundaries as line breaks, code indentation kept and
-// interface text (buttons, labels, MathML copies) left out. The same mapping
-// captures and resolves offsets.
+// interface text (buttons, labels, MathML copies) left out. A typeset formula
+// or a reference shown as the paper's number counts as its source (data-tex),
+// whole: a Note quotes `By \eqref{eq:e}`, never "By (2.3)" (update35). The
+// same mapping captures and resolves offsets.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getState, setState, useStore } from './store.js';
 import { t } from './i18n.js';
@@ -50,6 +52,15 @@ export function replyText(blocks) {
         if (n.nodeType === 3) { if (n.nodeValue) { nodes.push({ node: n, start: text.length }); text += n.nodeValue; } continue; }
         if (n.nodeType !== 1 || n.matches(SKIP)) continue;
         if (n.tagName === 'BR') { text += '\n'; continue; }
+        // A formula or a reference: its source, as one unit.
+        if (n.dataset && n.dataset.tex != null) {
+          const block = BLOCK.has(n.tagName);
+          if (block) brk();
+          nodes.push({ el: n, start: text.length, len: n.dataset.tex.length });
+          text += n.dataset.tex;
+          if (block) brk();
+          continue;
+        }
         const block = BLOCK.has(n.tagName);
         if (block) brk();
         walk(n);
@@ -61,14 +72,20 @@ export function replyText(blocks) {
   return { text: text.replace(/\n+$/, ''), nodes };
 }
 
-/** The offset of a DOM position (text node + offset) in a reply text map, or null. */
-export function offsetOf(map, node, offset) {
+const unitNode = (x) => x.node || x.el;
+const unitLen = (x) => (x.node ? x.node.nodeValue.length : x.len);
+
+/** The offset of a DOM position (text node + offset) in a reply text map, or null; end: the position ends a range. */
+export function offsetOf(map, node, offset, end = false) {
   const hit = map.nodes.find((x) => x.node === node);
   if (hit) return hit.start + Math.min(offset, node.nodeValue.length);
+  // Inside a formula or a reference: all of it.
+  const unit = map.nodes.find((x) => x.el && (x.el === node || x.el.contains(node)));
+  if (unit) return end ? unit.start + unit.len : unit.start;
   // An element position: the start of the first text node at or after it.
   if (node.nodeType === 1) {
     const child = node.childNodes[offset];
-    for (const x of map.nodes) if (child ? (child === x.node || child.contains(x.node) || (child.compareDocumentPosition(x.node) & 4)) : (node.compareDocumentPosition(x.node) & 4)) return x.start;
+    for (const x of map.nodes) { const u = unitNode(x); if (child ? (child === u || child.contains(u) || (child.compareDocumentPosition(u) & 4)) : (node.compareDocumentPosition(u) & 4)) return x.start; }
     return map.text.length;
   }
   return null;
@@ -79,8 +96,14 @@ export function rangeOf(map, a, b) {
   const pos = (o, end) => {
     for (let i = 0; i < map.nodes.length; i += 1) {
       const x = map.nodes[i];
-      const len = x.node.nodeValue.length;
+      const len = unitLen(x);
       if (o < x.start + len || (end && o === x.start + len) || i === map.nodes.length - 1) {
+        if (x.el) {
+          // A formula or a reference is selected whole.
+          const parent = x.el.parentNode;
+          const at = Array.prototype.indexOf.call(parent.childNodes, x.el);
+          return { node: parent, offset: end && o > x.start ? at + 1 : at };
+        }
         if (o < x.start) return { node: x.node, offset: 0 };
         return { node: x.node, offset: Math.max(0, Math.min(len, o - x.start)) };
       }
@@ -193,7 +216,7 @@ export function useReplyGestures(listRef, agent, sessionId) {
       const map = replyText(replyBlocks(listRef.current, base));
       const r = sel.getRangeAt(0);
       let a = offsetOf(map, r.startContainer, r.startOffset);
-      let b = offsetOf(map, r.endContainer, r.endOffset);
+      let b = offsetOf(map, r.endContainer, r.endOffset, true);
       if (a == null || b == null) return;
       if (a > b) [a, b] = [b, a];
       addReplyNote(agent, sessionId, base, 'text', [[a, b]], map);
@@ -213,7 +236,16 @@ export function useReplyGestures(listRef, agent, sessionId) {
       const map = replyText(replyBlocks(listRef.current, base));
       const ranges = [];
       const range = document.createRange();
-      for (const { node, start } of map.nodes) {
+      for (const { node, el, start, len } of map.nodes) {
+        if (el) {
+          // A formula or a reference inside the box: its whole source.
+          const nb = el.getBoundingClientRect();
+          const cx = (nb.left + nb.right) / 2; const cy = (nb.top + nb.bottom) / 2;
+          if (cx < box.l || cx > box.r || cy < box.t || cy > box.b) continue;
+          const last = ranges[ranges.length - 1];
+          if (last && last[1] === start) last[1] = start + len; else ranges.push([start, start + len]);
+          continue;
+        }
         range.selectNodeContents(node);
         const nb = range.getBoundingClientRect();
         if (nb.right < box.l || nb.left > box.r || nb.bottom < box.t || nb.top > box.b) continue;
@@ -243,7 +275,7 @@ export function useReplyGestures(listRef, agent, sessionId) {
       if (inSelection && sel && !sel.isCollapsed) {
         const r = sel.getRangeAt(0);
         let a = offsetOf(map, r.startContainer, r.startOffset);
-        let b = offsetOf(map, r.endContainer, r.endOffset);
+        let b = offsetOf(map, r.endContainer, r.endOffset, true);
         if (a != null && b != null) { if (a > b) [a, b] = [b, a]; addReplyNote(agent, sessionId, base, 'text', [[a, b]], map); return; }
       }
       // A middle-click on a file link without a selection opens the file (in the background).

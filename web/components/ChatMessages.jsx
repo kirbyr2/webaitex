@@ -64,6 +64,7 @@ export function messageImages(msg) {
  */
 export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, foldKey = null }) {
   const repo = getState().repo && getState().repo.path;
+  useStore((s) => s.texDisplayVersion); // the papers' macros and numbers (update35)
   // Long quotes fold (update28): "… N more lines" expands and collapses them; copying takes the full text.
   const fold = (e) => {
     const btn = e.target.closest && e.target.closest('[data-quote-toggle]');
@@ -78,7 +79,7 @@ export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, fo
     <div class={className} data-chat-cwd={cwd || repo || undefined}
       onClick={(e) => { if (fold(e)) return; if (fileRefClick(e) && onOpen && e.button === 0 && !(isMac ? e.metaKey : e.ctrlKey)) onOpen(); }}
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
-      onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref')) e.preventDefault(); }}
+      onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref, a.tex-ref, [data-texref]')) e.preventDefault(); }}
       onCopy={copyMathSource}
       dangerouslySetInnerHTML={{ __html: renderMarkdown(text, { roots: [repo, cwd], foldQuotes: true, foldKey: foldKey || text.length + ':' + text.slice(0, 64) }) }} />
   );
@@ -365,6 +366,7 @@ function watchCopy(on) {
 }
 
 export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, running = false, model = null }) {
+  useStore((s) => s.texDisplayVersion); // the papers' macros and numbers (update35)
   if (!msg.live && !msg.items.some(visibleItem)) return null;
   const original = msg.items.filter((it) => it.kind === 'assistant').map((it) => it.text).join('\n\n');
   const mdOpts = { roots: [getState().repo && getState().repo.path, cwd] };
@@ -373,7 +375,7 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
     <div class="msg assistant" data-chat-cwd={cwd || undefined} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined} onCopy={copyMathSource}
       onClick={(e) => { if (!fileRefClick(e)) markdownControls(e); }}
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
-      onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref')) e.preventDefault(); }}
+      onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref, a.tex-ref, [data-texref]')) e.preventDefault(); }}
       onMouseOver={(e) => { titleControls(e); hoverCopy(e); }}
       onWheel={() => { copyQuiet = true; hideCopy(); }}
       onMouseMove={(e) => {

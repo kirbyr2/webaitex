@@ -1,6 +1,7 @@
 // The desktop app GitHub builds for six platforms and architectures: the
-// workflow, the release notes' Install section, the update commands and the
-// install guides agree on the file names and lines (src/shared/releasefiles.js).
+// workflow, the release notes' sections, the version notice and the install
+// guides agree on the file names and texts (src/shared/releasefiles.js). The
+// app is downloaded, never installed by commands; the only commands are the server's.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,8 +9,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const {
-  PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, installLines, runUpdateLines, releaseNotesSection, NOTES_HEADING, macXattrCommand, unsignedNote, WHICH_EN, winLocationLine,
+  PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, downloadUrl, releaseNotesSection, NOTES_HEADING, WHICH_EN, HOWTO_EN,
+  serverUpdateCommand, serverUpdateLines, serverNotesSection, SERVER_HEADING,
 } = require('../src/shared/releasefiles');
+const { launcherText, launcherIcon, ensureLauncher, LAUNCHER } = require('../src/shared/linuxlauncher');
 const { installerConfig, parseArgs, builderArgs, INSTALLER_LANGUAGES } = require('../scripts/installer.mjs');
 
 const root = path.join(__dirname, '..', '..');
@@ -33,11 +36,10 @@ test('the names: six files; Linux says x86_64 / aarch64, Windows and macOS x64 /
   assert.equal(releaseBase('0.3.0'), 'https://github.com/kirbyr2/webaitex/releases/download/v0.3.0');
   assert.equal(releasePage('0.3.0'), 'https://github.com/kirbyr2/webaitex/releases/tag/v0.3.0');
   assert.equal(releasePage(), 'https://github.com/kirbyr2/webaitex/releases/latest');
-  assert.equal(macXattrCommand(), 'xattr -cr ~/Applications/"WebAiTeX.app"');
+  assert.equal(downloadUrl('0.3.0', 'mac-arm64'), 'https://github.com/kirbyr2/webaitex/releases/download/v0.3.0/WebAiTeX-0.3.0-mac-arm64.zip');
   assert.equal(platformOf({ platform: 'linux', arch: 'arm64' }).key, 'linux-aarch64');
   assert.equal(platformOf({ platform: 'linux', arch: 'ia32' }), null);
-  assert.equal(installLines({ platform: 'freebsd', arch: 'x64', version: '1' }), null);
-  assert.deepEqual(unsignedNote('linux'), null);
+  assert.equal(platformOf({ platform: 'freebsd', arch: 'x64' }), null);
   assert.throws(() => fileName('1', 'mac-ppc'));
   // The packager builds the app the zips hold; the installer names its file the same way.
   const pkg = read('electron/scripts/package.mjs');
@@ -93,13 +95,8 @@ test('the installer with --arch arm64: the arm64 config and file, the same place
   assert.deepEqual(builderArgs({ arch: 'arm64', app: 'A', config: 'C' }), ['--win', 'nsis', '--arm64', '--prepackaged', 'A', '--config', 'C', '--publish', 'never']);
   assert.equal(builderArgs({ arch: 'x64', app: 'A', config: 'C' })[2], '--x64');
   assert.throws(() => parseArgs(['--arch', 'ia32']), /no Windows build/);
-  // No x64 written into the installer or the Linux install line: only through the platform table.
+  // No x64 written into the installer: only through the platform table.
   assert.doesNotMatch(read('electron/scripts/installer.mjs').replace(/^\/\/.*$/gm, ''), /x64/);
-  for (const arch of ['x64', 'arm64']) {
-    const line = installLines({ platform: 'linux', arch, version: '1' }).lines.join('\n');
-    assert.doesNotMatch(line, /x64/);
-    assert.ok(line.includes(`mv ${linuxFolder(platformOf({ platform: 'linux', arch }).key)} ~/.local/share/webaitex-desktop/app`));
-  }
 });
 
 test('the file for the machine, not the running app: arm64 hardware gets arm64 even under translation', () => {
@@ -149,134 +146,77 @@ test('the workflow: six builds on v* tags (arm64 on arm64 runners), a trial buil
   assert.match(wf, /tar -czf "release\/\$file" -C electron\/out "\$folder"/);
 });
 
-/** Run shell lines with the network and the desktop stubbed; returns their calls and ~/Applications. */
-function runSh(script, { running = 0, checkout = false } = {}) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-install-'));
+test('no desktop install commands are made any more; the server\'s update commands stay', () => {
+  const src = read('electron/src/shared/releasefiles.js') + read('electron/src/shared/compat.js');
+  assert.doesNotMatch(src, /installLines|runUpdateLines|xattr|ditto -x|Invoke-WebRequest|curl -fLO|Start-Process|pkill|osascript/);
+  assert.equal(serverUpdateCommand({ service: true }), 'cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh --service');
+  assert.equal(serverUpdateCommand(), 'cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh');
+  assert.deepEqual(serverUpdateLines({ platform: 'darwin', checkout: '~/src/w' }), { shell: 'sh', lines: ['cd ~/src/w && git pull --ff-only && scripts/install.sh'] });
+  assert.deepEqual(serverUpdateLines({ platform: 'win32', checkout: null }), { shell: 'powershell', lines: ["wsl.exe -e bash -lc 'cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh'"] });
+});
+
+test('Linux: the app writes its own applications-menu launcher at each start, and leaves an unchanged one alone', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-launcher-'));
   try {
-    const log = path.join(home, 'calls.log');
-    const stubs = [
-      `curl() { echo "curl $*" >> "${log}"; touch "$(basename "\${@: -1}")"; }`,
-      `ditto() { echo "ditto $*" >> "${log}"; }`,
-      `tar() { echo "tar $*" >> "${log}"; mkdir -p WebAiTeX-linux-x86_64 WebAiTeX-linux-aarch64; }`,
-      `git() { echo "git $*" >> "${log}"; }`,
-      `node() { echo 0.9.1; }`,
-      `osascript() { echo "osascript $*" >> "${log}"; }`,
-      `pkill() { echo "pkill $*" >> "${log}"; }`,
-      `n=0; pgrep() { n=$((n + 1)); [ $n -le ${running} ] || return 1; echo "pgrep running" >> "${log}"; }`,
-      `sleep() { :; }`,
-      `open() { echo "open $*" >> "${log}"; }`,
-      `nohup() { echo "nohup $*" >> "${log}"; }`,
-    ].join('\n');
-    if (checkout) {
-      fs.mkdirSync(path.join(home, '.local', 'share', 'webaitex', 'scripts'), { recursive: true });
-      fs.writeFileSync(path.join(home, '.local', 'share', 'webaitex', 'scripts', 'install.sh'), `#!/bin/sh\necho "install.sh" >> "${log}"\n`, { mode: 0o755 });
-    }
-    fs.mkdirSync(path.join(home, 'Applications', 'WebAiTeX.app'), { recursive: true });
-    const r = spawnSync('bash', ['-c', `${stubs}\n${script}\nwait`], { env: { ...process.env, HOME: home }, encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr);
-    const tidy = (c) => c.split(home).join('~');
-    const launcher = path.join(home, '.local', 'share', 'applications', 'webaitex-desktop.desktop');
-    return {
-      calls: fs.readFileSync(log, 'utf8').trim().split('\n').map(tidy),
-      launcher: fs.existsSync(launcher) ? tidy(fs.readFileSync(launcher, 'utf8')) : null,
-      linuxApp: fs.existsSync(path.join(home, '.local', 'share', 'webaitex-desktop', 'app')),
-    };
+    const calls = [];
+    const run = async (cmd, args) => { calls.push([cmd, ...args].join(' ')); return { code: 0, stdout: '' }; };
+    const exe = path.join(home, 'apps', 'Web AiTeX', 'webaitex-desktop');
+    fs.mkdirSync(path.dirname(exe), { recursive: true });
+    assert.equal(launcherIcon(exe, '/fallback.png'), '/fallback.png');
+    fs.writeFileSync(path.join(path.dirname(exe), 'icon.png'), '');
+    const icon = launcherIcon(exe, '/fallback.png');
+    assert.equal(icon, path.join(path.dirname(exe), 'icon.png'));
+    assert.equal(LAUNCHER, '.local/share/applications/webaitex-desktop.desktop');
+    assert.equal(await ensureLauncher({ home, exe, icon, run }), 'create');
+    const text = fs.readFileSync(path.join(home, LAUNCHER), 'utf8');
+    assert.equal(text, launcherText({ exe, icon }));
+    assert.match(text, /^Name=WebAiTeX$/m);
+    assert.ok(text.includes(`Exec="${exe}" %U\n`), 'its own path, quoted');
+    assert.ok(text.includes(`Icon=${icon}\n`));
+    assert.match(text, /^MimeType=x-scheme-handler\/webaitex;application\/x-webaitex-entry;$/m);
+    assert.doesNotMatch(text, /NoDisplay/, 'shown in the applications menu');
+    assert.ok(calls.some((c) => c.startsWith('update-desktop-database')));
+    assert.ok(calls.includes('xdg-mime default webaitex-desktop.desktop x-scheme-handler/webaitex'), 'the link handler when none is set');
+    calls.length = 0;
+    assert.equal(await ensureLauncher({ home, exe, icon, run }), 'ok');
+    assert.deepEqual(calls, []);
+    // A moved app updates it; another default for webaitex: links stays.
+    const other = async (cmd, args) => { calls.push([cmd, ...args].join(' ')); return { code: 0, stdout: cmd === 'xdg-mime' ? 'other.desktop\n' : '' }; };
+    assert.equal(await ensureLauncher({ home, exe: '/opt/w/webaitex-desktop', icon: null, run: other }), 'update');
+    assert.match(fs.readFileSync(path.join(home, LAUNCHER), 'utf8'), /^Exec=\/opt\/w\/webaitex-desktop %U$/m);
+    assert.ok(!calls.some((c) => c.startsWith('xdg-mime default')));
+    // The packaged app calls it on Linux at startup.
+    assert.match(read('electron/src/shared/app.js'), /process\.platform === 'linux' && app\.isPackaged[\s\S]{0,300}ensureLauncher\(/);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
-}
-
-test('macOS: quit (waiting for it), download this version\'s zip, replace the app, open it', { skip: process.platform === 'win32' }, () => {
-  for (const arch of ['arm64', 'x64']) {
-    const file = fileName('0.9.1', `mac-${arch}`);
-    const { lines } = installLines({ platform: 'darwin', arch, version: '0.9.1' });
-    const running = runSh(lines.join('\n'), { running: 3 });
-    assert.deepEqual(running.calls, ['pgrep running', 'osascript -e quit app "WebAiTeX"', 'pgrep running', 'pgrep running',
-      `curl -fLO ${releaseBase('0.9.1')}/${file}`, `ditto -x -k ${file} ~/Applications`, 'open ~/Applications/WebAiTeX.app']);
-    // Not running: nothing to quit (osascript isn't asked, so it can't launch the app).
-    assert.deepEqual(runSh(lines.join('\n')).calls.slice(0, 1), [`curl -fLO ${releaseBase('0.9.1')}/${file}`]);
-  }
 });
 
-test('Linux: the tarball into ~/.local/share/webaitex-desktop/app, a launcher, started in the background; both architectures', { skip: process.platform === 'win32' }, () => {
-  for (const [arch, label] of [['x64', 'x86_64'], ['arm64', 'aarch64']]) {
-    const { lines } = installLines({ platform: 'linux', arch, version: '0.9.1' });
-    const r = runSh(lines.join('\n'));
-    assert.deepEqual(r.calls, ['pkill -x webaitex-desktop', `curl -fLO ${releaseBase('0.9.1')}/WebAiTeX-0.9.1-linux-${label}.tar.gz`, `tar -xzf WebAiTeX-0.9.1-linux-${label}.tar.gz`,
-      'nohup ~/.local/share/webaitex-desktop/app/webaitex-desktop']);
-    assert.ok(r.linuxApp, label);
-    assert.match(r.launcher, /^Exec=~\/\.local\/share\/webaitex-desktop\/app\/webaitex-desktop %U$/m);
-    assert.match(r.launcher, /^MimeType=x-scheme-handler\/webaitex;application\/x-webaitex-entry;$/m);
-  }
-});
-
-test('Windows: quit, download the installer, run it silently, open the app; arm64 the same into the same folder', () => {
-  const arm = installLines({ platform: 'win32', arch: 'arm64', version: '0.9.1' }).lines;
-  assert.equal(arm[1], '$v = \'0.9.1\'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"');
-  assert.deepEqual(arm.slice(4), [winLocationLine(), "Start-Process (Join-Path $d 'webaitex-desktop.exe')"]);
-  const { shell, lines } = installLines({ platform: 'win32', arch: 'x64', version: '0.9.1' });
-  assert.equal(shell, 'powershell');
-  assert.match(lines[0], /^Stop-Process -Name webaitex-desktop .*; Wait-Process -Name webaitex-desktop /);
-  assert.equal(lines[1], '$v = \'0.9.1\'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"');
-  assert.equal(lines[2], 'Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f');
-  assert.equal(lines[3], 'Start-Process $f -ArgumentList \'/S\' -Wait; Remove-Item $f');
-  // The docs and release notes: the folder the installer recorded (InstallLocation in its uninstall entry), else the default.
-  assert.equal(lines[4], winLocationLine());
-  assert.equal(lines[4], "$d = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = \"$env:LOCALAPPDATA\\Programs\\WebAiTeX\" }");
-  assert.equal(lines[5], "Start-Process (Join-Path $d 'webaitex-desktop.exe')");
-  assert.equal(lines.length, 6);
-});
-
-test('Windows: the update commands the app makes open it from where it is (process.execPath), not a fixed folder', () => {
-  const exe = "D:\\Tools\\O'Neil $x\\WebAiTeX\\webaitex-desktop.exe";
-  const { lines } = installLines({ platform: 'win32', arch: 'x64', version: '0.9.1', exe });
-  assert.equal(lines.length, 5);
-  assert.equal(lines[3], 'Start-Process $f -ArgumentList \'/S\' -Wait; Remove-Item $f');
-  assert.equal(lines[4], "Start-Process 'D:\\Tools\\O''Neil $x\\WebAiTeX\\webaitex-desktop.exe'", 'single quotes: nothing expanded');
-  assert.doesNotMatch(lines.join('\n'), /LOCALAPPDATA|Get-ItemProperty/);
-  const run = runUpdateLines({ platform: 'win32', arch: 'x64', checkout: '~/.local/share/webaitex', exe }).lines;
-  assert.equal(run.at(-1), lines[4]);
-  // The notice (compat.js) passes the app's path through; macOS and Linux are unchanged.
-  const { appDialog } = require('../src/shared/compat');
-  const t = (k, v) => (v ? `${k} ${JSON.stringify(v)}` : k);
-  const d = appDialog(t, { platform: 'win32', arch: 'x64', desktop: '0.9.0', server: '0.9.1', required: '0.9.1', exe });
-  assert.ok(d.commands.includes(lines[4]), d.commands);
-  const d2 = appDialog(t, { platform: 'win32', arch: 'x64', run: true, checkout: '~/w', desktop: '0.9.0', server: '0.9.1', required: '0.9.1', exe });
-  assert.ok(d2.commands.includes(lines[4]), d2.commands);
-  assert.deepEqual(installLines({ platform: 'darwin', arch: 'arm64', version: '1', exe }), installLines({ platform: 'darwin', arch: 'arm64', version: '1' }));
-  // The app passes process.execPath when packaged; no fixed Windows folder is left in the code.
-  assert.match(read('electron/src/shared/app.js'), /exe: app\.isPackaged \? process\.execPath : null/);
-  assert.doesNotMatch(read('electron/src/shared/releasefiles.js'), /\bWIN_DIR\b/);
-});
-
-test('a server the app runs: update its checkout, then install the desktop version it now requires', { skip: process.platform === 'win32' }, () => {
-  const { lines } = runUpdateLines({ platform: 'darwin', arch: 'arm64', checkout: '~/.local/share/webaitex' });
-  const r = runSh(lines.join('\n'), { checkout: true });
-  assert.deepEqual(r.calls, ['git pull --ff-only', 'install.sh', `curl -fLO ${releaseBase('0.9.1')}/WebAiTeX-0.9.1-mac-arm64.zip`, 'ditto -x -k WebAiTeX-0.9.1-mac-arm64.zip ~/Applications', 'open ~/Applications/WebAiTeX.app']);
-  const win = runUpdateLines({ platform: 'win32', arch: 'x64', checkout: '~/.local/share/webaitex' }).lines;
-  assert.equal(win[1], "wsl.exe -e bash -lc 'cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh'");
-  assert.match(win[2], /^\$v = \(\(wsl\.exe -e bash -lc 'cat ~\/\.local\/share\/webaitex\/electron\/package\.json'\).*ConvertFrom-Json\)\.version$/);
-  assert.equal(win[3], '$f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"');
-});
-
-test('the release notes\' install section: six blocks, the same lines as Copy Update Commands, how to tell which, the unsigned-app notes', () => {
+test('the release notes: Update the server with both commands; the desktop section with six links, the hints and no commands', () => {
+  const srv = serverNotesSection();
+  assert.ok(srv.startsWith(`${SERVER_HEADING}\n`));
+  assert.equal(SERVER_HEADING, '## Update the server');
+  assert.ok(srv.includes('```sh\ncd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh --service\n```'));
+  assert.ok(srv.includes('```sh\ncd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh\n```'));
+  assert.ok(srv.includes('https://github.com/kirbyr2/webaitex#installation'));
+  // A prompt to copy for an agent, in its own block: the app's update prompt with INSTALL_AGENT.md §9's link.
+  const { AGENT_PROMPT } = require('../src/shared/compat');
+  assert.ok(srv.includes(`\`\`\`text\n${AGENT_PROMPT} (https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md#9-update)\n\`\`\``));
+  assert.match(read('INSTALL_AGENT.md'), /^## 9\. Update$/m, 'the anchor #9-update');
   const sec = releaseNotesSection('0.9.1');
   assert.ok(sec.startsWith(`${NOTES_HEADING}\n`));
-  assert.equal(NOTES_HEADING, '## Install the desktop app');
-  assert.deepEqual(sec.match(/^### .*$/gm), PLATFORMS.map((p) => `### ${p.title}`));
-  // The Windows and Linux blocks say how to tell which one is needed.
-  for (const block of sec.split(/^### /m).slice(1)) {
-    const p = PLATFORMS.find((x) => block.startsWith(x.title));
-    if (p.platform === 'darwin') assert.ok(!block.includes('Which one'), p.key);
-    else assert.ok(block.includes(WHICH_EN[p.platform]), p.key);
+  assert.equal(NOTES_HEADING, '## Desktop app');
+  const links = sec.match(/^- \[[^\]]+\]\([^)]+\)$/gm);
+  assert.deepEqual(links, PLATFORMS.map((p) => `- [${p.title}](${downloadUrl('0.9.1', p.key)})`));
+  assert.doesNotMatch(sec, /```/, 'no shell or PowerShell block');
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    assert.ok(sec.includes(HOWTO_EN[platform]), platform);
+    if (WHICH_EN[platform]) assert.ok(sec.includes(WHICH_EN[platform]), platform);
   }
+  assert.equal(WHICH_EN.darwin, null);
   assert.match(WHICH_EN.win32, /Settings → System → About → System type/);
   assert.match(WHICH_EN.linux, /uname -m.*x86_64.*aarch64/);
-  for (const p of PLATFORMS) {
-    const { lines } = installLines({ platform: p.platform, arch: p.arch, version: '0.9.1' });
-    assert.ok(sec.includes(lines.join('\n')), p.key);
-    assert.ok(sec.includes(`\`${fileName('0.9.1', p.key)}\``), p.key);
-  }
-  assert.ok(sec.includes(`then run \`${macXattrCommand()}\` before opening it.`));
-  assert.ok(sec.includes('SmartScreen'));
+  assert.match(HOWTO_EN.darwin, /Unzip it, move WebAiTeX\.app to Applications \(or ~\/Applications\).*Open Anyway.*Privacy & Security/);
+  assert.match(HOWTO_EN.win32, /SmartScreen.*More info → Run anyway/);
+  assert.match(HOWTO_EN.linux, /~\/\.local\/share\/webaitex-desktop\/app.*webaitex-desktop/);
 });
 
 /** The workflow's "Attach to the GitHub Release" script, run with gh stubbed; release: null (none yet) or its notes. */
@@ -305,12 +245,14 @@ function runAttach(release) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-test('the workflow adds the install section to the release notes once: on create, or by an edit when it is missing', { skip: process.platform === 'win32' }, () => {
+test('the workflow adds the desktop section to the release notes once: on create, or by an edit when it is missing', { skip: process.platform === 'win32' }, () => {
   const sec = releaseNotesSection('0.9.1');
   const created = runAttach(null);
   assert.ok(created.calls.some((c) => c.startsWith('gh release create v0.9.1 --verify-tag')));
   assert.ok(created.notes.startsWith('Release 0.9.1: things\n'));
+  assert.ok(created.notes.includes(serverNotesSection()), 'the server section too');
   assert.ok(created.notes.includes(sec));
+  assert.ok(created.notes.indexOf(SERVER_HEADING) < created.notes.indexOf(NOTES_HEADING));
   assert.ok(created.calls.at(-1).startsWith('gh release upload v0.9.1 release/'));
   const edited = runAttach('Release 0.9.1: things');
   assert.ok(edited.calls.some((c) => c.startsWith('gh release edit v0.9.1 --notes-file')));
@@ -322,14 +264,25 @@ test('the workflow adds the install section to the release notes once: on create
   assert.equal(edited.notes.split(NOTES_HEADING).length, 2, 'never twice');
 });
 
-test('the install guides give the same lines for each platform', () => {
+test('every release page gets the server section; one without a desktop build names the desktop version it needs', () => {
+  const wf = read('.github/workflows/desktop.yml');
+  const step = wf.slice(wf.indexOf('- name: Create the GitHub Release'), wf.indexOf('  build:'));
+  assert.match(step, /git log -1 --format=%B HEAD > notes\.md\n\s+\{ echo; node -e "process\.stdout\.write\(require\('\.\/electron\/src\/shared\/releasefiles\.js'\)\.serverNotesSection\(\)\)"; \} >> notes\.md/);
+  assert.match(step, /if \[ "\$MODE" = skip \]; then[\s\S]*The desktop app is unchanged: this version needs desktop app \[\$DESKTOP\]\(\$page\)/);
+});
+
+test('the guides: downloads from the release page, no desktop install commands; the server commands stay', () => {
+  const desktopCommands = /xattr|ditto -x|Invoke-WebRequest|curl -fLO|Start-Process|osascript|pkill -x webaitex-desktop|printf '\[Desktop Entry\]/;
   for (const lang of ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru']) {
     const doc = read(`docs/install/${lang}.md`);
-    for (const p of PLATFORMS) {
-      const { lines } = installLines({ platform: p.platform, arch: p.arch, version: '<version>' });
-      assert.ok(doc.includes(lines.join('\n')), `${lang}: ${p.key}`);
-    }
-    assert.ok(doc.includes(macXattrCommand()), lang);
+    assert.doesNotMatch(doc, desktopCommands, lang);
+    assert.ok(doc.includes('releases/latest'), `${lang}: the release page`);
+    assert.ok(doc.includes('git pull --ff-only && scripts/install.sh'), `${lang}: the server's update command`);
+  }
+  for (const f of ['README.md', 'INSTALL_AGENT.md']) {
+    assert.doesNotMatch(read(f), desktopCommands, f);
+    assert.ok(read(f).includes('releases/latest'), f);
+    assert.ok(read(f).includes('git pull --ff-only && scripts/install.sh'), f);
   }
   assert.match(read('README.md'), /docs\/install\/en\.md/);
   assert.doesNotMatch(read('README.md') + read('INSTALL_AGENT.md'), /Electron (Remote|Local)|desktop\.json|package:(local|remote)/);

@@ -17,7 +17,7 @@ What there is:
 - **Never handle credentials.** The user signs in to Claude Code, Codex and WebAiTeX. Do not read, copy or print tokens or cookies, and never put credentials in the WebAiTeX checkout. Proxy URLs may contain passwords: do not echo them back.
 - **Do not choose the configuration for the user.** Ask, and wait for the answer.
 - **Do not ask about the authentication mode for a VPS or a background service.** It is authenticated mode. Local mode is only for a server on this computer that the desktop app runs; a service never uses it.
-- **Do not install the desktop app unless the user asks.** The user has it already, as a rule. Never build it from source: it is downloaded.
+- **Do not install the desktop app.** The user has it already, as a rule; if not, give them the download link for their platform ([6B](#6b-the-desktop-app)). Never build it from source and never install it with commands: the user downloads it with the browser.
 - **Keep Electron in `electron/`.** Electron and its build tools are dependencies of `electron/package.json` only. Never add them to the root `package.json`, and never run `npm install` in `electron/` for an installation. Do not commit build output or `node_modules`.
 - **Keep the security defaults.** Never start Electron with `--no-sandbox`, never disable TLS certificate checks (`--ignore-certificate-errors`, `NODE_TLS_REJECT_UNAUTHORIZED=0`), and never change the app's web preferences. Do not change WebAiTeX's branding.
 - Preserve existing state when you reinstall or update: the configuration directory (`~/.config/webaitex/`, including the server's `trash/`), the repositories and their `.webaitex-local/` folders (including each repository's `trash/`), the AI CLIs' own state (`~/.claude*`, `~/.codex`), the desktop app's settings (`~/.config/webaitex-desktop`, `%APPDATA%\webaitex-desktop` on Windows) and any local changes in the checkout.
@@ -56,7 +56,7 @@ No service is needed on this computer: the app starts the server. Install one th
 **Other configurations.**
 
 - **A server for browsers only** (on this computer or a VPS): [6A](#6a-the-service), authenticated mode; on a VPS with [6D](#6d-a-server-on-a-vps)'s HTTPS.
-- **Only the desktop app**, for an existing server: [6B](#6b-the-desktop-app); install nothing else.
+- **Only the desktop app**, for an existing server: give the user the download link ([6B](#6b-the-desktop-app)); install nothing.
 
 A headless server or VPS has no desktop: the desktop app is never installed there.
 
@@ -312,16 +312,18 @@ The task keeps the distribution, and with it the service, running. To remove it:
 
 ### 6B. The desktop app
 
-Install it only if the user asks (they usually have it). It is downloaded from the GitHub Release of its version, never built:
+Do not install the app yourself: the user downloads it with the browser from the GitHub Release of its version. It is never built and never installed with commands. Give the user the download link for their platform (below), with the few words of what to do with the file:
 
-| Platform | File | Installed to |
+| Platform | File | What the user does with it |
 | --- | --- | --- |
-| macOS Apple Silicon | `WebAiTeX-<version>-mac-arm64.zip` | `~/Applications/WebAiTeX.app` |
-| macOS Intel | `WebAiTeX-<version>-mac-x64.zip` | `~/Applications/WebAiTeX.app` |
-| Windows x64 | `WebAiTeX-<version>-win-x64-setup.exe` | `%LOCALAPPDATA%\Programs\WebAiTeX` by default, changeable during installation (the installer records the folder; the commands below read it) |
-| Windows arm64 | `WebAiTeX-<version>-win-arm64-setup.exe` | `%LOCALAPPDATA%\Programs\WebAiTeX` by default, changeable during installation (the installer records the folder; the commands below read it) |
-| Linux x86_64 | `WebAiTeX-<version>-linux-x86_64.tar.gz` | `~/.local/share/webaitex-desktop/app`, plus a `.desktop` launcher |
-| Linux aarch64 | `WebAiTeX-<version>-linux-aarch64.tar.gz` | `~/.local/share/webaitex-desktop/app`, plus a `.desktop` launcher |
+| macOS Apple Silicon | `WebAiTeX-<version>-mac-arm64.zip` | Unzip it, move `WebAiTeX.app` to Applications (or `~/Applications`) and open it |
+| macOS Intel | `WebAiTeX-<version>-mac-x64.zip` | the same |
+| Windows x64 | `WebAiTeX-<version>-win-x64-setup.exe` | Run the installer (`%LOCALAPPDATA%\Programs\WebAiTeX` by default, changeable during installation) |
+| Windows arm64 | `WebAiTeX-<version>-win-arm64-setup.exe` | the same |
+| Linux x86_64 | `WebAiTeX-<version>-linux-x86_64.tar.gz` | Unpack the folder anywhere (for example `~/.local/share/webaitex-desktop/app`) and start `webaitex-desktop` in it |
+| Linux aarch64 | `WebAiTeX-<version>-linux-aarch64.tar.gz` | the same |
+
+The link is `https://github.com/kirbyr2/webaitex/releases/download/v<version>/<file>`; the release page, `https://github.com/kirbyr2/webaitex/releases/tag/v<version>`, has all six under **Desktop app**. For a first install without a server yet, use the newest release that lists these files: <https://github.com/kirbyr2/webaitex/releases/latest>, or an earlier one if the latest changed only the server (its notes then name the desktop version it needs, with a link).
 
 **Which file.** Pick by the machine, not by what an app already installed was built for:
 
@@ -329,77 +331,12 @@ Install it only if the user asks (they usually have it). It is downloaded from t
 - **Windows:** in PowerShell, `$env:PROCESSOR_ARCHITECTURE` is `AMD64` (`win-x64`) or `ARM64` (`win-arm64`).
 - **Linux:** `uname -m` prints `x86_64` (`linux-x86_64`) or `aarch64` (`linux-aarch64`).
 
-**Which version.** Each server requires exactly one desktop version (`webaitex status` prints it as *Required desktop app version*; in a checkout, `node -p "require('./electron/package.json').version"`). For a first install without a server yet, use the newest release on <https://github.com/kirbyr2/webaitex/releases> that lists these files (a release that changed only the server has none). If they differ later, the app says so and gives the update commands.
+**Which version.** Each server requires exactly one desktop version (`webaitex status` prints it as *Required desktop app version*; in a checkout, `node -p "require('./electron/package.json').version"`). If they differ later, the app says so and offers **Download** for that version.
 
-Set `<version>` and run the block for the platform. Each quits the app if it runs, installs that version and opens it; the settings are kept.
-
-**macOS (Apple Silicon):**
-
-```sh
-pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/' && osascript -e 'quit app "WebAiTeX"'; while pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/'; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-curl -fLO "$base/WebAiTeX-$v-mac-arm64.zip" && rm -rf ~/Applications/"WebAiTeX.app" && ditto -x -k "WebAiTeX-$v-mac-arm64.zip" ~/Applications
-open ~/Applications/"WebAiTeX.app"
-```
-
-**macOS (Intel):**
-
-```sh
-pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/' && osascript -e 'quit app "WebAiTeX"'; while pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/'; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-curl -fLO "$base/WebAiTeX-$v-mac-x64.zip" && rm -rf ~/Applications/"WebAiTeX.app" && ditto -x -k "WebAiTeX-$v-mac-x64.zip" ~/Applications
-open ~/Applications/"WebAiTeX.app"
-```
-
-**Windows (x64):**
-
-```powershell
-Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
-$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"
-Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f
-Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
-Start-Process (Join-Path $d 'webaitex-desktop.exe')
-```
-
-**Windows (arm64):**
-
-```powershell
-Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
-$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
-Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
-Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
-Start-Process (Join-Path $d 'webaitex-desktop.exe')
-```
-
-**Linux (x86_64):**
-
-```sh
-pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-x86_64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x86_64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x86_64 ~/.local/share/webaitex-desktop/app
-printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
-nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
-```
-
-**Linux (aarch64):**
-
-```sh
-pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-aarch64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-aarch64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-aarch64 ~/.local/share/webaitex-desktop/app
-printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
-nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
-```
-
-- **Unsigned.** The app is not signed by a developer ID (macOS: ad hoc). `curl` adds no quarantine attribute, so macOS opens it without a prompt; if the user downloaded the zip with a browser instead, remove the attribute after unzipping into `~/Applications`: `xattr -cr ~/Applications/"WebAiTeX.app"`. On Windows, an installer downloaded with a browser makes SmartScreen warn once: *More info → Run anyway*.
-- **Windows.** The installer installs for the current user without admin rights, creates the Start menu shortcut (which carries the AppUserModelID `io.github.kirbyr2.webaitex` that notifications need), registers `webaitex://` and lists the app under Settings → Apps; `/S` runs it silently. Uninstalling keeps `%APPDATA%\webaitex-desktop`.
-- **Linux.** *The Chromium sandbox:* start the app once from a terminal (`~/.local/share/webaitex-desktop/app/webaitex-desktop`). If it aborts with *"The SUID sandbox helper binary was found, but is not configured correctly"*, unprivileged user namespaces are restricted (Ubuntu 23.10 and newer, where `sysctl kernel.apparmor_restrict_unprivileged_userns` prints `1`). Do not use `--no-sandbox`. With the user's consent, add an AppArmor profile for the executable; it survives updates, because the path stays the same:
+- **Unsigned.** The app is not signed by a developer ID (macOS: ad hoc). If macOS refuses to open it, the user chooses **Open Anyway** in System Settings → Privacy & Security. On Windows, SmartScreen warns once about the installer: *More info → Run anyway*.
+- **Windows.** The installer installs for the current user without admin rights, creates the Start menu shortcut (which carries the AppUserModelID `io.github.kirbyr2.webaitex` that notifications need), registers `webaitex://` and lists the app under Settings → Apps. Uninstalling keeps `%APPDATA%\webaitex-desktop`.
+- **Linux.** *The launcher:* at each start the app writes `~/.local/share/applications/webaitex-desktop.desktop` (its own path and icon, `webaitex://` and `.webaitex` entries), so it shows in the applications menu and links open in it; nothing to do by hand.
+  *The Chromium sandbox:* if the app doesn't open, ask the user to start it once from a terminal (for example `~/.local/share/webaitex-desktop/app/webaitex-desktop`). If it aborts with *"The SUID sandbox helper binary was found, but is not configured correctly"*, unprivileged user namespaces are restricted (Ubuntu 23.10 and newer, where `sysctl kernel.apparmor_restrict_unprivileged_userns` prints `1`). Do not use `--no-sandbox`. With the user's consent, add an AppArmor profile for the executable (use the folder the user unpacked it to); it survives updates as long as the new version is unpacked to the same folder:
 
   ```sh
   EXE="$HOME/.local/share/webaitex-desktop/app/webaitex-desktop"
@@ -520,7 +457,7 @@ Run the checks for what you installed and report each result.
 
 ## 9. Update
 
-The server and the desktop app have separate versions, and each server requires exactly one desktop version: `electron/package.json`'s version in the server's own release (`webaitex status`, *Required desktop app version*; `desktopVersion` in `GET /api/auth`). A server release that changes only the server keeps the previous desktop version; a release that changes `electron/` requires the new one. When the app doesn't match a server, it shows a notice for that server with **Copy Update Commands**: one paste in a terminal (PowerShell on Windows) that does the steps below. It suggests handing them to a coding agent with “Update WebAiTeX following INSTALL_AGENT.md section 9”.
+The server and the desktop app have separate versions, and each server requires exactly one desktop version: `electron/package.json`'s version in the server's own release (`webaitex status`, *Required desktop app version*; `desktopVersion` in `GET /api/auth`). A server release that changes only the server keeps the previous desktop version; a release that changes `electron/` requires the new one. When the app doesn't match a server, it shows a notice for that server with **Download**, which opens the required version's file for this computer in the browser; for a server the app runs, the notice also gives that server's update command (step 3 below) with **Copy Update Commands**. Its *Update Guide…* suggests handing the update to a coding agent with “Update WebAiTeX following INSTALL_AGENT.md section 9”. The release notes of every version have an **Update the server** section with the server's commands, and the desktop app's download links when that release builds it.
 
 WebAiTeX doesn't migrate data from older versions. If something left by an older version misbehaves after an update, reinstall and delete the `.webaitex-local/` folder in each repository (the user's tabs, drafts and per-repository settings start fresh). `.webaitex` project entries are the user's own files: leave them.
 
@@ -532,11 +469,17 @@ Updates keep all settings.
 2. Check the checkout's state: `git status --short`, `git branch -vv`, `git log -1 --oneline`. If there are local changes, do not discard them. Ask the user, or stash them with a descriptive message and report it.
 3. Update it: `cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh` (on Windows, inside WSL).
 4. Read the desktop version it now requires: `node -p "require('./electron/package.json').version"`.
-5. Install that version of the app as in [6B](#6b-the-desktop-app), and open it.
+5. If the installed app is another version, give the user that version's download link for their platform, as in [6B](#6b-the-desktop-app); do not install it yourself. Then the user opens the app.
 
-**A service (a VPS, or this computer).** Steps 2 and 3, with `scripts/install.sh --service` (it rebuilds, keeps the mode and port, and restarts the service). Then install the desktop version it requires on each computer that uses the app, as in [6B](#6b-the-desktop-app); the app's notice for that server gives the same commands.
+**A service (a VPS, or this computer).** Steps 2 and 3, with `scripts/install.sh --service` (it rebuilds, keeps the mode and port, and restarts the service):
 
-**Only the app.** Install the version the server requires as in [6B](#6b-the-desktop-app).
+```sh
+cd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh --service
+```
+
+Then tell the user which desktop version it requires, with the download link for each computer that uses the app, as in [6B](#6b-the-desktop-app); the app's notice for that server offers the same file with **Download**.
+
+**Only the app.** Give the user the download link of the version the server requires, as in [6B](#6b-the-desktop-app).
 
 Verify as in [section 8](#8-verify): the running version from `webaitex status` is the new one, and the app's About says it matches the server. If an update fails, check out the previous commit (recorded in step 2) and run the installer again.
 
@@ -585,7 +528,7 @@ Repositories keep WebAiTeX's state in `.webaitex-local/`, which Git ignores. Rem
 | The app says the checkout is incomplete | It names what is missing (the checkout, its dependencies or its build) and the command that fixes it, usually `cd ~/.local/share/webaitex && scripts/install.sh`. |
 | The app on Windows can't start the server | It runs in the **default** WSL distribution: `wsl --set-default <distro>`, and the checkout path must be inside it. |
 | A server the app runs uses another mode | A service, or another server, already runs on the port; the app uses it and never stops it. Remove the service, or choose another port. |
-| macOS: the app does not open after a browser download | Run `xattr -cr ~/Applications/WebAiTeX.app`. |
+| macOS: the app does not open after a browser download | System Settings → Privacy & Security → **Open Anyway** (the app isn't signed). |
 | Electron aborts on Linux: "SUID sandbox helper … not configured correctly" | Add the AppArmor profile from [6B](#6b-the-desktop-app). Do not use `--no-sandbox`. |
 | Electron on Linux: "error while loading shared libraries" | Install the libraries that `ldd ~/.local/share/webaitex-desktop/app/webaitex-desktop \| grep "not found"` lists. |
 | The app: "certificate is not trusted" | The server's certificate is self-signed, expired, or for another name. Fix the certificate, or add the private certificate authority to the system trust store. Do not disable certificate checks. |

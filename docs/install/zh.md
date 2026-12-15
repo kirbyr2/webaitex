@@ -22,77 +22,11 @@ WebAiTeX 由两部分组成：你下载的**桌面应用**，以及完成实际�
 
 选哪一个：Windows 上看 **设置 → 系统 → 系统信息 → 系统类型**，显示“基于 x64 的处理器”或“基于 ARM 的处理器”；Linux 上运行 `uname -m`，输出 `x86_64` 或 `aarch64`；Mac 上看 **Apple 菜单 → 关于本机** 中的芯片（Apple M… 即 Apple Silicon）。
 
-**用命令安装**（推荐）：把 `<version>` 换成发布的版本号，例如 `0.3.1`，然后把对应平台的代码块粘贴到终端（Windows 上为 PowerShell）。它会下载、安装并打开应用；以后再次运行时，会替换应用并保留你的设置。
+用浏览器下载文件（或者用应用里的 **下载** 按钮，见第 4 节）；不需要任何命令。然后：
 
-**macOS（Apple Silicon）:**
-
-```sh
-pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/' && osascript -e 'quit app "WebAiTeX"'; while pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/'; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-curl -fLO "$base/WebAiTeX-$v-mac-arm64.zip" && rm -rf ~/Applications/"WebAiTeX.app" && ditto -x -k "WebAiTeX-$v-mac-arm64.zip" ~/Applications
-open ~/Applications/"WebAiTeX.app"
-```
-
-**macOS（Intel）:**
-
-```sh
-pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/' && osascript -e 'quit app "WebAiTeX"'; while pgrep -qf '[W]ebAiTeX.app/Contents/MacOS/'; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/Applications
-curl -fLO "$base/WebAiTeX-$v-mac-x64.zip" && rm -rf ~/Applications/"WebAiTeX.app" && ditto -x -k "WebAiTeX-$v-mac-x64.zip" ~/Applications
-open ~/Applications/"WebAiTeX.app"
-```
-
-**Windows（x64）:**
-
-```powershell
-Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
-$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-x64-setup.exe"
-Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-x64-setup.exe" -OutFile $f
-Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
-Start-Process (Join-Path $d 'webaitex-desktop.exe')
-```
-
-**Windows（arm64）:**
-
-```powershell
-Stop-Process -Name webaitex-desktop -ErrorAction SilentlyContinue; Wait-Process -Name webaitex-desktop -ErrorAction SilentlyContinue
-$v = '<version>'; $f = Join-Path $env:TEMP "WebAiTeX-$v-win-arm64-setup.exe"
-Invoke-WebRequest "https://github.com/kirbyr2/webaitex/releases/download/v$v/WebAiTeX-$v-win-arm64-setup.exe" -OutFile $f
-Start-Process $f -ArgumentList '/S' -Wait; Remove-Item $f
-$d = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'WebAiTeX' | Select-Object -First 1).InstallLocation; if (-not $d) { $d = "$env:LOCALAPPDATA\Programs\WebAiTeX" }
-Start-Process (Join-Path $d 'webaitex-desktop.exe')
-```
-
-**Linux（x86_64）:**
-
-```sh
-pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-x86_64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-x86_64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-x86_64 ~/.local/share/webaitex-desktop/app
-printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
-nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
-```
-
-**Linux（aarch64）:**
-
-```sh
-pkill -x webaitex-desktop; while pgrep -x webaitex-desktop >/dev/null; do sleep 1; done
-v=<version>; base=https://github.com/kirbyr2/webaitex/releases/download/v$v
-tmp=$(mktemp -d) && cd "$tmp" && mkdir -p ~/.local/share/webaitex-desktop ~/.local/share/applications
-curl -fLO "$base/WebAiTeX-$v-linux-aarch64.tar.gz" && tar -xzf "WebAiTeX-$v-linux-aarch64.tar.gz" && rm -rf ~/.local/share/webaitex-desktop/app && mv WebAiTeX-linux-aarch64 ~/.local/share/webaitex-desktop/app
-printf '[Desktop Entry]\nType=Application\nName=WebAiTeX\nExec=%s %%U\nIcon=%s\nMimeType=x-scheme-handler/webaitex;application/x-webaitex-entry;\nCategories=Office;\n' "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" "$HOME/.local/share/webaitex-desktop/app/icon.png" > ~/.local/share/applications/webaitex-desktop.desktop
-nohup "$HOME/.local/share/webaitex-desktop/app/webaitex-desktop" >/dev/null 2>&1 &
-```
-
-**手动安装：**
-
-- **macOS：**解压文件，把 `WebAiTeX.app` 移到 `~/Applications`。应用没有经过注册开发者签名，因此用浏览器下载后 macOS 会拒绝打开它；在“终端”中运行一次 `xattr -cr ~/Applications/"WebAiTeX.app"`，然后再打开。
+- **macOS：**解压文件，把 `WebAiTeX.app` 移到“应用程序”（或 `~/Applications`）并打开。应用没有经过注册开发者签名：如果 macOS 拒绝打开，请到 **系统设置 → 隐私与安全性** 选择 **仍要打开**。
 - **Windows：**运行安装程序。它只为你本人安装，不需要管理员权限，默认装到 `%LOCALAPPDATA%\Programs\WebAiTeX`，安装时可以更改；它把 WebAiTeX 加入“开始”菜单，除非你取消勾选，还会在桌面放一个快捷方式。由于没有签名，Windows SmartScreen 会警告一次：选择 **更多信息 → 仍要运行**。
-- **Linux：**把压缩包解压到 `~/.local/share/webaitex-desktop/app`，然后启动其中的 `webaitex-desktop`。如果它因 *SUID sandbox helper* 相关的消息而停止，请参阅 [INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app)（一个 AppArmor 配置；切勿使用 `--no-sandbox`）。
+- **Linux：**把文件夹解压到任意位置，例如 `~/.local/share/webaitex-desktop/app`，然后启动其中的 `webaitex-desktop`。应用每次启动时都会把自己加入应用程序菜单，这个菜单项也用来打开 `webaitex://` 链接和 `.webaitex` 项目入口。如果它因 *SUID sandbox helper* 相关的消息而停止，请参阅 [INSTALL_AGENT.md](../../INSTALL_AGENT.md#6b-the-desktop-app)（一个 AppArmor 配置；切勿使用 `--no-sandbox`）。
 
 应用第一次打开时，服务器列表是空的。选择列表下方的 **设置服务器…**，再选择服务器运行的位置：本机（第 2 节）或 VPS（第 3 节）。安装好之后，用 × 关闭向导，再用 **+ 添加服务器** 添加它。
 
@@ -180,7 +114,7 @@ Install a WebAiTeX server on my server for the WebAiTeX desktop app, following h
 <a id="update"></a>
 ## 4. 更新
 
-**应用。**每台服务器要求一个确定的应用版本。当应用与某台服务器不匹配时，它会针对那台服务器提示，并提供 **复制更新命令**：把它们粘贴到终端（Windows 上为 PowerShell），应用会退出、更新并重新打开。对于随应用运行的服务器，同一次粘贴会先更新服务器的检出目录。**打开发布页面** 显示同样的命令。
+**应用。**每台服务器要求一个确定的应用版本。当应用与某台服务器不匹配时，它会针对那台服务器提示，并提供 **下载**：在浏览器中打开该版本适合你电脑的文件；按第 1 节用它替换应用（你的设置会保留）。**打开发布页面** 有同样的文件。对于随应用运行的服务器，提示里还会给出那台服务器的更新命令（见下文）和 **复制更新命令**；运行后重启后端。
 
 **服务器。**在它的检出目录中（Windows 上在 WSL 中）：
 

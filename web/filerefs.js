@@ -16,6 +16,7 @@ import { isMac, matchesKey, keyBinding } from './prefs.js';
 import { hasReturn } from './returnpos.js';
 import { renderMarkdownDocument } from './mdrender.js';
 import { docVersion } from './doccache.js';
+import { decodeTexRef, texContext } from './texdisplay.js';
 
 /** "dir/a.tex:12", "/abs/b.md#L5-L9", "c.html#intro", "x.pdf#page=11" → { path, line, anchor, page }. */
 export function parseFileRef(target) {
@@ -178,8 +179,64 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// References into the paper (update35): \ref, \eqref, \cite… shown as the
+// PDF's numbers, in prose (<a class="tex-ref">) or inside a formula (an
+// element with data-texref). Click opens the paper's PDF at the labelled
+// place or the bibliography entry, located like the source editor's hover
+// previews (SyncTeX from the \label or \bibitem line, else the .aux's page).
+
+/** The reference a link stands for: { kind: 'ref' | 'cite', key, paper }, or null. */
+export function texRefOf(el) {
+  const a = el && el.closest && el.closest('a.tex-ref[data-ref-key], [data-texref]');
+  if (!a) return null;
+  if (a.dataset.texref) { const r = decodeTexRef(a.dataset.texref); return r && r.key ? { el: a, kind: r.kind === 'cite' ? 'cite' : 'ref', key: r.key, paper: r.paper || null } : null; }
+  return { el: a, kind: a.dataset.refKind === 'cite' ? 'cite' : 'ref', key: a.dataset.refKey, paper: a.dataset.refPaper || null };
+}
+
+const refLookup = (repo, ref) => api.post('/api/paper/ref-preview', { repo, root: ref.paper, kind: ref.kind, key: ref.key });
+
+/** Open the paper's PDF at the reference's place. */
+export async function openTexRef(ref, { background = false } = {}) {
+  const s = getState();
+  if (!s.repo || !ref.paper) return;
+  const spot = chatSpot(ref.el);
+  const fromTabId = s.activeTabId;
+  let r = null;
+  try { r = await refLookup(s.repo.path, ref); } catch { r = null; }
+  let tab = s.tabs.find((x) => x.type === 'paper' && x.root === ref.paper) || null;
+  if (tab) { if (!background) activateTab(tab.id); } else tab = await openPath(ref.paper, { view: 'pdf', background });
+  if (!tab) return;
+  const cur = getState().tabs.find((x) => x.id === tab.id) || tab;
+  const view = cur.view === 'tex' ? 'split' : cur.view;
+  if (r && r.pdf) {
+    const box = { page: r.pdf.page, x: r.pdf.x, y: r.pdf.y, w: r.pdf.w, h: r.pdf.h };
+    updateTab(tab.id, { view, syncHighlight: { boxes: [box], at: Date.now() }, scrollRequest: { page: box.page, y: box.y, x: box.x, at: Date.now(), smooth: false } });
+  } else {
+    // No SyncTeX region: the page the .aux names.
+    const l = texContext().labels.get(ref.key);
+    const page = ref.kind === 'ref' && l ? Number(l.v[1]) : 0;
+    if (page > 0) updateTab(tab.id, { view, scrollRequest: { page, y: 0, x: 0, at: Date.now(), smooth: false } });
+    else if (r && r.found && r.source) updateTab(tab.id, { view: 'split', texFile: r.source.file, reveal: { file: r.source.file, line: r.source.line, at: Date.now() } });
+    else toast(t('No PDF location for this line'), 'error');
+  }
+  // Back returns to the message (a link in the chat).
+  if (!background && ref.el.closest('.msg')) {
+    rememberChat(spot, tab.id, fromTabId);
+    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.agent-panel')) document.activeElement.blur();
+  }
+}
+
 /** Click / middle-click handlers for a container of chat messages. */
 export function fileRefClick(e) {
+  const ref = texRefOf(e.target);
+  if (ref) {
+    e.preventDefault();
+    e.stopPropagation();
+    const mod = isMac ? e.metaKey : e.ctrlKey;
+    openTexRef(ref, { background: (e.button === 1 || mod) && !e.shiftKey });
+    return true;
+  }
   const a = e.target.closest && e.target.closest('a.file-ref[data-file-ref]');
   if (!a) return false;
   e.preventDefault();
@@ -250,7 +307,48 @@ async function excerptHtml(rel, ref) {
   return `<pre>${escHtml(slice)}</pre>`;
 }
 
+/** A reference's excerpt: the region cropped from the PDF, else its source (as the source editor's hover). */
+async function texRefExcerpt(ref) {
+  const s = getState();
+  const r = await refLookup(s.repo.path, ref);
+  if (!r || !r.found) return null;
+  if (r.pdf) {
+    const { loadDocument, renderRegion } = await import('./pdf/pdf.js');
+    const doc = await loadDocument(api.url('/api/paper/pdf', { repo: s.repo.path, root: ref.paper, v: r.pdf.version }));
+    const src = await renderRegion(doc, r.pdf.page, r.pdf, 2 * Math.min(2, window.devicePixelRatio || 1));
+    return `<img alt="" src="${src}" style="width:${Math.min(620, r.pdf.w * 1.3)}px">`;
+  }
+  return r.source ? `<div class="muted small">${escHtml(`${r.source.file}:${r.source.line}`)}</div><pre>${escHtml(r.source.text)}</pre>` : null;
+}
+
 function showExcerpt(a) {
+  const tref = texRefOf(a);
+  if (tref) {
+    if (!tref.paper || !getState().repo) return;
+    const el = document.createElement('div');
+    el.className = 'file-ref-preview';
+    el.setAttribute('role', 'tooltip');
+    el.innerHTML = `<div class="frp-head">${escHtml(`${tref.kind === 'cite' ? t('Citation') : t('Reference')} ${tref.key}`)}</div><div class="muted small">${escHtml(t('Loading…'))}</div>`;
+    document.body.appendChild(el);
+    const place = () => {
+      const r = a.getBoundingClientRect();
+      let top = r.top - el.offsetHeight - 6;
+      if (top < 4) top = r.bottom + 6;
+      el.style.left = `${Math.max(4, Math.min(window.innerWidth - el.offsetWidth - 4, r.left))}px`;
+      el.style.top = `${Math.max(4, Math.min(window.innerHeight - el.offsetHeight - 4, top))}px`;
+    };
+    place();
+    hover.el = el;
+    const mine = hover;
+    texRefExcerpt(tref).then((html) => {
+      if (hover !== mine) return;
+      el.lastElementChild.outerHTML = html ? `<div class="frp-body">${html}</div>` : `<div class="muted small">${escHtml(t('No preview'))}</div>`;
+      const img = el.querySelector('img');
+      if (img) img.addEventListener('load', place);
+      place();
+    }).catch(() => { if (hover === mine && el.lastElementChild) el.lastElementChild.textContent = t('No preview'); });
+    return;
+  }
   const ref = parseFileRef(a.dataset.fileRef);
   const s = getState();
   if (!ref || !s.repo) return;
@@ -284,7 +382,7 @@ function showExcerpt(a) {
 
 if (typeof document !== 'undefined') {
   document.addEventListener('pointerover', (e) => {
-    const a = e.target.closest && e.target.closest('a.file-ref[data-file-ref]');
+    const a = e.target.closest && (e.target.closest('a.file-ref[data-file-ref]') || texRefOf(e.target)?.el || null);
     if (hover && hover.a === a) return;
     if (hover && hover.el && hover.el.contains(e.target)) return;
     hideExcerpt();

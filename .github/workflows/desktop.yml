@@ -10,15 +10,16 @@
 # Each row checks the architecture of what it built (lipo, file, the PE
 # machine type). The arm64 rows run on arm64 runners, so the smoke test and
 # the checks run on the architecture they check.
-# with an "Install the desktop app" section in the release notes: one block
-# per platform, the same lines as the app's Copy Update Commands (added once).
-# The names and lines come from electron/src/shared/releasefiles.js.
+# with a "Desktop app" section in the release notes: one download link per
+# platform and what to do with the file, no commands (added once).
+# The names and texts come from electron/src/shared/releasefiles.js.
 #
 # Every v tag gets a GitHub Release, "WebAiTeX <version>", whose notes are the
-# commit message (the release-page job, before any build). A version that
-# doesn't build the desktop app ends them with "The desktop app is unchanged:
-# this version needs desktop app X" (X: electron/package.json's version,
-# linked to its Release); one that does gets the install section from publish.
+# commit message and an "Update the server" section with the server's update
+# commands (the release-page job, before any build). A version that doesn't
+# build the desktop app ends them with "The desktop app is unchanged: this
+# version needs desktop app X" (X: electron/package.json's version, linked to
+# its Release); one that does gets the desktop section from publish.
 # It only builds: the test suite runs before the release, not here (only the
 # desktop app's smoke test, that its main process loads).
 #
@@ -109,6 +110,7 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG already has a Release"; exit 0; fi
           git log -1 --format=%B HEAD > notes.md
+          { echo; node -e "process.stdout.write(require('./electron/src/shared/releasefiles.js').serverNotesSection())"; } >> notes.md
           if [ "$MODE" = skip ]; then
             page=$(node -p "require('./electron/src/shared/releasefiles.js').releasePage(process.env.DESKTOP)")
             { echo; echo "The desktop app is unchanged: this version needs desktop app [$DESKTOP]($page)."; } >> notes.md
@@ -256,11 +258,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$VERSION"
-          # The install section (releasefiles.js: the same lines as Copy Update Commands).
+          # The desktop section (releasefiles.js: download links, no commands).
           node -e "process.stdout.write(require('./electron/src/shared/releasefiles.js').releaseNotesSection(process.env.VERSION))" > section.md
           heading=$(node -p "require('./electron/src/shared/releasefiles.js').NOTES_HEADING")
           if ! gh release view "$tag" >/dev/null 2>&1; then # (release-page made it; kept for safety)
-            { git log -1 --format=%B HEAD; echo; cat section.md; } > notes.md
+            { git log -1 --format=%B HEAD; echo; node -e "process.stdout.write(require('./electron/src/shared/releasefiles.js').serverNotesSection())"; echo; cat section.md; } > notes.md
             gh release create "$tag" --verify-tag --title "WebAiTeX $VERSION" --notes-file notes.md
           else
             # Run again (workflow_dispatch): add the section only if it isn't there.
