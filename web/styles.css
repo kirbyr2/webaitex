@@ -1398,12 +1398,12 @@ code, pre { font-family: var(--mono); }
 .chat-tool-btn { position: relative; padding: 4px 5px; color: var(--muted); }
 .chat-tool-btn.on { color: var(--accent); }
 .chat-tool-pin { position: absolute; left: 0; top: 0; width: 11px; height: 11px; display: grid; place-items: center; border-radius: 50%; background: var(--bg); color: var(--accent); border: 1px solid var(--accent); }
-.chat-tool-menu { padding: 4px; }
-.chat-tool-row { display: flex; align-items: center; gap: 2px; }
-.chat-tool-item { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
-.chat-tool-item.sel { font-weight: 600; }
-.chat-tool-row > .tool-pin { position: static; flex: none; margin-right: 4px; }
-.chat-tool-row:hover > .tool-pin, .chat-tool-row.is-pinned > .tool-pin { display: inline-grid; }
+/* Open: the document toolbar's three square buttons in a row (update37); a press-drag highlights the one under the pointer. */
+.chat-tool-menu { padding: 6px; width: auto !important; }
+.chat-tool-buttons { display: flex; gap: 4px; }
+.chat-tool-buttons .tool-wrap.hot > .tool-pin { display: inline-grid; }
+.chat-tool-buttons .tb-btn.drag-over { background: var(--bg-soft); border-color: var(--accent); }
+.chat-tool-buttons .tool-pin.drag-over { border-color: var(--accent); color: var(--accent); }
 /* The document's cursors for the chat's Note tools, over the replies. */
 .messages.chat-tool-text [data-reply-ref] { cursor: text; }
 .messages.chat-tool-rect [data-reply-ref], .messages.chat-tool-rect [data-reply-ref] * { cursor: var(--rect-cursor, crosshair); }

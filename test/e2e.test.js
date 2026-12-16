@@ -5645,14 +5645,14 @@ test('the chat\'s own tool (update36): one icon after the model selector; Text N
   assert.equal(await page.eval(`[...document.querySelectorAll('.send-menu .pop-item')].some((b) => /Pointer|Text Note|Rectangle Note/.test(b.textContent))`), false);
   await page.key('Escape', 'Escape', 27);
   await page.waitFor(`!document.querySelector('.send-menu')`);
-  const openMenu = async () => { await page.click(btn); await page.waitFor(`document.querySelectorAll('.chat-tool-menu .chat-tool-item').length === 3`); };
+  const openMenu = async () => { await page.click(btn); await page.waitFor(`document.querySelectorAll('.chat-tool-menu .tb-btn[data-tool]').length === 3`); };
   await openMenu();
-  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.chat-tool-menu .chat-tool-item')].map((b) => [b.dataset.tool, b.getAttribute('aria-checked')])`), [['normal', 'true'], ['text', 'false'], ['rect', 'false']]);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.chat-tool-menu .tb-btn[data-tool]')].map((b) => [b.dataset.tool, b.getAttribute('aria-pressed')])`), [['normal', 'true'], ['text', 'false'], ['rect', 'false']]);
   // The hints: the chat's tools act on the replies and are separate; the document's act on the document area only.
-  for (const id of ['normal', 'text', 'rect']) assert.match(await page.eval(`document.querySelector('.chat-tool-menu .chat-tool-item[data-tool=${id}]').dataset.hint`), /\(chat\).*Separate from the document area’s tools\./);
+  for (const id of ['normal', 'text', 'rect']) assert.match(await page.eval(`document.querySelector('.chat-tool-menu .tb-btn[data-tool=${id}]').dataset.hint`), /\(chat\).*Separate from the document area’s tools\./);
   assert.match(await page.eval(`document.querySelector('${btn}').dataset.hint`), /Pointer \(chat\).*Separate from the document area’s tools/);
   // Text Note.
-  await page.click('.chat-tool-menu .chat-tool-item[data-tool=text]');
+  await page.click('.chat-tool-menu .tb-btn[data-tool=text]');
   await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'text' && !document.querySelector('.chat-tool-menu')`);
   assert.equal(await page.eval(`getComputedStyle(document.querySelector('${panel} [data-reply-ref]')).cursor`), 'text', await page.eval(`[...document.querySelectorAll('.messages')].map((e) => e.className).join('/') + ' ' + document.querySelector('${panel} [data-reply-ref]').closest('.messages').className`));
   const docTool = () => page.eval(`(document.querySelector('.tool-group [data-tool][aria-pressed=true]') || {}).dataset?.tool || null`);
@@ -5683,7 +5683,7 @@ test('the chat\'s own tool (update36): one icon after the model selector; Text N
   await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'normal'`);
   // Text Note again: a click on plain text marks a point.
   await openMenu();
-  await page.click('.chat-tool-menu .chat-tool-item[data-tool=text]');
+  await page.click('.chat-tool-menu .tb-btn[data-tool=text]');
   await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'text'`);
   a = await wordBox('golf');
   await page.clickAt(a.l + 2, a.y);
@@ -5691,7 +5691,7 @@ test('the chat\'s own tool (update36): one icon after the model selector; Text N
   await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'normal'`);
   // Right-click Rectangle Note: pinned, the icon shows the pin.
   await openMenu();
-  await page.eval(`document.querySelector('.chat-tool-menu .chat-tool-item[data-tool=rect]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await page.eval(`document.querySelector('.chat-tool-menu .tb-btn[data-tool=rect]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
   await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'rect' && document.querySelector('${btn}').dataset.pinned === 'true' && !!document.querySelector('${btn} .chat-tool-pin')`);
   assert.equal(await docTool(), 'normal');
   // A box around the formula quotes its TeX source; the pinned tool stays.
@@ -5726,6 +5726,101 @@ test('the chat\'s own tool (update36): one icon after the model selector; Text N
   assert.deepEqual({ cut: row.cut, ellipsis: row.ellipsis, tool: row.tool, stop: row.stop, send: row.send }, { cut: true, ellipsis: 'ellipsis', tool: true, stop: true, send: true }, JSON.stringify(row));
   await page.eval(`(() => { const i = document.querySelector('${panel} textarea.general-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await idle(page);
+  assert.deepEqual(page.errors, []);
+});
+
+test('the chat tool picker (update37): open, a row of three square buttons like the document’s; click opens and stays, a tool click selects and closes, the icon, a click outside and Esc close; press-drag-release selects, on a pin toggles it, elsewhere changes nothing', { skip }, async () => {
+  const panel = '.agent-panel[data-agent=claude]';
+  const page = await openPage(['notes.md']);
+  await showClaudePanel(page);
+  const btn = `${panel} .composer-row [data-action=chat-tool]`;
+  const rowOpen = `document.querySelectorAll('.chat-tool-menu .tb-btn[data-tool]').length === 3`;
+  const tool = () => page.eval(`document.querySelector('${btn}').dataset.tool`);
+  const center = (sel) => page.eval(`(() => { const r = document.querySelector(${q(sel)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  // A new conversation, starting from Pointer, pinned (an earlier test may have left another tool).
+  await page.click(`${panel} button[aria-label="Start a new conversation"]`);
+  await page.click(btn);
+  await page.waitFor(rowOpen);
+  if ((await page.eval(`document.querySelector('.chat-tool-menu [data-pin-tool=normal]').getAttribute('aria-pressed')`)) !== 'true') await page.click('.chat-tool-menu [data-pin-tool=normal]');
+  await page.waitFor(`document.querySelector('.chat-tool-menu [data-pin-tool=normal]').getAttribute('aria-pressed') === 'true'`);
+  await page.click('.chat-tool-menu .tb-btn[data-tool=normal]');
+  await page.waitFor(`!document.querySelector('.chat-tool-menu')`);
+  // Click: opens and stays open; the row is the document's square buttons, the current one pressed.
+  await page.click(btn);
+  await page.waitFor(rowOpen);
+  const looks = await page.eval(`(() => {
+    const doc = document.querySelector('.tool-group .tb-btn[data-tool=text]').getBoundingClientRect();
+    const chat = [...document.querySelectorAll('.chat-tool-menu .tb-btn[data-tool]')].map((b) => b.getBoundingClientRect());
+    const tops = chat.map((r) => Math.round(r.top));
+    return { same: chat.every((r) => Math.abs(r.width - doc.width) < 1 && Math.abs(r.height - doc.height) < 1), oneRow: new Set(tops).size === 1, pressed: [...document.querySelectorAll('.chat-tool-menu .tb-btn[data-tool]')].map((b) => b.getAttribute('aria-pressed')), wraps: document.querySelectorAll('.chat-tool-menu .tool-wrap > .tool-pin').length };
+  })()`);
+  assert.deepEqual(looks, { same: true, oneRow: true, pressed: ['true', 'false', 'false'], wraps: 3 });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await page.eval(rowOpen), true, 'a click leaves it open');
+  // The icon again closes it; so do a click outside and Esc.
+  await page.click(btn);
+  await page.waitFor(`!document.querySelector('.chat-tool-menu')`);
+  await page.click(btn);
+  await page.waitFor(rowOpen);
+  await page.clickAt(5, 300);
+  await page.waitFor(`!document.querySelector('.chat-tool-menu')`);
+  await page.click(btn);
+  await page.waitFor(rowOpen);
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.chat-tool-menu')`);
+  assert.equal(await tool(), 'normal');
+  // A tool click selects and closes.
+  await page.click(btn);
+  await page.waitFor(rowOpen);
+  await page.click('.chat-tool-menu .tb-btn[data-tool=text]');
+  await page.waitFor(`!document.querySelector('.chat-tool-menu')`);
+  assert.equal(await tool(), 'text');
+  // Press, drag, release: the row opens at the press, the button under the pointer is highlighted, the release selects it.
+  const icon = await center(btn);
+  await page.mouseDown(icon.x, icon.y);
+  await page.waitFor(rowOpen);
+  const rect = await center('.chat-tool-menu .tb-btn[data-tool=rect]');
+  await page.mouseMove((icon.x + rect.x) / 2, (icon.y + rect.y) / 2);
+  await page.mouseMove(rect.x, rect.y);
+  await page.waitFor(`document.querySelector('.chat-tool-menu .tb-btn[data-tool=rect]').classList.contains('drag-over')`);
+  await page.mouseUp(rect.x, rect.y);
+  await page.waitFor(`!document.querySelector('.chat-tool-menu')`);
+  assert.equal(await tool(), 'rect');
+  assert.equal(await page.eval(`document.querySelector('${btn}').dataset.pinned || null`), null);
+  // Onto a pin: toggles it. Pointer is pinned by default: released on its pin, it is unpinned and Rectangle Note stays in use.
+  const pinState = async () => { await page.click(btn); await page.waitFor(rowOpen); const v = await page.eval(`document.querySelector('.chat-tool-menu [data-pin-tool=normal]').getAttribute('aria-pressed')`); await page.key('Escape', 'Escape', 27); await page.waitFor(`!document.querySelector('.chat-tool-menu')`); return v; };
+  assert.equal(await pinState(), 'true', 'Pointer is pinned by default');
+  const dragToPin = async () => {
+    await page.mouseDown(icon.x, icon.y);
+    await page.waitFor(rowOpen);
+    const normal = await center('.chat-tool-menu .tb-btn[data-tool=normal]');
+    await page.mouseMove(normal.x, normal.y);
+    // Over a button its pin shows, in the corner, as on the document's.
+    await page.waitFor(`!!document.querySelector('.chat-tool-menu .tool-wrap.hot [data-pin-tool=normal]') && document.querySelector('.chat-tool-menu [data-pin-tool=normal]').getBoundingClientRect().width > 0`);
+    const pin = await center('.chat-tool-menu [data-pin-tool=normal]');
+    await page.mouseMove(pin.x, pin.y);
+    await page.waitFor(`document.querySelector('.chat-tool-menu [data-pin-tool=normal]').classList.contains('drag-over')`);
+    await page.mouseUp(pin.x, pin.y);
+    await page.waitFor(`!document.querySelector('.chat-tool-menu')`);
+  };
+  await dragToPin();
+  assert.equal(await tool(), 'rect');
+  assert.equal(await pinState(), 'false', 'unpinned');
+  // Again: pinned, and Pointer is selected with it (as the pin's click does).
+  await dragToPin();
+  assert.equal(await pinState(), 'true');
+  assert.equal(await tool(), 'normal');
+  await page.click(btn);
+  await page.waitFor(rowOpen);
+  await page.click('.chat-tool-menu .tb-btn[data-tool=rect]');
+  await page.waitFor(`!document.querySelector('.chat-tool-menu')`);
+  // Released anywhere else: closed, no change.
+  await page.mouseDown(icon.x, icon.y);
+  await page.waitFor(rowOpen);
+  await page.mouseMove(icon.x - 60, icon.y - 140);
+  await page.mouseUp(icon.x - 60, icon.y - 140);
+  await page.waitFor(`!document.querySelector('.chat-tool-menu')`);
+  assert.equal(await tool(), 'rect');
   assert.deepEqual(page.errors, []);
 });
 

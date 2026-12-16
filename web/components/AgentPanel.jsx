@@ -182,45 +182,98 @@ const CHAT_TOOL_LIST = [
 
 /**
  * The chat's own tool (update36): one small icon in the composer's bottom row
- * showing the current tool (with its pin when pinned); a click opens the three
- * tools. Choosing one selects it; right-click (Control-click on macOS) or its
- * pin pins it, as on the document's buttons. Kept per conversation tab.
+ * showing the current tool (with its pin when pinned). Open, it is a row of
+ * three square buttons like the document's (update37): the current one
+ * pressed, the pin in the corner, right-click (Control-click on macOS) to
+ * select and pin. A click on the icon opens the row and leaves it open; a
+ * tool click selects and closes it; the icon again, a click outside or Esc
+ * closes it. Press, drag, release: pressing the icon opens the row at once,
+ * moving onto a button highlights it, releasing there selects it (on its pin:
+ * toggles the pin), releasing anywhere else closes it unchanged. Kept per
+ * conversation tab.
  */
 function ChatToolButton({ agent, sessionId }) {
   const tool = useStore((s) => chatTool(s, agent, sessionId).tool);
   const pinnedTool = useStore((s) => chatTool(s, agent, sessionId).pinnedTool);
   const [open, setOpen] = useState(false);
+  const [over, setOver] = useState(null); // the button under a press-drag: { id, pin }
+  const press = useRef(null); // { x, y, wasOpen, moved }
   const cur = CHAT_TOOL_LIST.find((x) => x.id === tool) || CHAT_TOOL_LIST[0];
   const pin = (id) => { pinChatTool(agent, sessionId, id); setOpen(false); };
+  const choose = (id) => { selectChatTool(agent, sessionId, id); setOpen(false); };
   // Leaving the conversation tab (or closing the panel): a temporary tool gives way to the pinned one, as a document tab's does.
   useEffect(() => () => chatToolActionDone(agent, sessionId), [agent, sessionId]);
+  /** The row's button at a point: { id, pin } or null. */
+  const targetAt = (x, y) => {
+    const el = document.elementFromPoint(x, y);
+    const b = el && el.closest && el.closest('.chat-tool-menu [data-tool], .chat-tool-menu [data-pin-tool]');
+    if (!b) return null;
+    return b.dataset.pinTool ? { id: b.dataset.pinTool, pin: true } : { id: b.dataset.tool, pin: false };
+  };
+  const onPointerDown = (e) => {
+    if (e.button !== 0 || (isMac && e.ctrlKey)) return;
+    e.preventDefault(); // the composer keeps the focus; no text selection while dragging
+    press.current = { x: e.clientX, y: e.clientY, wasOpen: open, moved: false };
+    setOver(null);
+    setOpen(true);
+    const move = (ev) => {
+      const p = press.current;
+      if (!p) return;
+      if (Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > 4) p.moved = true;
+      const tgt = targetAt(ev.clientX, ev.clientY);
+      setOver((o) => (o && tgt && o.id === tgt.id && o.pin === tgt.pin ? o : tgt));
+    };
+    const up = (ev) => {
+      document.removeEventListener('pointermove', move, true);
+      document.removeEventListener('pointerup', up, true);
+      document.removeEventListener('pointercancel', cancel, true);
+      const p = press.current;
+      press.current = null;
+      setOver(null);
+      if (!p) return;
+      const tgt = targetAt(ev.clientX, ev.clientY);
+      if (tgt && tgt.pin) { togglePinChatTool(agent, sessionId, tgt.id); setOpen(false); return; }
+      if (tgt) { choose(tgt.id); return; }
+      const onIcon = ev.target && ev.target.closest && ev.target.closest('[data-action=chat-tool]');
+      // A click on the icon: opens the row and leaves it open, or closes an open one.
+      if (onIcon && !p.moved) { setOpen(!p.wasOpen); return; }
+      setOpen(false);
+    };
+    const cancel = () => { press.current = null; setOver(null); up({ clientX: -1, clientY: -1, target: null }); };
+    document.addEventListener('pointermove', move, true);
+    document.addEventListener('pointerup', up, true);
+    document.addEventListener('pointercancel', cancel, true);
+  };
   return (
     <div class="picker chat-tool">
       <button class={`picker-btn chat-tool-btn ${tool !== 'normal' ? 'on' : ''}`} data-action="chat-tool" data-tool={tool} data-pinned={pinnedTool === tool ? 'true' : undefined}
-        aria-haspopup="menu" aria-expanded={open} aria-label={t('Chat tool: {t}', { t: cur.label() })}
-        {...hint(`${cur.tip()}\n${t('Click: choose the chat’s tool')}`)} onClick={() => setOpen(!open)}>
+        aria-haspopup="true" aria-expanded={open} aria-label={t('Chat tool: {t}', { t: cur.label() })}
+        {...hint(`${cur.tip()}\n${t('Click: choose the chat’s tool')}\n${t('Press, drag to a tool and release: choose it at once')}`)}
+        onPointerDown={onPointerDown}
+        // The keyboard (Enter, Space): the pointer is handled above.
+        onClick={(e) => { if (e.detail === 0) setOpen(!open); }}>
         <cur.Icon size={15} />
         {pinnedTool === tool && <span class="chat-tool-pin" aria-hidden="true"><IconPin size={8} filled /></span>}
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} className="chat-tool-menu" width={230}>
-        <div role="menu" aria-label={t('Chat tool')}>
+      <Popover open={open} onClose={() => { if (!press.current) setOpen(false); }} className="chat-tool-menu" width={124}>
+        <div class="chat-tool-buttons" role="toolbar" aria-label={t('Chat tool')}>
           {CHAT_TOOL_LIST.map((x) => {
             const pinned = pinnedTool === x.id;
+            const hot = over && over.id === x.id;
             return (
-              <div key={x.id} class={`chat-tool-row ${pinned ? 'is-pinned' : ''}`}>
-                <button role="menuitemradio" aria-checked={tool === x.id} class={`pop-item chat-tool-item ${tool === x.id ? 'sel' : ''}`} data-tool={x.id} data-pinned={pinned ? 'true' : undefined}
-                  {...hint(`${x.tip()}\n${t('Right-click: select and pin this tool')}`)}
-                  onClick={(e) => { if (isMac && e.ctrlKey) { e.preventDefault(); pin(x.id); return; } selectChatTool(agent, sessionId, x.id); setOpen(false); }}
+              <span key={x.id} class={`tool-wrap ${pinned ? 'is-pinned' : ''} ${hot ? 'hot' : ''}`}>
+                <button class={`tb-btn ${tool === x.id ? 'on' : ''} ${hot && !over.pin ? 'drag-over' : ''}`} aria-pressed={tool === x.id} data-tool={x.id} data-pinned={pinned ? 'true' : undefined}
+                  aria-label={x.label()} {...hint(`${x.tip()}\n${t('Right-click: select and pin this tool')}`)}
+                  onClick={(e) => { if (isMac && e.ctrlKey) { e.preventDefault(); pin(x.id); return; } choose(x.id); }}
                   onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); pin(x.id); }}>
-                  <span class="menu-check">{tool === x.id && <IconCheck size={14} />}</span>
-                  <x.Icon size={15} /><span class="chat-tool-name">{x.label()}</span>
+                  <x.Icon size={16} />
                 </button>
-                <button class={`tool-pin chat-tool-pinbtn ${pinned ? 'on' : ''}`} data-action="pin-chat-tool" data-pin-tool={x.id} aria-pressed={pinned}
+                <button class={`tool-pin ${pinned ? 'on' : ''} ${hot && over.pin ? 'drag-over' : ''}`} data-action="pin-chat-tool" data-pin-tool={x.id} aria-pressed={pinned}
                   title={pinned ? t('Unpin {t}', { t: x.label() }) : t('Pin {t}', { t: x.label() })} aria-label={pinned ? t('Unpin {t}', { t: x.label() }) : t('Pin {t}', { t: x.label() })}
                   onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); togglePinChatTool(agent, sessionId, x.id); }}>
                   <IconPin size={10} filled={pinned} />
                 </button>
-              </div>
+              </span>
             );
           })}
         </div>

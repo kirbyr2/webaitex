@@ -2069,4 +2069,5 @@ export default {
   "This page was opened over HTTP at {address}, which is not the server’s computer: your papers, conversations, terminal commands and sign-in codes travel in plain text, and anyone on the way could read or change them. Use HTTPS or an SSH tunnel; use HTTP only on a trusted private network such as WireGuard or Tailscale.": "此页面通过 HTTP 在 {address} 打开，而这不是服务器所在的计算机：你的论文、对话、终端命令和登录验证码都以明文传输，途中任何人都可能读取或篡改。请使用 HTTPS 或 SSH 隧道；只在 WireGuard 或 Tailscale 等可信的私有网络中使用 HTTP。",
   "Warn about unencrypted HTTP connections": "对未加密的 HTTP 连接发出警告",
   "A banner when WebAiTeX is opened over plain HTTP at an address that isn’t the server’s computer. Turning it on again forgets the addresses where Don’t show again was chosen.": "当 WebAiTeX 通过明文 HTTP、在不是服务器所在计算机的地址上打开时显示横幅。重新开启会忘记所有选过“不再显示”的地址。",
+  "Press, drag to a tool and release: choose it at once": "按住、拖到某个工具上再松开：直接选中它",
 };

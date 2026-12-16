@@ -2069,4 +2069,5 @@ export default {
   "This page was opened over HTTP at {address}, which is not the server’s computer: your papers, conversations, terminal commands and sign-in codes travel in plain text, and anyone on the way could read or change them. Use HTTPS or an SSH tunnel; use HTTP only on a trusted private network such as WireGuard or Tailscale.": "このページは HTTP で {address} から開かれていますが、これはサーバーのコンピューターではありません。論文、会話、ターミナルコマンド、サインインコードが平文で流れ、途中の誰でも読んだり書き換えたりできます。HTTPS か SSH トンネルを使い、HTTP は WireGuard や Tailscale のような信頼できるプライベートネットワークでのみ使ってください。",
   "Warn about unencrypted HTTP connections": "暗号化されていない HTTP 接続を警告する",
   "A banner when WebAiTeX is opened over plain HTTP at an address that isn’t the server’s computer. Turning it on again forgets the addresses where Don’t show again was chosen.": "サーバーのコンピューターではないアドレスで WebAiTeX が平文の HTTP で開かれたときにバナーを表示します。再びオンにすると、「今後表示しない」を選んだアドレスはすべて忘れられます。",
+  "Press, drag to a tool and release: choose it at once": "押したままツールまでドラッグして離す：すぐに選択",
 };
