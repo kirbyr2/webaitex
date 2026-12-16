@@ -15,8 +15,9 @@
 // small). The devices clip records a computer page and a phone page at once
 // and joins each pair of frames side by side. Needs latexmk, Chrome or
 // Chromium (CHROME=…) and the dev dependencies gifenc and pngjs.
-// Clips: note, review, focus, devices (all by default, in this order: review
-// continues note's conversation, whose last message it waits for).
+// Clips: note, review, focus, devices, drafts (all by default, in this order:
+// review continues note's conversation, whose last message it waits for;
+// drafts is independent of the others).
 // DEMO_FRAMES=dir also saves six frames of each clip there as PNG (DEMO_FRAMES_N: how many);
 // DEMO_DEBUG=dir prints the time of each step and saves a few extra screenshots there.
 import { spawn, execFileSync } from 'node:child_process';
@@ -562,6 +563,10 @@ const wordRect = (page, word, { pageNo = 1, after = null } = {}) => page.waitFor
   }
   return null; })()`, 20000);
 
+/** The drafts clip's reply and the next message the agent suggests. */
+const DRAFTS_REPLY = 'The conformal map is φ(z) = 2z − 1 + 2√(z(z − 1)) from (2): it takes Ω onto the exterior of the unit disc and opens the tip 0 like a square root. The same comparison works for slits in arbitrary positions.';
+const DRAFTS_SUGGESTION = 'Write out the comparison of the two images as a lemma';
+
 const CLIPS = {
   /**
    * Ask where you point, in the paper and in the reply: a box around Theorem 1
@@ -867,6 +872,117 @@ const CLIPS = {
     const frames = await rec.stop();
     await phone.close();
     await desk.close();
+    return frames;
+  },
+
+  /**
+   * Several Notes across draft tabs, and the agent's suggestion as a new tab:
+   * a draft holds three Notes (made before recording); two, selected
+   * together, go onto ＋ as a draft tab of their own; one comes back to the
+   * first tab; the second tab is sent and the reply streams in; the agent
+   * suggests a next message, and accepting it in the draft that still holds
+   * Notes opens it in a new tab, the Notes staying where they are.
+   */
+  async drafts(browser, srv) {
+    fs.writeFileSync(srv.scripts, JSON.stringify([
+      { pause: 120, blocks: [{ type: 'text', text: DRAFTS_REPLY }], suggestion: DRAFTS_SUGGESTION },
+    ]));
+    await srv.api('PUT', '/api/settings', { predictNext: { claude: true } });
+    await srv.patch({ draftStore: null });
+    const page = await openPaper(browser, srv);
+    await openClaude(page);
+    // Three Notes on different places, each with a short question.
+    const note = async (from, to, question, n) => {
+      await page.eval(`(() => { const b = document.querySelector('[data-pdf-toolbar] [data-tool=rect]'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); })()`);
+      await sleep(150);
+      await page.mouseDown(from.x, from.y);
+      for (let i = 1; i <= 6; i++) await page.mouseMove(from.x + ((to.x - from.x) * i) / 6, from.y + ((to.y - from.y) * i) / 6, { buttons: 1 });
+      await page.mouseUp(to.x, to.y);
+      await page.waitFor(`document.querySelectorAll('${PANEL} .note-card').length === ${n} && !!document.querySelector('.note-popup .note-input')`, 20000);
+      await page.eval(`document.querySelector('.note-popup .note-input').focus()`);
+      await page.type(question);
+      await sleep(200);
+      await page.key('Escape', 'Escape', 27);
+      await sleep(400);
+    };
+    const th = await spanRect(page, '/^Theorem 1/');
+    const eq = await spanRect(page, '/\\(1\\)/');
+    await note({ x: th.left - 8, y: th.top - 5 }, { x: eq.right + 6, y: eq.bottom + 3 }, 'Is C independent of z?', 1);
+    const m0 = await wordRect(page, 'Map', { after: '/Proof/' });
+    const m1 = await wordRect(page, 'disc', { after: '/Proof/' });
+    await note({ x: m0.left - 5, y: m0.top - 2 }, { x: m1.right + 10, y: m1.bottom + 4 }, 'Which conformal map?', 2);
+    const cap = await wordRect(page, 'slit', { after: '/Figure/' });
+    const cap0 = await wordRect(page, 'Figure');
+    await note({ x: cap0.left - 5, y: cap0.top - 3 }, { x: cap.right + 30, y: cap.bottom + 3 }, 'Label the tip as 0?', 3);
+    await sleep(600);
+    const a = actor(page);
+    const rec = recorder(page);
+    await a.show();
+    rec.start();
+    await sleep(1400);
+    rec.mark('select');
+    /** The head of the k-th Note card in the panel. */
+    const cardAt = (k) => page.waitFor(`(() => { const c = document.querySelectorAll('${PANEL} .note-card')[${k}]; if (!c) return null; c.scrollIntoView({ block: 'nearest' }); const h = c.querySelector('.note-head') || c; const r = h.getBoundingClientRect(); return { x: r.left + Math.min(66, r.width / 2), y: r.top + r.height / 2 }; })()`, 5000);
+    // Ctrl/Cmd-click selects the second and third Notes together.
+    const mod = isMac ? 4 : 2;
+    for (const k of [1, 2]) {
+      const c = await cardAt(k);
+      await page.eval(`window.__demo.keys(${JSON.stringify(isMac ? '⌘ click' : 'Ctrl click')}, 900)`);
+      await a.click(c.x, c.y, { modifiers: mod, ms: 450 });
+      await sleep(250);
+    }
+    await page.waitFor(`document.querySelectorAll('${PANEL} .note-card.el-selected').length === 2`, 3000);
+    await sleep(600);
+    /** Press a card, drag it to `target()` (a point, re-read as the strip moves) and drop where `over` shows. */
+    const dragCard = async (k, target, over) => {
+      const c = await cardAt(k);
+      await a.to(c.x, c.y, 450);
+      await page.eval(`window.__demo.ring(${c.x}, ${c.y})`);
+      await page.mouseDown(c.x, c.y);
+      await a.to(c.x + 4, c.y - 12, 160, 1);
+      await page.waitFor(`!!document.querySelector('${PANEL} .draft-strip-wrap.el-drag')`, 3000);
+      await sleep(300);
+      let p = await target();
+      await a.to(p.x, p.y, 800, 1);
+      p = await target();
+      await a.to(p.x, p.y, 150, 1);
+      await page.waitFor(over, 3000);
+      await sleep(450);
+      await page.mouseUp(p.x, p.y);
+      await sleep(300);
+    };
+    const tabs = `${PANEL} .draft-tab[data-draft-id]:not([data-draft-id=preview])`;
+    rec.mark('to plus');
+    // The two onto ＋: a new draft tab opens with them.
+    const plusAt = () => page.waitFor(`(() => { const z = document.querySelector('${PANEL} .draft-plus'); if (!z) return null; const r = z.getBoundingClientRect(); return r.width && r.height > 10 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`, 5000);
+    await dragCard(1, plusAt, `!!document.querySelector('${PANEL} .draft-plus-zone.drop-over')`);
+    await page.waitFor(`document.querySelectorAll('${tabs}').length === 2 && document.querySelectorAll('${PANEL} .note-card').length === 2`, 5000);
+    await sleep(1300);
+    rec.mark('back');
+    // One back onto the first tab, which opens with it (two Notes; the new tab keeps one).
+    const firstTab = () => page.waitFor(`(() => { const t = document.querySelector('${tabs}'); if (!t) return null; const r = t.getBoundingClientRect(); return r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`, 5000);
+    await dragCard(1, firstTab, `!!document.querySelector('${tabs}.drop-over, ${PANEL} .draft-tab.drop-over')`);
+    await page.waitFor(`document.querySelectorAll('${PANEL} .note-card').length === 2`, 5000);
+    await sleep(1300);
+    if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'drafts-moved.png'), await page.screenshot());
+    rec.mark('send');
+    // Send this tab; the reply streams in.
+    await a.clickOn(`${PANEL} [data-action=send]`);
+    await page.waitFor(`[...document.querySelectorAll('${PANEL} .msg')].some((m) => /arbitrary positions/.test(m.textContent))`, 30000);
+    await page.waitFor(`!document.querySelector('${PANEL} .running-line')`, 20000);
+    // The draft that still holds Notes, with the suggestion.
+    if (!(await page.eval(`document.querySelectorAll('${PANEL} .note-card').length > 0`))) await a.clickOn(tabs);
+    await page.waitFor(`!!document.querySelector('${PANEL} .suggestion-key, ${PANEL} [data-suggestion-preview]')`, 15000);
+    await sleep(1800);
+    rec.mark('accept');
+    await a.clickOn(`${PANEL} .suggestion-key, ${PANEL} [data-suggestion-preview] .suggestion-preview-text`);
+    await page.waitFor(`[...document.querySelectorAll('${PANEL} textarea.general-input')].some((t) => t.value.includes(${JSON.stringify(DRAFTS_SUGGESTION.slice(0, 20))}))`, 5000);
+    await sleep(2600);
+    rec.mark('end');
+    if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'drafts-end.png'), await page.screenshot());
+    const frames = await rec.stop();
+    await page.close();
+    await srv.api('PUT', '/api/settings', { predictNext: { claude: false } });
     return frames;
   },
 };

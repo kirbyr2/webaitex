@@ -1,4 +1,4 @@
-// update22 §11, update33: scripts/demo-gifs.mjs records the README's four demo clips.
+// update22 §11, update33: scripts/demo-gifs.mjs records the README's five demo clips.
 // Written to a temporary directory (DEMO_OUT), never over docs/demo/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,12 +15,12 @@ const skip = !findChrome() ? 'no Chrome or Chromium on this machine (set CHROME 
   : !fs.existsSync(path.join(ROOT, 'dist', 'index.html')) ? 'the web app is not built (npm run build)'
   : !LATEXMK ? 'latexmk is not installed' : false;
 
-test('running scripts/demo-gifs.mjs produces note, review, focus and devices as looping GIFs, each 12–30 s and under 3 MB', { skip, timeout: 600000 }, () => {
+test('running scripts/demo-gifs.mjs produces note, review, focus, devices and drafts as looping GIFs, each 12–30 s and under 3 MB', { skip, timeout: 900000 }, () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-demo-out-'));
   try {
-    const log = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'demo-gifs.mjs')], { env: { ...process.env, DEMO_OUT: out }, encoding: 'utf8', timeout: 590000 });
-    assert.deepEqual(fs.readdirSync(out).sort(), ['devices.gif', 'focus.gif', 'note.gif', 'review.gif']);
-    for (const clip of ['note', 'review', 'focus', 'devices']) {
+    const log = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'demo-gifs.mjs')], { env: { ...process.env, DEMO_OUT: out }, encoding: 'utf8', timeout: 890000 });
+    assert.deepEqual(fs.readdirSync(out).sort(), ['devices.gif', 'drafts.gif', 'focus.gif', 'note.gif', 'review.gif']);
+    for (const clip of ['note', 'review', 'focus', 'devices', 'drafts']) {
       const file = path.join(out, `${clip}.gif`);
       assert.ok(fs.existsSync(file), `${clip}.gif`);
       const buf = fs.readFileSync(file);

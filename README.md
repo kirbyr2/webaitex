@@ -29,6 +29,9 @@ Ask where you point, in the paper and in the reply: a box around formula (1) quo
 ![The review](https://github.com/kirbyr2/webaitex/raw/demo/review.gif)
 The review: the agent's edit of formula (1) is built and shown before and after, side by side, and one click accepts it.
 
+![Several Notes across draft tabs, and the agent's suggestion as a new tab](https://github.com/kirbyr2/webaitex/raw/demo/drafts.gif)
+Several Notes across draft tabs, and the agent's suggestion as a new tab: two Notes selected together go onto ＋ as a draft of their own and one comes back; after the reply, the suggested next message opens in a new tab and the Notes stay where they are.
+
 ![Reading a long conversation](https://github.com/kirbyr2/webaitex/raw/demo/focus.gif)
 Focus mode tucks the bars away; the navigation rail scrubs a long conversation to a prompt, and the reply's `paper/paper.tex:<line>` link moves the PDF there.
 
@@ -604,7 +607,7 @@ WEBAITEX_SERVICE_NAME=webaitex-dev WEBAITEX_CONFIG_DIR=~/.cache/wtx-dev scripts/
 WEBAITEX_SERVICE_NAME=webaitex-dev scripts/service.sh uninstall
 ```
 
-The README's animations (`docs/demo/*.gif`, ignored on `main`) are kept on the orphan branch `demo`, in a single commit that each new recording replaces, so the branch never holds more than the current four. To record them and replace that commit:
+The README's animations (`docs/demo/*.gif`, ignored on `main`) are kept on the orphan branch `demo`, in a single commit that each new recording replaces, so the branch never holds more than the current five. To record them and replace that commit:
 
 ```sh
 npm run build && npm run demo-gifs             # into docs/demo/ (scripts/demo-gifs.mjs)

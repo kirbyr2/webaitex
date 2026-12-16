@@ -11,7 +11,9 @@
 // { write: { "path": "content" } } writes files (relative to the working
 // directory) during the turn, as an agent's edits. { waitFile: path } holds
 // the turn (its writes and reply) until that file exists (the demo clips
-// start an edit when the recording is ready).
+// start an edit when the recording is ready). { suggestion: text } sends a
+// next-message suggestion after the turn's result (a prompt_suggestion
+// message, as Claude Code does with --prompt-suggestions).
 // { blocks: [{ type: 'thinking', thinking } | { type: 'text', text } |
 // { type: 'tool_use', name, input }], pause: ms } answers like Claude Code
 // with --include-partial-messages: stream events for each block, then each
@@ -73,9 +75,11 @@ function nextScript() {
   return head;
 }
 
+let suggestion = null; // the scripted turn's next-message suggestion, sent after its result
 function endTurnIfDone() {
   if (open.size) return;
   out({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: sessionId });
+  if (suggestion) { out({ type: 'prompt_suggestion', suggestion, session_id: sessionId }); suggestion = null; }
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -161,6 +165,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 
 /** The rest of a turn, once its waitFile (if any) exists. */
 function runScript(script, text) {
+  suggestion = (script && typeof script.suggestion === 'string' && script.suggestion) || null;
   if (script && script.write) {
     for (const [rel, content] of Object.entries(script.write)) fs.writeFileSync(rel, content);
   }
