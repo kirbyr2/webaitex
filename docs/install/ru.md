@@ -3,26 +3,30 @@
 [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 <!-- install-table: written by scripts/releasenotes.mjs docs -->
-WebAiTeX состоит из двух частей, и установить нужно обе. **Настольное приложение** — окно, в котором вы работаете. **Сервер** собирает статью и запускает агентов и терминал.
+Обязателен только **сервер**: он собирает статьи и запускает агентов и терминал. **Настольное приложение** необязательно: вместо него подойдёт любой браузер на компьютере или телефоне, ничего устанавливать не нужно.
 
-Сервер работает либо на компьютере с приложением, которое запускает и останавливает его, либо на VPS: там он работает всегда, и им можно пользоваться из приложения на любом компьютере, из браузера или с телефона.
+**На компьютере сервера сначала нужны Node.js, Git, Python 3 и TeX; агент для программирования с запросом ниже установит их за вас.**
 
-**На компьютере сервера сначала нужны Node.js, Git, Python 3 и TeX; агент для программирования с запросом ниже установит их за вас.** В Windows всё это ставится внутри WSL 2; в таблице указано, что нужно для каждой системы.
+| Сервер | Откуда пользоваться | Установка и что нужно |
+| --- | --- | --- |
+| **На этом компьютере** | из настольного приложения на этом компьютере, которое запускает и останавливает его, или из браузера на этом компьютере | [macOS](#this-computer-macos) <sub>Node.js, Git, MacTeX</sub><br>[Windows (в WSL 2)](#this-computer-windows) <sub>WSL 2, в ней Node.js, Git, Python 3, TeX Live</sub><br>[Linux](#this-computer-linux) <sub>Node.js, Git, Python 3, TeX Live</sub> |
+| **На VPS** | из любого браузера (компьютер или телефон) и/или из настольного приложения на ваших компьютерах; на VPS приложение не ставится, сервер работает как постоянная служба HTTPS | [Linux VPS](#vps-by-hand) <sub>Node.js, Git, Python 3, TeX Live</sub> |
 
-| | macOS | Windows | Linux | VPS (Linux) |
-| --- | --- | --- | --- | --- |
-| **Настольное приложение** | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) | — |
-| **Сервер** | [Установить](#this-computer-macos)<br><sub>нужны Node.js, Git, MacTeX</sub> | [Установить в WSL 2](#this-computer-windows)<br><sub>нужна WSL 2, в ней Node.js, Git, Python 3, TeX Live</sub> | [Установить](#this-computer-linux)<br><sub>нужны Node.js, Git, Python 3, TeX Live</sub> | [Установить](#vps-by-hand)<br><sub>нужны Node.js, Git, Python 3, TeX Live</sub> |
+Установить сервер может и агент для программирования: запрос — в начале разделов [2. Сервер на этом компьютере](#this-computer) и [3. Сервер на VPS](#vps).
+
+| **Настольное приложение (необязательно)** | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) |
 
 Какой выбрать: на Mac **меню Apple → Об этом Mac** показывает чип (*Apple M…* — это Apple Silicon); в Windows **Параметры → Система → О системе → Тип системы** показывает *процессор x64* или *процессор на базе ARM*; в Linux `uname -m` выводит `x86_64` или `aarch64`.
-
-Установку может выполнить и агент для программирования: запрос — в начале разделов [2. Сервер на этом компьютере](#this-computer) и [3. Сервер на VPS](#vps).
 <!-- /install-table -->
 
 У агентов для программирования есть своё, более подробное руководство: [INSTALL_AGENT.md](../../INSTALL_AGENT.md).
 
 <a id="app"></a>
-## 1. Приложение
+## 1. Настольное приложение (необязательно)
+
+Настольное приложение необязательно: любой сервер работает и в браузере на компьютере или телефоне, ничего устанавливать не нужно. Если вы пользуетесь только браузером, переходите к разделу 2 или 3.
 
 Скачайте приложение для своей платформы из [последнего выпуска](https://github.com/kirbyr2/webaitex/releases/latest) (в выпуске, где изменился только сервер, файлов приложения нет; тогда возьмите самый новый выпуск, где они есть):
 
@@ -48,7 +52,7 @@ WebAiTeX состоит из двух частей, и установить ну
 <a id="this-computer"></a>
 ## 2. Сервер на этом компьютере
 
-Приложение запускает этот сервер, когда вы открываете на нём окно, и останавливает, когда вы закрываете последнее. Фоновая служба не нужна.
+Приложение запускает этот сервер, когда вы открываете на нём окно, и останавливает, когда вы закрываете последнее. Фоновая служба не нужна. Чтобы вместо этого пользоваться им из браузера на этом компьютере, установите его как службу: `scripts/install.sh --service` вместо `scripts/install.sh` ниже, затем откройте `http://127.0.0.1:9328`.
 
 ### С агентом для программирования (рекомендуется)
 
@@ -112,7 +116,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 <a id="vps"></a>
 ## 3. Сервер на VPS
 
-На VPS сервер работает как фоновая служба, всегда включённая, а вход выполняется с ключом доступа или одноразовым кодом. Пользоваться им можно из приложения, из любого браузера и с телефона.
+На VPS сервер работает как фоновая служба, всегда включённая, а вход выполняется с ключом доступа или одноразовым кодом. Пользоваться им можно из приложения, из любого браузера и с телефона. На VPS устанавливается только сервер, приложение не нужно.
 
 ### С агентом для программирования (рекомендуется)
 

@@ -175,20 +175,22 @@ The server and the web app are installed from source: there are no prebuilt pack
 ## Installation
 
 <!-- install-table: written by scripts/releasenotes.mjs docs -->
-WebAiTeX has two parts, and you install both. The **desktop app** is the window you work in. The **server** builds the paper and runs the agents and the terminal.
+Only the **server** is required: it builds your papers and runs the agents and the terminal. The **desktop app** is optional: any browser, on a computer or a phone, can be used instead, with nothing to install.
 
-The server runs either on the computer with the app, which starts and stops it, or on a VPS: there it is always on, and the app on any computer, a browser or a phone can use it.
+**The server's computer needs Node.js, Git, Python 3 and TeX first; a coding agent with the prompt below installs them for you.**
 
-**The server's computer needs Node.js, Git, Python 3 and TeX first; a coding agent with the prompt below installs them for you.** On Windows they go inside WSL 2; the table names them for each system.
+| Server | Used from | Install, and what it needs |
+| --- | --- | --- |
+| **On this computer** | the desktop app on this computer, which starts and stops it, or a browser on this computer | [macOS](docs/install/en.md#this-computer-macos) <sub>Node.js, Git, MacTeX</sub><br>[Windows (in WSL 2)](docs/install/en.md#this-computer-windows) <sub>WSL 2, then Node.js, Git, Python 3, TeX Live in it</sub><br>[Linux](docs/install/en.md#this-computer-linux) <sub>Node.js, Git, Python 3, TeX Live</sub> |
+| **On a VPS** | any browser (computer or phone) and/or the desktop app on your own computers; the VPS runs it as an always-on HTTPS service, with no app installed there | [Linux VPS](docs/install/en.md#vps-by-hand) <sub>Node.js, Git, Python 3, TeX Live</sub> |
 
-| | macOS | Windows | Linux | VPS (Linux) |
-| --- | --- | --- | --- | --- |
-| **Desktop app** | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) | — |
-| **Server** | [Install](docs/install/en.md#this-computer-macos)<br><sub>needs Node.js, Git, MacTeX</sub> | [Install inside WSL 2](docs/install/en.md#this-computer-windows)<br><sub>needs WSL 2, then Node.js, Git, Python 3, TeX Live in it</sub> | [Install](docs/install/en.md#this-computer-linux)<br><sub>needs Node.js, Git, Python 3, TeX Live</sub> | [Install](docs/install/en.md#vps-by-hand)<br><sub>needs Node.js, Git, Python 3, TeX Live</sub> |
+A coding agent can install the server instead: the prompt is at the top of [2. A server on this computer](docs/install/en.md#this-computer) and [3. A server on a VPS](docs/install/en.md#vps).
+
+| **Desktop app (optional)** | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) |
 
 Which one: on a Mac, **Apple menu → About This Mac** shows the chip (*Apple M…* is Apple Silicon); on Windows, **Settings → System → About → System type** says *x64-based processor* or *ARM-based processor*; on Linux, `uname -m` prints `x86_64` or `aarch64`.
-
-A coding agent can do the install instead: the prompt is at the top of [2. A server on this computer](docs/install/en.md#this-computer) and [3. A server on a VPS](docs/install/en.md#vps).
 <!-- /install-table -->
 
 **Start with the install guide: [docs/install/en.md](docs/install/en.md)** (also in [简体中文](docs/install/zh.md), [繁體中文](docs/install/zh-Hant.md), [日本語](docs/install/ja.md), [Français](docs/install/fr.md), [Deutsch](docs/install/de.md) and [Русский](docs/install/ru.md)). It covers the app, a server on your computer, a server on a VPS and updating, each with a coding agent first and by hand after.

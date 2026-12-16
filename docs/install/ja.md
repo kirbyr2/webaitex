@@ -3,26 +3,30 @@
 [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 <!-- install-table: written by scripts/releasenotes.mjs docs -->
-WebAiTeX は 2 つの部分からなり、両方をインストールします。**デスクトップアプリ**は作業するウインドウです。**サーバー**は論文をビルドし、エージェントとターミナルを動かします。
+必要なのは**サーバー**だけです。論文をビルドし、エージェントとターミナルを動かします。**デスクトップアプリ**は任意です。代わりに、コンピュータやスマートフォンのどのブラウザでも、何もインストールせずに使えます。
 
-サーバーは、アプリのあるコンピュータで動かす（アプリが起動・停止します）か、VPS で動かします。VPS のサーバーは常に動いていて、どのコンピュータのアプリからも、ブラウザやスマートフォンからも使えます。
+**サーバーのコンピュータには、先に Node.js、Git、Python 3、TeX が必要です。下のプロンプトをコーディングエージェントに渡せば、それらもインストールしてくれます。**
 
-**サーバーのコンピュータには、先に Node.js、Git、Python 3、TeX が必要です。下のプロンプトをコーディングエージェントに渡せば、それらもインストールしてくれます。** Windows ではどれも WSL 2 の中に入れます。システムごとに必要なものは表にあります。
+| サーバー | 使い方 | インストールと必要なもの |
+| --- | --- | --- |
+| **このコンピュータ** | このコンピュータのデスクトップアプリ（サーバーを起動・停止します）、またはこのコンピュータのブラウザ | [macOS](#this-computer-macos) <sub>Node.js、Git、MacTeX</sub><br>[Windows（WSL 2 の中）](#this-computer-windows) <sub>WSL 2、その中に Node.js、Git、Python 3、TeX Live</sub><br>[Linux](#this-computer-linux) <sub>Node.js、Git、Python 3、TeX Live</sub> |
+| **VPS** | 任意のブラウザ（コンピュータやスマートフォン）や、自分のコンピュータのデスクトップアプリから。VPS にアプリは入れず、常時動く HTTPS サービスとして動かします | [Linux VPS](#vps-by-hand) <sub>Node.js、Git、Python 3、TeX Live</sub> |
 
-| | macOS | Windows | Linux | VPS（Linux） |
-| --- | --- | --- | --- | --- |
-| **デスクトップアプリ** | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) | — |
-| **サーバー** | [インストール](#this-computer-macos)<br><sub>必要：Node.js、Git、MacTeX</sub> | [WSL 2 の中にインストール](#this-computer-windows)<br><sub>必要：WSL 2、その中に Node.js、Git、Python 3、TeX Live</sub> | [インストール](#this-computer-linux)<br><sub>必要：Node.js、Git、Python 3、TeX Live</sub> | [インストール](#vps-by-hand)<br><sub>必要：Node.js、Git、Python 3、TeX Live</sub> |
+サーバーのインストールはコーディングエージェントに任せることもできます。プロンプトは [2. このコンピュータのサーバー](#this-computer) と [3. VPS のサーバー](#vps) の冒頭にあります。
+
+| **デスクトップアプリ（任意）** | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) |
 
 どれを選ぶか：Mac では **Apple メニュー → この Mac について** にチップが表示されます（Apple M… なら Apple Silicon）。Windows では **設定 → システム → バージョン情報 → システムの種類** に「x64 ベース プロセッサ」または「ARM ベース プロセッサ」と表示されます。Linux では `uname -m` が `x86_64` または `aarch64` を出力します。
-
-インストールはコーディングエージェントに任せることもできます。プロンプトは [2. このコンピュータのサーバー](#this-computer) と [3. VPS のサーバー](#vps) の冒頭にあります。
 <!-- /install-table -->
 
 コーディングエージェント向けには、より詳しい専用ガイドがあります：[INSTALL_AGENT.md](../../INSTALL_AGENT.md)。
 
 <a id="app"></a>
-## 1. アプリ
+## 1. デスクトップアプリ（任意）
+
+デスクトップアプリは任意です。どのサーバーも、コンピュータやスマートフォンのブラウザから、何もインストールせずに使えます。ブラウザだけを使う場合は、第 2 節か第 3 節に進んでください。
 
 [最新リリース](https://github.com/kirbyr2/webaitex/releases/latest)から、お使いのプラットフォーム用のアプリをダウンロードします（サーバーだけを変更したリリースにはアプリのファイルがありません。その場合は、ファイルがある最新のリリースを選んでください）：
 
@@ -48,7 +52,7 @@ WebAiTeX は 2 つの部分からなり、両方をインストールします�
 <a id="this-computer"></a>
 ## 2. このコンピュータのサーバー
 
-このサーバーのウインドウを開くとアプリがサーバーを起動し、最後のウインドウを閉じると停止します。バックグラウンドサービスは不要です。
+このサーバーのウインドウを開くとアプリがサーバーを起動し、最後のウインドウを閉じると停止します。バックグラウンドサービスは不要です。代わりにこのコンピュータのブラウザから使う場合は、サービスとしてインストールします。下の `scripts/install.sh` の代わりに `scripts/install.sh --service` を実行し、`http://127.0.0.1:9328` を開きます。
 
 ### コーディングエージェントで（推奨）
 
@@ -112,7 +116,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 <a id="vps"></a>
 ## 3. VPS のサーバー
 
-VPS ではサーバーがバックグラウンドサービスとして常に動き、パスキーかワンタイムコードでサインインします。アプリ、どのブラウザ、スマートフォンからも使えます。
+VPS ではサーバーがバックグラウンドサービスとして常に動き、パスキーかワンタイムコードでサインインします。アプリ、どのブラウザ、スマートフォンからも使えます。VPS にはサーバーだけを入れ、アプリは入れません。
 
 ### コーディングエージェントで（推奨）
 

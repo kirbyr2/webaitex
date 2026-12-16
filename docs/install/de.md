@@ -3,26 +3,30 @@
 [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 <!-- install-table: written by scripts/releasenotes.mjs docs -->
-WebAiTeX besteht aus zwei Teilen, und Sie installieren beide. Die **Desktop-App** ist das Fenster, in dem Sie arbeiten. Der **Server** kompiliert das Paper und führt die Agenten und das Terminal aus.
+Nur der **Server** ist nötig: Er kompiliert Ihre Paper und führt die Agenten und das Terminal aus. Die **Desktop-App** ist optional: Jeder Browser, auf einem Computer oder Telefon, kann stattdessen verwendet werden, ohne etwas zu installieren.
 
-Der Server läuft entweder auf dem Computer mit der App, die ihn startet und beendet, oder auf einem VPS: Dort läuft er immer, und die App auf jedem Computer, ein Browser oder ein Telefon können ihn nutzen.
+**Der Computer des Servers braucht zuerst Node.js, Git, Python 3 und TeX; ein Coding-Agent mit dem Prompt unten installiert sie für Sie.**
 
-**Der Computer des Servers braucht zuerst Node.js, Git, Python 3 und TeX; ein Coding-Agent mit dem Prompt unten installiert sie für Sie.** Unter Windows kommen sie in WSL 2; die Tabelle nennt sie für jedes System.
+| Server | Genutzt von | Installieren, und was er braucht |
+| --- | --- | --- |
+| **Auf diesem Computer** | der Desktop-App auf diesem Computer, die ihn startet und beendet, oder einem Browser auf diesem Computer | [macOS](#this-computer-macos) <sub>Node.js, Git, MacTeX</sub><br>[Windows (in WSL 2)](#this-computer-windows) <sub>WSL 2, darin Node.js, Git, Python 3, TeX Live</sub><br>[Linux](#this-computer-linux) <sub>Node.js, Git, Python 3, TeX Live</sub> |
+| **Auf einem VPS** | jedem Browser (Computer oder Telefon) und/oder der Desktop-App auf Ihren Computern; der VPS betreibt ihn als stets laufenden HTTPS-Dienst, ohne App dort | [Linux-VPS](#vps-by-hand) <sub>Node.js, Git, Python 3, TeX Live</sub> |
 
-| | macOS | Windows | Linux | VPS (Linux) |
-| --- | --- | --- | --- | --- |
-| **Desktop-App** | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) | — |
-| **Server** | [Installieren](#this-computer-macos)<br><sub>braucht Node.js, Git, MacTeX</sub> | [In WSL 2 installieren](#this-computer-windows)<br><sub>braucht WSL 2, darin Node.js, Git, Python 3, TeX Live</sub> | [Installieren](#this-computer-linux)<br><sub>braucht Node.js, Git, Python 3, TeX Live</sub> | [Installieren](#vps-by-hand)<br><sub>braucht Node.js, Git, Python 3, TeX Live</sub> |
+Den Server kann auch ein Coding-Agent installieren: Der Prompt steht am Anfang von [2. Ein Server auf diesem Computer](#this-computer) und [3. Ein Server auf einem VPS](#vps).
+
+| **Desktop-App (optional)** | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) |
 
 Welche Datei: auf einem Mac zeigt **Apple-Menü → Über diesen Mac** den Chip (*Apple M…* ist Apple Silicon); unter Windows zeigt **Einstellungen → System → Info → Systemtyp** *x64-basierter Prozessor* oder *ARM-basierter Prozessor*; unter Linux gibt `uname -m` `x86_64` oder `aarch64` aus.
-
-Die Installation kann auch ein Coding-Agent übernehmen: Der Prompt steht am Anfang von [2. Ein Server auf diesem Computer](#this-computer) und [3. Ein Server auf einem VPS](#vps).
 <!-- /install-table -->
 
 Coding-Agenten haben eine eigene, ausführlichere Anleitung: [INSTALL_AGENT.md](../../INSTALL_AGENT.md).
 
 <a id="app"></a>
-## 1. Die App
+## 1. Die Desktop-App (optional)
+
+Die Desktop-App ist optional: Jeder Server funktioniert auch in einem Browser, auf einem Computer oder Telefon, ohne etwas zu installieren. Wenn Sie nur einen Browser nutzen, gehen Sie weiter zu Abschnitt 2 oder 3.
 
 Laden Sie die App für Ihre Plattform aus dem [neuesten Release](https://github.com/kirbyr2/webaitex/releases/latest) herunter (ein Release, das nur den Server geändert hat, enthält keine App-Dateien; nehmen Sie dann das neueste, das welche enthält):
 
@@ -48,7 +52,7 @@ Beim ersten Öffnen ist die Serverliste der App leer. Wählen Sie unter der List
 <a id="this-computer"></a>
 ## 2. Ein Server auf diesem Computer
 
-Die App startet diesen Server, wenn Sie ein Fenster darauf öffnen, und beendet ihn, wenn Sie das letzte schließen. Ein Hintergrunddienst ist nicht nötig.
+Die App startet diesen Server, wenn Sie ein Fenster darauf öffnen, und beendet ihn, wenn Sie das letzte schließen. Ein Hintergrunddienst ist nicht nötig. Um ihn stattdessen aus einem Browser auf diesem Computer zu nutzen, installieren Sie ihn als Dienst: `scripts/install.sh --service` statt `scripts/install.sh` unten, dann öffnen Sie `http://127.0.0.1:9328`.
 
 ### Mit einem Coding-Agenten (empfohlen)
 
@@ -112,7 +116,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 <a id="vps"></a>
 ## 3. Ein Server auf einem VPS
 
-Auf einem VPS läuft der Server als Hintergrunddienst, immer, und Sie melden sich mit einem Passkey oder einem Einmalcode an. Sie können ihn aus der App, aus jedem Browser und vom Telefon aus nutzen.
+Auf einem VPS läuft der Server als Hintergrunddienst, immer, und Sie melden sich mit einem Passkey oder einem Einmalcode an. Sie können ihn aus der App, aus jedem Browser und vom Telefon aus nutzen. Auf dem VPS wird nur der Server installiert, keine App.
 
 ### Mit einem Coding-Agenten (empfohlen)
 

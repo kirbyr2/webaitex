@@ -3,26 +3,30 @@
 [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 <!-- install-table: written by scripts/releasenotes.mjs docs -->
-WebAiTeX 由两部分组成，两者都要安装。**桌面应用**是你工作的窗口；**服务器**负责编译论文，并运行智能体和终端。
+只有**服务器**是必需的：它编译论文，并运行智能体和终端。**桌面应用**是可选的：任何浏览器（电脑或手机上）都可以代替它，无需安装。
 
-服务器要么运行在装有应用的电脑上，由应用启动和停止；要么运行在 VPS 上：它一直在线，任何电脑上的应用、浏览器或手机都能使用它。
+**服务器所在的电脑需要先装好 Node.js、Git、Python 3 和 TeX；把下面的提示交给编程智能体，它会替你安装。**
 
-**服务器所在的电脑需要先装好 Node.js、Git、Python 3 和 TeX；把下面的提示交给编程智能体，它会替你安装。** Windows 上它们都装在 WSL 2 中；表格列出了每个系统需要的软件。
+| 服务器 | 从哪里使用 | 安装及所需软件 |
+| --- | --- | --- |
+| **本机上** | 本机上的桌面应用（由它启动和停止服务器），或本机上的浏览器 | [macOS](#this-computer-macos) <sub>Node.js、Git、MacTeX</sub><br>[Windows（在 WSL 2 中）](#this-computer-windows) <sub>WSL 2，并在其中安装 Node.js、Git、Python 3、TeX Live</sub><br>[Linux](#this-computer-linux) <sub>Node.js、Git、Python 3、TeX Live</sub> |
+| **VPS 上** | 任何浏览器（电脑或手机）和/或你自己电脑上的桌面应用；VPS 上不装应用，服务器作为一直在线的 HTTPS 服务运行 | [Linux VPS](#vps-by-hand) <sub>Node.js、Git、Python 3、TeX Live</sub> |
 
-| | macOS | Windows | Linux | VPS（Linux） |
-| --- | --- | --- | --- | --- |
-| **桌面应用** | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) | — |
-| **服务器** | [安装](#this-computer-macos)<br><sub>需要 Node.js、Git、MacTeX</sub> | [在 WSL 2 中安装](#this-computer-windows)<br><sub>需要 WSL 2，并在其中安装 Node.js、Git、Python 3、TeX Live</sub> | [安装](#this-computer-linux)<br><sub>需要 Node.js、Git、Python 3、TeX Live</sub> | [安装](#vps-by-hand)<br><sub>需要 Node.js、Git、Python 3、TeX Live</sub> |
+也可以让编程智能体来安装服务器：提示在 [2. 本机上的服务器](#this-computer) 和 [3. VPS 上的服务器](#vps) 的开头。
+
+| **桌面应用（可选）** | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) |
 
 选哪一个：Mac 上看 **Apple 菜单 → 关于本机** 中的芯片（Apple M… 即 Apple Silicon）；Windows 上看 **设置 → 系统 → 系统信息 → 系统类型**，显示“基于 x64 的处理器”或“基于 ARM 的处理器”；Linux 上运行 `uname -m`，输出 `x86_64` 或 `aarch64`。
-
-也可以让编程智能体来安装：提示在 [2. 本机上的服务器](#this-computer) 和 [3. VPS 上的服务器](#vps) 的开头。
 <!-- /install-table -->
 
 编程智能体有一份更详细的专用指南：[INSTALL_AGENT.md](../../INSTALL_AGENT.md)。
 
 <a id="app"></a>
-## 1. 应用
+## 1. 桌面应用（可选）
+
+桌面应用是可选的：每台服务器也都能在电脑或手机的浏览器中使用，无需安装任何东西。只用浏览器的话，直接看第 2 或第 3 节。
 
 从[最新发布](https://github.com/kirbyr2/webaitex/releases/latest)下载适合你平台的应用（只修改了服务器的发布不含应用文件；这时请选择包含这些文件的最新一次发布）：
 
@@ -48,7 +52,7 @@ WebAiTeX 由两部分组成，两者都要安装。**桌面应用**是你工作�
 <a id="this-computer"></a>
 ## 2. 本机上的服务器
 
-当你在应用中打开连接到这台服务器的窗口时，应用会启动它；关闭最后一个窗口后会停止它。不需要后台服务。
+当你在应用中打开连接到这台服务器的窗口时，应用会启动它；关闭最后一个窗口后会停止它。不需要后台服务。如果想改用本机的浏览器，请把它安装为服务：用 `scripts/install.sh --service` 代替下面的 `scripts/install.sh`，然后打开 `http://127.0.0.1:9328`。
 
 ### 借助编程智能体（推荐）
 
@@ -112,7 +116,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 <a id="vps"></a>
 ## 3. VPS 上的服务器
 
-在 VPS 上，服务器作为后台服务一直运行，你用通行密钥或一次性代码登录。你可以在应用、任意浏览器和手机上使用它。
+在 VPS 上，服务器作为后台服务一直运行，你用通行密钥或一次性代码登录。你可以在应用、任意浏览器和手机上使用它。VPS 上只安装服务器，不安装应用。
 
 ### 借助编程智能体（推荐）
 

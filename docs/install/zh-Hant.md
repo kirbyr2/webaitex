@@ -3,26 +3,30 @@
 [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
 <!-- install-table: written by scripts/releasenotes.mjs docs -->
-WebAiTeX 由兩部分組成，兩者都要安裝。**桌面應用程式**是你工作的視窗；**伺服器**負責編譯論文，並執行智慧代理和終端機。
+只有**伺服器**是必需的：它編譯論文，並執行智慧代理和終端機。**桌面應用程式**是選用的：任何瀏覽器（電腦或手機上）都可以代替它，不需安裝。
 
-伺服器要麼在裝有應用程式的電腦上執行，由應用程式啟動和停止；要麼在 VPS 上執行：它一直在線，任何電腦上的應用程式、瀏覽器或手機都能使用它。
+**伺服器所在的電腦需要先裝好 Node.js、Git、Python 3 和 TeX；把下面的提示交給程式設計代理，它會替你安裝。**
 
-**伺服器所在的電腦需要先裝好 Node.js、Git、Python 3 和 TeX；把下面的提示交給程式設計代理，它會替你安裝。** Windows 上它們都裝在 WSL 2 中；表格列出了每個系統需要的軟體。
+| 伺服器 | 從哪裡使用 | 安裝及所需軟體 |
+| --- | --- | --- |
+| **這部電腦上** | 這部電腦上的桌面應用程式（由它啟動和停止伺服器），或這部電腦上的瀏覽器 | [macOS](#this-computer-macos) <sub>Node.js、Git、MacTeX</sub><br>[Windows（在 WSL 2 中）](#this-computer-windows) <sub>WSL 2，並在其中安裝 Node.js、Git、Python 3、TeX Live</sub><br>[Linux](#this-computer-linux) <sub>Node.js、Git、Python 3、TeX Live</sub> |
+| **VPS 上** | 任何瀏覽器（電腦或手機）和/或你自己電腦上的桌面應用程式；VPS 上不裝應用程式，伺服器作為一直在線的 HTTPS 服務執行 | [Linux VPS](#vps-by-hand) <sub>Node.js、Git、Python 3、TeX Live</sub> |
 
-| | macOS | Windows | Linux | VPS（Linux） |
-| --- | --- | --- | --- | --- |
-| **桌面應用程式** | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) | — |
-| **伺服器** | [安裝](#this-computer-macos)<br><sub>需要 Node.js、Git、MacTeX</sub> | [在 WSL 2 中安裝](#this-computer-windows)<br><sub>需要 WSL 2，並在其中安裝 Node.js、Git、Python 3、TeX Live</sub> | [安裝](#this-computer-linux)<br><sub>需要 Node.js、Git、Python 3、TeX Live</sub> | [安裝](#vps-by-hand)<br><sub>需要 Node.js、Git、Python 3、TeX Live</sub> |
+也可以讓程式設計代理來安裝伺服器：提示在 [2. 這部電腦上的伺服器](#this-computer) 和 [3. VPS 上的伺服器](#vps) 的開頭。
+
+| **桌面應用程式（選用）** | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) |
 
 選哪一個：Mac 上看 **Apple 選單 → 關於這台 Mac** 中的晶片（Apple M… 即 Apple Silicon）；Windows 上看 **設定 → 系統 → 關於 → 系統類型**，顯示「x64 型處理器」或「ARM 型處理器」；Linux 上執行 `uname -m`，輸出 `x86_64` 或 `aarch64`。
-
-也可以讓程式設計代理來安裝：提示在 [2. 這部電腦上的伺服器](#this-computer) 和 [3. VPS 上的伺服器](#vps) 的開頭。
 <!-- /install-table -->
 
 程式設計代理有一份更詳細的專用指南：[INSTALL_AGENT.md](../../INSTALL_AGENT.md)。
 
 <a id="app"></a>
-## 1. 應用程式
+## 1. 桌面應用程式（選用）
+
+桌面應用程式是選用的：每部伺服器也都能在電腦或手機的瀏覽器中使用，不需安裝任何東西。只用瀏覽器的話，直接看第 2 或第 3 節。
 
 從[最新發行版本](https://github.com/kirbyr2/webaitex/releases/latest)下載適合你平台的應用程式（只修改了伺服器的發行版本不含應用程式檔案；這時請選擇含有這些檔案的最新一次發行）：
 
@@ -48,7 +52,7 @@ WebAiTeX 由兩部分組成，兩者都要安裝。**桌面應用程式**是你�
 <a id="this-computer"></a>
 ## 2. 這部電腦上的伺服器
 
-當你在應用程式中開啟連到這部伺服器的視窗時，應用程式會啟動它；關閉最後一個視窗後會停止它。不需要背景服務。
+當你在應用程式中開啟連到這部伺服器的視窗時，應用程式會啟動它；關閉最後一個視窗後會停止它。不需要背景服務。如果想改用這部電腦的瀏覽器，請把它安裝為服務：用 `scripts/install.sh --service` 取代下面的 `scripts/install.sh`，然後開啟 `http://127.0.0.1:9328`。
 
 ### 借助程式設計代理（建議）
 
@@ -112,7 +116,7 @@ git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd 
 <a id="vps"></a>
 ## 3. VPS 上的伺服器
 
-在 VPS 上，伺服器作為背景服務持續執行，你用通行密鑰或一次性代碼登入。你可以在應用程式、任何瀏覽器和手機上使用它。
+在 VPS 上，伺服器作為背景服務持續執行，你用通行密鑰或一次性代碼登入。你可以在應用程式、任何瀏覽器和手機上使用它。VPS 上只安裝伺服器，不安裝應用程式。
 
 ### 借助程式設計代理（建議）
 

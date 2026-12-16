@@ -59,28 +59,45 @@ test('README and every guide carry the table as written (node scripts/releasenot
   }
 });
 
-test('the table: the opening with the bold sentence, direct downloads per system, Install links with what each system needs', () => {
+test('the table: only the server is required, by role (this computer, a VPS), then the optional desktop app\'s downloads', () => {
   const t = installIntro({ version: '9.8.7', guide: (a) => `G#${a}` });
-  assert.match(t, /^WebAiTeX has two parts, and you install both\. The \*\*desktop app\*\* is the window you work in\. The \*\*server\*\* builds the paper and runs the agents and the terminal\./);
-  assert.match(t, /or on a VPS: there it is always on, and the app on any computer, a browser or a phone can use it\./);
+  assert.match(t, /^Only the \*\*server\*\* is required: it builds your papers and runs the agents and the terminal\. The \*\*desktop app\*\* is optional: any browser, on a computer or a phone, can be used instead, with nothing to install\./);
   assert.ok(t.includes('**The server\'s computer needs Node.js, Git, Python 3 and TeX first; a coding agent with the prompt below installs them for you.**'));
+  assert.doesNotMatch(t, /you install both/);
   const rows = t.split('\n').filter((l) => l.startsWith('|'));
-  assert.equal(rows[0], '| | macOS | Windows | Linux | VPS (Linux) |');
+  assert.equal(rows[0], '| Server | Used from | Install, and what it needs |');
+  assert.equal(rows[2], '| **On this computer** | the desktop app on this computer, which starts and stops it, or a browser on this computer | [macOS](G#this-computer-macos) <sub>Node.js, Git, MacTeX</sub><br>[Windows (in WSL 2)](G#this-computer-windows) <sub>WSL 2, then Node.js, Git, Python 3, TeX Live in it</sub><br>[Linux](G#this-computer-linux) <sub>Node.js, Git, Python 3, TeX Live</sub> |');
+  assert.match(rows[3], /^\| \*\*On a VPS\*\* \| any browser \(computer or phone\) and\/or the desktop app on your own computers; the VPS runs it as an always-on HTTPS service, with no app installed there \| \[Linux VPS\]\(G#vps-by-hand\) <sub>Node\.js, Git, Python 3, TeX Live<\/sub> \|$/);
+  // The desktop app: macOS, Windows and Linux only, the six versioned files.
+  assert.equal(rows[4], '| **Desktop app (optional)** | macOS | Windows | Linux |');
   const u = (k) => `https://github.com/kirbyr2/webaitex/releases/download/v9.8.7/${fileName('9.8.7', k)}`;
-  assert.equal(rows[2], `| **Desktop app** | [Apple Silicon](${u('mac-arm64')}) · [Intel](${u('mac-x64')}) | [x64](${u('win-x64')}) · [arm64](${u('win-arm64')}) | [x86_64](${u('linux-x86_64')}) · [aarch64](${u('linux-aarch64')}) | — |`);
-  assert.equal(rows[3], '| **Server** | [Install](G#this-computer-macos)<br><sub>needs Node.js, Git, MacTeX</sub> | [Install inside WSL 2](G#this-computer-windows)<br><sub>needs WSL 2, then Node.js, Git, Python 3, TeX Live in it</sub> | [Install](G#this-computer-linux)<br><sub>needs Node.js, Git, Python 3, TeX Live</sub> | [Install](G#vps-by-hand)<br><sub>needs Node.js, Git, Python 3, TeX Live</sub> |');
+  assert.equal(rows[6], `| | [Apple Silicon](${u('mac-arm64')}) · [Intel](${u('mac-x64')}) | [x64](${u('win-x64')}) · [arm64](${u('win-arm64')}) | [x86_64](${u('linux-x86_64')}) · [aarch64](${u('linux-aarch64')}) |`);
+  assert.equal(rows.length, 7);
   assert.match(t, /About This Mac.*System type.*uname -m/);
-  assert.match(t, /A coding agent can do the install instead: the prompt is at the top of \[2\. A server on this computer\]\(G#this-computer\) and \[3\. A server on a VPS\]\(G#vps\)\./);
-  // Every language has the same table, translated: the same links in the same places.
+  assert.match(t, /A coding agent can install the server instead: the prompt is at the top of \[2\. A server on this computer\]\(G#this-computer\) and \[3\. A server on a VPS\]\(G#vps\)\./);
+  // Every language has the same tables, translated: the same links in the same places.
   const shape = (s) => s.split('\n').filter((l) => l.startsWith('|')).map((l) => [...l.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]));
   for (const lang of LANGS) {
     const x = installIntro({ lang, version: '9.8.7', guide: (a) => `G#${a}` });
     assert.deepEqual(shape(x), shape(t), lang);
     assert.equal((x.match(/\*\*[^*]+\*\*/g) || []).length, (t.match(/\*\*[^*]+\*\*/g) || []).length, `${lang}: the same bold words`);
-    assert.match(x.split('\n\n')[2], /^\*\*.*Node\.js.*Git.*Python 3.*TeX.*\*\*/, `${lang}: the bold sentence`);
+    assert.match(x.split('\n\n')[1], /^\*\*.*Node\.js.*Git.*Python 3.*TeX.*\*\*$/, `${lang}: the bold sentence`);
   }
   // From the release notes: the English guide on GitHub.
-  assert.match(installIntro({ version: '9.8.7' }), /\[Install\]\(https:\/\/github\.com\/kirbyr2\/webaitex\/blob\/main\/docs\/install\/en\.md#this-computer-macos\)/);
+  assert.match(installIntro({ version: '9.8.7' }), /\[macOS\]\(https:\/\/github\.com\/kirbyr2\/webaitex\/blob\/main\/docs\/install\/en\.md#this-computer-macos\)/);
+});
+
+test('the guides: section 1 says the desktop app is optional, section 2 how a browser on this computer uses the server, section 3 that the VPS has no app', () => {
+  const en = read('docs/install/en.md');
+  assert.match(en, /<a id="app"><\/a>\n## 1\. The desktop app \(optional\)\n\nThe desktop app is optional: every server also works in a browser/);
+  assert.match(en, /To use it from a browser on this computer instead, install it as a service: `scripts\/install\.sh --service`/);
+  assert.match(en, /Nothing but the server is installed on the VPS\./);
+  for (const lang of LANGS) {
+    const g = read(`docs/install/${lang}.md`);
+    assert.match(g, /<a id="app"><\/a>\n## 1\. [^\n]+[（(][^)）]+[)）]\n/, `${lang}: (optional) in section 1's title`);
+    const s2 = g.slice(g.indexOf('<a id="this-computer"></a>'), g.indexOf('<a id="this-computer"></a>') + 900);
+    assert.ok(s2.includes('scripts/install.sh --service') && s2.includes('http://127.0.0.1:9328'), lang);
+  }
 });
 
 test('each guide splits By hand by system, each with its anchor, prerequisites and the install command; section 3\'s By hand has its own', () => {
@@ -106,8 +123,8 @@ test('the release notes: the table at the top, then Update the server, What\'s n
   const notes = releaseNotes({ message: 'Release 9.9.9: things\n\nCo-Authored-By: x\n', mode: 'release', version: '9.8.7' });
   assert.ok(notes.startsWith(`${INSTALL_HEADING}\n\n${installIntro({ version: '9.8.7' })}`));
   const at = (s) => notes.indexOf(s);
-  assert.ok(at('**The server\'s computer needs') < at('| **Desktop app** |'));
-  assert.ok(at('| **Server** |') < at(SERVER_HEADING) && at(SERVER_HEADING) < at(CHANGES_HEADING) && at(CHANGES_HEADING) < at('Release 9.9.9: things'));
+  assert.ok(at('**The server\'s computer needs') < at('| **On this computer** |') && at('| **On a VPS** |') < at('| **Desktop app (optional)** |'));
+  assert.ok(at('| **Desktop app (optional)** |') < at(SERVER_HEADING) && at(SERVER_HEADING) < at(CHANGES_HEADING) && at(CHANGES_HEADING) < at('Release 9.9.9: things'));
   assert.ok(notes.includes(serverSection()));
   assert.doesNotMatch(notes, /A first install/, 'the table replaces that line');
   assert.doesNotMatch(notes, /desktop app is unchanged/);
