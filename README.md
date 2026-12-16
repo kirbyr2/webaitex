@@ -24,7 +24,7 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 ## Demo
 
 ![Ask where you point, in the paper and in the reply](https://github.com/kirbyr2/webaitex/raw/demo/note.gif)
-Ask where you point, in the paper and in the reply: a box around formula (1) quotes its TeX source, and the quotation's handles take in the next line and leave out the first; then a phrase of the agent's reply, quoted in a Note, asks the next question.
+Ask where you point, in the paper and in the reply: a box around the matrix formula (2) quotes its TeX source, and the quotation's handles trim it to the whole formula; in the chat, formulas show typeset, with the paper's own macros. Then a phrase of the agent's reply, quoted in a Note, asks the next question.
 
 ![The review](https://github.com/kirbyr2/webaitex/raw/demo/review.gif)
 The review: the agent's edit of formula (1) is built and shown before and after, side by side, and one click accepts it.

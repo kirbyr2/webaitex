@@ -43,6 +43,7 @@ const PAPER = String.raw`\documentclass[11pt]{article}
 \usepackage{amsmath,amssymb,amsthm}
 \newtheorem{theorem}{Theorem}
 \newtheorem{lemma}{Lemma}
+\newcommand{\abs}[1]{\left|#1\right|}
 \title{Harmonic Measure on Slit Domains}
 \author{A. Author \and B. Author}
 \date{}
@@ -69,7 +70,14 @@ $|z| < 1/2$,
 
 \begin{proof}
 Map $\Omega$ conformally onto the exterior of the unit disc and compare the
-images of $[0, \varepsilon]$ and of the circle $|z| = r$.
+images of $[0, \varepsilon]$ and of the circle $|z| = r$. The map keeps
+angles: with $\theta = \arg \varphi'(z)$,
+\begin{equation}\label{eq:jacobian}
+  \begin{aligned}
+    D\varphi(z) &= \begin{pmatrix} u_x & u_y \\ v_x & v_y \end{pmatrix} \\
+      &= \abs{\varphi'(z)} \begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix}.
+  \end{aligned}
+\end{equation}
 \end{proof}
 
 \begin{figure}[h]
@@ -147,10 +155,10 @@ two slits; only the rescaling in the last step changes.
 /** The agent's edit in the review clip: the constant of (1) made explicit. */
 const EDITED = PAPER.replace('\\le C \\sqrt{\\varepsilon / |z|}', '\\le \\tfrac{4}{\\pi} \\sqrt{\\varepsilon / |z|}');
 if (EDITED === PAPER) throw new Error('the review edit does not apply');
-/** The line of the several-slit estimate (4), cited by the long conversation's reply. */
+/** The line of the several-slit estimate (5), cited by the long conversation's reply. */
 const SEVERAL_LINE = PAPER.split('\n').findIndex((l) => l.includes('C_n \\sqrt')) + 1;
 
-const NOTE_REPLY = 'C depends only on the slit: the bound comes from comparing the conformal images of [0, ε] and of the circle |z| = r, so it does not depend on z or ε, and the exponent 1/2 is sharp.';
+const NOTE_REPLY = 'Because φ is conformal: the Cauchy–Riemann equations u_x = v_y, u_y = −v_x make Dφ a multiple of a rotation, so the map keeps angles. That is also why C depends only on the slit: the bound comes from comparing the conformal images of [0, ε] and of the circle |z| = r, so it does not depend on z or ε.';
 
 // ---------------------------------------------------------------------------
 // The long conversation of the focus clip: a fixed transcript of 40 turns
@@ -163,14 +171,14 @@ const LONG_TURNS = [
   ['Does the abstract promise more than we prove?', 'No. It promises one sharp estimate near the tip and a short proof, and that is what Sections 1 and 2 give.'],
   ['Why do we restrict Theorem 1 to |z| < 1/2?', 'Two reasons.\n\nFirst, Lemma 1 needs it: the square-root behaviour of φ near 0 holds with the stated constants only while z stays away from the other tip at 1.\n\nSecond, far from the tip the estimate is not interesting: for |z| ≥ 1/2 the harmonic measure of [0, ε] is already of order √ε, and the factor 1/√|z| is bounded.\n\nAny radius below 1 would do with worse constants; 1/2 keeps Lemma 1 clean.'],
   ['Should Ω be called a slit domain or a slit plane?', '"Slit plane" is more precise for ℂ ∖ [0, 1]. Keep "slit domains" in the title, since Section 3 treats several slits.'],
-  ['Check the formula for φ in (2). Is the branch of the square root clear?', 'It is now. The sentence after (2) fixes the branch that behaves like z − 1/2 at infinity, so φ(z) ≈ 4z there and |φ| > 1 on all of Ω. Without it, the other branch would map Ω into the disc.'],
+  ['Check the formula for φ in (3). Is the branch of the square root clear?', 'It is now. The sentence after (3) fixes the branch that behaves like z − 1/2 at infinity, so φ(z) ≈ 4z there and |φ| > 1 on all of Ω. Without it, the other branch would map Ω into the disc.'],
   ['Is the constant 1/2 in Lemma 1 right?', 'It is safe but not tight. Near 0, φ(z) + 1 = 2√(−z) + O(|z|), so both constants tend to 2 as z → 0. For |z| < 1/2 the error term can be as large as the main term, and 1/2 and 3 cover that.'],
   ['Would sharper constants in Lemma 1 change anything?', 'Only the value of C. The exponent comes from the square root alone.'],
   ['Does the Carleson citation fit here?', 'It fits as background for estimates of harmonic measure near the boundary, but the 1985 paper is about Cantor-type sets. If you want a citation for the slit case itself, a textbook such as Garnett and Marshall is closer.'],
   ['What year is the Jones and Wolff paper?', '1988, Acta Mathematica 161. The bibliography already says 1988.'],
   ['Is the figure needed?', 'It helps a reader who skims: it shows that the tip at 0 is where everything happens. It is small, so I would keep it.'],
   ['Make the caption say where the tip is.', 'Suggested caption: "The slit [0, 1] in the plane; the estimate concerns points near its tip at 0." It is longer, so it is up to you; I have not changed the file.'],
-  ['Explain the Poisson integral step in (3) in plain words.', 'After the map, the slit becomes the unit circle and the first ε of the slit becomes a short arc around −1.\n\nThe harmonic measure of an arc, seen from w outside the disc, is the Poisson integral (3): roughly the arc length times (|w|² − 1) / |w − ζ|².\n\nThe arc has length about 4√ε. The point w = φ(z) is at distance about 2√|z| from −1 by Lemma 1, and |w|² − 1 is of the same order. Putting these together leaves √ε / √|z| times a constant, which is (1).'],
+  ['Explain the Poisson integral step in (4) in plain words.', 'After the map, the slit becomes the unit circle and the first ε of the slit becomes a short arc around −1.\n\nThe harmonic measure of an arc, seen from w outside the disc, is the Poisson integral (4): roughly the arc length times (|w|² − 1) / |w − ζ|².\n\nThe arc has length about 4√ε. The point w = φ(z) is at distance about 2√|z| from −1 by Lemma 1, and |w|² − 1 is of the same order. Putting these together leaves √ε / √|z| times a constant, which is (1).'],
   ['Is the arc length bound 4√ε correct?', 'Yes. Each side of [0, ε] maps to an arc of length about 2√ε, and the two sides together give at most 4√ε for ε < 1/4.'],
   ['Where do both sides of the slit enter?', 'Only in the arc length: [0, ε] has two sides as a boundary set, and both map to the circle, one on each side of −1.'],
   ['Could Theorem 1 hold for every z, not just near the tip?', 'With 1/√|z| replaced by 1/√dist(z, tip) it holds everywhere with a larger constant, but the statement gets heavier for little gain. I would leave it.'],
@@ -178,14 +186,14 @@ const LONG_TURNS = [
   ['Give me a one-line intuition for the exponent 1/2.', 'The conformal map opens the tip by a square root, so distances near the tip are square-rooted.'],
   ['Is the estimate sharp? Show the lower bound.', 'Yes. The image arc of [0, ε] has length at least √ε, and on it |w − ζ| is at most a constant times √|z|. The Poisson integral is then at least a constant times √ε / √|z|, so no smaller exponent works.'],
   ['Should the lower bound be a proposition?', 'A remark is enough: it is two lines and uses nothing new. Section 4 now says it.'],
-  ['Check that ω(z, E, Ω) is used consistently.', 'Yes. Sections 1 and 2 use ω(z, E, Ω), (3) uses ω(w, I, {|w| > 1}), and Theorem 2 uses Ω_n.'],
-  ['Do the equation references point to the right numbers?', 'Yes: (1) is the main estimate, (2) the map, (3) the Poisson integral and (4) the several-slit estimate, and every \\eqref uses a label.'],
+  ['Check that ω(z, E, Ω) is used consistently.', 'Yes. Sections 1 and 2 use ω(z, E, Ω), (4) uses ω(w, I, {|w| > 1}), and Theorem 2 uses Ω_n.'],
+  ['Do the equation references point to the right numbers?', 'Yes: (1) is the main estimate, (2) the Jacobian of the map, (3) the map, (4) the Poisson integral and (5) the several-slit estimate, and every \\eqref uses a label.'],
   ['Are there warnings in the last build?', 'None about references or citations. One overfull box comes from the Poisson integral at 11pt, about 2 pt, which is not visible in the PDF.'],
-  ['How long is the paper now?', 'Two pages: Theorem 1 and its proof on the first, the conformal map, Theorem 2 and the remarks on the second.'],
-  ['Should the Remarks come before Several slits?', 'No. The sharpness remark covers (4) too, so it reads better after Theorem 2.'],
+  ['How long is the paper now?', 'Three short pages: Theorem 1 and its proof on the first, then the conformal map, Theorem 2 and the remarks.'],
+  ['Should the Remarks come before Several slits?', 'No. The sharpness remark covers (5) too, so it reads better after Theorem 2.'],
   ['Is "The conformal map" a good name for Section 2?', 'It says what the section does. "Proof of Theorem 1" would also work, since the section finishes that proof; either is fine.'],
   ['Summarise what changed in Section 3 today.', 'Theorem 2 now states the dependence of C_n explicitly (on n and on δ / max |b_k − a_k|), and its proof is two sentences: compare with a single slit by the maximum principle, then rescale Theorem 1.'],
-  ['Where is the several-slit estimate stated?', `In Theorem 2, at \`paper/paper.tex:${SEVERAL_LINE}\`: estimate (4) holds near each tip a_k, with a constant C_n that depends only on n and on δ / max |b_k − a_k|.`],
+  ['Where is the several-slit estimate stated?', `In Theorem 2, at \`paper/paper.tex:${SEVERAL_LINE}\`: estimate (5) holds near each tip a_k, with a constant C_n that depends only on n and on δ / max |b_k − a_k|.`],
   ['Does C_n really depend on n?', 'Not with this proof: the comparison with a single slit gives a constant that depends only on the ratio. I would drop n from the subscript, or say "C_n may depend on n" if you plan a sharper version.'],
   ['What if two slits are very close?', 'Then δ is small and the circle |z − a_k| = δ/2 is small, so the theorem covers only points very near the tip. That is the honest statement: two nearby slits interact, and the single-slit bound fails between them.'],
   ['Is the proof of Theorem 2 complete?', 'Almost. The maximum principle step compares two harmonic functions on the disc |z − a_k| < δ/2 minus the slit, and needs the boundary values to compare on the circle and on the slit.\n\nOn the slit both are 1 on [a_k, a_k + ε] and 0 elsewhere. On the circle the inequality holds because Ω_n ⊂ ℂ ∖ [a_k, b_k].\n\nThat second point deserves half a sentence; the rest is fine.'],
@@ -564,7 +572,7 @@ const wordRect = (page, word, { pageNo = 1, after = null } = {}) => page.waitFor
   return null; })()`, 20000);
 
 /** The drafts clip's reply and the next message the agent suggests. */
-const DRAFTS_REPLY = 'The conformal map is φ(z) = 2z − 1 + 2√(z(z − 1)) from (2): it takes Ω onto the exterior of the unit disc and opens the tip 0 like a square root. The same comparison works for slits in arbitrary positions.';
+const DRAFTS_REPLY = 'The conformal map is φ(z) = 2z − 1 + 2√(z(z − 1)) from (3): it takes Ω onto the exterior of the unit disc and opens the tip 0 like a square root. The same comparison works for slits in arbitrary positions.';
 const DRAFTS_SUGGESTION = 'Write out the comparison of the two images as a lemma';
 
 const CLIPS = {
@@ -593,19 +601,21 @@ const CLIPS = {
     rec.start();
     await sleep(1200);
     rec.mark('box');
-    // A box around formula (1) (not its number): the Note quotes its TeX source, the display whole.
+    // A box around the matrix formula (2) and the end of the sentence before it:
+    // the Note quotes their TeX source.
     await a.clickOn('[data-pdf-toolbar] [data-tool=rect]');
-    const num = await spanRect(page, '/\\(1\\)/');
+    const num = await spanRect(page, '/^\\(2\\)$/');
     const eq = await page.eval(`(() => {
       const mid = (${num.top} + ${num.bottom}) / 2;
-      const rs = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].filter((x) => x.textContent.trim() && !/^\\(1\\)$/.test(x.textContent.trim())).map((x) => x.getBoundingClientRect()).filter((r) => Math.abs((r.top + r.bottom) / 2 - mid) < 14 && r.right < ${num.left} - 10);
+      const rs = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].filter((x) => x.textContent.trim() && !/^\\(2\\)$/.test(x.textContent.trim())).map((x) => x.getBoundingClientRect()).filter((r) => Math.abs((r.top + r.bottom) / 2 - mid) < 45 && r.right < ${num.left} - 10);
       return { left: Math.min(...rs.map((r) => r.left)), right: Math.max(...rs.map((r) => r.right)), top: Math.min(...rs.map((r) => r.top)), bottom: Math.max(...rs.map((r) => r.bottom)) }; })()`);
-    await a.drag(eq.left - 8, eq.top - 5, eq.right + 8, eq.bottom + 5);
+    const before = await wordRect(page, 'angles', { after: '/Proof/' }); // the line before the formula
+    await a.drag(Math.min(eq.left, before.left) - 8, before.top - 3, eq.right + 8, eq.bottom + 5);
     await page.waitFor(`!!document.querySelector('.note-popup .source-quote .quote-handle.end')`, 20000);
     await sleep(1100);
     rec.mark('handles');
     // A handle is a zero-width mark in the text (its bar and knob drawn around it).
-    const handle = (which) => page.waitFor(`(() => { const h = document.querySelector('.note-popup .quote-handle.${which}'); if (!h) return null; const r = h.getBoundingClientRect(); return r.height ? { x: r.left, y: r.top + r.height / 2 } : null; })()`, 5000);
+    const handle = (which) => page.waitFor(`(() => { const h = document.querySelector('.note-popup .quote-handle.${which}'); if (!h) return null; const box = h.closest('.source-quote'); if ('${which}' === 'end' && box) box.scrollTop = box.scrollHeight; else h.scrollIntoView({ block: 'nearest' }); const r = h.getBoundingClientRect(); return r.height ? { x: r.left, y: r.top + r.height / 2 } : null; })()`, 5000);
     /** Where a piece of text of the quotation box is (its end with after). */
     const textAt = (sub, after = false) => page.waitFor(`(() => {
       const box = document.querySelector('.note-popup .source-quote'); if (!box) return null;
@@ -614,8 +624,8 @@ const CLIPS = {
       const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let total = 0;
       for (let n = w.nextNode(); n; n = w.nextNode()) { const l = n.nodeValue.length; if (at < total + l) { const r = document.createRange(); r.setStart(n, at - total); r.setEnd(n, at - total + 1); const b = r.getBoundingClientRect(); return { x: ${after} ? b.right - 1 : b.left + 1, y: b.top + b.height / 2 }; } total += l; }
       return null; })()`, 5000);
-    /** Press a handle (the context shows), then drag it to `to()` and release. */
-    const dragHandle = async (which, to) => {
+    /** Press a handle (the context shows), then drag it to `to()` (and on to `back()`, if given) and release. */
+    const dragHandle = async (which, to, back = null) => {
       const h = await handle(which);
       await a.to(h.x, h.y, 600);
       await page.eval(`window.__demo.ring(${h.x}, ${h.y})`);
@@ -624,25 +634,29 @@ const CLIPS = {
       await page.waitFor(`!!document.querySelector('.note-popup .source-quote.pressed')`, 3000);
       await sleep(900);
       if (process.env.DEMO_DEBUG) { console.log(`  ${which} pressed: ${JSON.stringify(await page.eval(`document.querySelector('.note-popup .source-quote').textContent`))}`); fs.writeFileSync(path.join(process.env.DEMO_DEBUG, `note-${which}.png`), await page.screenshot()); }
-      const p = await to();
+      let p = await to();
       await a.to(p.x, p.y, 900, 1);
       await sleep(300);
+      if (back) { await sleep(500); p = await back(); await a.to(p.x, p.y, 700, 1); await sleep(300); }
       await page.mouseUp(p.x, p.y);
       await page.waitFor(`!document.querySelector('.note-popup .source-quote.pressed')`, 3000);
       await sleep(900);
     };
-    // The end handle down to the next line, \end{theorem}; the start handle in, past the first line (the label).
-    await dragHandle('end', () => textAt('\\end{theorem}', true));
-    await dragHandle('start', () => textAt('\\omega(z, [0'));
+    if (process.env.DEMO_DEBUG) console.log(`  boxed: ${JSON.stringify(await page.eval(`document.querySelector('.note-popup .source-quote').textContent`))}`);
+    // The start handle in, past the sentence before the formula; the end handle down a line
+    // (it takes in \end{proof}) and back: the quotation is the whole formula.
+    await dragHandle('start', () => textAt('\\begin{equation}'));
+    await dragHandle('end', () => textAt('\\end{proof}', true), () => textAt('\\end{equation}', true));
     if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'note-handles.png'), await page.screenshot());
     rec.mark('ask');
     await a.clickOn('.note-popup .note-input');
-    await a.type('What does C depend on?');
+    await a.type('Why is this a rotation?');
     await sleep(500);
     await a.clickOn('.note-popup [data-action=note-send]');
-    await page.waitFor(`[...document.querySelectorAll('${PANEL} .msg')].some((m) => /exponent 1\\/2 is sharp/.test(m.textContent))`, 30000);
+    await page.waitFor(`[...document.querySelectorAll('${PANEL} .msg')].some((m) => /does not depend on z or ε/.test(m.textContent))`, 30000);
     await page.waitFor(`!document.querySelector('${PANEL} .running-line')`, 20000);
-    await sleep(1600);
+    // A moment on the chat: the quotation shows typeset, with the paper's own \abs.
+    await sleep(2800);
     rec.mark('reply note');
     // The review clip's change is reviewed: set before the message that makes it.
     await srv.api('PUT', '/api/repo/settings', { repo: srv.repo, set: { reviewMode: 'review', autoBuild: true } });
@@ -911,9 +925,9 @@ const CLIPS = {
     const m0 = await wordRect(page, 'Map', { after: '/Proof/' });
     const m1 = await wordRect(page, 'disc', { after: '/Proof/' });
     await note({ x: m0.left - 5, y: m0.top - 2 }, { x: m1.right + 10, y: m1.bottom + 4 }, 'Which conformal map?', 2);
-    const cap = await wordRect(page, 'slit', { after: '/Figure/' });
-    const cap0 = await wordRect(page, 'Figure');
-    await note({ x: cap0.left - 5, y: cap0.top - 3 }, { x: cap.right + 30, y: cap.bottom + 3 }, 'Label the tip as 0?', 3);
+    const c0 = await wordRect(page, 'back', { after: '/Estimates/' });
+    const c1 = await wordRect(page, 'Wolff', { after: '/Estimates/' });
+    await note({ x: c0.left - 5, y: c0.top - 3 }, { x: c1.right + 22, y: c1.bottom + 3 }, 'Add Garnett and Marshall here?', 3);
     await sleep(600);
     const a = actor(page);
     const rec = recorder(page);
