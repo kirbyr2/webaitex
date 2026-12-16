@@ -17,6 +17,7 @@ import { hasReturn } from './returnpos.js';
 import { renderMarkdownDocument } from './mdrender.js';
 import { docVersion } from './doccache.js';
 import { decodeTexRef, texContext } from './texdisplay.js';
+import { selectFromLink } from './gestures.js';
 
 /** "dir/a.tex:12", "/abs/b.md#L5-L9", "c.html#intro", "x.pdf#page=11" → { path, line, anchor, page }. */
 export function parseFileRef(target) {
@@ -228,7 +229,38 @@ export async function openTexRef(ref, { background = false } = {}) {
 }
 
 /** Click / middle-click handlers for a container of chat messages. */
+// Links in the chat's messages behave as in the Markdown preview (update36):
+// a left press on a link selects text like a press elsewhere (Option / Alt
+// too), Option-click never opens a link, and a press that turned into a drag
+// doesn't open the link it started or ended on. chatLinkDown goes on the
+// messages' pointerdown; fileRefClick asks it.
+let chatPress = null; // { x, y, dragged }
+export function chatLinkDown(e) {
+  const press = { x: e.clientX, y: e.clientY, dragged: false };
+  chatPress = press;
+  const move = (ev) => { if (!press.dragged && Math.hypot(ev.clientX - press.x, ev.clientY - press.y) > 4) press.dragged = true; };
+  const stop = () => { document.removeEventListener('pointermove', move, true); document.removeEventListener('pointerup', stop, true); document.removeEventListener('pointercancel', stop, true); };
+  document.addEventListener('pointermove', move, true);
+  document.addEventListener('pointerup', stop, true);
+  document.addEventListener('pointercancel', stop, true);
+  const a = e.target.closest && e.target.closest('a');
+  // A Note tool or gesture that claimed the press keeps it.
+  if (!a || e.defaultPrevented || e.button !== 0 || e.shiftKey || e.metaKey || e.ctrlKey) return;
+  const root = a.closest('.md, .user-md, .msg') || a.parentElement;
+  if (root) selectFromLink(root, e);
+}
+/** Whether a click on a chat link is to be ignored (Option, or the end of a drag); the link's default is prevented. */
+function chatLinkIgnored(e) {
+  const press = chatPress;
+  chatPress = null;
+  const dragged = !!(press && press.dragged && e.detail !== 0);
+  if (!e.altKey && !dragged) return false;
+  if (e.target.closest && e.target.closest('a, [data-texref]')) { e.preventDefault(); e.stopPropagation(); }
+  return true;
+}
+
 export function fileRefClick(e) {
+  if (chatLinkIgnored(e)) return false;
   const ref = texRefOf(e.target);
   if (ref) {
     e.preventDefault();

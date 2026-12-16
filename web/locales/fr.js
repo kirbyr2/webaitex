@@ -2046,4 +2046,11 @@ export default {
   "The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.": "Plus elle est remplie, plus chaque nouveau message consomme de jetons : les limites d’utilisation s’épuisent plus vite et les réponses ralentissent. Près de la limite, {a} compacte de lui-même, à un moment que vous ne choisissez pas.",
   "Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.": "Compacter maintenant : {a} remplace la partie ancienne de son contexte par un résumé. Tout reste visible ici, mais ensuite {a} ne se souvient de cette partie que par ce résumé ; des détails peuvent se perdre. Le bon moment est entre deux tâches.",
   "Remind me at X%: hides this reminder until the conversation passes X%.": "Me rappeler à X % : masque ce rappel jusqu’à ce que la conversation dépasse X %.",
+  "Acts on the document area only; the chat has its own tools.": "Agit uniquement sur la zone du document ; le chat a ses propres outils.",
+  "Pointer (chat): read and select text in the agent’s replies; the Note gestures keep working. Separate from the document area’s tools.": "Pointeur (chat) : lire et sélectionner du texte dans les réponses de l’agent ; les gestes de Note restent actifs. Distinct des outils de la zone du document.",
+  "Text Note (chat): drag over a reply to quote it, click to mark a point. Separate from the document area’s tools.": "Note de texte (chat) : glissez sur une réponse pour la citer, cliquez pour marquer un point. Distinct des outils de la zone du document.",
+  "Rectangle Note (chat): drag a box over a reply to quote the text inside it, click to mark a point. Separate from the document area’s tools.": "Note rectangulaire (chat) : tracez un cadre sur une réponse pour citer le texte qu’il contient, cliquez pour marquer un point. Distinct des outils de la zone du document.",
+  "Chat tool: {t}": "Outil du chat : {t}",
+  "Chat tool": "Outil du chat",
+  "Click: choose the chat’s tool": "Clic : choisir l’outil du chat",
 };

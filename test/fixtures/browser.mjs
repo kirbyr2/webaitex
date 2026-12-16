@@ -162,13 +162,13 @@ export async function launchBrowser(exe = findChrome()) {
         await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: c.x, y: c.y, button, buttons: { left: 1, right: 2, middle: 4 }[button], clickCount: 1, modifiers });
         await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c.x, y: c.y, button, buttons: 0, clickCount: 1, modifiers });
       },
-      /** Press at (x1, y1), move to (x2, y2) in steps and release (a text selection or a box). */
-      async drag(x1, y1, x2, y2, steps = 8) {
+      /** Press at (x1, y1), move to (x2, y2) in steps and release (a text selection or a box); modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift. */
+      async drag(x1, y1, x2, y2, steps = 8, { modifiers = 0 } = {}) {
         await toFront();
-        await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x1, y: y1 });
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: x1, y: y1, button: 'left', buttons: 1, clickCount: 1 });
-        for (let i = 1; i <= steps; i++) await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps, button: 'left', buttons: 1 });
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', buttons: 0, clickCount: 1 });
+        await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x1, y: y1, modifiers });
+        await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: x1, y: y1, button: 'left', buttons: 1, clickCount: 1, modifiers });
+        for (let i = 1; i <= steps; i++) await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps, button: 'left', buttons: 1, modifiers });
+        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', buttons: 0, clickCount: 1, modifiers });
       },
       /** Touch: a tap at (x, y). */
       async tap(x, y) {

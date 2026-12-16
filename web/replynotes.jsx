@@ -14,7 +14,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getState, setState, useStore } from './store.js';
 import { t } from './i18n.js';
-import { addNote, getDraft, openNoteAgent } from './actions.js';
+import { addNote, getDraft, openNoteAgent, chatTool, chatToolActionDone } from './actions.js';
 import { usePreviewGestures, caretAt } from './gestures.js';
 import { noteColor } from './pdf/PdfViewer.jsx';
 
@@ -181,6 +181,8 @@ function addReplyNote(agent, sessionId, base, kind, ranges, map) {
   });
   window.getSelection()?.removeAllRanges();
   setState({ popupNoteId: null, activeNoteId: id, focusCardId: id });
+  // A temporary chat tool gives way to the pinned one after one Note (update36).
+  chatToolActionDone(agent, sessionId);
   return id;
 }
 
@@ -190,6 +192,9 @@ const blockOf = (el) => (el && el.closest ? el.closest('[data-reply-ref]') : nul
  * Pointer-mode gestures on the replies of a chat list: middle/right click on
  * a selection quotes it; elsewhere a point with context; middle-drag selects
  * text, right-drag quotes the text inside a rectangle. One reply at a time.
+ * The chat's own tool (update36): with Text Note a left drag quotes the text,
+ * with Rectangle Note it draws the box, and a click on plain text marks a
+ * point (the list shows the document's cursors for them: chatToolClass).
  */
 export function useReplyGestures(listRef, agent, sessionId) {
   const rubber = useRef(null);
@@ -197,6 +202,7 @@ export function useReplyGestures(listRef, agent, sessionId) {
   const ctx = () => ({ base: anchorBlock.current && anchorBlock.current.dataset.replyRef });
   usePreviewGestures(listRef, {
     active: () => !!sessionId,
+    tool: () => { const x = chatTool(getState(), agent, sessionId).tool; return x === 'normal' ? null : x; },
     accept: (target) => !!blockOf(target) && !target.closest('button, input, textarea, .tool-item, pre.out, .reply-marker'),
     textUpdate: (anchor, x, y) => {
       const block = anchor && blockOf(anchor.node.parentElement);
@@ -286,6 +292,12 @@ export function useReplyGestures(listRef, agent, sessionId) {
       addReplyNote(agent, sessionId, base, 'point', [[o, o]], map);
     },
   });
+}
+
+/** The chat list's class for its tool's cursors (update36). */
+export function useChatToolClass(agent, sessionId) {
+  const tool = useStore((s) => chatTool(s, agent, sessionId).tool);
+  return sessionId && tool !== 'normal' ? `chat-tool-${tool}` : '';
 }
 
 /**

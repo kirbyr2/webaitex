@@ -23,19 +23,19 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 
 ## Demo
 
-![Ask where you point](docs/demo/note.gif)
-Box passages of the PDF to make several Notes, each with its TeX source and question; drag a Note card onto ＋ for a draft tab of its own, then send a Note from the first draft.
+![Ask where you point, in the paper and in the reply](https://github.com/kirbyr2/webaitex/raw/demo/note.gif)
+Ask where you point, in the paper and in the reply: a box around formula (1) quotes its TeX source, and the quotation's handles take in the next line and leave out the first; then a phrase of the agent's reply, quoted in a Note, asks the next question.
 
-![A Note on the agent's reply, and the review](docs/demo/review.gif)
-A right-click quotes the agent's reply in a Note; its edit of formula (1) shows before and after side by side, and one click accepts it.
+![The review](https://github.com/kirbyr2/webaitex/raw/demo/review.gif)
+The review: the agent's edit of formula (1) is built and shown before and after, side by side, and one click accepts it.
 
-![Reading a long conversation](docs/demo/focus.gif)
+![Reading a long conversation](https://github.com/kirbyr2/webaitex/raw/demo/focus.gif)
 Focus mode tucks the bars away; the navigation rail scrubs a long conversation to a prompt, and the reply's `paper/paper.tex:<line>` link moves the PDF there.
 
-![One backend, several devices and agents](docs/demo/devices.gif)
+![One backend, several devices and agents](https://github.com/kirbyr2/webaitex/raw/demo/devices.gif)
 The backend runs apart from its windows: a question to GPT (Codex) from the phone shows on the computer at once, and Claude keeps its own conversation.
 
-The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm run demo-gifs`) on a generated demo paper, with the agents' replies replayed from fixed scripts and the long conversation written as a fixed transcript.
+The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm run demo-gifs`) on a generated demo paper, with the agents' replies replayed from fixed scripts and the long conversation written as a fixed transcript. They live on the `demo` branch, not on `main` (see [Development](#development)).
 
 ## Features
 
@@ -158,12 +158,6 @@ The [mouse, trackpad and keyboard guide](docs/tutorial/en.md) describes every ge
 
 ## Requirements
 
-| Platform | Architectures | The server | The desktop app |
-| --- | --- | --- | --- |
-| Linux | x64, ARM64 | a systemd user service, or run by the app | x64 (download) |
-| macOS | Intel, Apple Silicon | a launchd LaunchAgent, or run by the app | both (download) |
-| Windows | x64, ARM64 | inside **WSL 2**: a systemd service, or run by the app | x64 (installer) |
-
 The WebAiTeX server runs on Linux, macOS and, on Windows, inside a WSL 2 distribution; native Windows and WSL 1 cannot run it. You use it in the [desktop app](#the-desktop-app) or in a web browser (on Windows, a Windows browser at `http://127.0.0.1:9328`).
 
 - An ordinary (non-root) user account.
@@ -176,6 +170,23 @@ The WebAiTeX server runs on Linux, macOS and, on Windows, inside a WSL 2 distrib
 The server and the web app are installed from source: there are no prebuilt packages or installers for them, you build them on your own machine, which takes a minute. The desktop app is downloaded from this repository's [GitHub Releases](https://github.com/kirbyr2/webaitex/releases) and nowhere else. The core project has no Electron dependency.
 
 ## Installation
+
+<!-- install-table: written by scripts/releasenotes.mjs docs -->
+WebAiTeX has two parts, and you install both. The **desktop app** is the window you work in. The **server** builds the paper and runs the agents and the terminal.
+
+The server runs either on the computer with the app, which starts and stops it, or on a VPS: there it is always on, and the app on any computer, a browser or a phone can use it.
+
+**The server's computer needs Node.js, Git, Python 3 and TeX first; a coding agent with the prompt below installs them for you.** On Windows they go inside WSL 2; the table names them for each system.
+
+| | macOS | Windows | Linux | VPS (Linux) |
+| --- | --- | --- | --- | --- |
+| **Desktop app** | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) | — |
+| **Server** | [Install](docs/install/en.md#this-computer-macos)<br><sub>needs Node.js, Git, MacTeX</sub> | [Install inside WSL 2](docs/install/en.md#this-computer-windows)<br><sub>needs WSL 2, then Node.js, Git, Python 3, TeX Live in it</sub> | [Install](docs/install/en.md#this-computer-linux)<br><sub>needs Node.js, Git, Python 3, TeX Live</sub> | [Install](docs/install/en.md#vps-by-hand)<br><sub>needs Node.js, Git, Python 3, TeX Live</sub> |
+
+Which one: on a Mac, **Apple menu → About This Mac** shows the chip (*Apple M…* is Apple Silicon); on Windows, **Settings → System → About → System type** says *x64-based processor* or *ARM-based processor*; on Linux, `uname -m` prints `x86_64` or `aarch64`.
+
+A coding agent can do the install instead: the prompt is at the top of [2. A server on this computer](docs/install/en.md#this-computer) and [3. A server on a VPS](docs/install/en.md#vps).
+<!-- /install-table -->
 
 **Start with the install guide: [docs/install/en.md](docs/install/en.md)** (also in [简体中文](docs/install/zh.md), [繁體中文](docs/install/zh-Hant.md), [日本語](docs/install/ja.md), [Français](docs/install/fr.md), [Deutsch](docs/install/de.md) and [Русский](docs/install/ru.md)). It covers the app, a server on your computer, a server on a VPS and updating, each with a coding agent first and by hand after.
 
@@ -214,7 +225,7 @@ On Windows, WSL starts the service when the distribution starts. [INSTALL_AGENT.
 
 ### The desktop app
 
-One app, **WebAiTeX**, for every server: macOS (Apple Silicon and Intel), Windows (x64 and arm64) and Linux (x86_64 and aarch64), downloaded from [the latest GitHub Release](https://github.com/kirbyr2/webaitex/releases/latest) as described in the [install guide](docs/install/en.md#app). Each release that changes `electron/` carries six files, built by GitHub Actions (`.github/workflows/desktop.yml`), and its release notes have a **Desktop app** section with one download link per platform. Nothing is typed to install the app: download the file with the browser and:
+One app, **WebAiTeX**, for every server: macOS (Apple Silicon and Intel), Windows (x64 and arm64) and Linux (x86_64 and aarch64), downloaded from [the latest GitHub Release](https://github.com/kirbyr2/webaitex/releases/latest) as described in the [install guide](docs/install/en.md#app). Each release that changes `electron/` carries six files, built by GitHub Actions (`.github/workflows/desktop.yml`). Every release's notes open with the install table, whose links download the files of the desktop version that release requires (`scripts/releasenotes.mjs`), and a release that builds the app adds a **Desktop app** section on what to do with each file. Nothing is typed to install the app: download the file with the browser and:
 
 | File | What to do with it |
 | --- | --- |
@@ -593,18 +604,33 @@ WEBAITEX_SERVICE_NAME=webaitex-dev WEBAITEX_CONFIG_DIR=~/.cache/wtx-dev scripts/
 WEBAITEX_SERVICE_NAME=webaitex-dev scripts/service.sh uninstall
 ```
 
+The README's animations (`docs/demo/*.gif`, ignored on `main`) are kept on the orphan branch `demo`, in a single commit that each new recording replaces, so the branch never holds more than the current four. To record them and replace that commit:
+
+```sh
+npm run build && npm run demo-gifs             # into docs/demo/ (scripts/demo-gifs.mjs)
+git worktree add /tmp/webaitex-demo demo       # the demo branch, beside this checkout
+cp docs/demo/*.gif /tmp/webaitex-demo/
+git -C /tmp/webaitex-demo add -A && git -C /tmp/webaitex-demo commit --amend -m "Demo animations"
+git push --force origin demo
+git worktree remove /tmp/webaitex-demo
+```
+
+`main` is never rewritten (installed servers update with `git pull --ff-only`); the desktop workflow builds `v*` tags only.
+
 Release checklist:
 
 1. Bump `version` in the root `package.json` (and `package-lock.json`).
 2. When something under `electron/` other than `electron/test/` changed since the last release, set `electron/package.json` (and `electron/package-lock.json`) to the new server version; otherwise leave it. `npm test` fails when `electron/` changed and the desktop version is not the server version.
-3. Nothing else declares desktop compatibility: the server requires exactly the desktop version in its `electron/package.json`. `npm test` also fails when that version is greater than the server version. When step 2 changed the desktop version, the release's GitHub Actions run builds the four app files; say in the release notes that the app must be updated. Before tagging, `gh workflow run desktop.yml -f ref=<branch>` makes a trial build of the four files from a branch (kept as workflow artifacts for 3 days, no release).
-4. `npm run sync-shared` after changing `shared/links.js`, then `npm test` and `npm run build`.
+3. Nothing else declares desktop compatibility: the server requires exactly the desktop version in its `electron/package.json`. `npm test` also fails when that version is greater than the server version. When step 2 changed the desktop version, the release's GitHub Actions run builds the six app files; say in the release notes that the app must be updated. Before tagging, `gh workflow run desktop.yml -f ref=<branch>` makes a trial build of the six files from a branch (kept as workflow artifacts for 3 days, no release).
+4. `npm run sync-shared` after changing `shared/links.js`; `node scripts/releasenotes.mjs docs` after changing the desktop version (the download links in Installation and the install guides); then `npm test` and `npm run build`.
 5. Commit the release as one commit, tag it `v<server version>` (`git tag -a v0.2.8 -m "Release 0.2.8"`), and push the commit and the tag together: `git push origin main --tags`.
 
 Code layout:
 
 - `bin/webaitex.js`: the command-line entry point.
 - `scripts/install.sh`, `scripts/service.sh`: the installer and the systemd/launchd service management.
+- `scripts/releasenotes.mjs`: the release notes of every GitHub Release, and the install table of README and the install guides.
+- `scripts/demo-gifs.mjs`: the README's animations.
 - `test/`: automated tests (`npm test`).
 - `electron/`: the desktop app (a separate npm project): `src/shared/` (the app, saved servers, running a server, menus, languages, window and security policy, preload), `src/pages/` (the server list and Set Up a Server), `scripts/` (packaging, icons, the Windows installer).
 - `INSTALL_AGENT.md`: installation, update and verification steps for coding agents.
@@ -620,9 +646,9 @@ Code layout:
 
 WebAiTeX is written and maintained by [kirbyr2](https://github.com/kirbyr2). Questions, bug reports and suggestions are welcome as [GitHub issues](https://github.com/kirbyr2/webaitex/issues).
 
-WebAiTeX was developed with the help of [Claude Code](https://claude.com/claude-code), Anthropic's agentic coding tool.
+Thanks to Claude, which wrote all of WebAiTeX's code with [Claude Code](https://claude.com/claude-code), Anthropic's agentic coding tool, and to [Oracle Cloud](https://www.oracle.com/cloud/), which provides the development machine.
 
-OpenAI, Codex, Claude and Claude Code are trademarks of their respective owners. WebAiTeX is an independent project and is not affiliated with or endorsed by OpenAI or Anthropic. The small agent marks in the interface only show which tool wrote a reply, and they are not covered by the MIT license.
+OpenAI, Codex, Claude, Claude Code, Google and Antigravity are trademarks of their respective owners. WebAiTeX is an independent project and is not affiliated with or endorsed by OpenAI, Anthropic or Google. The small agent marks in the interface only show which tool wrote a reply, and they are not covered by the MIT license.
 
 ## License
 

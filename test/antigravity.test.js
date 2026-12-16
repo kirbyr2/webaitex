@@ -190,3 +190,35 @@ test('release checks read the manifest of this platform', async () => {
   assert.equal(st.update, true);
   assert.equal(st.command, 'agy update');
 });
+
+test('history after each turn (update36): the conversation is read fresh, never from a process that loaded it before, so every reply stays; reads at the same time share one load', async () => {
+  const s = open();
+  let done = collect(s, (ev) => ev.type === 'turn_completed');
+  await s.send([{ type: 'text', text: 'ONE' }]);
+  const id = (await done).find((e) => e.type === 'session').sessionId;
+  const replies = async () => (await agy.readSession(id, repo)).messages.filter((m) => m.role === 'assistant').map((m) => m.items.filter((i) => i.kind === 'assistant').map((i) => i.text).join(''));
+  assert.deepEqual(await replies(), ['Antigravity reply to: ONE']);
+  done = collect(s, (ev) => ev.type === 'turn_completed');
+  await s.send([{ type: 'text', text: 'TWO' }]);
+  await done;
+  assert.deepEqual(await replies(), ['Antigravity reply to: ONE', 'Antigravity reply to: TWO']);
+  done = collect(s, (ev) => ev.type === 'turn_completed');
+  await s.send([{ type: 'text', text: 'THREE' }]);
+  await done;
+  assert.deepEqual(await replies(), ['Antigravity reply to: ONE', 'Antigravity reply to: TWO', 'Antigravity reply to: THREE']);
+  // Two reads in flight together: one load.
+  const loads = path.join(tmp, 'loads.json');
+  process.env.FAKE_AGY_LOADS = loads;
+  try {
+    const [a, b] = await Promise.all([agy.readSession(id, repo), agy.readSession(id, repo)]);
+    assert.equal(a, b);
+    const n = JSON.parse(fs.readFileSync(loads, 'utf8'));
+    assert.equal(Object.values(n).reduce((x, y) => x + y, 0), 1, JSON.stringify(n));
+  } finally { delete process.env.FAKE_AGY_LOADS; }
+  // A conversation started after the list was first read is listed.
+  const t = open();
+  done = collect(t, (ev) => ev.type === 'turn_completed');
+  await t.send([{ type: 'text', text: 'Later one' }]);
+  const later = (await done).find((e) => e.type === 'session').sessionId;
+  assert.ok((await agy.listSessions(repo)).sessions.some((x) => x.id === later));
+});

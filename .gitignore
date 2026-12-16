@@ -34,3 +34,7 @@ generated_images/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# The README's animations: recorded into docs/demo/ by scripts/demo-gifs.mjs and
+# kept on the orphan branch demo (one commit, replaced at each recording), never on main
+docs/demo/

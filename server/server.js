@@ -1618,6 +1618,9 @@ route('POST', '/api/agents/send', async ({ body, session, req }) => {
       agent: body.agent, repo, sessionId: body.sessionId || null, pendingKey: typeof body.pendingKey === 'string' ? body.pendingKey : null, paper: body.paper || null, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId,
       onStart: taskRounds({ repo, directoryOnly, paper: body.paper, agent: body.agent, sessionId: body.sessionId, ctx }),
     });
+    // The agent took it: the draft leaves the saved drafts here, as a queued one does, so leaving the
+    // project before the page releases it can't bring its Notes back (update36).
+    releaseSent(repo, directoryOnly, body.draftId);
     return { sessionId: r.sessionId, tempKey: r.tempKey, task: r.task, details: { ...r.details, images: msg.imageCount } };
   } finally { msg.release(); }
 });
@@ -1680,7 +1683,9 @@ route('POST', '/api/agents/steer', async ({ body, session, req }) => {
   const key = `${body.agent}:${body.sessionId}`;
   queues.setStatus(key, clientId, 'steering');
   try {
-    return await agents.steer({ agent: body.agent, sessionId: body.sessionId, parts: msg.parts, clientId });
+    const r = await agents.steer({ agent: body.agent, sessionId: body.sessionId, parts: msg.parts, clientId });
+    releaseSent(dir, directoryOnly, body.draftId);
+    return r;
   } catch (e) {
     queues.setStatus(key, clientId, 'steerFailed', e.message);
     throw new HttpError(409, e.message);
@@ -1842,6 +1847,12 @@ function queueSettings(conv) {
   const ws = readWorkspace(localDir(conv.repo, conv.directoryOnly)) || {};
   const defaults = (loadConfig().agentDefaults || {})[conv.agent] || {};
   return conversationSettings(ws.agentSettings, `${conv.agent}:${conv.sessionId || 'new'}`, !conv.sessionId, defaults);
+}
+/** A draft handed to the agent outside the queue: out of the saved drafts, and on the sent list (update36). */
+function releaseSent(dir, directoryOnly, draftId) {
+  if (!draftId) return;
+  try { releaseSavedDraft(localDir(dir, directoryOnly), draftId); } catch (e) { console.error('release draft', e.message); }
+  queues.markSent(dir, draftId);
 }
 async function sendQueued(conv, item) {
   const { repo, directoryOnly, agent } = conv;

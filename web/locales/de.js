@@ -2046,4 +2046,11 @@ export default {
   "The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.": "Je voller es ist, desto mehr Tokens verbraucht jede neue Nachricht: Nutzungslimits sind schneller erreicht und Antworten werden langsamer. Nahe am Limit komprimiert {a} von selbst, zu einem Zeitpunkt, den Sie nicht wählen.",
   "Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.": "Jetzt komprimieren: {a} ersetzt den früheren Teil seines Kontexts durch eine Zusammenfassung. Hier bleibt alles sichtbar, aber danach kennt {a} den früheren Teil nur noch als diese Zusammenfassung, sodass Details verloren gehen können. Ein guter Zeitpunkt ist zwischen zwei Aufgaben.",
   "Remind me at X%: hides this reminder until the conversation passes X%.": "Erinnern bei X %: blendet diese Erinnerung aus, bis das Gespräch X % überschreitet.",
+  "Acts on the document area only; the chat has its own tools.": "Wirkt nur im Dokumentbereich; der Chat hat eigene Werkzeuge.",
+  "Pointer (chat): read and select text in the agent’s replies; the Note gestures keep working. Separate from the document area’s tools.": "Zeiger (Chat): in den Antworten des Agenten lesen und Text auswählen; die Notiz-Gesten funktionieren weiter. Getrennt von den Werkzeugen des Dokumentbereichs.",
+  "Text Note (chat): drag over a reply to quote it, click to mark a point. Separate from the document area’s tools.": "Text-Notiz (Chat): über eine Antwort ziehen, um sie zu zitieren, klicken markiert eine Stelle. Getrennt von den Werkzeugen des Dokumentbereichs.",
+  "Rectangle Note (chat): drag a box over a reply to quote the text inside it, click to mark a point. Separate from the document area’s tools.": "Rechteck-Notiz (Chat): einen Rahmen über eine Antwort ziehen, um den Text darin zu zitieren, klicken markiert eine Stelle. Getrennt von den Werkzeugen des Dokumentbereichs.",
+  "Chat tool: {t}": "Chat-Werkzeug: {t}",
+  "Chat tool": "Chat-Werkzeug",
+  "Click: choose the chat’s tool": "Klick: Werkzeug des Chats wählen",
 };

@@ -325,10 +325,17 @@ const PROBE_DIR = path.join(CONFIG_DIR, 'antigravity');
 const PROBE_FILE = path.join(PROBE_DIR, 'probe.json');
 const MODELS_FILE = path.join(PROBE_DIR, 'models.json');
 
+/** A reader process asks nothing of the user: refuse any request. */
+function refuseRequests(c) {
+  c.on('request', (m) => {
+    if (m.method === 'session/request_permission') c.respond(m.id, { outcome: { outcome: 'cancelled' } });
+    else c.respondError(m.id, `WebAiTeX does not support ${m.method}`);
+  });
+}
+
 class AcpShared {
   constructor() {
     this.conn = null;
-    this.loads = new Map(); // sessionId -> { transcript }
     this.cwds = new Map(); // sessionId -> cwd (from the lists)
     this.models = { models: [], fetchedAt: 0, error: null, modes: [], nativeDefaults: null };
     try { const m = JSON.parse(fs.readFileSync(MODELS_FILE, 'utf8')); if (m && Array.isArray(m.models)) this.models = { ...this.models, ...m, error: null }; } catch { /* none yet */ }
@@ -338,17 +345,7 @@ class AcpShared {
     if (this.conn && (this.conn.ready || this.conn.proc)) return this.conn;
     fs.mkdirSync(PROBE_DIR, { recursive: true, mode: 0o700 });
     const c = new AcpConnection({ cwd: PROBE_DIR });
-    c.on('notification', (m) => {
-      if (m.method !== 'session/update') return;
-      const p = m.params || {};
-      const l = this.loads.get(p.sessionId);
-      if (l) l.transcript.add(p.update);
-    });
-    // The shared process asks nothing of the user: refuse any request.
-    c.on('request', (m) => {
-      if (m.method === 'session/request_permission') c.respond(m.id, { outcome: { outcome: 'cancelled' } });
-      else c.respondError(m.id, `WebAiTeX does not support ${m.method}`);
-    });
+    refuseRequests(c);
     c.on('exit', () => { if (this.conn === c) this.conn = null; });
     this.conn = c;
     return c;
@@ -356,9 +353,41 @@ class AcpShared {
 
   async stop() { const c = this.conn; this.conn = null; if (c) await c.stop(); }
 
-  async list(repo) {
-    const c = this.connection();
-    await c.start();
+  /**
+   * Run fn(connection) in a fresh `agy acp` process, stopped afterwards
+   * (update36): a long-lived process answers from what it loaded before.
+   */
+  async fresh(fn, onUpdate = null) {
+    fs.mkdirSync(PROBE_DIR, { recursive: true, mode: 0o700 });
+    const c = new AcpConnection({ cwd: PROBE_DIR });
+    if (onUpdate) c.on('notification', (m) => { if (m.method === 'session/update') onUpdate(m.params || {}); });
+    refuseRequests(c);
+    try {
+      await c.start();
+      return await fn(c);
+    } finally {
+      await c.stop();
+    }
+  }
+
+  /**
+   * The conversations (of a repository): in a fresh process too, like
+   * read(), so conversations started or continued since (by WebAiTeX's live
+   * processes or `agy` in a terminal) are listed; lists of the same scope in
+   * flight together share one process.
+   */
+  list(repo) {
+    this.listing = this.listing || new Map();
+    const key = repo || '';
+    if (this.listing.has(key)) return this.listing.get(key);
+    const run = this.fresh((c) => this.listIn(c, repo));
+    this.listing.set(key, run);
+    const clear = () => { if (this.listing.get(key) === run) this.listing.delete(key); };
+    run.then(clear, clear);
+    return run;
+  }
+
+  async listIn(c, repo) {
     if (!c.can('list')) return { sessions: [], error: 'This Antigravity CLI cannot list its conversations; update it with agy update' };
     const cwds = repo ? [repo] : [null];
     if (repo) { try { const real = fs.realpathSync(repo); if (real !== repo) cwds.push(real); } catch { /* keep */ } }
@@ -386,25 +415,29 @@ class AcpShared {
     return { sessions };
   }
 
-  /** A conversation's history: session/load replays it here; the session is closed again afterwards. */
+  /**
+   * A conversation's history: session/load replays it, in a fresh `agy acp`
+   * process (start, load, close, stop) each time (update36). Antigravity keeps
+   * a conversation in memory once a process has loaded it, and a later load
+   * in the same process replays that first copy, even after session/close
+   * (agy 2026-12-15): a long-lived reader would never see later turns, from
+   * WebAiTeX's live processes or `agy` in a terminal. A fresh process starts
+   * in about 0.15 s. Reads of the same conversation in flight together share
+   * one load.
+   */
   async read(id, cwd) {
     if (this.reading && this.reading.has(id)) return this.reading.get(id);
     this.reading = this.reading || new Map();
     const run = (async () => {
-      const c = this.connection();
-      await c.start();
-      if (!c.can('load')) throw new Error('This Antigravity CLI cannot load conversations; update it with agy update');
       let dir = cwd || this.cwds.get(id) || null;
       if (!dir) { await this.list(null).catch(() => {}); dir = this.cwds.get(id) || PROBE_DIR; }
-      const entry = { transcript: new Transcript() };
-      this.loads.set(id, entry);
-      try {
+      const transcript = new Transcript();
+      await this.fresh(async (c) => {
+        if (!c.can('load')) throw new Error('This Antigravity CLI cannot load conversations; update it with agy update');
         await c.request('session/load', { sessionId: id, cwd: dir, mcpServers: [] }, { timeoutMs: 120_000 });
-      } finally {
-        this.loads.delete(id);
-        if (c.can('close')) c.request('session/close', { sessionId: id }).catch(() => {});
-      }
-      return { messages: entry.transcript.result(), cwd: dir, goal: null };
+        if (c.can('close')) await c.request('session/close', { sessionId: id }, { timeoutMs: 5000 }).catch(() => {});
+      }, (p) => { if (p.sessionId === id) transcript.add(p.update); });
+      return { messages: transcript.result(), cwd: dir, goal: null };
     })();
     this.reading.set(id, run);
     try { return await run; } finally { this.reading.delete(id); }

@@ -104,7 +104,7 @@ const NEAR_TOP_PX = 300;
  * search result has taken the view away from it; it goes away back at the
  * bottom or on a send, and starts collapsed again the next time. Desktop only.
  */
-export function ChatHistory({ agent, chatId, listRef, version, children, onCopy, paging = null }) {
+export function ChatHistory({ agent, chatId, listRef, version, children, onCopy, paging = null, toolClass = '' }) {
   const atBottom = useRef(true);
   const programmatic = useRef(false);
   const [down, setDown] = useState(false);
@@ -371,7 +371,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   return (
     <div class={`messages-wrap agent-${agent}`} data-agent={agent}>
       {find && paging && <ChatFind listRef={listRef} focusAt={find} version={version} search={paging.search} goTo={paging.goTo} onPicked={searchPicked} onClose={() => setFind(null)} />}
-      <div class="messages" ref={listRef} onCopy={onCopy} onScroll={onScroll} onWheel={onWheel} onTouchMove={markIntent} onPointerDown={(e) => { if (e.target === e.currentTarget) markIntent(); /* the scroll bar */ }}
+      <div class={`messages${toolClass ? ` ${toolClass}` : ''}`} ref={listRef} onCopy={onCopy} onScroll={onScroll} onWheel={onWheel} onTouchMove={markIntent} onPointerDown={(e) => { if (e.target === e.currentTarget) markIntent(); /* the scroll bar */ }}
         onKeyDown={(e) => { if (/^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(e.key)) markIntent(); }}>
         {paging && paging.start > 0 && (
           <div class="history-edge top" data-history-edge="top">

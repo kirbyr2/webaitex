@@ -165,8 +165,11 @@
   /* Antigravity (update33): a gradient from its logo, blue → violet → red (white text at least 4.5:1 on every stop); solid violet where a gradient would smudge. */
   --agy: #7b4fd6;
   --agy-fill: linear-gradient(90deg, #2a6be8, #7b4fd6, #c8403a);
-  --agy-hover: linear-gradient(90deg, #2259c9, #6339b8, #ad3530);
-  --agy-arrow: linear-gradient(135deg, #2a6be8, #7b4fd6, #c8403a);
+  /* Buttons (update36): calmer, blue → violet without the red; the small marks keep --agy-fill. */
+  --agy-btn: linear-gradient(90deg, #2a6be8, #7b4fd6);
+  --agy-btn-hover: linear-gradient(90deg, #2259c9, #6339b8);
+  --agy-btn-shade: rgba(0, 0, 0, .16);
+  --agy-arrow: linear-gradient(135deg, #2a6be8, #7b4fd6);
   --c-shield-btn-plan-on-text: #8a5a00;
   --c-speed-mark-off-text: #9aa1ac;
   --c-effort-slider-effort-thumb-shadow: rgba(26, 95, 240, .3);
@@ -409,8 +412,10 @@
   --claude-dark: #b8652c;
   --agy: #a98bf2;
   --agy-fill: linear-gradient(90deg, #306fe9, #865dd9, #cb4a45);
-  --agy-hover: linear-gradient(90deg, #3d78ea, #8d67dc, #ce5651);
-  --agy-arrow: linear-gradient(135deg, #306fe9, #865dd9, #cb4a45);
+  --agy-btn: linear-gradient(90deg, #306fe9, #865dd9);
+  --agy-btn-hover: linear-gradient(90deg, #2a62d4, #7650c9);
+  --agy-btn-shade: rgba(0, 0, 0, .18);
+  --agy-arrow: linear-gradient(135deg, #306fe9, #865dd9);
   --c-shield-btn-plan-on-text: #f3d395;
   --c-speed-mark-off-text: #a6acb5;
   --c-effort-slider-effort-thumb-shadow: rgba(108, 156, 246, .4);
@@ -1337,9 +1342,14 @@ code, pre { font-family: var(--mono); }
 .split-btn.send-claude .btn.primary { background: var(--claude-fill); border-color: var(--claude); color: var(--c-button-on-text); }
 .split-btn.send-claude .btn.primary:hover:not(:disabled) { background: var(--claude-dark); }
 .split-btn.send-codex .btn.primary { background: var(--codex-fill); border-color: var(--codex); color: var(--c-button-on-text); }
-/* Antigravity: the gradient as the fill (a border can't take it: transparent); disabled fades like the others'. */
-.split-btn.send-antigravity .btn.primary { background: var(--agy-fill) border-box; border-color: transparent; color: var(--c-button-on-text); }
-.split-btn.send-antigravity .btn.primary:hover:not(:disabled) { background: var(--agy-hover) border-box; }
+/* Antigravity (update36): one gradient across the whole split button, painted on the button itself, so
+   Send and the arrow run on without a jump at the seam; a hovered half is shaded over it (the colours
+   still line up), a disabled one faded over it. The arrow keeps its divider line. */
+.split-btn.send-antigravity { background: var(--agy-btn); border-radius: 7px; }
+.split-btn.send-antigravity .btn.primary { background: transparent; border-color: transparent; color: var(--c-button-on-text); }
+.split-btn.send-antigravity .btn.primary.arrow { border-left-color: var(--c-split-btn-arrow-line); }
+.split-btn.send-antigravity .btn.primary:hover:not(:disabled) { background: var(--agy-btn-shade); }
+.split-btn.send-antigravity .btn.primary:disabled { opacity: 1; background: color-mix(in srgb, var(--bg) 50%, transparent); color: color-mix(in srgb, var(--c-button-on-text) 70%, transparent); }
 .split-btn .arrow { color: var(--c-button-on-text); }
 
 /* ---- Notes ---- */
@@ -1383,6 +1393,21 @@ code, pre { font-family: var(--mono); }
 .agent-panel .composer-row .btn.danger, .agent-panel .composer-row .btw-btn { padding-top: 4px; padding-bottom: 4px; }
 .agent-panel .composer-row > .model-picker { overflow: hidden; flex: 1000 1 0; min-width: 0; }
 .agent-panel .composer-row .model-btn { max-width: 100%; }
+/* The chat's own tool (update36): one small icon after the model selector, which gives way first. */
+.agent-panel .composer-row > .chat-tool { flex: none; }
+.chat-tool-btn { position: relative; padding: 4px 5px; color: var(--muted); }
+.chat-tool-btn.on { color: var(--accent); }
+.chat-tool-pin { position: absolute; left: 0; top: 0; width: 11px; height: 11px; display: grid; place-items: center; border-radius: 50%; background: var(--bg); color: var(--accent); border: 1px solid var(--accent); }
+.chat-tool-menu { padding: 4px; }
+.chat-tool-row { display: flex; align-items: center; gap: 2px; }
+.chat-tool-item { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.chat-tool-item.sel { font-weight: 600; }
+.chat-tool-row > .tool-pin { position: static; flex: none; margin-right: 4px; }
+.chat-tool-row:hover > .tool-pin, .chat-tool-row.is-pinned > .tool-pin { display: inline-grid; }
+/* The document's cursors for the chat's Note tools, over the replies. */
+.messages.chat-tool-text [data-reply-ref] { cursor: text; }
+.messages.chat-tool-rect [data-reply-ref], .messages.chat-tool-rect [data-reply-ref] * { cursor: var(--rect-cursor, crosshair); }
+.messages.chat-tool-rect [data-reply-ref] :is(a, button) { cursor: pointer; }
 
 /* ===== Sidebar toolbar: one row, horizontal scroll only on overflow ===== */
 .activity-bar { position: relative; align-items: center; flex-wrap: nowrap; min-width: 0; }
@@ -2520,8 +2545,8 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .note-send.send-codex:hover:not(:disabled) { background: var(--codex-dark); }
 .note-send.send-claude { background: var(--claude-fill); }
 .note-send.send-claude:hover:not(:disabled) { background: var(--claude-dark); }
-.note-send.send-antigravity { background: var(--agy-fill) border-box; border: 1px solid transparent; }
-.note-send.send-antigravity:hover:not(:disabled) { background: var(--agy-hover) border-box; }
+.note-send.send-antigravity { background: var(--agy-btn) border-box; border: 1px solid transparent; }
+.note-send.send-antigravity:hover:not(:disabled) { background: var(--agy-btn-hover) border-box; }
 .note-send:disabled { background: var(--muted); opacity: .45; cursor: default; }
 /* Preview (update25): a Markdown box's text with a copy button in its corner. */
 .note-quote.with-copy { position: relative; padding-right: 30px; }

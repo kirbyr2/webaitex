@@ -16,7 +16,7 @@ import { resetStateText } from './repostate.js';
 import { t, withLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
-import { newViewPrefs, newTabView, KEY_SET } from './prefs.js';
+import { newViewPrefs, newTabView, KEY_SET, settingsInUse } from './prefs.js';
 import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
@@ -730,6 +730,42 @@ export function toolActionDone(id) {
   if (tab && tab.pinnedTool && (tab.tool || 'normal') !== tab.pinnedTool) updateTab(id, { tool: tab.pinnedTool });
 }
 
+// ---- The chat's own tool (update36): Pointer, Text Note or Rectangle Note
+// on the agent's replies, with its pin, per conversation tab
+// (conversations.tools[agent][sessionId | 'new'], saved with the workspace).
+// Independent of the document tabs' tools; the gesture bindings stay one set.
+const CHAT_TOOLS = ['normal', 'text', 'rect'];
+const chatToolSlot = (sessionId) => sessionId || 'new';
+/** The chat tool of a conversation tab: { tool, pinnedTool } (Pointer, pinned, by default). */
+export function chatTool(s, agent, sessionId) {
+  const x = ((((s.conversations || {}).tools || {})[agent]) || {})[chatToolSlot(sessionId)] || {};
+  return { tool: CHAT_TOOLS.includes(x.tool) ? x.tool : 'normal', pinnedTool: x.pinnedTool === null ? null : CHAT_TOOLS.includes(x.pinnedTool) ? x.pinnedTool : 'normal' };
+}
+function setChatTool(agent, sessionId, patch) {
+  setState((s) => {
+    const c = s.conversations || {};
+    const tools = c.tools || {};
+    const mine = tools[agent] || {};
+    const next = { ...chatTool(s, agent, sessionId), ...patch };
+    // At most the open conversation tabs' worth of entries.
+    const kept = Object.fromEntries(Object.entries({ ...mine, [chatToolSlot(sessionId)]: next }).slice(-(MAX_CONV_TABS + 1)));
+    return { conversations: { ...c, tools: { ...tools, [agent]: kept } } };
+  });
+}
+export function selectChatTool(agent, sessionId, tool) { setChatTool(agent, sessionId, { tool }); }
+/** Select a chat tool and pin it (right-click in the menu); a pinned tool stays pinned. */
+export function pinChatTool(agent, sessionId, tool) { setChatTool(agent, sessionId, { tool, pinnedTool: tool }); }
+/** The pin in the menu: pin that tool, or unpin it when it is pinned. */
+export function togglePinChatTool(agent, sessionId, tool) {
+  const cur = chatTool(getState(), agent, sessionId);
+  setChatTool(agent, sessionId, cur.pinnedTool === tool ? { pinnedTool: null } : { tool, pinnedTool: tool });
+}
+/** One reply Note made with a temporary chat tool: the pinned tool resumes. */
+export function chatToolActionDone(agent, sessionId) {
+  const cur = chatTool(getState(), agent, sessionId);
+  if (cur.pinnedTool && cur.tool !== cur.pinnedTool) setChatTool(agent, sessionId, { tool: cur.pinnedTool });
+}
+
 export function updateTab(id, patch) {
   setState((s) => ({ tabs: s.tabs.map((x) => (x.id === id ? { ...x, ...(typeof patch === 'function' ? patch(x) : patch) } : x)) }));
   rememberPosition(id);
@@ -1176,9 +1212,28 @@ export function openIndependentPreview(rel, { anchor = null, page = null, frac =
 // ---------------------------------------------------------------------------
 // Papers and builds.
 
+// A failed build waits before it says so (update36): its toast shows 3 s
+// later, once, unless another build of that paper starts (or is about to:
+// sources changed with automatic builds) in that time; then the next build
+// decides again. The banner over the PDF, Build Diagnostics and the status
+// update at once, as before.
+export const BUILD_FAIL_TOAST_MS = 3000;
+const failToasts = new Map(); // root -> timer
+const buildComing = (status) => !!status && (status.state === 'building' || (!!status.pending && !!settingsInUse(getState()).autoBuild));
+function dropFailToast(root) { clearTimeout(failToasts.get(root)); failToasts.delete(root); }
+function failToastLater(root, errors) {
+  dropFailToast(root);
+  failToasts.set(root, setTimeout(() => {
+    failToasts.delete(root);
+    if (buildComing((getState().paperStatus || {})[root])) return;
+    toast(t('Build failed with {n} error(s). The last readable PDF stays open.', { n: errors }), 'error');
+  }, BUILD_FAIL_TOAST_MS));
+}
+
 export function applyPaperStatus(root, status) {
   if (!status) return;
   updateIn('paperStatus', root, () => status);
+  if (buildComing(status)) dropFailToast(root);
   // Notes whose code was edited since the PDF they were made on: once the
   // paper is rebuilt, their box goes and they send Code only (0.4.0 §7).
   if (status.version == null) return;
@@ -1234,9 +1289,10 @@ export function handleLive(msg) {
       applyPaperStatus(msg.root, msg.status);
       if (s.repo) texPaperBuilt(s.repo.path, msg.root); // numbers and links follow the new .aux
       updateIn('diagnostics', msg.root, () => msg.diagnostics || []);
+      dropFailToast(msg.root);
       if (!msg.ok) {
         const errors = (msg.diagnostics || []).filter((d) => d.severity === 'error').length;
-        if (errors) toast(t('Build failed with {n} error(s). The last readable PDF stays open.', { n: errors }), 'error');
+        if (errors && !buildComing(msg.status)) failToastLater(msg.root, errors);
       }
       break;
     case 'build-output':
@@ -1701,7 +1757,11 @@ function savedConversations(c) {
   const sel = c && typeof c === 'object' && c[CONV_KEY] && typeof c[CONV_KEY] === 'object' ? c[CONV_KEY] : null;
   const tabs = c && typeof c === 'object' && c.tabs && typeof c.tabs === 'object' ? c.tabs : null;
   const cleanTabs = tabs ? Object.fromEntries(Object.entries(tabs).filter(([, v]) => Array.isArray(v)).map(([a, v]) => [a, [...new Set(v.filter((x) => typeof x === 'string' && x))].slice(0, MAX_CONV_TABS)])) : null;
-  return { ...(sel ? { [CONV_KEY]: sel } : {}), ...(cleanTabs ? { tabs: cleanTabs } : {}) };
+  // The chat tools (update36): a restored conversation tab takes its pinned tool.
+  const tools = c && typeof c === 'object' && c.tools && typeof c.tools === 'object' ? c.tools : null;
+  const cleanTools = tools ? Object.fromEntries(Object.entries(tools).filter(([, v]) => v && typeof v === 'object').map(([a, v]) => [a, Object.fromEntries(Object.entries(v)
+    .filter(([, x]) => x && typeof x === 'object').map(([k, x]) => [k, x.pinnedTool ? { tool: x.pinnedTool, pinnedTool: x.pinnedTool } : { tool: x.tool, pinnedTool: x.pinnedTool ?? null }]))])) : null;
+  return { ...(sel ? { [CONV_KEY]: sel } : {}), ...(cleanTabs ? { tabs: cleanTabs } : {}), ...(cleanTools ? { tools: cleanTools } : {}) };
 }
 
 // ---- Conversation tabs (update28): each agent's opened conversations, in

@@ -192,6 +192,13 @@ export function pointInSelection(root, x, y) {
  *                                  the selection, else an insertion Note
  *   noSpacePaging                — (PDF and DjVu, 0.4.0 §6) Space and Shift+Space
  *                                  never scroll, not even the browser's own
+ *   tool()                       — (the chat, update36) the selected tool,
+ *                                  'text' or 'rect', or null for Pointer: a
+ *                                  plain left drag on accepted content is that
+ *                                  Note, a click on plain text a point Note
+ *                                  (note(e, { inSelection: false })); a click
+ *                                  on a link or button keeps its own action.
+ *                                  Works with the gestures turned off too.
  * }
  */
 export function usePreviewGestures(ref, handlers) {
@@ -207,6 +214,7 @@ export function usePreviewGestures(ref, handlers) {
     const win = winOf(el);
     const wins = win === window ? [window] : [win, window];
     const on = () => gesturesEnabled() && h.current.active();
+    const toolMode = () => (h.current.tool && h.current.active() ? h.current.tool() || null : null);
     const binds = () => gestureBindings('preview');
     const modeForMouse = (btn) => {
       const b = binds();
@@ -267,12 +275,17 @@ export function usePreviewGestures(ref, handlers) {
     // accept(target): only presses on this content start gestures (others keep their own behaviour).
     const accepts = (e) => !h.current.accept || h.current.accept(e.target);
     const down = (e) => {
-      if (!on() || S.down) return;
+      // A new press: the click of an earlier drag is over (that click comes before any press).
+      S.lastMoved = 0;
+      const tool = toolMode();
+      if ((!on() && !tool) || S.down) return;
       if (e.target.closest('.note-popup, .pdf-marker, .md-marker, .pdf-nav, .pdf-return, .link-preview')) return;
       if (!accepts(e)) return;
       let btn = BUTTON[e.button];
       if (isMac && btn === 'left' && e.ctrlKey && !e.metaKey) btn = 'right'; // trackpad / Control-click secondary click
       if (!btn || (btn === 'left' && (e.metaKey || e.ctrlKey))) return; // Cmd/Ctrl-click stays inverse SyncTeX
+      // The gestures turned off: only the selected tool's plain left press.
+      if (!on() && (btn !== 'left' || e.altKey || e.shiftKey)) return;
       if (btn !== 'left' && !usesButton(btn)) return;
       const d = { pointerId: e.pointerId, btn, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: false, mode: null, cancelled: false, anchor: null };
       // On a link the link gestures (click, middle-click, new-tab clicks) win over the
@@ -282,6 +295,16 @@ export function usePreviewGestures(ref, handlers) {
       if (btn === 'left') {
         d.anchor = caretAt(el, e.clientX, e.clientY);
         const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+        // The selected Text Note or Rectangle Note tool (the chat's, update36): a
+        // drag is that Note, with no native selection or link drag. No pointer
+        // capture, so a click still reaches the link or button it is on.
+        if (tool && plain && !e.shiftKey && !heldMode()) {
+          d.keyMode = tool;
+          d.toolPress = true;
+          d.onControl = !!(e.target.closest && e.target.closest('a, button, summary, [role=button], input, textarea, select, label'));
+          e.preventDefault();
+          return;
+        }
         // Shift + left-click: a Note at the click, from the selection as it stood before it.
         d.shiftClick = plain && e.shiftKey && binds().previewMenu.shiftClick && !d.onLink;
         if (d.shiftClick) d.selectionAtDown = pointInSelection(el, e.clientX, e.clientY);
@@ -318,13 +341,15 @@ export function usePreviewGestures(ref, handlers) {
       if (d.btn !== 'left') { e.preventDefault(); e.stopPropagation(); }
       const mode = d.mode;
       const cancelled = d.cancelled;
-      if (d.moved && d.btn !== 'left') S.lastMoved = Date.now();
+      if (d.moved && (d.btn !== 'left' || d.toolPress)) S.lastMoved = Date.now();
       finish();
       if (cancelled) return;
       if (mode === 'text') { h.current.textCommit(); return; }
       if (mode === 'rect') { h.current.rectCommit(d, d.x, d.y); return; }
       if (d.moved) return;
       if (d.btn === 'left') {
+        // A tool's click on plain text marks a point; on a link or button it keeps its own action.
+        if (d.toolPress) { if (!d.onControl) h.current.note(e, { inSelection: false, tool: d.keyMode }); return; }
         if (d.shiftClick) h.current.note(e, { inSelection: !!d.selectionAtDown });
         return;
       }
@@ -360,7 +385,7 @@ export function usePreviewGestures(ref, handlers) {
       if ((btn === 'middle' || btn === 'right') && usesButton(btn)) e.preventDefault();
     };
     // A drag (not a click) that ended on a link does not navigate.
-    const clk = (e) => { if (S.lastMoved && Date.now() - S.lastMoved < 400 && e.target.closest && e.target.closest('a[href]')) { e.preventDefault(); e.stopPropagation(); } };
+    const clk = (e) => { if (S.lastMoved && Date.now() - S.lastMoved < 400 && e.target.closest && e.target.closest('a[href], a.file-ref')) { e.preventDefault(); e.stopPropagation(); } };
 
     const kd = (e) => {
       const k = keyOf(e);

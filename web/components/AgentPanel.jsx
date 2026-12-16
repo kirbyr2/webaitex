@@ -11,6 +11,7 @@ import {
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
   steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState, holdLineState, openContextPanel,
+  chatTool, selectChatTool, pinChatTool, togglePinChatTool, chatToolActionDone,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { clickTip, isMac } from '../prefs.js';
@@ -22,13 +23,13 @@ import { DraftStrip } from './DraftStrip.jsx';
 import { closeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
 import { UserMessage, AssistantMessage, RetryDialog, messageImages, FileRefMarkdown } from './ChatMessages.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
-import { useReplyGestures, ReplyMarkers } from '../replynotes.jsx';
+import { useReplyGestures, useChatToolClass, ReplyMarkers } from '../replynotes.jsx';
 import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
 import { ModelListUpdateCheck } from './Updates.jsx';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
-  IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack } from './icons.jsx';
+  IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack, IconPointer, IconTextCursor, IconRect } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
 import { can } from '../../shared/agentfeatures.js';
 import { registerPromptSend } from '../promptsend.js';
@@ -170,6 +171,62 @@ function Popover({ open, onClose, children, className = '', anchor = 'up', width
   return <><span hidden ref={marker} />{open && position && createPortal(
     <div ref={popup} class={`popover chat-popup ${className}`} style={position}>{children}</div>, document.body
   )}</>;
+}
+
+/** The chat's three tools (update36): what each does on the agent's replies; separate from the document area's. */
+const CHAT_TOOL_LIST = [
+  { id: 'normal', label: () => t('Pointer'), Icon: IconPointer, tip: () => t('Pointer (chat): read and select text in the agent’s replies; the Note gestures keep working. Separate from the document area’s tools.') },
+  { id: 'text', label: () => t('Text Note'), Icon: IconTextCursor, tip: () => t('Text Note (chat): drag over a reply to quote it, click to mark a point. Separate from the document area’s tools.') },
+  { id: 'rect', label: () => t('Rectangle Note'), Icon: IconRect, tip: () => t('Rectangle Note (chat): drag a box over a reply to quote the text inside it, click to mark a point. Separate from the document area’s tools.') },
+];
+
+/**
+ * The chat's own tool (update36): one small icon in the composer's bottom row
+ * showing the current tool (with its pin when pinned); a click opens the three
+ * tools. Choosing one selects it; right-click (Control-click on macOS) or its
+ * pin pins it, as on the document's buttons. Kept per conversation tab.
+ */
+function ChatToolButton({ agent, sessionId }) {
+  const tool = useStore((s) => chatTool(s, agent, sessionId).tool);
+  const pinnedTool = useStore((s) => chatTool(s, agent, sessionId).pinnedTool);
+  const [open, setOpen] = useState(false);
+  const cur = CHAT_TOOL_LIST.find((x) => x.id === tool) || CHAT_TOOL_LIST[0];
+  const pin = (id) => { pinChatTool(agent, sessionId, id); setOpen(false); };
+  // Leaving the conversation tab (or closing the panel): a temporary tool gives way to the pinned one, as a document tab's does.
+  useEffect(() => () => chatToolActionDone(agent, sessionId), [agent, sessionId]);
+  return (
+    <div class="picker chat-tool">
+      <button class={`picker-btn chat-tool-btn ${tool !== 'normal' ? 'on' : ''}`} data-action="chat-tool" data-tool={tool} data-pinned={pinnedTool === tool ? 'true' : undefined}
+        aria-haspopup="menu" aria-expanded={open} aria-label={t('Chat tool: {t}', { t: cur.label() })}
+        {...hint(`${cur.tip()}\n${t('Click: choose the chat’s tool')}`)} onClick={() => setOpen(!open)}>
+        <cur.Icon size={15} />
+        {pinnedTool === tool && <span class="chat-tool-pin" aria-hidden="true"><IconPin size={8} filled /></span>}
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} className="chat-tool-menu" width={230}>
+        <div role="menu" aria-label={t('Chat tool')}>
+          {CHAT_TOOL_LIST.map((x) => {
+            const pinned = pinnedTool === x.id;
+            return (
+              <div key={x.id} class={`chat-tool-row ${pinned ? 'is-pinned' : ''}`}>
+                <button role="menuitemradio" aria-checked={tool === x.id} class={`pop-item chat-tool-item ${tool === x.id ? 'sel' : ''}`} data-tool={x.id} data-pinned={pinned ? 'true' : undefined}
+                  {...hint(`${x.tip()}\n${t('Right-click: select and pin this tool')}`)}
+                  onClick={(e) => { if (isMac && e.ctrlKey) { e.preventDefault(); pin(x.id); return; } selectChatTool(agent, sessionId, x.id); setOpen(false); }}
+                  onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); pin(x.id); }}>
+                  <span class="menu-check">{tool === x.id && <IconCheck size={14} />}</span>
+                  <x.Icon size={15} /><span class="chat-tool-name">{x.label()}</span>
+                </button>
+                <button class={`tool-pin chat-tool-pinbtn ${pinned ? 'on' : ''}`} data-action="pin-chat-tool" data-pin-tool={x.id} aria-pressed={pinned}
+                  title={pinned ? t('Unpin {t}', { t: x.label() }) : t('Pin {t}', { t: x.label() })} aria-label={pinned ? t('Unpin {t}', { t: x.label() }) : t('Pin {t}', { t: x.label() })}
+                  onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); togglePinChatTool(agent, sessionId, x.id); }}>
+                  <IconPin size={10} filled={pinned} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </Popover>
+    </div>
+  );
 }
 
 function ApprovalCard({ agent, sessionId, req }) {
@@ -759,6 +816,7 @@ export function AgentPanel({ agent }) {
   };
   const listRef = useRef();
   useReplyGestures(listRef, agent, sessionId);
+  const toolClass = useChatToolClass(agent, sessionId);
 
   useEffect(() => { if (sessionId && !chat) loadChat(agent, sessionId); }, [agent, sessionId]);
 
@@ -988,7 +1046,7 @@ export function AgentPanel({ agent }) {
           <button class="btn small" onClick={async () => { const r = await api.get('/api/agents/capabilities'); setState({ caps: r.capabilities, agentAuth: r.auth }); }}>{t('Check again')}</button>
         </div>
       )}
-      <ChatHistory agent={agent} chatId={chatKey(agent, sessionId)} listRef={listRef} version={historyVersion} onCopy={copyMathSource} paging={paging}>
+      <ChatHistory agent={agent} chatId={chatKey(agent, sessionId)} listRef={listRef} toolClass={toolClass} version={historyVersion} onCopy={copyMathSource} paging={paging}>
         {chat && chat.loading && <div class="muted small pad">{t('Loading conversation…')}</div>}
         {chat && chat.error && <div class="msg-error">{chat.error}</div>}
         {!sessionId && !(chat && chat.messages && chat.messages.length) && (
@@ -1077,6 +1135,7 @@ export function AgentPanel({ agent }) {
         <div class="composer-row">
           <PermissionsMenu agent={agent} sessionId={sessionId} />
           <ModelSelector agent={agent} sessionId={sessionId} />
+          <ChatToolButton agent={agent} sessionId={sessionId} />
           <span class="spacer" />
           {running && <button class="btn danger" data-action="stop" disabled={!!(chat && chat.stopping)} title={chat && chat.goal && chat.goal.status === 'active' ? t('Stop the whole execution, including the goal’s further turns') : t('Stop the running turn')} onClick={() => stopAgent(agent, sessionId)}><IconStop size={14} /> {chat && chat.stopping ? t('Stopping…') : t('Stop')}</button>}
           {btwMode && (

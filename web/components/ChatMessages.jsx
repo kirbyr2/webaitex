@@ -15,7 +15,7 @@ import { copyMathSource } from '../math.js';
 import { redact } from '../../shared/message.js';
 import { openLightbox } from './Chrome.jsx';
 import { renderMarkdown, codeBlockText, toggleQuoteFold } from '../markdown.js';
-import { fileRefClick } from '../filerefs.js';
+import { fileRefClick, chatLinkDown } from '../filerefs.js';
 import { isMac } from '../prefs.js';
 import { replyBase } from '../replynotes.jsx';
 import { effortLabel } from './AgentPanel.jsx';
@@ -80,6 +80,7 @@ export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, fo
       onClick={(e) => { if (fold(e)) return; if (fileRefClick(e) && onOpen && e.button === 0 && !(isMac ? e.metaKey : e.ctrlKey)) onOpen(); }}
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
       onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref, a.tex-ref, [data-texref]')) e.preventDefault(); }}
+      onPointerDown={chatLinkDown}
       onCopy={copyMathSource}
       dangerouslySetInnerHTML={{ __html: renderMarkdown(text, { roots: [repo, cwd], foldQuotes: true, foldKey: foldKey || text.length + ':' + text.slice(0, 64) }) }} />
   );
@@ -376,6 +377,7 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
       onClick={(e) => { if (!fileRefClick(e)) markdownControls(e); }}
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
       onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref, a.tex-ref, [data-texref]')) e.preventDefault(); }}
+      onPointerDown={chatLinkDown}
       onMouseOver={(e) => { titleControls(e); hoverCopy(e); }}
       onWheel={() => { copyQuiet = true; hideCopy(); }}
       onMouseMove={(e) => {

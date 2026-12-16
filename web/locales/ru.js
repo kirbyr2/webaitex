@@ -2045,4 +2045,11 @@ export default {
   "The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.": "Чем он полнее, тем больше токенов тратит каждое новое сообщение: лимиты использования расходуются быстрее, а ответы становятся медленнее. У предела {a} сжимает беседу сам, в момент, который выбираете не вы.",
   "Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.": "Сжать сейчас: {a} заменяет раннюю часть своего контекста кратким изложением. Здесь всё остаётся видно, но после этого {a} помнит раннюю часть только по этому изложению, поэтому детали могут потеряться. Лучше делать это между задачами.",
   "Remind me at X%: hides this reminder until the conversation passes X%.": "Напомнить при X%: скрывает это напоминание, пока беседа не превысит X%.",
+  "Acts on the document area only; the chat has its own tools.": "Действует только в области документа; у чата свои инструменты.",
+  "Pointer (chat): read and select text in the agent’s replies; the Note gestures keep working. Separate from the document area’s tools.": "Указатель (чат): читать и выделять текст в ответах агента; жесты заметок продолжают работать. Отдельно от инструментов области документа.",
+  "Text Note (chat): drag over a reply to quote it, click to mark a point. Separate from the document area’s tools.": "Текстовая заметка (чат): протяните по ответу, чтобы процитировать его, щёлкните, чтобы отметить место. Отдельно от инструментов области документа.",
+  "Rectangle Note (chat): drag a box over a reply to quote the text inside it, click to mark a point. Separate from the document area’s tools.": "Заметка-прямоугольник (чат): обведите рамкой часть ответа, чтобы процитировать текст внутри, щёлкните, чтобы отметить место. Отдельно от инструментов области документа.",
+  "Chat tool: {t}": "Инструмент чата: {t}",
+  "Chat tool": "Инструмент чата",
+  "Click: choose the chat’s tool": "Щелчок: выбрать инструмент чата",
 };

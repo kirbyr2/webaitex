@@ -1,16 +1,17 @@
 // The desktop app GitHub builds for six platforms and architectures: the
-// workflow, the release notes' sections, the version notice and the install
-// guides agree on the file names and texts (src/shared/releasefiles.js). The
-// app is downloaded, never installed by commands; the only commands are the server's.
+// workflow, the version notice and the install guides agree on the file names
+// and texts (src/shared/releasefiles.js). The app is downloaded, never
+// installed by commands; the only commands are the server's. The release
+// notes are written outside electron/ (scripts/releasenotes.mjs, checked by
+// test/releasenotes.test.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const {
-  PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, downloadUrl, releaseNotesSection, NOTES_HEADING, WHICH_EN, HOWTO_EN,
-  serverUpdateCommand, serverUpdateLines, serverNotesSection, SERVER_HEADING,
+  PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, downloadUrl,
+  serverUpdateCommand, serverUpdateLines,
 } = require('../src/shared/releasefiles');
 const { launcherText, launcherIcon, ensureLauncher, LAUNCHER } = require('../src/shared/linuxlauncher');
 const { installerConfig, parseArgs, builderArgs, INSTALLER_LANGUAGES } = require('../scripts/installer.mjs');
@@ -188,87 +189,6 @@ test('Linux: the app writes its own applications-menu launcher at each start, an
     // The packaged app calls it on Linux at startup.
     assert.match(read('electron/src/shared/app.js'), /process\.platform === 'linux' && app\.isPackaged[\s\S]{0,300}ensureLauncher\(/);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
-});
-
-test('the release notes: Update the server with both commands; the desktop section with six links, the hints and no commands', () => {
-  const srv = serverNotesSection();
-  assert.ok(srv.startsWith(`${SERVER_HEADING}\n`));
-  assert.equal(SERVER_HEADING, '## Update the server');
-  assert.ok(srv.includes('```sh\ncd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh --service\n```'));
-  assert.ok(srv.includes('```sh\ncd ~/.local/share/webaitex && git pull --ff-only && scripts/install.sh\n```'));
-  assert.ok(srv.includes('https://github.com/kirbyr2/webaitex#installation'));
-  // A prompt to copy for an agent, in its own block: the app's update prompt with INSTALL_AGENT.md §9's link.
-  const { AGENT_PROMPT } = require('../src/shared/compat');
-  assert.ok(srv.includes(`\`\`\`text\n${AGENT_PROMPT} (https://github.com/kirbyr2/webaitex/blob/main/INSTALL_AGENT.md#9-update)\n\`\`\``));
-  assert.match(read('INSTALL_AGENT.md'), /^## 9\. Update$/m, 'the anchor #9-update');
-  const sec = releaseNotesSection('0.9.1');
-  assert.ok(sec.startsWith(`${NOTES_HEADING}\n`));
-  assert.equal(NOTES_HEADING, '## Desktop app');
-  const links = sec.match(/^- \[[^\]]+\]\([^)]+\)$/gm);
-  assert.deepEqual(links, PLATFORMS.map((p) => `- [${p.title}](${downloadUrl('0.9.1', p.key)})`));
-  assert.doesNotMatch(sec, /```/, 'no shell or PowerShell block');
-  for (const platform of ['darwin', 'win32', 'linux']) {
-    assert.ok(sec.includes(HOWTO_EN[platform]), platform);
-    if (WHICH_EN[platform]) assert.ok(sec.includes(WHICH_EN[platform]), platform);
-  }
-  assert.equal(WHICH_EN.darwin, null);
-  assert.match(WHICH_EN.win32, /Settings → System → About → System type/);
-  assert.match(WHICH_EN.linux, /uname -m.*x86_64.*aarch64/);
-  assert.match(HOWTO_EN.darwin, /Unzip it, move WebAiTeX\.app to Applications \(or ~\/Applications\).*Open Anyway.*Privacy & Security/);
-  assert.match(HOWTO_EN.win32, /SmartScreen.*More info → Run anyway/);
-  assert.match(HOWTO_EN.linux, /~\/\.local\/share\/webaitex-desktop\/app.*webaitex-desktop/);
-});
-
-/** The workflow's "Attach to the GitHub Release" script, run with gh stubbed; release: null (none yet) or its notes. */
-function runAttach(release) {
-  const wf = read('.github/workflows/desktop.yml');
-  const step = wf.slice(wf.indexOf('- name: Attach to the GitHub Release'));
-  const body = step.slice(step.indexOf('run: |') + 'run: |'.length).split('\n').filter((l) => l.startsWith('          ') || !l.trim()).map((l) => l.slice(10)).join('\n');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-attach-'));
-  try {
-    fs.mkdirSync(path.join(dir, 'electron', 'src', 'shared'), { recursive: true });
-    for (const f of ['releasefiles.js', 'identity.js']) fs.copyFileSync(path.join(root, 'electron', 'src', 'shared', f), path.join(dir, 'electron', 'src', 'shared', f));
-    const log = path.join(dir, 'gh.log');
-    if (release != null) fs.writeFileSync(path.join(dir, 'existing.md'), release);
-    const stubs = [
-      `gh() { echo "gh $*" >> "${log}"; case "$1 $2" in`,
-      `  "release view") if [ ! -f "${dir}/existing.md" ]; then return 1; fi; if [ "$4" = "--json" ]; then cat "${dir}/existing.md"; fi ;;`,
-      `  "release create"|"release edit") for a in "$@"; do if [ "$prev" = "--notes-file" ]; then cp "$a" "${dir}/notes.out"; fi; prev="$a"; done ;;`,
-      `esac; }`,
-      `git() { printf 'Release 0.9.1: things\n\nCo-Authored-By: x\n'; }`,
-    ].join('\n');
-    const r = spawnSync('bash', ['-c', `set -e\n${stubs}\n${body}`], { cwd: dir, env: { ...process.env, VERSION: '0.9.1' }, encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr);
-    const calls = fs.readFileSync(log, 'utf8').trim().split('\n');
-    const notes = fs.existsSync(path.join(dir, 'notes.out')) ? fs.readFileSync(path.join(dir, 'notes.out'), 'utf8') : null;
-    return { calls, notes };
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-}
-
-test('the workflow adds the desktop section to the release notes once: on create, or by an edit when it is missing', { skip: process.platform === 'win32' }, () => {
-  const sec = releaseNotesSection('0.9.1');
-  const created = runAttach(null);
-  assert.ok(created.calls.some((c) => c.startsWith('gh release create v0.9.1 --verify-tag')));
-  assert.ok(created.notes.startsWith('Release 0.9.1: things\n'));
-  assert.ok(created.notes.includes(serverNotesSection()), 'the server section too');
-  assert.ok(created.notes.includes(sec));
-  assert.ok(created.notes.indexOf(SERVER_HEADING) < created.notes.indexOf(NOTES_HEADING));
-  assert.ok(created.calls.at(-1).startsWith('gh release upload v0.9.1 release/'));
-  const edited = runAttach('Release 0.9.1: things');
-  assert.ok(edited.calls.some((c) => c.startsWith('gh release edit v0.9.1 --notes-file')));
-  assert.ok(edited.notes.startsWith('Release 0.9.1: things') && edited.notes.includes(sec));
-  assert.ok(!edited.calls.some((c) => c.startsWith('gh release create')));
-  const again = runAttach(edited.notes);
-  assert.ok(!again.calls.some((c) => /gh release (edit|create)/.test(c)));
-  assert.equal(again.notes, null);
-  assert.equal(edited.notes.split(NOTES_HEADING).length, 2, 'never twice');
-});
-
-test('every release page gets the server section; one without a desktop build names the desktop version it needs', () => {
-  const wf = read('.github/workflows/desktop.yml');
-  const step = wf.slice(wf.indexOf('- name: Create the GitHub Release'), wf.indexOf('  build:'));
-  assert.match(step, /git log -1 --format=%B HEAD > notes\.md\n\s+\{ echo; node -e "process\.stdout\.write\(require\('\.\/electron\/src\/shared\/releasefiles\.js'\)\.serverNotesSection\(\)\)"; \} >> notes\.md/);
-  assert.match(step, /if \[ "\$MODE" = skip \]; then[\s\S]*The desktop app is unchanged: this version needs desktop app \[\$DESKTOP\]\(\$page\)/);
 });
 
 test('the guides: downloads from the release page, no desktop install commands; the server commands stay', () => {

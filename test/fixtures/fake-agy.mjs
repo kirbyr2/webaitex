@@ -11,6 +11,12 @@
 // a while (session/cancel ends it with stopReason cancelled); a prompt during
 // a turn joins it (steering): the turn then also answers it, and both prompts
 // end together. Every launch and every line read go to $FAKE_AGY_LOG.
+// Like the real CLI (found with agy 2026-12-15, update36), a process keeps a
+// conversation in memory once it has loaded, resumed or created it: a later
+// session/load in the same process replays that copy, even after
+// session/close, and misses what other processes added since; a fresh
+// process reads the stored conversation. $FAKE_AGY_LOADS counts loads per
+// process (a JSON file { pid: n }).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,6 +38,8 @@ fs.mkdirSync(DIR, { recursive: true });
 const file = (id) => path.join(DIR, `${id}.json`);
 const readS = (id) => { try { return JSON.parse(fs.readFileSync(file(id), 'utf8')); } catch { return null; } };
 const saveS = (s) => fs.writeFileSync(file(s.id), JSON.stringify(s));
+const memory = new Map(); // id -> the conversation as this process first read it (kept after session/close)
+const recall = (id) => { if (!memory.has(id)) { const s = readS(id); if (!s) return null; memory.set(id, s); } return memory.get(id); };
 const out = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 const result = (id, r) => out({ jsonrpc: '2.0', id, result: r });
 const error = (id, code, message) => out({ jsonrpc: '2.0', id, error: { code, message } });
@@ -98,16 +106,23 @@ const handlers = {
     if (process.env.FAKE_AGY_SIGNED_OUT) throw Object.assign(new Error('Authentication required'), { code: -32000 });
     const s = { id: `agy-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, cwd, title: null, updatedAt: new Date().toISOString(), updates: [] };
     saveS(s);
+    memory.set(s.id, s);
     return { sessionId: s.id, ...opened(open(s)) };
   },
   'session/load': async ({ sessionId }) => {
-    const s = readS(sessionId);
+    const s = recall(sessionId);
+    if (process.env.FAKE_AGY_LOADS) {
+      let n = {};
+      try { n = JSON.parse(fs.readFileSync(process.env.FAKE_AGY_LOADS, 'utf8')); } catch { /* first */ }
+      n[process.pid] = (n[process.pid] || 0) + 1;
+      fs.writeFileSync(process.env.FAKE_AGY_LOADS, JSON.stringify(n));
+    }
     if (!s) throw Object.assign(new Error(`Session not found: ${sessionId}`), { code: -32002 });
     for (const u of s.updates) update(s, u, false);
     return opened(open(s));
   },
   'session/resume': ({ sessionId }) => {
-    const s = readS(sessionId);
+    const s = recall(sessionId);
     if (!s) throw Object.assign(new Error(`Session not found: ${sessionId}`), { code: -32002 });
     return opened(open(s));
   },

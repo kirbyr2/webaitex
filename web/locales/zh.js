@@ -2046,4 +2046,11 @@ export default {
   "The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.": "占用越多，每条新消息消耗的 token 就越多，用量上限会更快用完，回复也会变慢。接近上限时，{a} 会自行压缩，时机不由你决定。",
   "Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.": "立即压缩：{a} 用一份摘要替换其上下文中较早的部分。这里的所有内容仍然可见，但此后 {a} 只通过这份摘要记得较早的部分，细节可能丢失。适合在两个任务之间进行。",
   "Remind me at X%: hides this reminder until the conversation passes X%.": "用量达到 X% 时提醒：在对话超过 X% 之前隐藏此提醒。",
+  "Acts on the document area only; the chat has its own tools.": "只作用于文档区域；聊天有自己的工具。",
+  "Pointer (chat): read and select text in the agent’s replies; the Note gestures keep working. Separate from the document area’s tools.": "指针（聊天）：在智能体的回复中阅读和选择文本；Note 手势照常可用。与文档区域的工具相互独立。",
+  "Text Note (chat): drag over a reply to quote it, click to mark a point. Separate from the document area’s tools.": "文本 Note（聊天）：在回复上拖动以引用，点击标记一个位置。与文档区域的工具相互独立。",
+  "Rectangle Note (chat): drag a box over a reply to quote the text inside it, click to mark a point. Separate from the document area’s tools.": "矩形 Note（聊天）：在回复上拖出一个框以引用框内文本，点击标记一个位置。与文档区域的工具相互独立。",
+  "Chat tool: {t}": "聊天工具：{t}",
+  "Chat tool": "聊天工具",
+  "Click: choose the chat’s tool": "点击：选择聊天的工具",
 };

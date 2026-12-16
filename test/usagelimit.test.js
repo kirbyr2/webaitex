@@ -286,11 +286,12 @@ function startServer(cfg, env) {
 
 const uuidOf = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
 /** A workspace with drafts holding these texts: their ids. */
-function drafts(texts) {
+/** A draft store; `from` numbers its ids (drafts already sent never come back, so a second store needs new ones). */
+function drafts(texts, from = 0) {
   const store = { v: 2, order: [], active: null, drafts: {}, elements: {} };
   const ids = texts.map((text, i) => {
-    const id = uuidOf(100 + i);
-    const el = uuidOf(200 + i);
+    const id = uuidOf(100 + from + i);
+    const el = uuidOf(200 + from + i);
     store.order.push(id);
     store.drafts[id] = { members: [{ uuid: el, type: 'prompt' }] };
     store.elements[el] = { type: 'prompt', text };
@@ -425,7 +426,7 @@ test('server: the normal queue while the agent replies still works, and Reset dr
   await ctx.idle();
   // A held queue: Reset names it, then drops it.
   ctx.setLimits([{ limit: 'before', resetsAt: nowSec() + 7200 }]);
-  const { store: s2, ids: more } = drafts(['held one', 'held two']);
+  const { store: s2, ids: more } = drafts(['held one', 'held two'], 50);
   await fetch(`${ctx.base}/api/repo/workspace`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: ctx.base }, body: JSON.stringify({ repo: ctx.repo, workspace: { draftStore: s2 } }) });
   await ctx.post('/api/agents/send', { agent: 'claude', repo: ctx.repo, sessionId: ctx.sessionId, draftId: more[0], settings: {}, clientTaskId: 'task-d' });
   await until(async () => { const c = await ctx.conv(); return c && c.hold; }, 10000, 'a hold');

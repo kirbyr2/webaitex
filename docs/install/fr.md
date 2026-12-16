@@ -2,7 +2,22 @@
 
 [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
-WebAiTeX se compose de deux parties : l’**app de bureau**, que vous téléchargez, et un **serveur**, qui fait le travail (compilations, agents, terminal). Le serveur peut tourner sur votre ordinateur, sur un VPS, ou les deux ; l’app garde une liste de serveurs et ouvre chacun dans ses propres fenêtres. Un navigateur fonctionne aussi avec un serveur.
+<!-- install-table: written by scripts/releasenotes.mjs docs -->
+WebAiTeX a deux parties, et vous installez les deux. L’**app de bureau** est la fenêtre dans laquelle vous travaillez. Le **serveur** compile l’article et fait tourner les agents et le terminal.
+
+Le serveur tourne soit sur l’ordinateur de l’app, qui le démarre et l’arrête, soit sur un VPS : il y est toujours allumé, et l’app sur n’importe quel ordinateur, un navigateur ou un téléphone peuvent l’utiliser.
+
+**L’ordinateur du serveur a d’abord besoin de Node.js, Git, Python 3 et TeX ; un agent de programmation, avec le prompt ci-dessous, les installe pour vous.** Sous Windows, ils vont dans WSL 2 ; le tableau les indique pour chaque système.
+
+| | macOS | Windows | Linux | VPS (Linux) |
+| --- | --- | --- | --- | --- |
+| **App de bureau** | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) | — |
+| **Serveur** | [Installer](#this-computer-macos)<br><sub>requiert Node.js, Git, MacTeX</sub> | [Installer dans WSL 2](#this-computer-windows)<br><sub>requiert WSL 2, puis Node.js, Git, Python 3, TeX Live dedans</sub> | [Installer](#this-computer-linux)<br><sub>requiert Node.js, Git, Python 3, TeX Live</sub> | [Installer](#vps-by-hand)<br><sub>requiert Node.js, Git, Python 3, TeX Live</sub> |
+
+Lequel choisir : sur un Mac, **menu Pomme → À propos de ce Mac** indique la puce (*Apple M…* : Apple Silicon) ; sous Windows, **Paramètres → Système → Informations système → Type du système** indique *processeur x64* ou *processeur ARM* ; sous Linux, `uname -m` affiche `x86_64` ou `aarch64`.
+
+Un agent de programmation peut aussi faire l’installation : le prompt est en tête de [2. Un serveur sur cet ordinateur](#this-computer) et de [3. Un serveur sur un VPS](#vps).
+<!-- /install-table -->
 
 Les agents de programmation ont leur propre guide, plus détaillé : [INSTALL_AGENT.md](../../INSTALL_AGENT.md).
 
@@ -47,16 +62,44 @@ L’agent installe tout et vous dit quoi saisir dans l’app.
 
 ### À la main
 
-Prérequis :
-
-- **macOS :** les outils en ligne de commande (`xcode-select --install`), [Node.js](https://nodejs.org/) (par exemple `brew install node`) et TeX ([MacTeX](https://tug.org/mactex/) ou [TinyTeX](https://yihui.org/tinytex/)).
-- **Linux :** Git, Python 3, Node.js (une version LTS actuelle, par exemple avec [nvm](https://github.com/nvm-sh/nvm)), TeX Live avec `latexmk`, et en option bubblewrap.
-- **Windows :** WSL 2 avec Ubuntu (`wsl --install -d Ubuntu` dans un PowerShell administrateur), définie comme distribution par défaut ; puis tout le reste comme sous Linux, **dans WSL**.
-- En option partout : les CLI d’IA [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex) et [Antigravity](https://antigravity.google/) (`curl -fsSL https://antigravity.google/cli/install.sh | bash`), connectées une fois dans un terminal.
-
 Node.js doit être au moins la version du `package.json` de WebAiTeX (`engines`) et être trouvé par un nouveau shell de connexion : l’app démarre le serveur avec le `PATH` de votre shell de connexion.
 
-Puis, dans un terminal (sous Windows : dans WSL) :
+En option partout : les CLI d’IA [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex) et [Antigravity](https://antigravity.google/) (`curl -fsSL https://antigravity.google/cli/install.sh | bash`), connectées une fois dans un terminal.
+
+<a id="this-computer-macos"></a>
+#### macOS
+
+Prérequis : les outils en ligne de commande (`xcode-select --install`), [Node.js](https://nodejs.org/) (par exemple `brew install node`) et TeX ([MacTeX](https://tug.org/mactex/) ou [TinyTeX](https://yihui.org/tinytex/)).
+
+Puis, dans un terminal :
+
+```sh
+git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh
+```
+
+<a id="this-computer-windows"></a>
+#### Windows (dans WSL 2)
+
+Prérequis : WSL 2 avec Ubuntu comme distribution par défaut ; dedans, Git, Python 3, Node.js et TeX Live comme sous [Linux](#this-computer-linux).
+
+D’abord, dans un PowerShell administrateur (redémarrez si on vous le demande, puis ouvrez **Ubuntu** depuis le menu Démarrer et créez votre utilisateur Linux) :
+
+```powershell
+wsl --install -d Ubuntu
+```
+
+Puis, dans WSL, installez le reste comme sous [Linux](#this-computer-linux) et lancez :
+
+```sh
+git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh
+```
+
+<a id="this-computer-linux"></a>
+#### Linux
+
+Prérequis : Git, Python 3, Node.js (une version LTS actuelle, par exemple avec [nvm](https://github.com/nvm-sh/nvm)), TeX Live avec `latexmk`, et en option bubblewrap.
+
+Puis, dans un terminal :
 
 ```sh
 git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh
@@ -81,9 +124,10 @@ Install a WebAiTeX server on my server for the WebAiTeX desktop app, following h
 
 L’agent installe le serveur, le certificat HTTPS et les réglages des clés d’accès. Ce qu’il ne peut pas faire pour vous, comme créer l’enregistrement DNS chez le fournisseur de votre domaine, figure dans son rapport final.
 
+<a id="vps-by-hand"></a>
 ### À la main
 
-1. Installez les prérequis comme à la section 2 (Linux), puis :
+1. Installez les prérequis comme à [la section 2 (Linux)](#this-computer-linux), puis :
 
    ```sh
    git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service

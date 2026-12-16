@@ -16,7 +16,7 @@
 // and joins each pair of frames side by side. Needs latexmk, Chrome or
 // Chromium (CHROME=…) and the dev dependencies gifenc and pngjs.
 // Clips: note, review, focus, devices (all by default, in this order: review
-// continues note's conversation).
+// continues note's conversation, whose last message it waits for).
 // DEMO_FRAMES=dir also saves six frames of each clip there as PNG (DEMO_FRAMES_N: how many);
 // DEMO_DEBUG=dir prints the time of each step and saves a few extra screenshots there.
 import { spawn, execFileSync } from 'node:child_process';
@@ -278,7 +278,9 @@ async function startServer(tmp) {
   };
   const workspace = async () => (await api('GET', `/api/repo/workspace?repo=${encodeURIComponent(repo)}`)).workspace || {};
   const patch = (p) => api('POST', '/api/repo/workspace/patch', { repo, patch: p });
-  return { child, base, repo, tmp, scripts, codexScript, codexDir, api, workspace, patch };
+  // The review clip starts the agent's edit of the note clip's last message by creating this file.
+  const reviewGo = path.join(tmp, 'review-go');
+  return { child, base, repo, tmp, scripts, codexScript, codexDir, api, workspace, patch, reviewGo };
 }
 
 async function buildPaper(srv) {
@@ -562,12 +564,21 @@ const wordRect = (page, word, { pageNo = 1, after = null } = {}) => page.waitFor
 
 const CLIPS = {
   /**
-   * Ask where you point: two Notes on the PDF, each with its question; the
-   * second dragged onto ＋ opens a draft of its own; back in the first draft,
-   * the first Note's send icon sends it and the reply streams in.
+   * Ask where you point, in the paper and in the reply: a box around Theorem 1
+   * and formula (1) opens a Note with its TeX quotation; pressing the end
+   * handle shows the context around it, dragging it down takes in the next
+   * line, dragging the start handle inward leaves out the first; the question
+   * goes with the Note's send icon and the reply streams in. Then a phrase of
+   * the reply, quoted as a Note, asks for the constant and is sent (the review
+   * clip goes on from there).
    */
   async note(browser, srv) {
-    fs.writeFileSync(srv.scripts, JSON.stringify([{ pause: 120, blocks: [{ type: 'text', text: NOTE_REPLY }] }]));
+    fs.rmSync(srv.reviewGo, { force: true });
+    fs.writeFileSync(srv.scripts, JSON.stringify([
+      { pause: 120, blocks: [{ type: 'text', text: NOTE_REPLY }] },
+      // The reply Note's turn: its edit waits for the review clip's recording (srv.reviewGo).
+      { waitFile: srv.reviewGo, write: { 'paper/paper.tex': EDITED }, pause: 400, blocks: [{ type: 'text', text: 'I made the constant explicit: C = 4/π in (1).' }] },
+    ]));
     await srv.patch({ draftStore: null });
     const page = await openPaper(browser, srv);
     await openClaude(page);
@@ -575,88 +586,61 @@ const CLIPS = {
     const rec = recorder(page);
     await a.show();
     rec.start();
-    await sleep(1600);
-    rec.mark('first note');
-    // The first Note: Theorem 1 and formula (1).
+    await sleep(1200);
+    rec.mark('box');
+    // A box around formula (1) (not its number): the Note quotes its TeX source, the display whole.
     await a.clickOn('[data-pdf-toolbar] [data-tool=rect]');
-    const th = await spanRect(page, '/^Theorem 1/');
-    const eq = await spanRect(page, '/\\(1\\)/');
-    await a.drag(th.left - 8, th.top - 5, eq.right + 6, eq.bottom + 3);
-    await page.waitFor(`!!document.querySelector('.note-popup .note-input')`, 20000);
-    await sleep(500);
+    const num = await spanRect(page, '/\\(1\\)/');
+    const eq = await page.eval(`(() => {
+      const mid = (${num.top} + ${num.bottom}) / 2;
+      const rs = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].filter((x) => x.textContent.trim() && !/^\\(1\\)$/.test(x.textContent.trim())).map((x) => x.getBoundingClientRect()).filter((r) => Math.abs((r.top + r.bottom) / 2 - mid) < 14 && r.right < ${num.left} - 10);
+      return { left: Math.min(...rs.map((r) => r.left)), right: Math.max(...rs.map((r) => r.right)), top: Math.min(...rs.map((r) => r.top)), bottom: Math.max(...rs.map((r) => r.bottom)) }; })()`);
+    await a.drag(eq.left - 8, eq.top - 5, eq.right + 8, eq.bottom + 5);
+    await page.waitFor(`!!document.querySelector('.note-popup .source-quote .quote-handle.end')`, 20000);
+    await sleep(1100);
+    rec.mark('handles');
+    // A handle is a zero-width mark in the text (its bar and knob drawn around it).
+    const handle = (which) => page.waitFor(`(() => { const h = document.querySelector('.note-popup .quote-handle.${which}'); if (!h) return null; const r = h.getBoundingClientRect(); return r.height ? { x: r.left, y: r.top + r.height / 2 } : null; })()`, 5000);
+    /** Where a piece of text of the quotation box is (its end with after). */
+    const textAt = (sub, after = false) => page.waitFor(`(() => {
+      const box = document.querySelector('.note-popup .source-quote'); if (!box) return null;
+      const want = box.textContent.indexOf(${JSON.stringify(sub)}); if (want < 0) return null;
+      const at = want + (${after} ? ${JSON.stringify(sub)}.length - 1 : 0);
+      const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let total = 0;
+      for (let n = w.nextNode(); n; n = w.nextNode()) { const l = n.nodeValue.length; if (at < total + l) { const r = document.createRange(); r.setStart(n, at - total); r.setEnd(n, at - total + 1); const b = r.getBoundingClientRect(); return { x: ${after} ? b.right - 1 : b.left + 1, y: b.top + b.height / 2 }; } total += l; }
+      return null; })()`, 5000);
+    /** Press a handle (the context shows), then drag it to `to()` and release. */
+    const dragHandle = async (which, to) => {
+      const h = await handle(which);
+      await a.to(h.x, h.y, 600);
+      await page.eval(`window.__demo.ring(${h.x}, ${h.y})`);
+      await page.mouseDown(h.x, h.y);
+      await a.to(h.x + 2, h.y + 1, 150, 1);
+      await page.waitFor(`!!document.querySelector('.note-popup .source-quote.pressed')`, 3000);
+      await sleep(900);
+      if (process.env.DEMO_DEBUG) { console.log(`  ${which} pressed: ${JSON.stringify(await page.eval(`document.querySelector('.note-popup .source-quote').textContent`))}`); fs.writeFileSync(path.join(process.env.DEMO_DEBUG, `note-${which}.png`), await page.screenshot()); }
+      const p = await to();
+      await a.to(p.x, p.y, 900, 1);
+      await sleep(300);
+      await page.mouseUp(p.x, p.y);
+      await page.waitFor(`!document.querySelector('.note-popup .source-quote.pressed')`, 3000);
+      await sleep(900);
+    };
+    // The end handle down to the next line, \end{theorem}; the start handle in, past the first line (the label).
+    await dragHandle('end', () => textAt('\\end{theorem}', true));
+    await dragHandle('start', () => textAt('\\omega(z, [0'));
+    if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'note-handles.png'), await page.screenshot());
+    rec.mark('ask');
     await a.clickOn('.note-popup .note-input');
     await a.type('What does C depend on?');
-    await sleep(700);
-    await page.key('Escape', 'Escape', 27);
     await sleep(500);
-    rec.mark('second note');
-    // The second: the first line of the proof.
-    if (!(await page.eval(`!!document.querySelector('[data-pdf-toolbar] [data-tool=rect].active, [data-pdf-toolbar] [data-tool=rect][aria-pressed=true]')`))) await a.clickOn('[data-pdf-toolbar] [data-tool=rect]');
-    const m0 = await wordRect(page, 'Map', { after: '/Proof/' });
-    const m1 = await wordRect(page, 'disc', { after: '/Proof/' });
-    await a.drag(m1.right + 10, m1.bottom + 4, m0.left - 5, m0.top - 2);
-    await page.waitFor(`document.querySelectorAll('${PANEL} .note-card').length === 2 && !!document.querySelector('.note-popup .note-input')`, 20000);
-    await sleep(500);
-    await a.clickOn('.note-popup .note-input');
-    await a.type('Which conformal map?');
-    await sleep(500);
-    rec.mark('esc');
-    // Close the popup (Esc), leaving the two cards in the draft.
-    await page.key('Escape', 'Escape', 27);
-    await sleep(900);
-    // Drag the second card onto ＋: a new draft with that Note.
-    const card = await page.eval(`(() => { const c = document.querySelectorAll('${PANEL} .note-card')[1]; c.scrollIntoView({ block: 'nearest' }); const h = c.querySelector('.note-head') || c; const r = h.getBoundingClientRect(); return { x: r.left + 80, y: r.top + r.height / 2 }; })()`);
-    await a.to(card.x, card.y, 500);
-    await page.eval(`window.__demo.ring(${card.x}, ${card.y})`);
-    await page.mouseDown(card.x, card.y);
-    await a.to(card.x + 4, card.y - 12, 160, 1);
-    await page.waitFor(`!!document.querySelector('${PANEL} .draft-strip-wrap.el-drag')`, 3000);
-    const plusAt = () => page.waitFor(`(() => { const z = document.querySelector('${PANEL} .draft-plus'); if (!z) return null; const r = z.getBoundingClientRect(); return r.width && r.height > 10 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`, 5000);
-    await sleep(500);
-    let plus = await plusAt();
-    await a.to(plus.x, plus.y, 900, 1);
-    plus = await plusAt();
-    await a.to(plus.x, plus.y, 150, 1);
-    await page.waitFor(`!!document.querySelector('${PANEL} .draft-plus-zone.drop-over')`, 3000);
-    await sleep(500);
-    if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'note-drag.png'), await page.screenshot());
-    await page.mouseUp(plus.x, plus.y);
-    await page.waitFor(`document.querySelectorAll('${PANEL} .draft-tab[data-draft-id]:not([data-draft-id=preview])').length === 2`, 5000);
-    await sleep(1600);
-    rec.mark('first draft');
-    // Back to the first draft: the first Note and its question.
-    await a.clickOn(`${PANEL} .draft-tab[data-draft-id]:not([data-draft-id=preview])`);
-    await page.waitFor(`[...document.querySelectorAll('${PANEL} .note-card')].some((c) => /What does C depend on/.test(c.textContent + [...c.querySelectorAll('textarea, input')].map((i) => i.value).join(' ')))`, 5000);
-    await sleep(1500);
-    rec.mark('send');
-    // Send that Note with its own icon (its popup, opened from its mark); the reply streams in.
-    await a.clickOn(`${PANEL} .note-card [data-action=locate-note]`);
-    await page.waitFor(`!!document.querySelector('.note-popup [data-action=note-send]')`, 5000);
-    await sleep(900);
     await a.clickOn('.note-popup [data-action=note-send]');
     await page.waitFor(`[...document.querySelectorAll('${PANEL} .msg')].some((m) => /exponent 1\\/2 is sharp/.test(m.textContent))`, 30000);
-    await sleep(1500);
-    rec.mark('end');
-    const frames = await rec.stop();
-    await page.close();
-    return frames;
-  },
-
-  /** A Note on the agent's reply asks for the constant; the change shows before and after; Accept. */
-  async review(browser, srv) {
+    await page.waitFor(`!document.querySelector('${PANEL} .running-line')`, 20000);
+    await sleep(1600);
+    rec.mark('reply note');
+    // The review clip's change is reviewed: set before the message that makes it.
     await srv.api('PUT', '/api/repo/settings', { repo: srv.repo, set: { reviewMode: 'review', autoBuild: true } });
-    fs.writeFileSync(srv.scripts, JSON.stringify([{ write: { 'paper/paper.tex': EDITED }, pause: 400, blocks: [{ type: 'text', text: 'I made the constant explicit: C = 4/π in (1).' }] }]));
-    await srv.patch({ draftStore: null });
-    const page = await openPaper(browser, srv);
-    await showAgent(page, 'claude');
-    await page.waitFor(`[...document.querySelectorAll('${PANEL} .msg')].some((m) => /exponent 1\\/2 is sharp/.test(m.textContent))`, 20000);
-    await sleep(800);
-    const a = actor(page);
-    const rec = recorder(page);
-    await a.show();
-    rec.start();
-    await sleep(700);
-    rec.mark('select');
     // Select "C depends only on the slit" in the reply and quote it with a right-click.
     const sel = await page.eval(`(() => {
       const p = [...document.querySelectorAll('${PANEL} .msg [data-reply-ref]')].find((e) => e.textContent.includes('C depends only on the slit'));
@@ -669,28 +653,49 @@ const CLIPS = {
         return { x0: f.left + 1, y0: f.top + f.height / 2, x1: l.right - 1, y1: l.top + l.height / 2 };
       }
       return null; })()`);
-    await a.drag(sel.x0, sel.y0, sel.x1, sel.y1, 900);
-    await sleep(400);
+    await a.drag(sel.x0, sel.y0, sel.x1, sel.y1, 800);
+    await sleep(300);
     await a.click((sel.x0 + sel.x1) / 2, sel.y1, { button: 'right' });
     // The Note opens in the draft with its question field focused (a Note on a reply has no popup).
     await page.waitFor(`document.activeElement?.matches('${PANEL} .note-card .note-input')`, 10000);
-    await sleep(500);
+    await sleep(400);
     await a.type('Make the constant in (1) explicit.');
     await sleep(400);
     await a.clickOn(`${PANEL} [data-action=send]`);
-    rec.mark('sent');
-    // The edit, the build and the review: before and after.
-    await page.waitFor(`!!document.querySelector('.btn.icon.accept')`, 90000);
-    await sleep(800);
-    await page.eval(`(() => { const b = document.querySelector('.btn.icon.accept'); b.scrollIntoView({ block: 'nearest' }); })()`);
-    await sleep(4600);
-    rec.mark('accept');
-    if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'review-before-accept.png'), await page.screenshot());
-    await a.clickOn('.btn.icon.accept');
-    await sleep(2400);
+    await page.waitFor(`[...document.querySelectorAll('${PANEL} .msg.user')].some((m) => /Make the constant in \\(1\\) explicit/.test(m.textContent))`, 10000);
+    await sleep(1500);
     rec.mark('end');
     const frames = await rec.stop();
     await page.close();
+    return frames;
+  },
+
+  /** The review, going on from the reply Note's question: the edit, the build, before and after; Accept. */
+  async review(browser, srv) {
+    const page = await openPaper(browser, srv);
+    await showAgent(page, 'claude');
+    await page.waitFor(`[...document.querySelectorAll('${PANEL} .msg.user')].some((m) => /Make the constant in \\(1\\) explicit/.test(m.textContent))`, 20000);
+    await sleep(800);
+    const a = actor(page);
+    const rec = recorder(page);
+    await a.show();
+    rec.start();
+    await sleep(1500);
+    rec.mark('edit');
+    // The agent edits the paper now (its turn was waiting for this).
+    fs.writeFileSync(srv.reviewGo, 'go');
+    await page.waitFor(`!!document.querySelector('.btn.icon.accept')`, 90000);
+    await sleep(800);
+    await page.eval(`(() => { const b = document.querySelector('.btn.icon.accept'); b.scrollIntoView({ block: 'nearest' }); })()`);
+    await sleep(5200);
+    rec.mark('accept');
+    if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'review-before-accept.png'), await page.screenshot());
+    await a.clickOn('.btn.icon.accept');
+    await sleep(2800);
+    rec.mark('end');
+    const frames = await rec.stop();
+    await page.close();
+    fs.rmSync(srv.reviewGo, { force: true });
     fs.writeFileSync(path.join(srv.repo, 'paper', 'paper.tex'), PAPER);
     await srv.api('PUT', '/api/repo/settings', { repo: srv.repo, unset: ['reviewMode', 'autoBuild'] });
     await buildPaper(srv);

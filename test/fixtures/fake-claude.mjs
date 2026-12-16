@@ -9,7 +9,9 @@
 // scripts, one taken per user message: { limit: 'before' | 'after' | 'notime',
 // resetsAt (Unix s), type }. 'after' writes a reply before the limit.
 // { write: { "path": "content" } } writes files (relative to the working
-// directory) during the turn, as an agent's edits.
+// directory) during the turn, as an agent's edits. { waitFile: path } holds
+// the turn (its writes and reply) until that file exists (the demo clips
+// start an edit when the recording is ready).
 // { blocks: [{ type: 'thinking', thinking } | { type: 'text', text } |
 // { type: 'tool_use', name, input }], pause: ms } answers like Claude Code
 // with --include-partial-messages: stream events for each block, then each
@@ -149,27 +151,36 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }
     record({ type: 'user', message: { role: 'user', content: m.message.content } });
     const script = nextScript();
-    if (script && script.write) {
-      for (const [rel, content] of Object.entries(script.write)) fs.writeFileSync(rel, content);
-    }
-    if (script && script.blocks) {
-      reply(script.blocks, script.pause || 0, script.model).then(endTurnIfDone);
+    if (script && script.waitFile && !fs.existsSync(script.waitFile)) {
+      const timer = setInterval(() => { if (fs.existsSync(script.waitFile)) { clearInterval(timer); runScript(script, text); } }, 100);
       return;
     }
-    if (script && script.limit) {
-      if (script.limit === 'after') out({ type: 'assistant', message: { id: `msg-${turn}`, role: 'assistant', model: 'fake', content: [{ type: 'text', text: 'Started on it.' }] }, session_id: sessionId });
-      if (script.limit !== 'notime') out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: script.resetsAt, rateLimitType: script.type || 'five_hour' }, session_id: sessionId });
-      out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit · resets 11:50pm", session_id: sessionId });
-      return;
-    }
-    const tools = /tools:\s*([\w ]+)/.exec(text);
-    for (const [i, tool] of (tools ? tools[1].trim().split(/\s+/) : []).entries()) {
-      // bypassPermissions and dontAsk decide by themselves, except for questions.
-      if (tool !== 'AskUserQuestion' && (mode === 'bypassPermissions' || mode === 'dontAsk')) continue;
-      const id = `perm-${turn}-${i}`;
-      open.set(id, tool);
-      out({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, input: { command: 'true' } } });
-    }
-    endTurnIfDone();
+    runScript(script, text);
   }
 });
+
+/** The rest of a turn, once its waitFile (if any) exists. */
+function runScript(script, text) {
+  if (script && script.write) {
+    for (const [rel, content] of Object.entries(script.write)) fs.writeFileSync(rel, content);
+  }
+  if (script && script.blocks) {
+    reply(script.blocks, script.pause || 0, script.model).then(endTurnIfDone);
+    return;
+  }
+  if (script && script.limit) {
+    if (script.limit === 'after') out({ type: 'assistant', message: { id: `msg-${turn}`, role: 'assistant', model: 'fake', content: [{ type: 'text', text: 'Started on it.' }] }, session_id: sessionId });
+    if (script.limit !== 'notime') out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: script.resetsAt, rateLimitType: script.type || 'five_hour' }, session_id: sessionId });
+    out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit · resets 11:50pm", session_id: sessionId });
+    return;
+  }
+  const tools = /tools:\s*([\w ]+)/.exec(text);
+  for (const [i, tool] of (tools ? tools[1].trim().split(/\s+/) : []).entries()) {
+    // bypassPermissions and dontAsk decide by themselves, except for questions.
+    if (tool !== 'AskUserQuestion' && (mode === 'bypassPermissions' || mode === 'dontAsk')) continue;
+    const id = `perm-${turn}-${i}`;
+    open.set(id, tool);
+    out({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, input: { command: 'true' } } });
+  }
+  endTurnIfDone();
+}

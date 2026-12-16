@@ -2,7 +2,22 @@
 
 [English](en.md) · [简体中文](zh.md) · [繁體中文](zh-Hant.md) · [日本語](ja.md) · [Français](fr.md) · [Deutsch](de.md) · [Русский](ru.md)
 
-WebAiTeX 由两部分组成：你下载的**桌面应用**，以及完成实际工作（编译、智能体、终端）的**服务器**。服务器可以运行在你的电脑上、VPS 上，或两者都有；应用保存一个服务器列表，并在各自的窗口中打开每台服务器。浏览器也可以使用服务器。
+<!-- install-table: written by scripts/releasenotes.mjs docs -->
+WebAiTeX 由两部分组成，两者都要安装。**桌面应用**是你工作的窗口；**服务器**负责编译论文，并运行智能体和终端。
+
+服务器要么运行在装有应用的电脑上，由应用启动和停止；要么运行在 VPS 上：它一直在线，任何电脑上的应用、浏览器或手机都能使用它。
+
+**服务器所在的电脑需要先装好 Node.js、Git、Python 3 和 TeX；把下面的提示交给编程智能体，它会替你安装。** Windows 上它们都装在 WSL 2 中；表格列出了每个系统需要的软件。
+
+| | macOS | Windows | Linux | VPS（Linux） |
+| --- | --- | --- | --- | --- |
+| **桌面应用** | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) | — |
+| **服务器** | [安装](#this-computer-macos)<br><sub>需要 Node.js、Git、MacTeX</sub> | [在 WSL 2 中安装](#this-computer-windows)<br><sub>需要 WSL 2，并在其中安装 Node.js、Git、Python 3、TeX Live</sub> | [安装](#this-computer-linux)<br><sub>需要 Node.js、Git、Python 3、TeX Live</sub> | [安装](#vps-by-hand)<br><sub>需要 Node.js、Git、Python 3、TeX Live</sub> |
+
+选哪一个：Mac 上看 **Apple 菜单 → 关于本机** 中的芯片（Apple M… 即 Apple Silicon）；Windows 上看 **设置 → 系统 → 系统信息 → 系统类型**，显示“基于 x64 的处理器”或“基于 ARM 的处理器”；Linux 上运行 `uname -m`，输出 `x86_64` 或 `aarch64`。
+
+也可以让编程智能体来安装：提示在 [2. 本机上的服务器](#this-computer) 和 [3. VPS 上的服务器](#vps) 的开头。
+<!-- /install-table -->
 
 编程智能体有一份更详细的专用指南：[INSTALL_AGENT.md](../../INSTALL_AGENT.md)。
 
@@ -47,16 +62,44 @@ Install a WebAiTeX server on this computer for the WebAiTeX desktop app, followi
 
 ### 手动安装
 
-前提条件：
-
-- **macOS：**命令行工具（`xcode-select --install`）、[Node.js](https://nodejs.org/)（例如 `brew install node`）以及 TeX（[MacTeX](https://tug.org/mactex/) 或 [TinyTeX](https://yihui.org/tinytex/)）。
-- **Linux：**Git、Python 3、Node.js（当前 LTS 版本，例如通过 [nvm](https://github.com/nvm-sh/nvm) 安装）、带 `latexmk` 的 TeX Live，以及可选的 bubblewrap。
-- **Windows：**WSL 2 和 Ubuntu（在管理员 PowerShell 中运行 `wsl --install -d Ubuntu`），并设为默认发行版；然后**在 WSL 中**按 Linux 的方式安装其余部分。
-- 各平台可选：AI 命令行工具 [Claude Code](https://docs.anthropic.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex) 和 [Antigravity](https://antigravity.google/) (`curl -fsSL https://antigravity.google/cli/install.sh | bash`)，在终端中登录一次。
-
 Node.js 必须满足 WebAiTeX `package.json` 中 `engines` 的版本要求，并且新的登录 shell 能找到它：应用使用你的登录 shell 的 `PATH` 启动服务器。
 
-然后在终端中运行（Windows 上在 WSL 中）：
+各平台可选：AI 命令行工具 [Claude Code](https://docs.anthropic.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex) 和 [Antigravity](https://antigravity.google/) (`curl -fsSL https://antigravity.google/cli/install.sh | bash`)，在终端中登录一次。
+
+<a id="this-computer-macos"></a>
+#### macOS
+
+前提条件：命令行工具（`xcode-select --install`）、[Node.js](https://nodejs.org/)（例如 `brew install node`）以及 TeX（[MacTeX](https://tug.org/mactex/) 或 [TinyTeX](https://yihui.org/tinytex/)）。
+
+然后在终端中运行：
+
+```sh
+git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh
+```
+
+<a id="this-computer-windows"></a>
+#### Windows（在 WSL 2 中）
+
+前提条件：WSL 2 和 Ubuntu，并设为默认发行版；在其中按 [Linux](#this-computer-linux) 的方式安装 Git、Python 3、Node.js 和 TeX Live。
+
+首先，在管理员 PowerShell 中运行（如有提示请重启，然后从开始菜单打开 **Ubuntu** 并创建你的 Linux 用户）：
+
+```powershell
+wsl --install -d Ubuntu
+```
+
+然后在 WSL 中按 [Linux](#this-computer-linux) 的方式安装其余部分，并运行：
+
+```sh
+git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh
+```
+
+<a id="this-computer-linux"></a>
+#### Linux
+
+前提条件：Git、Python 3、Node.js（当前 LTS 版本，例如通过 [nvm](https://github.com/nvm-sh/nvm) 安装）、带 `latexmk` 的 TeX Live，以及可选的 bubblewrap。
+
+然后在终端中运行：
 
 ```sh
 git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh
@@ -81,9 +124,10 @@ Install a WebAiTeX server on my server for the WebAiTeX desktop app, following h
 
 智能体会安装服务器、HTTPS 证书和通行密钥设置。它无法替你完成的事情，例如在域名服务商处创建 DNS 记录，会列在它的最终报告中。
 
+<a id="vps-by-hand"></a>
 ### 手动安装
 
-1. 按第 2 节（Linux）安装前提条件，然后运行：
+1. 按[第 2 节（Linux）](#this-computer-linux)安装前提条件，然后运行：
 
    ```sh
    git clone https://github.com/kirbyr2/webaitex.git ~/.local/share/webaitex && cd ~/.local/share/webaitex && scripts/install.sh --service

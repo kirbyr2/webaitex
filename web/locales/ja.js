@@ -2046,4 +2046,11 @@ export default {
   "The fuller it is, the more tokens every new message uses, so usage limits run out faster and replies get slower. Near the limit {a} compacts on its own, at a moment you don’t choose.": "多くなるほど新しいメッセージごとに使うトークンが増え、使用量の上限に早く達し、返信も遅くなります。上限に近づくと、{a} はあなたが選ばないタイミングで自動的に圧縮します。",
   "Compact now: {a} replaces the earlier part of its context with a summary. Everything stays visible here, but from then on {a} remembers the earlier part only as that summary, so details may be lost. A good moment is between tasks.": "今すぐ圧縮：{a} はコンテキストの前半を要約に置き換えます。ここではすべてが表示されたままですが、以後 {a} は前半をその要約としてしか覚えていないため、細部が失われることがあります。タスクの合間が適しています。",
   "Remind me at X%: hides this reminder until the conversation passes X%.": "X% で通知：会話が X% を超えるまでこの通知を表示しません。",
+  "Acts on the document area only; the chat has its own tools.": "ドキュメント領域だけに作用します。チャットには専用のツールがあります。",
+  "Pointer (chat): read and select text in the agent’s replies; the Note gestures keep working. Separate from the document area’s tools.": "ポインター（チャット）：エージェントの返信を読み、テキストを選択します。Note のジェスチャーはそのまま使えます。ドキュメント領域のツールとは別です。",
+  "Text Note (chat): drag over a reply to quote it, click to mark a point. Separate from the document area’s tools.": "テキスト Note（チャット）：返信の上をドラッグして引用、クリックで位置を指定。ドキュメント領域のツールとは別です。",
+  "Rectangle Note (chat): drag a box over a reply to quote the text inside it, click to mark a point. Separate from the document area’s tools.": "矩形 Note（チャット）：返信の上に枠を描いて中のテキストを引用、クリックで位置を指定。ドキュメント領域のツールとは別です。",
+  "Chat tool: {t}": "チャットのツール：{t}",
+  "Chat tool": "チャットのツール",
+  "Click: choose the chat’s tool": "クリック：チャットのツールを選択",
 };

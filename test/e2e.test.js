@@ -5517,12 +5517,27 @@ test('Antigravity, the third agent (update33): its panel sends through agy acp, 
   const panel = '.agent-panel[data-agent=antigravity]';
   await page.click('[data-activity=antigravity]');
   await page.waitFor(`!!document.querySelector('${panel} textarea.general-input')`);
-  // The gradient: the send button (no border color of its own); Claude Code's stays solid.
-  const look = await page.eval(`(() => { const b = getComputedStyle(document.querySelector('${panel} .split-btn .btn.primary')); return { bg: b.backgroundImage, border: b.borderTopColor }; })()`);
-  assert.match(look.bg, /linear-gradient\(90deg, rgb\(42, 107, 232\), rgb\(123, 79, 214\), rgb\(200, 64, 58\)\)/);
+  // The gradient (update36): one calm blue → violet across the whole split button, painted on it; the halves
+  // are clear (no border colour of their own), the arrow keeps its divider; the small marks keep the three colours.
+  const look = await page.eval(`(() => { const sb = getComputedStyle(document.querySelector('${panel} .split-btn')); const b = getComputedStyle(document.querySelector('${panel} .split-btn .btn.primary.main')); const a = getComputedStyle(document.querySelector('${panel} .split-btn .btn.primary.arrow')); return { bg: sb.backgroundImage, main: b.backgroundImage + ' ' + b.backgroundColor, arrow: a.backgroundImage + ' ' + a.backgroundColor, border: b.borderTopColor, divider: a.borderLeftColor }; })()`);
+  assert.equal(look.bg, 'linear-gradient(90deg, rgb(42, 107, 232), rgb(123, 79, 214))');
+  assert.equal(look.main, 'none rgba(0, 0, 0, 0)');
+  assert.equal(look.arrow, 'none rgba(0, 0, 0, 0)');
   assert.equal(look.border, 'rgba(0, 0, 0, 0)');
-  const dark = await page.eval(`(() => { const r = document.documentElement; const was = r.dataset.scheme; r.dataset.scheme = 'dark'; const v = getComputedStyle(r).getPropertyValue('--agy-fill').trim() + ' | ' + getComputedStyle(r).getPropertyValue('--agy').trim(); r.dataset.scheme = was; return v; })()`);
-  assert.equal(dark, 'linear-gradient(90deg, #306fe9, #865dd9, #cb4a45) | #a98bf2', 'brighter in the dark theme');
+  assert.notEqual(look.divider, 'rgba(0, 0, 0, 0)', 'the divider line stays');
+  // No colour jump at the seam: the pixels just left and right of the divider are nearly the same, also with one half hovered.
+  const seamColours = async () => {
+    const r = await page.eval(`(() => { const a = document.querySelector('${panel} .split-btn .arrow').getBoundingClientRect(); return { x: a.left, y: a.top + a.height / 2 }; })()`);
+    return [await page.pixel(r.x - 2, r.y), await page.pixel(r.x + 2, r.y)];
+  };
+  const near = ([p, q2], tol) => p.every((v, i) => Math.abs(v - q2[i]) <= tol);
+  const [left, right] = await seamColours();
+  assert.ok(near([left, right], 12), `seam: ${left} | ${right}`);
+  assert.ok(right[2] > right[0] + 60, `blue-violet, no red: ${right}`);
+  const dark = await page.eval(`(() => { const r = document.documentElement; const was = r.dataset.scheme; r.dataset.scheme = 'dark'; const cs = getComputedStyle(r); const v = ['--agy-fill', '--agy-btn', '--agy-arrow', '--agy'].map((k) => cs.getPropertyValue(k).trim()).join(' | '); r.dataset.scheme = was; return v; })()`);
+  assert.equal(dark, 'linear-gradient(90deg, #306fe9, #865dd9, #cb4a45) | linear-gradient(90deg, #306fe9, #865dd9) | linear-gradient(135deg, #306fe9, #865dd9) | #a98bf2', 'brighter in the dark theme');
+  assert.equal(await page.eval(`getComputedStyle(document.documentElement).getPropertyValue('--agy-arrow').trim()`), 'linear-gradient(135deg, #2a6be8, #7b4fd6)', 'the scroll arrow matches');
+  assert.match(await page.eval(`(() => { const r = document.documentElement; const cs = getComputedStyle(r); return cs.getPropertyValue('--agy-fill'); })()`), /#c8403a/, 'the run dot and the effort slider keep the red');
   // A tool request: the card shows Allow / Always allow / Deny; Deny, and the reply comes.
   await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`);
   await page.type('tools: run');
@@ -5606,4 +5621,245 @@ test('Russian in a narrow window (update33): a browser in ru-RU gets Russian; bu
     await page.waitFor('!!document.querySelector(".settings-cat")');
   }
   assert.deepEqual(page.errors, []);
+});
+
+test('the chat\'s own tool (update36): one icon after the model selector; Text Note quotes a dragged passage and marks a clicked point, then Pointer again; Rectangle Note pinned by right-click quotes a formula\'s TeX and stays; links still open; the document\'s tool is separate; the hints say so; a narrow running row cuts only the model text', { skip }, async () => {
+  const panel = '.agent-panel[data-agent=claude]';
+  fs.writeFileSync(scripts, JSON.stringify([
+    { blocks: [{ type: 'text', text: 'Alpha bravo charlie delta echo foxtrot golf hotel.\n\nThe square $x^2+1$ is positive, see [other.md](other.md) for more.' }] },
+    { pause: 2500, blocks: [{ type: 'text', text: 'Working slowly.' }] },
+  ]));
+  const page = await openPage(['notes.md']);
+  await showClaudePanel(page);
+  await page.click(`${panel} button[aria-label="Start a new conversation"]`);
+  await sendToClaude(page, 'Say the alphabet.');
+  await page.waitFor(`[...document.querySelectorAll('${panel} [data-reply-ref]')].some((e) => e.textContent.includes('foxtrot'))`, 20000);
+  await idle(page);
+  const btn = `${panel} .composer-row [data-action=chat-tool]`;
+  // One small Pointer icon right after the model selector; the Send menu has no tools.
+  assert.equal(await page.eval(`document.querySelector('${panel} .composer-row .model-picker').nextElementSibling.classList.contains('chat-tool')`), true);
+  assert.equal(await page.eval(`document.querySelector('${btn}').dataset.tool`), 'normal');
+  await page.eval(`document.querySelector('${panel} .split-btn .arrow').click()`);
+  await page.waitFor(`!!document.querySelector('.send-menu .pop-item')`);
+  assert.equal(await page.eval(`[...document.querySelectorAll('.send-menu .pop-item')].some((b) => /Pointer|Text Note|Rectangle Note/.test(b.textContent))`), false);
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.send-menu')`);
+  const openMenu = async () => { await page.click(btn); await page.waitFor(`document.querySelectorAll('.chat-tool-menu .chat-tool-item').length === 3`); };
+  await openMenu();
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('.chat-tool-menu .chat-tool-item')].map((b) => [b.dataset.tool, b.getAttribute('aria-checked')])`), [['normal', 'true'], ['text', 'false'], ['rect', 'false']]);
+  // The hints: the chat's tools act on the replies and are separate; the document's act on the document area only.
+  for (const id of ['normal', 'text', 'rect']) assert.match(await page.eval(`document.querySelector('.chat-tool-menu .chat-tool-item[data-tool=${id}]').dataset.hint`), /\(chat\).*Separate from the document area’s tools\./);
+  assert.match(await page.eval(`document.querySelector('${btn}').dataset.hint`), /Pointer \(chat\).*Separate from the document area’s tools/);
+  // Text Note.
+  await page.click('.chat-tool-menu .chat-tool-item[data-tool=text]');
+  await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'text' && !document.querySelector('.chat-tool-menu')`);
+  assert.equal(await page.eval(`getComputedStyle(document.querySelector('${panel} [data-reply-ref]')).cursor`), 'text', await page.eval(`[...document.querySelectorAll('.messages')].map((e) => e.className).join('/') + ' ' + document.querySelector('${panel} [data-reply-ref]').closest('.messages').className`));
+  const docTool = () => page.eval(`(document.querySelector('.tool-group [data-tool][aria-pressed=true]') || {}).dataset?.tool || null`);
+  assert.equal(await docTool(), 'normal', 'the document keeps Pointer');
+  assert.match(await page.eval(`document.querySelector('.tool-group [data-tool=text]').dataset.hint`), /Acts on the document area only; the chat has its own tools\./);
+  // Where words are in the first reply paragraph.
+  const wordBox = (word) => page.eval(`(() => {
+    const blocks = [...document.querySelectorAll('${panel} [data-reply-ref]')];
+    for (const b of blocks) {
+      const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const i = n.nodeValue.indexOf(${q(word)});
+        if (i < 0) continue;
+        const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + ${word.length});
+        const c = r.getBoundingClientRect();
+        return { l: c.left, r: c.right, t: c.top, b: c.bottom, y: (c.top + c.bottom) / 2 };
+      }
+    }
+    return null;
+  })()`);
+  const markers = () => page.eval(`document.querySelectorAll('${panel} .reply-marker').length`);
+  const cards = () => page.eval(`[...document.querySelectorAll('${panel} .note-card')].map((c) => c.textContent)`);
+  let a = await wordBox('bravo');
+  let b = await wordBox('delta');
+  await page.drag(a.l + 1, a.y, b.r - 1, b.y);
+  await page.waitFor(`document.querySelectorAll('${panel} .reply-marker').length === 1`);
+  assert.ok((await cards()).some((c) => c.includes('bravo charlie delta')), JSON.stringify(await cards()));
+  await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'normal'`);
+  // Text Note again: a click on plain text marks a point.
+  await openMenu();
+  await page.click('.chat-tool-menu .chat-tool-item[data-tool=text]');
+  await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'text'`);
+  a = await wordBox('golf');
+  await page.clickAt(a.l + 2, a.y);
+  await page.waitFor(`document.querySelectorAll('${panel} .reply-marker').length === 2`);
+  await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'normal'`);
+  // Right-click Rectangle Note: pinned, the icon shows the pin.
+  await openMenu();
+  await page.eval(`document.querySelector('.chat-tool-menu .chat-tool-item[data-tool=rect]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await page.waitFor(`document.querySelector('${btn}').dataset.tool === 'rect' && document.querySelector('${btn}').dataset.pinned === 'true' && !!document.querySelector('${btn} .chat-tool-pin')`);
+  assert.equal(await docTool(), 'normal');
+  // A box around the formula quotes its TeX source; the pinned tool stays.
+  const f = await page.eval(`(() => { const e = [...document.querySelectorAll('${panel} [data-reply-ref] [data-tex]')].find((x) => x.dataset.tex.includes('x^2')); const c = e.getBoundingClientRect(); return { l: c.left, r: c.right, t: c.top, b: c.bottom }; })()`);
+  await page.drag(f.l - 3, f.t - 3, f.r + 3, f.b + 3);
+  await page.waitFor(`document.querySelectorAll('${panel} .reply-marker').length === 3`);
+  assert.ok((await cards()).some((c) => c.includes('x^2+1')), JSON.stringify(await cards()));
+  assert.equal(await page.eval(`document.querySelector('${btn}').dataset.tool`), 'rect');
+  // A link in the reply still opens on a click.
+  await page.click(`${panel} [data-reply-ref] a.file-ref[data-file-ref="other.md"]`);
+  await page.waitFor(`(document.querySelector('[role=tab][data-tab-id][aria-selected=true]') || {}).textContent?.includes('other.md')`);
+  assert.equal(await markers(), 3, 'no Note from the link click');
+  // The document's tool changes without touching the chat's.
+  await page.click('.tool-group [data-tool=text]');
+  await page.waitFor(`(document.querySelector('.tool-group [data-tool][aria-pressed=true]') || {}).dataset?.tool === 'text'`);
+  assert.equal(await page.eval(`document.querySelector('${btn}').dataset.tool`), 'rect');
+  // While a reply runs in a narrow sidebar: the model text is cut with an ellipsis; the tool, Stop and Queue are whole.
+  await page.eval(`document.querySelector('aside.sidebar').style.width = '300px'`);
+  await sendToClaude(page, 'Work slowly.');
+  await page.waitFor(`!!document.querySelector('${panel} [data-action=stop]')`);
+  await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`);
+  await page.type('Next');
+  await page.waitFor(`/Queue/.test(document.querySelector('${panel} [data-action=send]').textContent)`);
+  const row = await page.eval(`(() => {
+    const whole = (el) => !!el && el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().width > 4;
+    const m = document.querySelector('${panel} .model-btn .ellipsis');
+    const rowEl = document.querySelector('${panel} .composer-row');
+    const top = (el) => el.getBoundingClientRect().top;
+    return { cut: m.scrollWidth > m.clientWidth, ellipsis: getComputedStyle(m).textOverflow, tool: whole(document.querySelector('${btn}')), stop: whole(document.querySelector('${panel} [data-action=stop]')), send: whole(document.querySelector('${panel} [data-action=send]')),
+      oneLine: [document.querySelector('${btn}'), document.querySelector('${panel} [data-action=stop]'), document.querySelector('${panel} [data-action=send]')].every((e) => Math.abs(top(e) - top(document.querySelector('${panel} .model-btn'))) < 8), rowRight: rowEl.getBoundingClientRect().right };
+  })()`);
+  assert.deepEqual({ cut: row.cut, ellipsis: row.ellipsis, tool: row.tool, stop: row.stop, send: row.send }, { cut: true, ellipsis: 'ellipsis', tool: true, stop: true, send: true }, JSON.stringify(row));
+  await page.eval(`(() => { const i = document.querySelector('${panel} textarea.general-input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await idle(page);
+  assert.deepEqual(page.errors, []);
+});
+
+test('Antigravity replies stay after each turn (update36): three messages, every earlier reply still there when each ends and after a reload; history search finds the last one', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  const panel = '.agent-panel[data-agent=antigravity]';
+  if (!(await page.eval(`!!document.querySelector('${panel}')`))) await page.click('[data-activity=antigravity]');
+  await page.waitFor(`!!document.querySelector('${panel} textarea.general-input')`);
+  await page.click(`${panel} button[aria-label="Start a new conversation"]`);
+  await page.waitFor(`!document.querySelector('${panel} .messages .msg')`);
+  const words = ['Kestrel first', 'Heron second', 'Plover third'];
+  const shown = (w) => `(document.querySelector('${panel} .messages')?.textContent || '').includes('Antigravity reply to: ${w}')`;
+  for (const [i, w] of words.entries()) {
+    await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`);
+    await page.type(w);
+    await page.click(`${panel} [data-action=send]`);
+    await page.waitFor(shown(w), 15000);
+    await page.waitFor(`!document.querySelector('${panel} .running-line')`, 20000);
+    // The chat reloads its latest messages when the turn ends: give it time to replace the live view.
+    await new Promise((r) => setTimeout(r, 1500));
+    for (const e of words.slice(0, i + 1)) assert.ok(await page.eval(shown(e)), `after turn ${i + 1}: ${e}`);
+  }
+  await page.goto(workbench());
+  await page.waitFor(`!!document.querySelector('${panel} .messages')`, 15000);
+  await page.waitFor(words.map(shown).join(' && '), 15000);
+  const id = await page.eval(`document.querySelector('${panel} [data-conv-tab][aria-selected=true]')?.dataset.convTab`);
+  const r = await (await fetch(`${base}/api/agents/session/search?agent=antigravity&id=${encodeURIComponent(id)}&q=${encodeURIComponent('Plover third')}`)).json();
+  // A match in the last reply (the latest message of the conversation).
+  const last = Math.max(...r.matches.map((m) => m.seq));
+  assert.ok(r.matches.some((m) => m.seq === last && /^agy-a/.test(m.id)), JSON.stringify(r).slice(0, 300));
+  assert.deepEqual(page.errors, []);
+});
+
+test('a failed build waits 3 s before its toast (update36): broken then fixed at once, no toast; broken and left, one toast about 3 s after the failure', { skip: paperSkip }, async () => {
+  const root = 'toastpaper/paper.tex';
+  const good = '\\documentclass{article}\n\\begin{document}\nFine paper.\n\\end{document}\n';
+  const bad = '\\documentclass{article}\n\\begin{document}\nBroken \\undefinedmacro paper.\n\\end{document}\n';
+  await buildPaper(root, good);
+  const page = await openPage([]);
+  const status = async () => (await (await fetch(`${base}/api/paper/status?repo=${encodeURIComponent(repo)}&root=${encodeURIComponent(root)}`)).json()).status;
+  const settle = async (ok) => { const end = Date.now() + 60000; for (;;) { const st = await status(); if (st.state !== 'building' && st.ok === ok) return st; if (Date.now() > end) assert.fail(JSON.stringify(st)); await new Promise((r) => setTimeout(r, 100)); } };
+  const build = async (tex) => { fs.writeFileSync(path.join(repo, root), tex); await post('/api/paper/build', { repo, root, force: true }); };
+  const toasts = () => page.eval(`[...document.querySelectorAll('.toast')].filter((x) => /Build failed with/.test(x.textContent)).length`);
+  // Broken, then fixed right after the failure: no toast.
+  await build(bad);
+  await settle(false);
+  await build(good);
+  await settle(true);
+  await new Promise((r) => setTimeout(r, 4000));
+  assert.equal(await toasts(), 0, 'an error already gone shows no toast');
+  // Broken and left: the banner at once, the toast about 3 s later, once.
+  await build(bad);
+  await settle(false);
+  const failedAt = Date.now();
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await toasts(), 0, 'not yet');
+  await page.waitFor(`[...document.querySelectorAll('.toast')].some((x) => /Build failed with/.test(x.textContent))`, 6000);
+  const after = Date.now() - failedAt;
+  assert.ok(after >= 2500, `${after} ms`);
+  await new Promise((r) => setTimeout(r, 3500));
+  assert.equal(await toasts(), 1, 'once');
+  await build(good);
+  await settle(true);
+  assert.deepEqual(page.errors, []);
+});
+
+test('links in the chat (update36): Option-drag across a file link selects and opens nothing; Option-click opens nothing; a drag inside a link selects and opens nothing; a plain click opens it', { skip }, async () => {
+  const panel = '.agent-panel[data-agent=claude]';
+  fs.writeFileSync(scripts, JSON.stringify([{ blocks: [{ type: 'text', text: 'Before the link, see [third.md](third.md) here, after the link.' }] }]));
+  const page = await openPage(['notes.md']);
+  await showClaudePanel(page);
+  await page.click(`${panel} button[aria-label="Start a new conversation"]`);
+  await sendToClaude(page, 'Point at a file.');
+  const link = `${panel} [data-reply-ref] a.file-ref[data-file-ref="third.md"]`;
+  await page.waitFor(`!!document.querySelector('${link}')`, 20000);
+  await idle(page);
+  await new Promise((r) => setTimeout(r, 1500)); // the chat replaces its live view with the history once the turn ends
+  const box = await page.eval(`(() => { const r = document.querySelector('${link}').getBoundingClientRect(); return { l: r.left, r: r.right, y: (r.top + r.bottom) / 2 }; })()`);
+  const selected = () => page.eval('String(window.getSelection())');
+  const opened = async () => (await tabTitles(page)).some((x) => x.includes('third.md'));
+  const pause = () => new Promise((r) => setTimeout(r, 700));
+  // Option-drag from the text before the link to the text after it.
+  await page.drag(box.l - 30, box.y, box.r + 25, box.y, 8, { modifiers: 1 });
+  await pause();
+  assert.match(await selected(), /third\.md/);
+  assert.equal(await opened(), false, 'Option-drag opens nothing');
+  // Option-click on the link.
+  await page.clickAt((box.l + box.r) / 2, box.y, { modifiers: 1 });
+  await pause();
+  assert.equal(await opened(), false, 'Option-click opens nothing');
+  // A drag that starts and ends inside the link.
+  await page.drag(box.l + 2, box.y, box.r - 2, box.y);
+  await pause();
+  assert.ok((await selected()).length >= 3, `selected: ${await selected()}`);
+  assert.equal(await opened(), false, 'a drag inside the link opens nothing');
+  // A plain click opens it.
+  await page.clickAt((box.l + box.r) / 2, box.y);
+  await page.waitFor(`(document.querySelector('[role=tab][data-tab-id][aria-selected=true]') || {}).textContent?.includes('third.md')`);
+  assert.deepEqual(page.errors, []);
+});
+
+test('a draft sent directly or by steering leaves the saved drafts on the server (update36): the project opened again before the page could release it shows no sent Note', { skip }, async () => {
+  const { randomUUID } = await import('node:crypto');
+  const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  // A page took the draft out of its strip to send it (its Note and prompt are saved), then went away.
+  const sending = (text) => {
+    const d = randomUUID(); const empty = randomUUID(); const note = randomUUID(); const prompt = randomUUID();
+    return { d, store: { v: 2, order: [empty], active: empty, drafts: { [d]: { members: [{ uuid: note, type: 'note' }, { uuid: prompt, type: 'prompt' }] }, [empty]: { members: [] } },
+      elements: { [note]: { type: 'note', id: note, doc: 'md:notes.md', kind: 'text', quote: 'Second paragraph', comment: 'Why?', num: 1 }, [prompt]: { type: 'prompt', text } } } };
+  };
+  const reopened = async () => (await (await post('/api/repo/open', { repo })).json()).workspace.draftStore;
+  const comesBack = (store, d) => !!store && !!store.drafts[d] && store.order.includes(d);
+  // Sent directly.
+  fs.writeFileSync(scripts, JSON.stringify([{ pause: 4000, blocks: [{ type: 'text', text: 'Slow answer.' }, { type: 'text', text: 'Still going.' }] }, { blocks: [{ type: 'text', text: 'Steered.' }] }]));
+  const a = sending('Direct send with a Note.');
+  assert.ok((await put('/api/repo/workspace', { repo, workspace: { draftStore: a.store } })).ok);
+  const r = await post('/api/agents/send', { repo, agent: 'claude', draftId: a.d, settings: {} });
+  assert.ok(r.ok, `send: ${r.status} ${await r.clone().text()}`);
+  // The running reply's conversation id (known once Claude Code starts).
+  let sessionId = (await r.json()).sessionId;
+  for (let i = 0; i < 50 && !sessionId; i++) {
+    const run = (await (await fetch(`${base}/api/agents/running?repo=${encodeURIComponent(repo)}`)).json()).running.find((x) => x.agent === 'claude' && x.sessionId);
+    if (run) sessionId = run.sessionId; else await new Promise((res) => setTimeout(res, 100));
+  }
+  assert.ok(sessionId, 'the conversation id');
+  const s1 = await reopened();
+  assert.equal(comesBack(s1, a.d), false, 'the sent draft stays out of the composer');
+  // A stale page saving its old store cannot bring it back either.
+  await put('/api/repo/workspace', { repo, workspace: { draftStore: a.store } });
+  assert.equal(comesBack(await reopened(), a.d), false, 'nor after a stale save');
+  // Steered into the running reply.
+  const b = sending('A steering message with a Note.');
+  await put('/api/repo/workspace', { repo, workspace: { draftStore: b.store } });
+  const st = await post('/api/agents/steer', { repo, agent: 'claude', sessionId, draftId: b.d, clientId: 'steer-1' });
+  assert.ok(st.ok, `steer: ${st.status} ${await st.clone().text()}`);
+  assert.equal(comesBack(await reopened(), b.d), false, 'the steered draft stays out of the composer');
+  await new Promise((res) => setTimeout(res, 8000)); // the turn ends before the next test
 });

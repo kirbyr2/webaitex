@@ -560,7 +560,7 @@ function ToolButton({ tab, id, label, title, onSelect, children }) {
   const pinned = (tab.pinnedTool || null) === id;
   return (
     <span class={`tool-wrap ${pinned ? 'is-pinned' : ''}`}>
-      <button class={`tb-btn ${tool === id ? 'on' : ''}`} aria-pressed={tool === id} data-pinned={pinned ? 'true' : undefined} {...hint(`${title}\n${t('Right-click: select and pin this tool')}`)} aria-label={label} data-tool={id}
+      <button class={`tb-btn ${tool === id ? 'on' : ''}`} aria-pressed={tool === id} data-pinned={pinned ? 'true' : undefined} {...hint(`${title}\n${t('Acts on the document area only; the chat has its own tools.')}\n${t('Right-click: select and pin this tool')}`)} aria-label={label} data-tool={id}
         onClick={(e) => { if (isMac && e.ctrlKey) { e.preventDefault(); pinTool(tab.id, id); return; } onSelect(e); }}
         onContextMenu={(e) => { e.preventDefault(); pinTool(tab.id, id); }}>{children}</button>
       <button class={`tool-pin ${pinned ? 'on' : ''}`} data-action="pin-tool" data-pin-tool={id} aria-pressed={pinned}

@@ -297,6 +297,8 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
     queuedCount(repo) { return [...convs.values()].filter((c) => c.repo === repo).reduce((n, c) => n + c.items.length, 0); },
     /** Draft ids the server has already sent for a workspace (a stale page must not bring them back). */
     sentDrafts(repo) { return sent.filter((s) => s.repo === repo).map((s) => s.draftId); },
+    /** A draft sent outside the queue (a direct send or steering, update36): remembered like a queued one. */
+    markSent(repo, draftId) { if (!repo || !draftId) return; sent.push({ repo, draftId }); sent = sent.slice(-SENT_KEEP); save(); },
     /** Whether a conversation's sends wait (a running turn, a queue, or a limit). */
     busy(agent, sessionId, taskId) { const c = convs.get(keyOf(agent, sessionId, taskId)); return !!c && (c.items.length > 0 || waiting(c)); },
     add({ agent, sessionId = null, taskId = null, repo, directoryOnly = false, item }) {
