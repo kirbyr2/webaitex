@@ -1,3 +1,4 @@
+import { installPageAddress } from './pageaddress.js';
 import { themeName } from '../shared/themes.js';
 import { render } from 'preact';
 import { clearDirectoryCache } from './repository-browser/core.js';
@@ -30,6 +31,10 @@ import { startDesktopMenu } from './desktopmenu.js';
 import { startDraftFieldMemory } from './sendtoagent.js';
 import { followNoteSources } from './notes.js';
 import { OpenInAppPrompt, decideOpenInApp } from './components/OpenInApp.jsx';
+import { LocalRefusal, HttpWarning } from './components/Safety.jsx';
+
+// Every request to this server reports the page's address (update37), before any request is made.
+installPageAddress();
 
 initState({
   auth: null, settings: { language: 'en' }, repo: null, tabs: [], activeTabId: null, activity: 'files',
@@ -76,6 +81,8 @@ startDraftFieldMemory();
 followNoteSources(); // Notes follow edits of the code they quote
 
 window.addEventListener('webaitex:origin-rejected', (e) => setState({ originRejected: e.detail }));
+// Local mode refused this page (update37): nothing else runs, the WebSocket stays closed.
+window.addEventListener('webaitex:local-refused', (e) => { live.close(); setState({ localRefused: e.detail }); });
 
 // A 401 from a background request: show the sign-in (or verification) page without renewing anything.
 setUnauthorizedHandler((data) => {
@@ -115,14 +122,17 @@ function App() {
   const theme = useStore((s) => themeName(s.settings && s.settings.theme));
   const language = useStore((s) => s.settings?.language || 'en');
   const mobile = useStore((s) => !!s.mobile);
+  const refused = useStore((s) => s.localRefused || null);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   const bar = hasTitleBar() ? <TitleBar /> : null;
+  if (refused) return <>{bar}<LocalRefusal refusal={refused} /></>;
   if (!auth) return <>{bar}<div class="boot">WebAiTeX</div></>;
-  if (!auth.authenticated) return <>{bar}<Login onDone={() => { setState({ revoked: false }); boot(); }} /><Toasts /><OpenInAppPrompt /></>;
+  if (!auth.authenticated) return <>{bar}<HttpWarning /><Login onDone={() => { setState({ revoked: false }); boot(); }} /><Toasts /><OpenInAppPrompt /></>;
   return (
     <>
       {bar}
+      <HttpWarning />
       <UpdateBar />
       {mobile ? <MobileApp /> : <Workbench />}
       <TrashDialog />

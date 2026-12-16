@@ -2762,3 +2762,16 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .chat-rail-column.toward-left .chat-rail-line { text-align: right; }
 .chat-rail-line.on { opacity: 1; font-weight: 600; color: var(--accent); }
 .chat-rail-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Safety for beginners (update37): local mode's refusal page, sign-in mode's unencrypted-HTTP banner. */
+.local-refusal .refusal-card { width: min(620px, 94vw); }
+.local-refusal h2 { margin: 0; font-size: 19px; color: var(--red); }
+.local-refusal .refusal-reason { margin: 0; font-weight: 500; }
+.danger-box { border: 2px solid var(--red); border-radius: 10px; padding: 4px 14px; background: color-mix(in srgb, var(--red) 8%, var(--bg)); }
+.danger-box p { margin: 10px 0; line-height: 1.45; }
+.danger-box strong { color: var(--red); }
+.http-warning { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2100; width: min(760px, calc(100vw - 16px)); box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; border-radius: 10px; border: 2px solid var(--red); background: color-mix(in srgb, var(--red) 10%, var(--bg)); color: var(--text); box-shadow: var(--shadow); font-size: 13px; line-height: 1.4; }
+.http-warning strong { color: var(--red); }
+.http-warning-text { flex: 1; min-width: 0; }
+.http-warning-actions { display: flex; gap: 6px; flex-shrink: 0; }
+@media (max-width: 600px) { .http-warning { flex-direction: column; align-items: stretch; top: max(6px, env(safe-area-inset-top)); } .http-warning-actions { justify-content: flex-end; } }

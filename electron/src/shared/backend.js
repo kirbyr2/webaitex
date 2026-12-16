@@ -10,6 +10,8 @@
 // the server run inside WSL 2 (wsl.exe relays the pipe).
 'use strict';
 
+const { pageFetch } = require('./check');
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -78,7 +80,8 @@ function listeningUrl(line) {
 /** Whether a WebAiTeX server answers at base (its /api/auth reply, or null). */
 async function probe(base, fetchImpl = fetch) {
   try {
-    const r = await fetchImpl(new URL('api/auth', base), { signal: AbortSignal.timeout(1500) });
+    // The address it is asked at (a local-mode server refuses requests without it, update37).
+    const r = await pageFetch(fetchImpl)(new URL('api/auth', base), { signal: AbortSignal.timeout(1500) });
     const j = await r.json();
     return j && typeof j.version === 'string' ? j : null;
   } catch {

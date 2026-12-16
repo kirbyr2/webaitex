@@ -2,6 +2,7 @@
 // is moved to discarded/ and starts fresh on its own; unknown fields are
 // dropped; and Reset WebAiTeX state deletes the whole directory. Run with
 // `npm test`. Everything lives in temporary directories.
+import './fixtures/pageaddress.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';

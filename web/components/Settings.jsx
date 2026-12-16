@@ -1044,6 +1044,10 @@ function SignInPage() {
             <option value="false">{t('Never')}</option>
           </select>
         </label>
+        <div data-setting="httpWarning">
+          <Check checked={settings.httpWarning !== false} onChange={(v) => saveSettings({ httpWarning: v })}>{t('Warn about unencrypted HTTP connections')}</Check>
+          <div class="muted small">{t('A banner when WebAiTeX is opened over plain HTTP at an address that isn’t the server’s computer. Turning it on again forgets the addresses where Don’t show again was chosen.')}</div>
+        </div>
         <div class="muted small">WebAiTeX {info.version} · {t('Configuration')}: <code>{info.configDir}</code></div>
         <button class="btn small" onClick={signOut}>{t('Sign out')}</button>
       </section>

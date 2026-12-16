@@ -4,6 +4,7 @@
 // Force send now, and the notices. A real server (local mode) runs the fake
 // Claude Code (test/fixtures/fake-claude.mjs) and a fake Telegram Bot API.
 // Run with `npm test`.
+import './fixtures/pageaddress.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';

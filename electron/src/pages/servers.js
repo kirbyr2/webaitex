@@ -245,7 +245,7 @@
   function openForm(id, start = null) {
     const s = id ? server(id) : null;
     form = s
-      ? { id: s.id, kind: s.kind, address: { ...s.address, port: portField(s.address) }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, preview: null, checkoutStatus: null, error: null, busy: null }
+      ? { id: s.id, kind: s.kind, address: { ...s.address, port: portField(s.address) }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, preview: null, checkoutStatus: null, error: null, busy: null, addressDone: true }
       : { id: null, kind: start.kind, address: { ...start.address, port: start.address.port ? portField(start.address) : '' }, run: !!start.run, checkout: '', localRoot: null, preview: null, checkoutStatus: null, error: null, busy: null };
     view = 'form';
     addMenu = false;
@@ -277,7 +277,8 @@
     const url = root.querySelector('#url');
     if (url) url.textContent = r.ok ? r.display : '—';
     const warn = root.querySelector('#http-warning');
-    if (warn) warn.hidden = !(r.ok && r.insecure);
+    // Another server over plain HTTP to an address that isn't this computer (update37): once the address is complete.
+    if (warn) warn.hidden = !(r.ok && r.insecure && form.kind !== 'local' && form.addressDone);
   }
 
   async function checkCheckout() {
@@ -310,11 +311,12 @@
       f.address.protocol = ev.target.value;
       const portEl = root.querySelector('#port');
       if (portEl) portEl.placeholder = defaultPort(f.address.protocol);
+      if (f.address.host.trim()) f.addressDone = true;
       preview(false);
     } }, h('option', { value: 'https' }, 'HTTPS'), h('option', { value: 'http' }, 'HTTP'));
     protocol.value = f.address.protocol === 'http' ? 'http' : 'https';
-    const host = h('input', { id: 'host', type: 'text', value: f.address.host, placeholder: S.hostPlaceholder, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'address-error', onInput: (ev) => { f.address.host = ev.target.value; preview(false); }, onBlur: () => { if (f.address.host.trim()) preview(true); } });
-    const port = h('input', { id: 'port', type: 'number', min: '1', max: '65535', value: String(f.address.port || ''), placeholder: defaultPort(f.address.protocol), onInput: (ev) => { f.address.port = ev.target.value; preview(false); } });
+    const host = h('input', { id: 'host', type: 'text', value: f.address.host, placeholder: S.hostPlaceholder, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'address-error', onInput: (ev) => { f.address.host = ev.target.value; preview(false); }, onBlur: () => { if (f.address.host.trim()) { f.addressDone = true; preview(true); } } });
+    const port = h('input', { id: 'port', type: 'number', min: '1', max: '65535', value: String(f.address.port || ''), placeholder: defaultPort(f.address.protocol), onInput: (ev) => { f.address.port = ev.target.value; preview(false); }, onBlur: () => { if (f.address.host.trim()) { f.addressDone = true; renderPreview(); } } });
 
     const runSection = !local ? null : h('div', { id: 'run-section', class: 'section' },
       h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'run', checked: f.run, onChange: (ev) => { f.run = ev.target.checked; render(); if (f.run) checkCheckout(); } }), h('strong', {}, S.runWithApp)),
@@ -351,6 +353,13 @@
       if (f.busy) return;
       const r = await preview(true);
       if (!r || !r.ok) { (r && r.field === 'port' ? root.querySelector('#port') : root.querySelector('#host')).focus(); return; }
+      // Another server over plain HTTP elsewhere than this computer: added, or its address changed to such (update37).
+      const moved = !s || s.display !== r.display || s.address.protocol !== f.address.protocol;
+      if (!local && r.insecure && moved) {
+        f.addressDone = true;
+        renderPreview();
+        if (!(await confirmInsecure(r.display))) return;
+      }
       const input = {
         kind: f.kind,
         address: { protocol: f.address.protocol, host: f.address.host, port: f.address.port },
@@ -367,7 +376,7 @@
       if (form !== f) return;
       if (!res.ok) {
         if (res.field) { f.preview = { ...res, ok: false }; f.showErrors = true; render(); return; }
-        f.error = { message: res.message, command: res.command || null, detail: res.detail || null, mismatch: !!res.mismatch };
+        f.error = { message: res.message, command: res.command || null, detail: res.detail || null, mismatch: !!res.mismatch, refusal: !!res.refusal };
         render();
         return;
       }
@@ -389,13 +398,19 @@
         h('label', { class: 'field port' }, h('span', {}, S.port), port)),
       h('p', { class: 'field-error', id: 'address-error', role: 'alert' }),
       h('p', { class: 'small' }, h('span', { class: 'muted' }, `${S.address} `), h('code', { id: 'url' }, '—')),
-      h('p', { class: 'warning small', id: 'http-warning', hidden: true }, S.httpWarning),
+      h('div', { class: 'danger-box', id: 'http-warning', role: 'alert', hidden: true },
+        h('p', {}, h('strong', {}, S.httpDangerTitle), ' ', S.httpDangerBody),
+        h('p', {}, S.httpDangerUse)),
       !f.id && !local ? h('p', { class: 'small' }, h('button', { class: 'link', onClick: () => api.openGuide('vps') }, S.vpsGuideLink)) : null,
       runSection,
       rootSection,
       err ? h('div', { class: 'banner error', role: 'alert', id: 'form-error' },
         h('p', {}, err.message),
         err.detail ? h('p', { class: 'muted small' }, err.detail) : null,
+        // Refused by a local-mode backend (update37): its reason above, the notice below; it can't be saved.
+        err.refusal ? h('div', { class: 'danger-box', id: 'refusal-danger' },
+          h('p', {}, h('strong', {}, S.dangerLocalTitle), ' ', S.dangerLocalBody),
+          h('p', {}, S.dangerLocalUse)) : null,
         err.command ? [h('p', { class: 'small' }, S.fixCommand), h('pre', {}, err.command), h('div', { class: 'actions' }, h('button', { onClick: () => copy(err.command) }, S.copyCommand))] : null) : null,
       f.id ? h('div', { class: 'section actions' },
         h('button', { onClick: () => api.clearCookies(f.id) }, S.clearCookies),
@@ -404,6 +419,48 @@
         h('button', { onClick: () => { form = null; view = 'list'; render(); } }, S.cancel),
         h('button', { class: 'primary', id: 'save', disabled: !!f.busy, 'aria-busy': f.busy ? 'true' : null, onClick: save },
           f.busy ? [h('span', { class: 'spin' }), f.busy === 'start' ? S.startingAndChecking : S.checkingServer] : f.id ? S.saveServer : S.addServer)));
+  }
+
+  // ---- Plain HTTP to another computer (update37): a confirmation, Go back focused.
+
+  /** The text Copy prompt for AI copies: nothing filled in, never sent. */
+  const SECURE_PROMPT = 'I want to access WebAiTeX remotely and securely. First ask which operating systems my computer and server use, whether I can log in via SSH, what address and port WebAiTeX listens on, whether I have a domain or a fixed public IP, and whether I already host a website or run a reverse proxy. Help me choose between an SSH tunnel, HTTPS with a domain and a public IP certificate. Walk me through each command, where to run it, what to replace and which address to enter under "Another server". Keep WebAiTeX authentication enabled, avoid --local and keep the backend port off the public internet. For HTTPS, explain certificate issuance and automatic renewal. Show me how to test the connection, sign-in and terminal, and how to undo the changes.';
+
+  /** How can I connect securely?: collapsed, in the confirmation. */
+  function secureGuide() {
+    const copyBtn = h('button', { id: 'copy-secure-prompt', onClick: async () => {
+      await api.copy(SECURE_PROMPT);
+      copyBtn.textContent = S.copied;
+      setTimeout(() => { copyBtn.textContent = S.copyAiPrompt; }, 1500);
+    } }, S.copyAiPrompt);
+    return h('details', { class: 'secure-guide', id: 'secure-guide' },
+      h('summary', {}, S.secureHow),
+      h('p', {}, h('strong', {}, S.secureSshTitle), ' ', fill('secureSshBody', { url: 'http://127.0.0.1:19328' })),
+      h('pre', {}, 'ssh -N -L 127.0.0.1:19328:127.0.0.1:9328 user@server'),
+      h('p', {}, h('strong', {}, S.secureHttpsTitle), ' ', fill('secureHttpsBody', { domain: 'tex.example.com', target: '127.0.0.1:9328', url: 'https://tex.example.com' })),
+      h('p', {}, h('strong', {}, S.secureIpTitle), ' ', S.secureIpBody),
+      h('div', { class: 'actions' }, copyBtn),
+      h('p', { class: 'muted small' }, S.aiPromptNote));
+  }
+
+  /** Resolves true only after I understand the risks, continue anyway; Go back, Esc or closing: false. */
+  function confirmInsecure(display) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (done) return; done = true; dlg.close(); dlg.remove(); resolve(v); };
+      const back = h('button', { class: 'primary', id: 'insecure-back', onClick: () => finish(false) }, S.goBack);
+      const dlg = h('dialog', { class: 'confirm-insecure', id: 'confirm-insecure', 'aria-labelledby': 'confirm-insecure-title' },
+        h('h1', { id: 'confirm-insecure-title' }, S.httpConfirmTitle),
+        h('div', { class: 'danger-box' }, h('p', {}, fill('httpConfirmBody', { address: display }))),
+        secureGuide(),
+        h('div', { class: 'actions' }, h('span', { class: 'spacer' }),
+          h('button', { class: 'danger', id: 'insecure-continue', onClick: () => finish(true) }, S.httpContinue),
+          back));
+      dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish(false); });
+      document.body.append(dlg);
+      dlg.showModal();
+      back.focus();
+    });
   }
 
   // ---- Set Up a Server… (and Update the Server, from the version notice)
@@ -489,6 +546,8 @@
   document.addEventListener('click', () => { if (addMenu || rowMenu) { addMenu = false; rowMenu = null; render(); } });
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
+    // The confirmation's Esc is its Go back; the form stays.
+    if (document.getElementById('confirm-insecure')) return;
     if (addMenu || rowMenu) {
       // The menu closes; the focus goes back to its button.
       const id = rowMenu;

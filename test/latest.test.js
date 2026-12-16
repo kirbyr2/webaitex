@@ -1,6 +1,7 @@
 // About's latest version on GitHub (0.4.0 §3): the server checks the latest
 // Release (here a local stand-in for GitHub) and GET /api/auth, which About
 // reads, carries it only when a check succeeded.
+import './fixtures/pageaddress.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';

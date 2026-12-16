@@ -2,6 +2,7 @@
 // list and folder checks for the desktop apps: run with `npm test`. The
 // server runs in local mode in its own process with a temporary
 // configuration directory and temporary repositories.
+import './fixtures/pageaddress.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';

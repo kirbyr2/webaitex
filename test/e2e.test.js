@@ -20,6 +20,7 @@
 //     Recently Deleted; the Send state, the usage-limit hold line, BTW in
 //     Notes; a page noticing a server update.
 // Run with `npm test`.
+import './fixtures/pageaddress.mjs';
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';

@@ -20,6 +20,7 @@
 // drafts is independent of the others).
 // DEMO_FRAMES=dir also saves six frames of each clip there as PNG (DEMO_FRAMES_N: how many);
 // DEMO_DEBUG=dir prints the time of each step and saves a few extra screenshots there.
+import '../test/fixtures/pageaddress.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

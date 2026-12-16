@@ -2,6 +2,7 @@
 // response or a gateway error (web/retry.js, update29); writes carry an
 // Idempotency-Key, the same for their retries, so the server runs them once.
 import { withRetries, newRequestKey } from './retry.js';
+import { PAGE_HEADER, pageAddress } from './pageaddress.js';
 
 export class ApiError extends Error {
   constructor(status, message, data) { super(message); this.status = status; this.data = data; }
@@ -38,6 +39,8 @@ async function requestOnce(url, opts) {
     if (res.status === 401 && !url.startsWith('/api/login') && !url.startsWith('/api/session/')) onUnauthorized(data);
     // A reverse proxy that drops the port (or the host) from Host: the sign-in screen explains it.
     if (res.status === 403 && data && /mismatch$/.test(data.reason || '') && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('webaitex:origin-rejected', { detail: data }));
+    // Local mode refused this page (update37): a hard cut-off, the refusal page only.
+    if (res.status === 403 && data && data.refused === 'local' && data.kind && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('webaitex:local-refused', { detail: data }));
     throw new ApiError(res.status, (data && data.error) || res.statusText, data);
   }
   return data;
@@ -78,6 +81,7 @@ function putOnce(url, key, body, { onProgress, signal }) {
     xhr.withCredentials = true;
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.setRequestHeader('Idempotency-Key', key);
+    xhr.setRequestHeader(PAGE_HEADER, pageAddress());
     const off = () => signal && signal.removeEventListener('abort', abort);
     const abort = () => xhr.abort();
     if (signal) { if (signal.aborted) { reject(new ApiError(0, 'Canceled', { aborted: true })); return; } signal.addEventListener('abort', abort); }

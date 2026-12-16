@@ -102,3 +102,14 @@ body.titlebar-darwin main, body.titlebar-win32 main { margin-top: 52px; }
 .menu .pop button[data-kind] .icon { margin-top: 2px; }
 .kind-line { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }
 button[aria-busy="true"] .spin { margin-right: 6px; }
+/* Safety for beginners (update37): unencrypted HTTP to another computer, a local-mode refusal. */
+.danger-box { border: 2px solid var(--err); border-radius: 9px; background: var(--err-bg); padding: 4px 12px; margin: 8px 0; }
+.danger-box[hidden] { display: none; }
+.danger-box p { margin: 8px 0; }
+.danger-box strong { color: var(--err); }
+button.danger { border-color: var(--err); color: var(--err); }
+dialog.confirm-insecure { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--fg); padding: 20px 22px; }
+dialog.confirm-insecure::backdrop { background: rgb(0 0 0 / .45); }
+dialog.confirm-insecure h1 { margin-bottom: 8px; }
+.secure-guide { margin: 10px 0; border: 1px solid var(--line); border-radius: 9px; padding: 6px 12px; }
+.secure-guide summary { cursor: pointer; font-weight: 600; padding: 2px 0; }

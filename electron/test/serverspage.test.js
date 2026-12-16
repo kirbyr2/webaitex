@@ -49,7 +49,9 @@ function stub(state) {
         if (!a.host) return Promise.resolve({ ok: false, field: 'host', message: 'Enter the address' });
         const port = a.port === '' || a.port == null ? def(a.protocol) : Number(a.port);
         const shown = port === def(a.protocol) ? a.host : a.host + ':' + port;
-        return Promise.resolve({ ok: true, url: a.protocol + '://' + a.host + ':' + port + '/', display: shown, insecure: false });
+        // Plain HTTP elsewhere than this computer: the hosts a test lists (the main process decides it, update37).
+        const insecure = a.protocol === 'http' && (window.__insecureHosts || []).includes(a.host);
+        return Promise.resolve({ ok: true, url: a.protocol + '://' + a.host + ':' + port + '/', display: shown, insecure });
       },
       probe: (id) => { window.__calls.push(['probe', id]); return Promise.resolve(id === 'down' ? { ok: false, message: 'refused' } : { ok: true, version: '0.4.4', ms: 86 }); },
       checkUpdates: rec('checkUpdates'), restart: rec('restart'),
@@ -371,6 +373,104 @@ test('the status of each server: probed once when the list opens (version and pr
     await page.click('li[data-id="v"] .more');
     await page.click('li[data-id="v"] [data-action="check-updates"]');
     assert.deepEqual((await calls(page)).at(-1), ['checkUpdates', 'v']);
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('Another server over plain HTTP elsewhere (update37): a danger warning once the address is complete, a confirmation with Go back focused, a guide and a prompt to copy', { skip }, async () => {
+  const LAN = server({ id: 'l', kind: 'remote', address: { protocol: 'http', host: '192.0.2.5', port: 9328 }, display: '192.0.2.5:9328' });
+  const page = await open({ servers: [VPS, LAN] });
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    await page.eval('window.__insecureHosts = ["192.0.2.5", "192.0.2.6"]');
+    await page.click('#add-server');
+    await page.click('.pop [data-kind="remote"]');
+    await page.eval('{ const p = document.getElementById("protocol"); p.value = "http"; p.dispatchEvent(new Event("change")); }');
+    await page.eval('{ const h = document.getElementById("host"); h.focus(); h.value = "192.0.2.6"; h.dispatchEvent(new Event("input")); }');
+    await pause(150);
+    assert.equal(await page.eval('document.getElementById("http-warning").hidden'), true, 'not while the address is typed');
+    await page.eval('document.getElementById("host").dispatchEvent(new Event("blur"))');
+    await page.waitFor('!document.getElementById("http-warning").hidden');
+    const warning = await text(page, '#http-warning');
+    assert.ok(warning.startsWith(S.httpDangerTitle) && warning.includes(S.httpDangerBody) && warning.includes(S.httpDangerUse), warning);
+    assert.equal(S.httpDangerTitle, 'Danger! This connection is not encrypted.');
+    // Add: a large confirmation, Go back focused; Go back and Esc add nothing and keep the form.
+    await page.click('#save');
+    await page.waitFor('!!document.getElementById("confirm-insecure")');
+    assert.equal(await page.eval('document.getElementById("confirm-insecure").open'), true);
+    assert.equal(await page.eval('document.activeElement.id'), 'insecure-back');
+    assert.equal(await text(page, '#confirm-insecure-title'), S.httpConfirmTitle);
+    assert.match(await text(page, '#confirm-insecure .danger-box'), /^192\.0\.2\.6 isn’t on this computer and uses unencrypted HTTP/);
+    assert.deepEqual(await page.eval('[document.getElementById("insecure-back").textContent, document.getElementById("insecure-continue").textContent]'), ['Go back', 'I understand the risks, continue anyway']);
+    assert.equal(await page.eval('document.getElementById("secure-guide").open'), false, 'How can I connect securely? starts collapsed');
+    await page.click('#insecure-back');
+    await page.waitFor('!document.getElementById("confirm-insecure")');
+    await page.click('#save');
+    await page.waitFor('!!document.getElementById("confirm-insecure")');
+    await page.key('Escape', 'Escape', 27);
+    await page.waitFor('!document.getElementById("confirm-insecure")');
+    assert.equal(await page.eval('document.getElementById("host").value'), '192.0.2.6', 'the form stays');
+    assert.equal((await calls(page)).some((c) => c[0] === 'add'), false);
+    // The guide, and Copy prompt for AI: only the prompt, Copied, the dialog stays open.
+    await page.click('#save');
+    await page.waitFor('!!document.getElementById("confirm-insecure")');
+    await page.click('#secure-guide summary');
+    assert.equal(await page.eval('document.getElementById("secure-guide").open'), true);
+    const guide = await text(page, '#secure-guide');
+    for (const part of ['ssh -N -L 127.0.0.1:19328:127.0.0.1:9328 user@server', 'http://127.0.0.1:19328', 'tex.example.com', '127.0.0.1:9328', 'Let’s Encrypt', S.copyAiPrompt, S.aiPromptNote]) assert.ok(guide.includes(part), part);
+    await page.click('#copy-secure-prompt');
+    const copied = (await calls(page)).filter((c) => c[0] === 'copy').at(-1)[1];
+    assert.match(copied, /^I want to access WebAiTeX remotely and securely\. First ask which operating systems/);
+    assert.match(copied, /how to undo the changes\.$/);
+    assert.equal(copied.includes('192.0.2'), false, 'no real address filled in');
+    assert.equal(await text(page, '#copy-secure-prompt'), S.copied);
+    assert.equal(await page.eval('!!document.getElementById("confirm-insecure")'), true);
+    // Continue: the usual check runs, then the server is added.
+    await page.click('#insecure-continue');
+    await page.waitFor('window.__calls.some((c) => c[0] === "add")');
+    await page.waitFor('!document.getElementById("port")');
+    // HTTP on this computer: no warning, no dialog.
+    await page.click('#add-server');
+    await page.click('.pop [data-kind="remote"]');
+    await page.eval('{ const p = document.getElementById("protocol"); p.value = "http"; p.dispatchEvent(new Event("change")); }');
+    await page.eval('{ const h = document.getElementById("host"); h.value = "oracle.local"; h.dispatchEvent(new Event("input")); h.dispatchEvent(new Event("blur")); }');
+    await pause(150);
+    assert.equal(await page.eval('document.getElementById("http-warning").hidden'), true);
+    await page.click('#save');
+    await page.waitFor('window.__calls.filter((c) => c[0] === "add").length === 2');
+    assert.equal(await page.eval('!!document.getElementById("confirm-insecure")'), false);
+    await page.waitFor('!document.getElementById("port")');
+    // An existing HTTP server: the warning shows; saving it unchanged asks nothing, changing its address asks.
+    await page.click('li[data-id="l"] .addr');
+    await page.waitFor('!document.getElementById("http-warning").hidden');
+    await page.click('#save');
+    await page.waitFor('window.__calls.some((c) => c[0] === "update")');
+    assert.equal(await page.eval('!!document.getElementById("confirm-insecure")'), false);
+    await page.waitFor('!document.getElementById("port")');
+    await page.click('li[data-id="l"] .addr');
+    await page.eval('{ const p = document.getElementById("port"); p.value = "9329"; p.dispatchEvent(new Event("input")); }');
+    await page.click('#save');
+    await page.waitFor('!!document.getElementById("confirm-insecure")');
+    await page.click('#insecure-back');
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('a local-mode backend that refuses the address (update37): its reason in the form and the danger notice; nothing is saved', { skip }, async () => {
+  const page = await open({ servers: [VPS] });
+  try {
+    const reason = S.refusedAddress.replace('{address}', 'http://192.0.2.5:9328');
+    await page.eval(`window.__saveResult = { ok: false, refusal: true, message: ${JSON.stringify(reason)} }`);
+    await page.click('#add-server');
+    await page.click('.pop [data-kind="local"]');
+    await page.click('#save');
+    await page.waitFor('!!document.getElementById("refusal-danger")');
+    assert.equal(await text(page, '#form-error p'), reason);
+    const danger = await text(page, '#refusal-danger');
+    assert.ok(danger.startsWith('Danger! Local mode has no sign-in protection.'), danger);
+    assert.ok(danger.includes('Enter 127.0.0.1 or localhost.'));
+    assert.ok(danger.includes('+ Add Server → Another server'));
+    assert.equal(await page.eval('!!document.getElementById("port")'), true, 'the form stays: nothing saved');
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 });

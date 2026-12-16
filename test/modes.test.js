@@ -1,6 +1,7 @@
 // Authenticated and local operating modes: run with `npm test`.
 // Each server runs in its own process with a temporary configuration
 // directory, so the user's settings and sessions are never touched.
+import './fixtures/pageaddress.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -171,7 +172,9 @@ test('local mode refuses requests that do not come from this computer\'s browser
   // DNS rebinding: a foreign site's name resolved to 127.0.0.1.
   assert.equal(await rawGet(`${base}/api/settings`, { Host: `rebind.example:${port}` }), 403);
   assert.equal(await rawGet(`${base}/`, { Host: `rebind.example:${port}` }), 403);
-  assert.equal(await rawGet(`${base}/api/settings`, { Host: `localhost:${port}` }), 200);
+  assert.equal(await rawGet(`${base}/api/settings`, { Host: `localhost:${port}`, 'X-WebAiTeX-Page': `http://localhost:${port}` }), 200);
+  // Workbench data needs the page's address (update37): a proxy that rewrites the Host is no browser of this computer.
+  assert.equal(await rawGet(`${base}/api/settings`, { Host: `localhost:${port}` }), 403);
   for (const [what, headers] of cases) {
     const r = await get(`${base}/api/settings`, headers);
     assert.equal(r.status, 403, what);

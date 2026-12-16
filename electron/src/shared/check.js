@@ -3,8 +3,33 @@
 // system's proxy settings and normal TLS certificate validation).
 'use strict';
 
-/** { ok: true, info } or { ok: false, key, vars } (a string key of i18n.js). */
+const { PAGE_HEADER } = require('./loopback');
+
+/**
+ * A fetch that reports the address the app uses for the server it asks
+ * (X-WebAiTeX-Page, update37): a local-mode server gives workbench data only
+ * to a page of this computer, and says why it refuses.
+ */
+function pageFetch(fetchImpl) {
+  return (url, init = {}) => {
+    let origin = null;
+    try { origin = new URL(typeof url === 'string' ? url : url.url || String(url)).origin; } catch { origin = null; }
+    if (!origin || origin === 'null') return fetchImpl(url, init);
+    const given = init.headers;
+    const headers = given && typeof given.forEach === 'function' && !Array.isArray(given)
+      ? (() => { const o = {}; given.forEach((v, k) => { o[k] = v; }); return o; })()
+      : Array.isArray(given) ? Object.fromEntries(given) : { ...(given || {}) };
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === PAGE_HEADER.toLowerCase())) headers[PAGE_HEADER] = origin;
+    return fetchImpl(url, { ...init, headers });
+  };
+}
+
+/**
+ * { ok: true, info } or { ok: false, key, vars } (a string key of i18n.js);
+ * a local-mode refusal (update37) also has { refusal: { code, kind, address, peer } }.
+ */
 async function checkServer(baseUrl, { fetchImpl, signal, timeoutMs = 15000 }) {
+  fetchImpl = pageFetch(fetchImpl);
   const timeout = AbortSignal.timeout(timeoutMs);
   const both = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let res;
@@ -18,6 +43,7 @@ async function checkServer(baseUrl, { fetchImpl, signal, timeoutMs = 15000 }) {
   let body = null;
   try { body = await res.json(); } catch { body = null; }
   if (res.ok && body && typeof body.version === 'string') return { ok: true, info: body };
+  if (res.status === 403 && body && body.refused === 'local') return { ok: false, key: 'errLocalMode', refusal: { code: String(body.code || ''), kind: body.kind || null, address: body.address || null, peer: body.peer || null, error: String(body.error || '') } };
   if (res.status === 403 && body && typeof body.error === 'string' && /local mode|this computer/i.test(body.error)) return { ok: false, key: 'errLocalMode' };
   return { ok: false, key: 'errNotWebaitex', vars: { status: res.status || '?' } };
 }
@@ -35,4 +61,4 @@ function describeNetError(e) {
   return { key: 'errOther', vars: { code } };
 }
 
-module.exports = { checkServer, describeNetError };
+module.exports = { checkServer, describeNetError, pageFetch };

@@ -49,8 +49,13 @@ const { parseLink, writeDirectLink } = require('./links');
 const { routeLink } = require('./linkroute');
 const { openPdf } = require('./printpdf');
 const { createServerList, displayAddress, originOf, urlOf, partitionOf, kindOf, mismatchOf, linkRoot, serverLabel, KINDS, DEFAULT_CHECKOUT } = require('./servers');
-const { isLoopbackHost, DEFAULT_PORTS } = require('./connection');
-const { checkServer } = require('./check');
+const { DEFAULT_PORTS } = require('./connection');
+const { checkServer, pageFetch } = require('./check');
+const { isLoopbackName } = require('./loopback');
+
+/** This computer's hosts file, read at each check (edits apply at once). */
+const HOSTS_FILE = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts') : '/etc/hosts';
+const readHosts = () => { try { return fs.readFileSync(HOSTS_FILE, 'utf8'); } catch { return ''; } };
 const { createRunner, RunError } = require('./runner');
 const { prepareServer, hostFor } = require('./localserver');
 const { startBackend, probe } = require('./backend');
@@ -153,6 +158,17 @@ function createApp() {
       throw { message: `${t('startFailed')}\n\n${String((e && e.message) || e)}`, log: true };
     }
   }
+  /**
+   * A local-mode refusal (update37): the backend's reason, translated by its
+   * code (its English text otherwise), and with `danger` the notice after it.
+   */
+  const refusalReason = (f) => {
+    const key = { peer: 'refusedPeer', forwarded: 'refusedForwarded', address: 'refusedAddress', 'no-address': 'refusedNoAddress' }[f.code];
+    return key ? t(key, { peer: f.peer || '?', address: f.address || '?' }) : f.error || t('errLocalMode');
+  };
+  const refusalText = (f) => `${refusalReason(f)}\n\n${t('dangerLocalTitle')} ${t('dangerLocalBody')} ${t('dangerLocalUse')}`;
+  /** The message of a failed check: a refusal's reason and notice, else the error's. */
+  const checkError = (r) => (r.cancelled ? t('errTimeout') : r.refusal && r.refusal.kind ? refusalText(r.refusal) : t(r.key, r.vars));
   /** The message when the backend's mode doesn't match the server's kind (update29), else null. */
   const kindMismatch = (kind, r) => { const key = mismatchOf(kind, r); return key ? t(key) : null; };
   /**
@@ -166,7 +182,7 @@ function createApp() {
     const r = await checkServer(url, { fetchImpl: (u, init) => ses.fetch(u, init) });
     const mismatch = kindMismatch(s.kind, r);
     if (mismatch) throw { message: mismatch, mismatch: true };
-    if (!r.ok) throw { message: r.cancelled ? t('errTimeout') : t(r.key, r.vars), guide: s.kind === 'local' ? 'this-computer' : 'vps' };
+    if (!r.ok) throw { message: checkError(r), guide: s.kind === 'local' ? 'this-computer' : 'vps' };
     return url;
   }
   /**
@@ -188,6 +204,8 @@ function createApp() {
       const r = await checkServer(url, { fetchImpl: (u, init) => net.fetch(u, init), timeoutMs: 10000 });
       const mismatch = kindMismatch(c.kind, r);
       if (mismatch) return { ok: false, message: mismatch, mismatch: true };
+      // Refused by local mode: the backend's reason, the same as the web refusal page says, and the notice (update37).
+      if (!r.ok && r.refusal && r.refusal.kind) return { ok: false, message: refusalReason(r.refusal), refusal: true };
       if (!r.ok) return { ok: false, message: t('verifyUnreachable', { address: displayAddress(c.address), reason: r.cancelled ? t('errTimeout') : t(r.key, r.vars) }) };
       return { ok: true };
     } finally {
@@ -204,7 +222,7 @@ function createApp() {
     if (!trackers.has(id)) {
       trackers.set(id, createVersionTracker({
         appVersion: app.getVersion(),
-        fetchImpl: (...a) => net.fetch(...a),
+        fetchImpl: pageFetch((...a) => net.fetch(...a)),
         onChange: () => rebuildMenu(),
         onChecked: (state) => noticeOf(id).checked(state),
       }));
@@ -274,7 +292,7 @@ function createApp() {
     const s = server(id);
     if (!s) return;
     try {
-      await sessionOf(id).fetch(new URL('api/updates/check', urlOf(s.address)).href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: 'webaitex' }) });
+      await pageFetch((u, init) => sessionOf(id).fetch(u, init))(new URL('api/updates/check', urlOf(s.address)).href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: 'webaitex' }) });
     } catch { /* About shows what is known */ }
     const tracker = trackerOf(id);
     tracker.refresh();
@@ -550,7 +568,7 @@ function createApp() {
     localRoot,
     serverRoot,
     display: (id) => serverLabel(server(id)),
-    fetchFor: (id) => { const ses = sessionOf(id); return (u, init) => ses.fetch(u, init); },
+    fetchFor: (id) => { const ses = sessionOf(id); return pageFetch((u, init) => ses.fetch(u, init)); },
     baseUrl: (id) => urlOf(server(id).address),
     ensure: async (id) => { const s = server(id); if (s && s.run) await reach(s, `resolve-${id}`).finally(() => runner.release(id, `resolve-${id}`)); },
     rebuildMenu: () => rebuildMenu(),
@@ -714,7 +732,7 @@ function createApp() {
     tmpDir: app.getPath('temp'),
     openPath: (f) => shell.openPath(f),
     fetchPdf: async (url) => {
-      const res = await ev.sender.session.fetch(url);
+      const res = await pageFetch((u, init) => ev.sender.session.fetch(u, init))(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return Buffer.from(await res.arrayBuffer());
     },
@@ -787,7 +805,7 @@ function createApp() {
     const ses = sessionOf(s.id);
     let info = null;
     try {
-      const res = await ses.fetch(new URL('api/server/restart', base).href, { cache: 'no-store', headers: { accept: 'application/json' } });
+      const res = await pageFetch((u, init) => ses.fetch(u, init))(new URL('api/server/restart', base).href, { cache: 'no-store', headers: { accept: 'application/json' } });
       if (res.status === 401 && !appManaged) {
         await dialog.showMessageBox(win, { type: 'info', message: t('restartTitle', { address }), detail: t('restartSignIn'), buttons: [t('ok')], noLink: true });
         return { ok: false };
@@ -808,7 +826,7 @@ function createApp() {
     });
     if (c.response !== 0) return { ok: false, cancelled: true };
     if (appManaged) return restartManaged(s);
-    try { await ses.fetch(new URL('api/server/restart', base).href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch { /* it may drop the connection */ }
+    try { await pageFetch((u, init) => ses.fetch(u, init))(new URL('api/server/restart', base).href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); } catch { /* it may drop the connection */ }
     restarting.add(s.id); broadcastServers();
     // Back up within a minute: the windows reconnect; otherwise Unreachable with Retry.
     await new Promise((r) => setTimeout(r, 1500));
@@ -829,7 +847,7 @@ function createApp() {
 
   // ---- passkey sign-in through the system browser (a server that offers the hand-off over HTTPS)
   const browserPasskey = createBrowserPasskey({
-    fetchFor: (win) => (url, init) => win.webContents.session.fetch(url, init),
+    fetchFor: (win) => pageFetch((url, init) => win.webContents.session.fetch(url, init)),
     openExternal: (url) => shell.openExternal(url),
     origin: (win) => { const e = entryOf(win); const s = e && server(e.serverId); return s ? originOf(s.address) : null; },
     emit: (win, ev) => { if (!win.isDestroyed()) win.webContents.send('desktop:browser-passkey', ev); },
@@ -909,7 +927,8 @@ function createApp() {
   ipcMain.handle('servers:preview', listGuard((_ev, input, exceptId) => {
     const r = servers.check(input, exceptId || null);
     if (!r.ok) return message(r);
-    return { ok: true, url: r.url, display: displayAddress(r.connection), insecure: r.connection.protocol === 'http' && !isLoopbackHost(r.connection.host) };
+    // Plain HTTP to an address that isn't this computer, by this computer's hosts file (update37): the app decides.
+    return { ok: true, url: r.url, display: displayAddress(r.connection), insecure: r.connection.protocol === 'http' && !isLoopbackName(r.connection.host, readHosts) };
   }));
   const cleanInput = (o) => ({
     ...(o && o.address ? { address: o.address } : {}),
@@ -1011,7 +1030,7 @@ function createApp() {
     const ms = Date.now() - t0;
     const mismatch = kindMismatch(s.kind, r);
     if (mismatch) return { ok: false, message: mismatch, mismatch: true };
-    if (!r.ok) return { ok: false, message: r.cancelled ? t('errTimeout') : t(r.key, r.vars) };
+    if (!r.ok) return { ok: false, message: checkError(r) };
     // This computer shows its backend's state, Another server the connection and its latency (update29).
     return { ok: true, version: String(r.info.version || ''), ms: s.kind === 'local' ? null : ms };
   }));

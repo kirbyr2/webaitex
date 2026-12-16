@@ -1,6 +1,7 @@
 // Passkeys (WebAuthn): run with `npm test`. A software authenticator (P-256,
 // "none" attestation) stands in for the credential provider; servers run in
 // their own processes with temporary configuration directories.
+import './fixtures/pageaddress.mjs';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';

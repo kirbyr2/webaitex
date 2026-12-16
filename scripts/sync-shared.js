@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const SHARED_COPIES = ['links.js'];
+export const SHARED_COPIES = ['links.js', 'loopback.js'];
 
 /** The CommonJS text of an ES module without imports. */
 export function toCommonJs(source, name) {

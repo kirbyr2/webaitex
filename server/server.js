@@ -60,7 +60,7 @@ import { createQueues } from './agentqueue.js';
 import { conversationSettings } from '../web/agentsettings.js';
 import { isUuid } from '../shared/draftmodel.js';
 import { publicIp, peerAddress } from '../shared/ip.js';
-import { localDenial, isLoopbackHost } from './localmode.js';
+import { localCheck, isLoopbackHost, serverSignals, localModeWarning, reportedAddress, isLocalHostName } from './localmode.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -249,8 +249,29 @@ route('GET', '/api/auth', async ({ session, req }) => {
   const common = { version: VERSION, desktopVersion: DESKTOP_VERSION, host: req.headers.host || '', passkeyHandoff: true, uiLanguage: cfg.uiLanguage, uiAppearance: cfg.uiAppearance, ...(lt ? { latest: lt } : {}) };
   if (LOCAL()) return { mode: 'local', authenticated: true, verify: false, sessionId: session.id, ...common };
   const stale = !session && auth.lookupAny(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
-  return { mode: 'auth', authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, ...common };
+  const insecure = insecureAddress(req, cfg);
+  return { mode: 'auth', authenticated: !!session, verify: !!stale, sessionId: session ? session.id : null, ...(insecure ? { httpWarning: { address: insecure } } : {}), ...common };
 }, { public: true });
+
+/**
+ * Sign-in mode (update37): the address of a page opened over HTTP at an
+ * address that isn't this computer, when its banner shows (not turned off in
+ * Settings, nor at this exact address); else null.
+ */
+function insecureAddress(req, cfg = loadConfig()) {
+  const a = reportedAddress(req);
+  if (!a || a.scheme !== 'http' || isLocalHostName(a.host) || cfg.httpWarning === false) return null;
+  return (cfg.httpWarningDismissed || []).includes(a.text) ? null : a.text;
+}
+// Don't show again (signed in only: the sign-in page has Close only): remembered for this exact address.
+route('POST', '/api/settings/http-warning/dismiss', async ({ body }) => {
+  const a = typeof body.address === 'string' ? body.address : '';
+  if (!/^http:\/\/[^/?#\s]{1,300}$/.test(a)) throw new HttpError(400, 'Invalid address');
+  const cur = loadConfig().httpWarningDismissed || [];
+  if (!cur.includes(a)) saveConfig({ httpWarningDismissed: [...cur, a].slice(-50) });
+  broadcastAll({ type: 'settings', settings: settingsView(), root: effectiveRoot() });
+  return { ok: true };
+});
 
 // ---- Restart backend (update28): who brings this process back, and what a restart would interrupt.
 /** The exit code of a requested restart: not 0, so systemd (Restart=on-failure) and launchd (SuccessfulExit=false) start it again. */
@@ -1923,7 +1944,7 @@ auth.onRevoke((ids) => {
 
 // ---------------------------------------------------------------------------
 
-async function serveStatic(req, res, url) {
+async function serveStatic(req, res, url, status = 200) {
   let p = decodeURIComponent(url.pathname);
   if (p === '/' || !path.extname(p)) p = '/index.html';
   const abs = path.join(DIST, path.normalize(p).replace(/^(\.\.[/\\])+/, ''));
@@ -1936,22 +1957,22 @@ async function serveStatic(req, res, url) {
     const etag = `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`;
     const base = {
       'Content-Type': type,
-      'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'Cache-Control': status !== 200 ? 'no-store' : immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
       ETag: etag, Vary: 'Accept-Encoding',
       'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'SAMEORIGIN',
     };
-    if (req.headers['if-none-match'] === etag) { res.writeHead(304, base); res.end(); return; }
+    if (status === 200 && req.headers['if-none-match'] === etag) { res.writeHead(304, base); res.end(); return; }
     // A precompressed copy (npm run build) when the client accepts it.
     const enc = acceptedEncoding(req);
     const pre = enc ? `${abs}.${enc === 'br' ? 'br' : 'gz'}` : null;
     const pst = pre ? await fsp.stat(pre).catch(() => null) : null;
     if (pst && pst.mtimeMs >= st.mtimeMs - 5000) {
-      res.writeHead(200, { ...base, 'Content-Encoding': enc, 'Content-Length': pst.size });
+      res.writeHead(status, { ...base, 'Content-Encoding': enc, 'Content-Length': pst.size });
       if (req.method === 'HEAD') { res.end(); return; }
       fs.createReadStream(pre).pipe(res);
       return;
     }
-    res.writeHead(200, { ...base, 'Content-Length': st.size });
+    res.writeHead(status, { ...base, 'Content-Length': st.size });
     if (req.method === 'HEAD') { res.end(); return; }
     fs.createReadStream(abs).pipe(res);
   } catch {
@@ -1963,8 +1984,16 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (LOCAL()) {
     // Pages and assets may be opened from links; API calls only by the workbench itself.
-    const denied = localDenial(req, { strict: url.pathname.startsWith('/api/') });
-    if (denied) return send(res, 403, url.pathname.startsWith('/api/') ? { error: denied } : `${denied}\n`);
+    // Workbench data (API calls, repository files) needs the page's address (update37).
+    const api = url.pathname.startsWith('/api/');
+    const data = api || url.pathname.startsWith('/r/');
+    const refused = localCheck(req, { strict: api, data, setCookie: (c) => res.setHeader('Set-Cookie', c) });
+    if (refused) {
+      if (data) return send(res, 403, refused);
+      // The page itself: the app shell (no workbench data), whose refusal page asks the API why.
+      // Its scripts and styles load as usual.
+      if (!path.extname(url.pathname) || url.pathname.endsWith('.html')) return serveStatic(req, res, url, 403);
+    }
   }
   if (LOCAL()) {
     // Share links give a file to someone else: local mode, which serves this computer only, has none.
@@ -2190,7 +2219,8 @@ export async function startServer({ host, port, local = false } = {}) {
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost');
     if (!['/ws', '/ws/terminal'].includes(url.pathname) || !sameOrigin(req)) { socket.destroy(); return; }
-    if (LOCAL() && localDenial(req, { strict: true })) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
+    // The browser always sends its Origin with a WebSocket: the page's address (update37).
+    if (LOCAL() && localCheck(req, { strict: true, data: true })) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return; }
     const session = LOCAL() ? auth.localModeSession() : auth.lookup(auth.parseCookies(req.headers.cookie)[auth.COOKIE_NAME]);
     if (!session) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
     if (url.pathname === '/ws/terminal') {
@@ -2243,6 +2273,8 @@ export async function startServer({ host, port, local = false } = {}) {
   updates.markAllLoaded();
   if (process.env.WEBAITEX_LATEST_CHECK === '1' || (!process.env.NODE_TEST_CONTEXT && process.env.WEBAITEX_LATEST_CHECK !== '0')) { startLatestChecks(); updates.startUpdateChecks(); }
   console.log(`WebAiTeX ${VERSION} listening on ${proto}://${h.includes(':') ? `[${h}]` : h}:${listening.port} (${MODE === 'local' ? 'local mode: no sign-in, this computer only' : 'authenticated mode'})`);
+  // Local mode where it looks like a VPS: a prominent warning, and it starts (update37).
+  if (MODE === 'local') { const w = localModeWarning(serverSignals({ cfg })); if (w) console.warn(w); }
   // Fetch model lists for all configured native agents at startup.
   agents.refreshModels().catch((e) => console.error('model list:', e.message));
   const shutdown = (code = 0) => { agents.shutdown(); for (const c of allContexts()) c.dispose(); removeSessionTempDirsSync(); process.exit(typeof code === 'number' ? code : 0); };

@@ -360,7 +360,9 @@ The same code runs in two modes. The mode is chosen when the server starts: `web
 In local mode, WebAiTeX:
 
 - Listens on a loopback address only. It refuses to start with `--host` set to another address, and a non-loopback `host` saved for authenticated mode is replaced by `127.0.0.1`.
-- Accepts connections only from loopback addresses, and only with a `Host` header of `localhost`, `127.0.0.1` or `[::1]`. This protects against DNS rebinding.
+- Accepts connections only from loopback addresses, and only with a `Host` header that names this computer: `localhost` (and `*.localhost`), `127.0.0.0/8`, `[::1]`, or an internal name (`.internal`, `.local`, `.home.arpa`, `.test`) that this computer's hosts file maps to loopback. This protects against DNS rebinding.
+- Gives workbench data (API calls, repository files, WebSockets) only to a page opened at such an address: the workbench and the desktop app report the address they use (`X-WebAiTeX-Page`; WebSockets: the browser's `Origin`). A proxy or tunnel that rewrites the `Host` to `127.0.0.1` gets a refusal page that says why, with no way through. The address is reported by the client, so this explains a misconfiguration; listening on loopback only is what keeps other computers out.
+- Prints a prominent warning when it starts where it looks like a server: in an SSH session, on Linux without a desktop (not WSL), or with a TLS certificate configured.
 - Refuses any request that carries reverse-proxy headers (`X-Forwarded-For`, `Forwarded`, …), so it cannot be published through a proxy by mistake.
 - Refuses API calls and WebSocket connections that the browser marks as coming from another website (`Origin`, `Sec-Fetch-Site`).
 - On Linux and WSL, also refuses connections from processes of other user accounts on the same machine.
@@ -555,6 +557,7 @@ In the table, **restart** marks keys that apply after a restart, and **lockout**
 | `sessionDays` | `180` | **Lockout.** Lifetime of sign-in sessions (authenticated mode). |
 | `passkey` | not set | **Lockout.** `{ "rpId": "latex.example.org", "origins": ["https://latex.example.org"] }`: the passkey domain and the origins where passkeys work (Settings → Login and Security). |
 | `cookieSecure` | `auto` | **Lockout.** `auto`, `true` or `false`. |
+| `httpWarning`, `httpWarningDismissed` | `true`, `[]` | A banner when a page is opened over plain HTTP at an address that isn't the server's computer (Settings → Login and Security → Warn about unencrypted HTTP connections), and the exact addresses (`http://host:port`) where someone signed in chose **Don't show again**. Turning the warning on again forgets them. |
 | `trustProxy`, `trustedProxies` | `true`, `["127.0.0.1", "::1"]` | **Lockout.** Which peers may send `X-Forwarded-*` headers. |
 | `tlsCert`, `tlsKey` | — | **Restart.** Serve HTTPS directly. |
 | `latexmkPath`, `synctexPath`, `claudePath`, `codexPath` | command names | Alternative executables. |

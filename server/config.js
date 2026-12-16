@@ -55,6 +55,10 @@ export const DEFAULTS = {
   tlsCert: '',
   tlsKey: '',
   sessionDays: 180,
+  // Sign-in mode: a banner when a page is opened over HTTP at an address that isn't this computer (update37),
+  // except at the addresses (scheme://host:port) where someone signed in chose Don't show again.
+  httpWarning: true,
+  httpWarningDismissed: [],
   fileBrowserRoot: '', // empty = service user's home directory
   recentRepositories: [],
   recentOpened: {}, // repository path -> when it was last opened (ms), for the Recent lists
