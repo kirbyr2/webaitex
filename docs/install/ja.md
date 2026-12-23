@@ -16,7 +16,7 @@
 
 | **デスクトップアプリ（任意）** | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.1/WebAiTeX-0.5.1-linux-aarch64.tar.gz) |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-linux-aarch64.tar.gz) |
 
 どれを選ぶか：Mac では **Apple メニュー → この Mac について** にチップが表示されます（Apple M… なら Apple Silicon）。Windows では **設定 → システム → バージョン情報 → システムの種類** に「x64 ベース プロセッサ」または「ARM ベース プロセッサ」と表示されます。Linux では `uname -m` が `x86_64` または `aarch64` を出力します。
 <!-- /install-table -->
