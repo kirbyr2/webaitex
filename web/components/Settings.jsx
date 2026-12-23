@@ -448,7 +448,7 @@ function AvatarSetting() {
   const cur = useStore(userAvatar);
   const { busy, err, setErr, upload } = useIconUpload((name) => saveSettings({ userAvatar: name }));
   return (
-    <div class="field image-setting" data-setting="user-avatar">
+    <div id="user-avatar" class="field image-setting" data-setting="user-avatar">
       <span>{t('Avatar')}</span>
       <span class="image-setting-row">
         <span class="image-preview avatar-preview" data-preview={cur ? (cur === 'default' ? 'default' : 'uploaded') : 'none'}>{cur ? <UserMark size={32} /> : <span class="muted small">{t('None')}</span>}</span>
@@ -456,7 +456,7 @@ function AvatarSetting() {
         <button class="btn small" data-action="delete-avatar" disabled={!cur} onClick={() => { setErr(null); saveSettings({ userAvatar: null }); }}>{t('Delete')}</button>
         <button class="btn small" data-action="restore-avatar" disabled={cur === 'default'} onClick={() => { setErr(null); saveSettings({ userAvatar: 'default' }); }}>{t('Restore default')}</button>
       </span>
-      {err ? <span class="error small" role="alert">{err}</span> : <span class="muted small">{t('Shown at the upper right of your messages in the chat. SVG, PNG, JPEG or WebP, up to 5 MB.')}</span>}
+      {err ? <span class="error small" role="alert">{err}</span> : <span class="muted small">{t('Your avatar appears at the top right of your chat messages. Upload an SVG, PNG, JPEG or WebP file up to 5 MB. For SVG and PNG, you can use a transparent background and skip the extra padding around the image.')}</span>}
     </div>
   );
 }
@@ -653,6 +653,7 @@ function AppearanceSetting({ agent, settings }) {
               <span class="image-preview" data-preview={a.icon ? 'uploaded' : 'native'}><AgentIcon agent={agent} size={32} /></span>
               <button class="btn small" data-action="upload-icon" disabled={busy} onClick={upload}>{busy ? t('Uploading…') : t('Upload…')}</button>
               <button class="btn small" data-action="remove-icon" disabled={!a.icon} onClick={() => { setErr(null); save({ icon: '' }); }}>{t('Remove')}</button>
+              <span class="muted small" data-note="icon-tip">{t('For SVG and PNG, you can use a transparent background and skip the extra padding around the image.')}</span>
             </span>
             {err && <span class="error small" role="alert">{err}</span>}
             <span class="muted small" data-note="icon-library">{before}<a href="https://lobehub.com/icons" target="_blank" rel="noopener">LobeHub Icons</a>{after}</span>

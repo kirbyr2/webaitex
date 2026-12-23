@@ -1728,7 +1728,6 @@ export default {
   "Avatar": "Аватар",
   "Upload…": "Загрузить…",
   "Icon": "Значок",
-  "Shown at the upper right of your messages in the chat. SVG, PNG, JPEG or WebP, up to 5 MB.": "Показывается справа вверху ваших сообщений в чате. SVG, PNG, JPEG или WebP, до 5 МБ.",
   "The image could not be uploaded: {e}": "Не удалось загрузить изображение: {e}",
   "Customize third-party model name and icon": "Имя и значок сторонней модели",
   "Download the model’s SVG logo from an open icon library such as {x}, then upload it.": "Скачайте SVG-логотип модели из открытой библиотеки значков, например {x}, затем загрузите его.",
@@ -2098,4 +2097,8 @@ export default {
   "Undo there too": "Отменить и там",
   "Redo there too": "Повторить и там",
   "Left as they are, because they changed again after that turn: {files}": "Оставлены как есть, поскольку изменились после этого хода: {files}",
+  "{a} settings": "Настройки: {a}",
+  "Avatar settings": "Настройки аватара",
+  "Your avatar appears at the top right of your chat messages. Upload an SVG, PNG, JPEG or WebP file up to 5 MB. For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "Аватар показан справа вверху ваших сообщений в чате. Загрузите файл SVG, PNG, JPEG или WebP до 5 МБ. Для SVG и PNG можно использовать прозрачный фон и не оставлять полей вокруг изображения.",
+  "For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "Для SVG и PNG можно использовать прозрачный фон и не оставлять полей вокруг изображения.",
 };

@@ -22,7 +22,8 @@ import { effortLabel } from './AgentPanel.jsx';
 import { IconCopy, IconInfo, IconImage, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
 import { AGENT_NAMES, agentName, agentIcon } from '../agentnames.js';
 import { foldReasoning } from '../chatfold.js';
-import { AgentIcon, UploadedIcon, UserMark } from './AgentIcon.jsx';
+import { AgentIcon, UploadedIcon, UserMark, userAvatar } from './AgentIcon.jsx';
+import { openSettingsAt } from '../opensettings.js';
 
 // Tiny identity marks: the user's avatar (upper right of their messages) and
 // the model's logo (upper left of replies). With the harness customized and an
@@ -31,6 +32,11 @@ import { AgentIcon, UploadedIcon, UserMark } from './AgentIcon.jsx';
 // replies are Gemini's whichever model wrote them), else the agent's icon. Marks of model families (transparent PNG, built by
 // branding/build-model-icons.cjs); the OpenAI mark has a variant for dark themes.
 const MODEL_MARKS = [[/claude|opus|sonnet|haiku|fable/i, 'claude', false], [/gpt|codex|openai|^o\d/i, 'openai', true]];
+/** An avatar in the chat opens where it is set: Settings → UI → Avatar, or the settings of the agent that replied. */
+function AvatarButton({ side, label, onClick, children }) {
+  return <button type="button" class={`avatar-btn ${side}`} data-action={side === 'user' ? 'avatar-settings' : 'agent-settings'} data-ui aria-label={label} onClick={(e) => { e.stopPropagation(); onClick(); }}>{children}</button>;
+}
+
 function ReplyMark({ agent, model }) {
   const [failed, setFailed] = useState(false);
   const custom = useStore((s) => agentIcon(agent, s));
@@ -114,10 +120,11 @@ export function UserMessageBody({ text, images, cwd = null, foldKey = null }) {
 export function UserMessage({ msg, agent, sessionId, cwd = null }) {
   const [showDetails, setShowDetails] = useState(false);
   const images = messageImages(msg);
+  const hasAvatar = useStore((s) => !!userAvatar(s));
   const copy = () => copyText(msg.text || '');
   return (
     <div class={`msg user ${msg.pending ? 'pending' : ''} ${images.length && !(msg.text || '').trim() ? 'image-only' : ''}`} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined}>
-      <UserMark />
+      {hasAvatar && <AvatarButton side="user" label={t('Avatar settings')} onClick={() => openSettingsAt('ui', { id: 'user-avatar' })}><UserMark /></AvatarButton>}
       <UserMessageBody text={msg.text} images={images} cwd={cwd} foldKey={msg.id} />
       <div class="msg-actions" data-ui>
         {sessionId && !msg.pending && can(agent, 'rewind') && (
@@ -397,7 +404,7 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
         if (e.movementX || e.movementY) copyQuiet = false; // a real move, not content scrolling under the pointer
         if (!floatBtn || floatBtn.hidden) hoverCopy(e); /* back after a key or scroll hid it, pointer still on the table */
       }}>
-      <ReplyMark agent={agent} model={msg.model || model} />
+      <AvatarButton side="reply" label={t('{a} settings', { a: AGENT_NAMES[agent] })} onClick={() => openSettingsAt(`agent:${agent}`)}><ReplyMark agent={agent} model={msg.model || model} /></AvatarButton>
       {foldReasoning(msg.items, visibleItem).map(({ item: it, reasoning }, i) => {
         if (reasoning) return <Reasoning key={reasoning[0].id || i} items={reasoning} />;
         if (it.kind === 'assistant') {

@@ -1729,7 +1729,6 @@ export default {
   "Avatar": "Avatar",
   "Upload…": "Hochladen…",
   "Icon": "Symbol",
-  "Shown at the upper right of your messages in the chat. SVG, PNG, JPEG or WebP, up to 5 MB.": "Wird oben rechts an Ihren Nachrichten im Chat angezeigt. SVG, PNG, JPEG oder WebP, bis 5 MB.",
   "The image could not be uploaded: {e}": "Das Bild konnte nicht hochgeladen werden: {e}",
   "Customize third-party model name and icon": "Namen und Symbol eines Drittanbieter-Modells anpassen",
   "Download the model’s SVG logo from an open icon library such as {x}, then upload it.": "Laden Sie das SVG-Logo des Modells aus einer offenen Symbolbibliothek wie {x} herunter und laden Sie es dann hier hoch.",
@@ -2099,4 +2098,8 @@ export default {
   "Undo there too": "Auch dort rückgängig",
   "Redo there too": "Auch dort wiederholen",
   "Left as they are, because they changed again after that turn: {files}": "Unverändert gelassen, weil sie nach diesem Durchgang erneut geändert wurden: {files}",
+  "{a} settings": "Einstellungen für {a}",
+  "Avatar settings": "Avatar-Einstellungen",
+  "Your avatar appears at the top right of your chat messages. Upload an SVG, PNG, JPEG or WebP file up to 5 MB. For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "Ihr Avatar erscheint oben rechts an Ihren Chatnachrichten. Laden Sie eine SVG-, PNG-, JPEG- oder WebP-Datei bis 5 MB hoch. Bei SVG und PNG können Sie einen transparenten Hintergrund verwenden und auf zusätzlichen Rand um das Bild verzichten.",
+  "For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "Bei SVG und PNG können Sie einen transparenten Hintergrund verwenden und auf zusätzlichen Rand um das Bild verzichten.",
 };

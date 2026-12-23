@@ -1729,7 +1729,6 @@ export default {
   "Avatar": "頭像",
   "Upload…": "上傳…",
   "Icon": "圖示",
-  "Shown at the upper right of your messages in the chat. SVG, PNG, JPEG or WebP, up to 5 MB.": "顯示在聊天中你的訊息右上角。SVG、PNG、JPEG 或 WebP，最大 5 MB。",
   "The image could not be uploaded: {e}": "無法上傳圖片：{e}",
   "Customize third-party model name and icon": "自訂第三方模型名稱和圖示",
   "Download the model’s SVG logo from an open icon library such as {x}, then upload it.": "從 {x} 等開放圖示庫下載該模型的 SVG 標誌，然後上傳。",
@@ -2099,4 +2098,8 @@ export default {
   "Undo there too": "也在那裡復原",
   "Redo there too": "也在那裡重做",
   "Left as they are, because they changed again after that turn: {files}": "以下檔案在那一輪之後又有變更，保持不變：{files}",
+  "{a} settings": "{a} 設定",
+  "Avatar settings": "大頭貼設定",
+  "Your avatar appears at the top right of your chat messages. Upload an SVG, PNG, JPEG or WebP file up to 5 MB. For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "大頭貼顯示在您的聊天訊息右上角。可上傳 SVG、PNG、JPEG 或 WebP 檔案，最大 5 MB。SVG 和 PNG 可以使用透明背景，圖像周圍不需要留白。",
+  "For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "SVG 和 PNG 可以使用透明背景，圖像周圍不需要留白。",
 };

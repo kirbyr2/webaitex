@@ -2364,16 +2364,21 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 
 /* Identity marks on chat bubbles: tiny, no plate, out of the text's way. */
 .msg.user { padding-right: 17px; }
-.msg.user > .user-mark { position: absolute; top: 3px; right: 3px; width: 11px; height: 11px; display: inline-flex; pointer-events: none; user-select: none; opacity: .9; }
+.avatar-btn { position: absolute; top: 3px; width: 11px; height: 11px; padding: 0; border: 0; background: none; display: inline-flex; cursor: pointer; opacity: .9; user-select: none; z-index: 1; }
+.avatar-btn.user { right: 3px; }
+.avatar-btn.reply { left: 3px; }
+/* The place to press is larger than the mark, as far as the text leaves room. */
+.avatar-btn::after { content: ""; position: absolute; inset: -5px -4px; }
+.avatar-btn:hover, .avatar-btn:focus-visible { opacity: 1; }
+.avatar-btn .user-mark, .avatar-btn .reply-mark { width: 11px; height: 11px; display: inline-flex; pointer-events: none; }
 .user-mark img { display: block; width: 100%; height: 100%; }
 .msg.assistant { padding-left: 15px; }
-.msg.assistant > .reply-mark { position: absolute; top: 3px; left: 3px; width: 11px; height: 11px; display: inline-flex; pointer-events: none; user-select: none; opacity: .9; }
-.msg.assistant > .reply-mark img { width: 11px; height: 11px; display: block; }
-.msg.assistant > .reply-mark.agent-codex { color: var(--text); }
+.avatar-btn > .reply-mark img { width: 11px; height: 11px; display: block; }
+.avatar-btn > .reply-mark.agent-codex { color: var(--text); }
 /* Theme variants must out-rank the `display: block` above, or both marks show side by side. */
-.msg.assistant > .reply-mark img.mark-dark { display: none; }
-:root[data-scheme="dark"] .msg.assistant > .reply-mark img.mark-light { display: none; }
-:root[data-scheme="dark"] .msg.assistant > .reply-mark img.mark-dark { display: block; }
+.avatar-btn > .reply-mark img.mark-dark { display: none; }
+:root[data-scheme="dark"] .avatar-btn > .reply-mark img.mark-light { display: none; }
+:root[data-scheme="dark"] .avatar-btn > .reply-mark img.mark-dark { display: block; }
 /* An uploaded model icon or avatar (AgentIcon.jsx): scaled into its box; in dark mode on a light disc, so a black logo shows. */
 .uploaded-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--c-uploaded-icon-disc); }
 .uploaded-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }

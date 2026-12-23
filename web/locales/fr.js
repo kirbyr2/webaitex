@@ -1729,7 +1729,6 @@ export default {
   "Avatar": "Avatar",
   "Upload…": "Envoyer…",
   "Icon": "Icône",
-  "Shown at the upper right of your messages in the chat. SVG, PNG, JPEG or WebP, up to 5 MB.": "Affiché en haut à droite de vos messages dans la discussion. SVG, PNG, JPEG ou WebP, jusqu’à 5 Mo.",
   "The image could not be uploaded: {e}": "L’image n’a pas pu être envoyée : {e}",
   "Customize third-party model name and icon": "Personnaliser le nom et l’icône d’un modèle tiers",
   "Download the model’s SVG logo from an open icon library such as {x}, then upload it.": "Téléchargez le logo SVG du modèle depuis une bibliothèque d’icônes ouverte comme {x}, puis envoyez-le ici.",
@@ -2099,4 +2098,8 @@ export default {
   "Undo there too": "Annuler là aussi",
   "Redo there too": "Rétablir là aussi",
   "Left as they are, because they changed again after that turn: {files}": "Laissés tels quels, car modifiés à nouveau après ce tour : {files}",
+  "{a} settings": "Réglages de {a}",
+  "Avatar settings": "Réglages de l’avatar",
+  "Your avatar appears at the top right of your chat messages. Upload an SVG, PNG, JPEG or WebP file up to 5 MB. For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "Votre avatar s’affiche en haut à droite de vos messages. Importez un fichier SVG, PNG, JPEG ou WebP de 5 Mo au plus. Pour les SVG et PNG, vous pouvez utiliser un fond transparent et vous passer de marge autour de l’image.",
+  "For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "Pour les SVG et PNG, vous pouvez utiliser un fond transparent et vous passer de marge autour de l’image.",
 };

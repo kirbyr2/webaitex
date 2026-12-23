@@ -1729,7 +1729,6 @@ export default {
   "Avatar": "アバター",
   "Upload…": "アップロード…",
   "Icon": "アイコン",
-  "Shown at the upper right of your messages in the chat. SVG, PNG, JPEG or WebP, up to 5 MB.": "チャットのあなたのメッセージの右上に表示されます。SVG、PNG、JPEG、WebP、5 MB まで。",
   "The image could not be uploaded: {e}": "画像をアップロードできませんでした: {e}",
   "Customize third-party model name and icon": "サードパーティ製モデルの名前とアイコンをカスタマイズ",
   "Download the model’s SVG logo from an open icon library such as {x}, then upload it.": "{x} などのオープンなアイコンライブラリからモデルの SVG ロゴをダウンロードして、アップロードしてください。",
@@ -2099,4 +2098,8 @@ export default {
   "Undo there too": "そちらも元に戻す",
   "Redo there too": "そちらもやり直す",
   "Left as they are, because they changed again after that turn: {files}": "そのターンの後に再び変更されたため、そのままにしました: {files}",
+  "{a} settings": "{a} の設定",
+  "Avatar settings": "アバターの設定",
+  "Your avatar appears at the top right of your chat messages. Upload an SVG, PNG, JPEG or WebP file up to 5 MB. For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "アバターはチャットメッセージの右上に表示されます。5 MB までの SVG、PNG、JPEG、WebP ファイルをアップロードできます。SVG と PNG では背景を透明にでき、画像の周りの余白は不要です。",
+  "For SVG and PNG, you can use a transparent background and skip the extra padding around the image.": "SVG と PNG では背景を透明にでき、画像の周りの余白は不要です。",
 };
