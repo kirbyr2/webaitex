@@ -5,7 +5,7 @@
 // from measured character boxes (web/pdf/recttext.js). Run with `npm test`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSourceQuote, moveHandle, quoteUnits, protectedSpans, safeRange, sentText, sentLines, rangeAdjusted, refreshSourceQuote } from '../shared/texquote.js';
+import { buildSourceQuote, moveHandle, charStops, protectedSpans, safeRange, sentText, sentLines, rangeAdjusted, refreshSourceQuote } from '../shared/texquote.js';
 import { noteQuote, formatLocation, buildMessage, noteImages } from '../shared/message.js';
 import { noteQuoteChoices, noteQuoteAs, noteUsesCapture } from '../shared/draftmodel.js';
 import fs from 'node:fs';
@@ -60,25 +60,33 @@ test('protected spans and safe edges', () => {
   assert.equal(t.slice(...safeRange(t, j, j + 4)), '\\emph{some $y$ words}');
 });
 
-test('handles snap to words and tokens, never cross, never leave the stored context; the keyboard moves by one word', () => {
-  const text = 'one two \\cite{x} three $a+b$ four';
-  const units = quoteUnits(text).map((u) => text.slice(u.start, u.end));
-  assert.deepEqual(units, ['one', 'two', '\\cite{x}', 'three', '$a+b$', 'four']);
+test('the handles stop at any character, never cross, never leave the stored context; arrows move by a character, or by a word', () => {
+  const text = 'one \\[x=\\frac{a+b}{c+d}\\] four';
   const at = (w) => text.indexOf(w);
-  let r = [at('two'), at('four') + 4];
-  r = moveHandle(text, r, 'start', at('cite') + 2); // inside the command: snaps to a stop
-  assert.ok([at('\\cite'), at('three')].includes(r[0]));
-  r = moveHandle(text, r, 'start', text.length); // past the end handle: stops before it
-  assert.equal(r[0], at('four'));
-  assert.equal(text.slice(...r), 'four');
-  r = moveHandle(text, r, 'end', 0); // the end handle cannot pass the start
-  assert.equal(text.slice(...r), 'four');
+  let r = [at('\\['), at('\\]') + 2];
+  r = moveHandle(text, r, 'start', at('\\frac'));
+  r = moveHandle(text, r, 'end', at('\\]'));
+  assert.equal(text.slice(...r), '\\frac{a+b}{c+d}');
+  r = moveHandle(text, r, 'start', at('a+b'));
+  r = moveHandle(text, r, 'end', at('a+b') + 3);
+  assert.equal(text.slice(...r), 'a+b');
+  r = moveHandle(text, r, 'start', text.length); // past the end handle: one character stays
+  assert.equal(text.slice(...r), 'b');
+  r = moveHandle(text, r, 'end', 0);
+  assert.equal(text.slice(...r), 'b');
+  r = moveHandle(text, r, 'end', { step: 1 }); // one side of a pair
+  assert.equal(text.slice(...r), 'b}');
   r = moveHandle(text, r, 'start', { step: -1 });
-  assert.equal(text.slice(...r), '$a+b$ four');
-  r = moveHandle(text, r, 'end', { step: 1 }); // nothing beyond the stored text
-  assert.equal(r[1], text.length);
-  r = moveHandle(text, [at('two'), at('two') + 3], 'start', -50);
-  assert.equal(r[0], 0, 'outward to the start of the stored context');
+  assert.equal(text.slice(...r), '+b}');
+  assert.equal(moveHandle(text, r, 'start', -50)[0], 0, 'outward to the start of the stored context');
+  assert.equal(moveHandle(text, [0, text.length], 'end', { step: 1 })[1], text.length, 'nothing beyond it');
+  // By word.
+  const words = 'one two, three';
+  assert.equal(words.slice(...moveHandle(words, [4, 7], 'end', { step: 1, word: true })), 'two,');
+  assert.equal(words.slice(...moveHandle(words, [4, 8], 'end', { step: 1, word: true })), 'two, three');
+  assert.equal(words.slice(...moveHandle(words, [4, 7], 'start', { step: -1, word: true })), 'one two');
+  // A character as read: never half an emoji or a letter without its accent.
+  assert.deepEqual(charStops('a👩‍🔬e\u0301.'), [0, 1, 6, 8, 9]);
 });
 
 test('noteQuote sends the source for text and rectangle Notes, only the range when there is one; the location line follows', () => {

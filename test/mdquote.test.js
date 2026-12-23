@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorState } from '@codemirror/state';
 import { buildMarkdownQuote, markdownSyntax, quoteSpans } from '../shared/mdquote.js';
-import { quoteUnits, moveHandle, sentText, sentLines, rangeAdjusted, refreshSourceQuote } from '../shared/texquote.js';
+import { moveHandle, sentText, sentLines, rangeAdjusted, refreshSourceQuote } from '../shared/texquote.js';
 import { noteQuoteChoices, noteQuoteAs, noteUsesCapture, isMarkdownRect } from '../shared/draftmodel.js';
 import { noteQuote, formatLocation, buildMessage } from '../shared/message.js';
 import { followEdit } from '../shared/notefollow.js';
@@ -68,24 +68,18 @@ test('a box that cannot be found exactly has no source quotation (Code is off)',
   assert.equal(build('A chart', 12).error, 'notfound');
 });
 
-test('the handles step over Markdown constructs whole and never cut them', () => {
+test('the handles stop inside Markdown constructs; Reset is the box\'s own range, which cuts none', () => {
   const r = build('need immediate action', 3);
   const src = r.texSource;
-  const units = quoteUnits(src.text, quoteSpans(src));
-  const bold = src.text.indexOf('**immediate**');
-  assert.ok(units.some((u) => u.start === bold && u.end === bold + '**immediate**'.length), 'emphasis is one unit');
-  const link = src.text.indexOf('[setup page]');
-  assert.ok(units.some((u) => u.start === link && u.end === link + '[setup page](docs/setup.md)'.length), 'a link is one unit');
-  // Extend the end two units outward: ", see"; shorten the start inward past "need".
-  let range = [src.qs, src.qe];
-  range = moveHandle(src.text, range, 'end', { step: 1 }, units);
-  range = moveHandle(src.text, range, 'end', { step: 1 }, units);
-  range = moveHandle(src.text, range, 'start', { step: 1 }, units);
-  const n = { kind: 'rect', texSource: src, texRange: range };
-  assert.equal(sentText(n), '**immediate** action, see');
+  const part = (sub, off, len) => { const at = src.text.indexOf(sub) + off; const a = moveHandle(src.text, [src.qs, src.text.length], 'start', at); return { kind: 'rect', texSource: src, texRange: moveHandle(src.text, a, 'end', at + len) }; };
+  assert.equal(sentText(part('**immediate**', 3, 3)), 'mme');
+  assert.equal(sentText(part('**immediate**', 1, 4)), '*imm', 'one side of a pair');
+  assert.equal(sentText(part('[setup page]', 14, 4)), 'ocs/', 'in a link\'s target');
+  const n = part('**immediate**', 0, 1);
+  assert.equal(sentText(n), '*');
   assert.equal(rangeAdjusted(n), true);
   assert.equal(rangeAdjusted({ ...n, texRange: null }), false, 'Reset: the box\'s own range');
-  // TeX quotations keep TeX's units.
+  // TeX quotations keep TeX's constructs whole at first.
   assert.deepEqual(quoteSpans({ text: '\\emph{x}' }), [{ start: 0, end: 8 }]);
   // A quotation found again on its lines keeps its Markdown constructs whole.
   const again = refreshSourceQuote(src, LINES, (t) => quoteSpans(src, t));

@@ -15,8 +15,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { updateNote } from '../actions.js';
-import { quoteUnits, moveHandle, sentRange, SHOWN_CONTEXT } from '../../shared/texquote.js';
-import { quoteSpans } from '../../shared/mdquote.js';
+import { charStops, moveHandle, sentRange, SHOWN_CONTEXT } from '../../shared/texquote.js';
+import { isMac } from '../prefs.js';
 
 const HANDLE_TIP_DELAY = 500;
 
@@ -86,8 +86,7 @@ const LAYER_PROPS = ['position', 'left', 'right', 'top', 'height', 'max-height',
 export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, onTip, onPress }) {
   const src = note.texSource;
   const text = src.text;
-  // A Markdown quotation's handles step over its emphasis, links, code and formulas whole (update25).
-  const units = useMemo(() => quoteUnits(text, quoteSpans(note.texSource, text)), [text, note.texSource.lang]);
+  const stops = useMemo(() => charStops(text), [text]); // any character, inside commands, formulas and markup too (update38 §12)
   const range = sentRange(note);
   const [a, b] = range;
   const { qs, qe } = src;
@@ -96,6 +95,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
   const [extent, setExtent] = useState(null); // [from, to] while pressed
   const [frozen, setFrozen] = useState(null); // the quotation's rows at the press: [from, to]
   const drag = useRef(null);
+  const [dragging, setDragging] = useState(false);
   const slotRef = useRef(null);
   const geom = useRef(null); // at the press: { top (the quotation's first row), scroll }
   const tipTimer = useRef(0);
@@ -123,7 +123,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
     setExtent((x) => x || initialExtent());
     onTip && onTip(null);
   };
-  const release = () => { setPressed(null); setExtent(null); setFrozen(null); drag.current = null; onPress && onPress(false); };
+  const release = () => { setPressed(null); setExtent(null); setFrozen(null); setDragging(false); drag.current = null; onPress && onPress(false); };
 
   // Pressed: the layer, placed so the quotation's rows stay where they were. Released: back in place, as before.
   useLayoutEffect(() => {
@@ -199,7 +199,10 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
     e.stopPropagation();
     e.currentTarget.focus({ preventScroll: true });
     const id = e.pointerId;
-    drag.current = { which, range: [a, b], id };
+    // The handle keeps its place under the pointer: pressed beside its bar or on its knob, it does not jump.
+    const at = e.currentTarget.getBoundingClientRect();
+    drag.current = { which, range: [a, b], id, dx: e.clientX - at.left, dy: e.clientY - (at.top + at.height / 2) };
+    setDragging(true);
     press(which);
     const move = (ev) => { if (ev.pointerId === id) moveRef.current(ev); };
     const up = (ev) => {
@@ -231,11 +234,11 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
       });
       if (e.clientY < r.top + 6) box.scrollTop -= 20; else box.scrollTop += 20;
     }
-    const y = Math.min(r.bottom - 2, Math.max(r.top + 2, e.clientY));
-    const x = Math.min(r.right - 2, Math.max(r.left + 2, e.clientX));
+    const y = Math.min(r.bottom - 2, Math.max(r.top + 2, e.clientY - d.dy));
+    const x = Math.min(r.right - 2, Math.max(r.left + 2, e.clientX - d.dx));
     const off = offsetAt(box, x, y);
     if (off == null) return;
-    const next = moveHandle(text, d.range, d.which, off, units);
+    const next = moveHandle(text, d.range, d.which, off, stops);
     d.range = next;
     setRange(next);
   };
@@ -255,7 +258,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
     e.preventDefault();
     e.stopPropagation();
     keyMoved.current = which;
-    const next = moveHandle(text, [a, b], which, { step: e.key === 'ArrowLeft' ? -1 : 1 }, units);
+    const next = moveHandle(text, [a, b], which, { step: e.key === 'ArrowLeft' ? -1 : 1, word: isMac ? e.altKey : e.ctrlKey }, stops);
     if (next[0] < win[0] || next[1] > win[1]) setExtent((x) => { const cur = x || initialExtent(); return [Math.min(cur[0], lineStart(text, next[0], 0)), Math.max(cur[1], lineEnd(text, next[1], 0))]; });
     setRange(next);
   };
@@ -316,7 +319,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
   const cutAfter = F[1] < win[1] && text[F[1]] !== '\n';
   return (
     <div class="source-quote-slot" ref={slotRef}>
-      <div class={`note-quote source-quote${pressed ? ' pressed' : ''}`} ref={quoteRef} data-source="yes" data-window={win.join(',')} {...boxProps}>
+      <div class={`note-quote source-quote${pressed ? ' pressed' : ''}${dragging ? ' dragging' : ''}`} ref={quoteRef} data-source="yes" data-window={win.join(',')} {...boxProps}>
         {blocks.before.length > 0 && <div class={`quote-rows before${cutBefore ? ' cut' : ''}`}>{blocks.before}</div>}
         <div class="quote-rows mid">{blocks.mid}</div>
         {blocks.after.length > 0 && <div class={`quote-rows after${cutAfter ? ' cut' : ''}`}>{blocks.after}</div>}

@@ -106,57 +106,31 @@ export function safeRange(text, s, e, spans = protectedSpans(text)) {
   return [a, b];
 }
 
-/**
- * The units a handle moves by: words, whole protected spans (outermost) and
- * other single characters, in order: [{ start, end }]. Whitespace is no unit.
- */
-export function quoteUnits(text, spans = protectedSpans(text)) {
+/** The places a handle can stand: before and after every character as read (an emoji or a letter with its accents is one). */
+export function charStops(text) {
   const s = String(text || '');
-  const outer = [];
-  for (const sp of spans) if (!outer.length || sp.start >= outer[outer.length - 1].end) outer.push(sp);
-  const units = [];
-  let k = 0;
-  for (let i = 0; i < s.length;) {
-    while (k < outer.length && outer[k].end <= i) k += 1;
-    if (k < outer.length && outer[k].start === i) { units.push({ start: i, end: outer[k].end }); i = outer[k].end; continue; }
-    const c = s[i];
-    if (/\s/.test(c)) { i += 1; continue; }
-    if (c === '%') { let j = i; while (j < s.length && s[j] !== '\n') j += 1; units.push({ start: i, end: j }); i = j; continue; }
-    if (LETTER.test(c)) {
-      let j = i + 1;
-      const stop = k < outer.length ? outer[k].start : Infinity;
-      while (j < s.length && j < stop && LETTER.test(s[j])) j += 1;
-      units.push({ start: i, end: j });
-      i = j;
-      continue;
-    }
-    units.push({ start: i, end: i + 1 });
-    i += 1;
-  }
-  return units;
-}
-
-/** Offsets a handle can stand at: starts of units for the start handle, ends for the end handle. */
-export function handleStops(text, which, units = quoteUnits(text)) {
-  return units.map((u) => (which === 'start' ? u.start : u.end));
+  if (typeof Intl === 'undefined' || !Intl.Segmenter) { const out = [0]; for (const c of s) out.push(out[out.length - 1] + c.length); return out; }
+  return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s)].map((x) => x.index).concat(s.length);
 }
 
 /**
- * Move a handle: `to` is the wanted offset (a drag) or { step: ±1 } (the
- * keyboard). The result snaps to a stop, never passes the other handle (at
- * least one unit stays between them) and never leaves the stored text.
- * range: [a, b]. Returns the new [a, b].
+ * Move a handle: `to` is the wanted offset (a drag) or { step: ±1, word }
+ * (the keyboard: one character, or to the next word). It stops at any
+ * character, never passes the other handle (at least one character stays
+ * between them) and never leaves the stored text. range: [a, b]. Returns the
+ * new [a, b].
  */
-export function moveHandle(text, range, which, to, units = quoteUnits(text)) {
+export function moveHandle(text, range, which, to, stops = charStops(text)) {
   const [a, b] = range;
-  const allowed = which === 'start'
-    ? units.filter((u) => u.end <= b).map((u) => u.start)
-    : units.filter((u) => u.start >= a).map((u) => u.end);
+  const allowed = which === 'start' ? stops.filter((x) => x < b) : stops.filter((x) => x > a);
   if (!allowed.length) return [a, b];
   const cur = which === 'start' ? a : b;
   let next;
   if (to && typeof to === 'object') {
-    next = to.step < 0 ? [...allowed].reverse().find((x) => x < cur) : allowed.find((x) => x > cur);
+    // By word: where a word (or another sign that isn't a space) starts, for the end handle where it ends.
+    const at = (x) => { const inner = which === 'start' ? text[x] : text[x - 1]; const outer = which === 'start' ? text[x - 1] : text[x]; return inner != null && !/\s/.test(inner) && !(LETTER.test(inner) && outer != null && LETTER.test(outer)); };
+    const list = to.word ? allowed.filter(at) : allowed;
+    next = to.step < 0 ? [...list].reverse().find((x) => x < cur) : list.find((x) => x > cur);
     if (next == null) next = cur;
   } else next = allowed.reduce((best, x) => (Math.abs(x - to) < Math.abs(best - to) ? x : best), allowed[0]);
   return which === 'start' ? [next, b] : [a, next];

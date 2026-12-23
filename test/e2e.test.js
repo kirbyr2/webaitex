@@ -1550,6 +1550,7 @@ test('PDF Notes quote the TeX source: a text Note shows exactly the selected wor
   assert.deepEqual(pdf.errors, []);
 });
 
+const WORD_KEY = process.platform === 'darwin' ? 1 : 2;
 const handleRect = (page, which) => page.eval(`(() => { const h = document.querySelector('.note-popup .quote-handle.${which}'); if (!h) return null; const r = h.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, top: r.top, bottom: r.bottom }; })()`);
 /** Client point of the character `at` of the popup quotation's text (offset in its textContent). */
 const quoteCharPoint = (page, sub, after = false) => page.eval(`(() => {
@@ -1581,13 +1582,13 @@ test('the handles: a tooltip on hover; dragging inward sends less (the rest grey
   assert.equal(await page.eval(`getComputedStyle(document.querySelector('.note-popup .quote-part.excluded')).color !== getComputedStyle(document.querySelector('.note-popup .quote-part.sent')).color`), true, 'the excluded part is grey');
   assert.equal(await popupLoc(page), '• Line 4');
   assert.ok(await page.eval(`!!document.querySelector('.note-popup .reset-range')`), '⟲ Reset shows');
-  // Arrow keys move a focused handle by one word.
+  // Ctrl (macOS: Option) + arrow keys move a focused handle by one word.
   await page.eval(`document.querySelector('.note-popup .quote-handle.end').focus()`);
   assert.ok(await page.eval(`!!document.querySelector('.note-popup .source-quote.pressed')`), 'focus shows the context');
-  await page.key('ArrowLeft', 'ArrowLeft', 37);
+  await page.key('ArrowLeft', 'ArrowLeft', 37, WORD_KEY);
   assert.equal(await sentPart(page), 'quebec romeo sierra');
-  await page.key('ArrowRight', 'ArrowRight', 39);
-  await page.key('ArrowRight', 'ArrowRight', 39);
+  await page.key('ArrowRight', 'ArrowRight', 39, WORD_KEY);
+  await page.key('ArrowRight', 'ArrowRight', 39, WORD_KEY);
   assert.equal(await sentPart(page), 'quebec romeo sierra tango uniform', 'past the original edge');
   await page.eval(`document.activeElement.blur()`);
   await page.waitFor(`!document.querySelector('.note-popup .source-quote.pressed')`);
@@ -1782,7 +1783,7 @@ test('the quote box shows what is sent from its top when the popup opens, with m
   await page.waitFor(`/Target sentence/.test((document.querySelector('.note-popup .source-quote') || {}).textContent || '')`, 20000);
   // Send only the last words: the start handle moves right, word by word, past all the filler lines.
   await page.eval(`document.querySelector('.note-popup .quote-handle.start').focus()`);
-  for (let i = 0; i < 400 && !/^Target/.test(await sentPart(page)); i += 1) await page.key('ArrowRight', 'ArrowRight', 39);
+  for (let i = 0; i < 400 && !/^Target/.test(await sentPart(page)); i += 1) await page.key('ArrowRight', 'ArrowRight', 39, WORD_KEY);
   assert.match(await sentPart(page), /^Target sentence/);
   await page.eval(`document.activeElement.blur()`);
   await page.key('Escape', 'Escape', 27);
@@ -3137,7 +3138,7 @@ test('Note cards: only a preview of what is sent and the prompt; Locate opens th
   await page.waitFor(`!!document.querySelector('.note-popup .source-quote .quote-handle.end')`, 10000);
   // A narrower range there: the card follows.
   await page.eval(`document.querySelector('.note-popup .quote-handle.end').focus()`);
-  await page.key('ArrowLeft', 'ArrowLeft', 37);
+  await page.key('ArrowLeft', 'ArrowLeft', 37, WORD_KEY);
   assert.equal(await sentPart(page), 'charlie delta');
   await page.waitFor(`document.querySelector(${q(preview)}).textContent === 'charlie delta'`);
   await page.eval(`document.activeElement.blur()`); // a focused handle shows the context over the popup
@@ -5020,13 +5021,13 @@ test('a Markdown box\'s Code: edited in place and undone in the source tab; both
 
   // The handles: both outward (into the context), then the start inward; the rest struck through in grey.
   await page.eval(`document.querySelector('.note-popup .quote-handle.end').focus()`);
-  await page.key('ArrowRight', 'ArrowRight', 39);
-  await page.key('ArrowRight', 'ArrowRight', 39);
+  await page.key('ArrowRight', 'ArrowRight', 39, WORD_KEY);
+  await page.key('ArrowRight', 'ArrowRight', 39, WORD_KEY);
   await page.eval(`document.querySelector('.note-popup .quote-handle.start').focus()`);
-  await page.key('ArrowLeft', 'ArrowLeft', 37);
+  await page.key('ArrowLeft', 'ArrowLeft', 37, WORD_KEY);
   assert.equal(await sentPart(page), `notes\n\n${BOX_SENT}.\n\nA`);
-  await page.key('ArrowRight', 'ArrowRight', 39);
-  await page.key('ArrowRight', 'ArrowRight', 39);
+  await page.key('ArrowRight', 'ArrowRight', 39, WORD_KEY);
+  await page.key('ArrowRight', 'ArrowRight', 39, WORD_KEY);
   const adjusted = `${BOX_SENT.replace('We ', '')}.\n\nA`;
   assert.equal(await sentPart(page), adjusted);
   await page.eval(`document.activeElement.blur()`);
@@ -5044,7 +5045,7 @@ test('a Markdown box\'s Code: edited in place and undone in the source tab; both
   await mdBox(page, 'Last paragraph');
   assert.equal(await sentPart(page), 'Last paragraph of the file');
   await page.eval(`document.querySelector('.note-popup .quote-handle.start').focus()`);
-  await page.key('ArrowLeft', 'ArrowLeft', 37);
+  await page.key('ArrowLeft', 'ArrowLeft', 37, WORD_KEY);
   await page.eval(`document.activeElement.blur()`);
   await page.waitFor(`!document.querySelector('.note-popup .source-quote.pressed')`);
   assert.equal(await sentPart(page), '.\n\nLast paragraph of the file');

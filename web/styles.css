@@ -875,6 +875,8 @@ code, pre { font-family: var(--mono); }
 .source-quote .quote-handle.start .knob { top: -6px; }
 .source-quote .quote-handle.end .knob { bottom: -6px; }
 .source-quote .quote-handle:focus-visible .bar, .source-quote .quote-handle.pressed .bar { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+/* While one is dragged, the text under it answers, not its press area. */
+.source-quote.dragging .quote-handle::before { pointer-events: none; }
 @media (pointer: coarse) { .source-quote .quote-handle::before { left: -21px; width: 42px; top: -14px; height: calc(1.35em + 28px); } }
 .note-summary.source { font-family: var(--mono); font-size: 12px; }
 .note-head .reset-range { white-space: nowrap; }
