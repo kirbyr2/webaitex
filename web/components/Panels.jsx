@@ -1,4 +1,4 @@
-// Sidebar panels: repository search, build diagnostics, Git and settings.
+// Sidebar panels: repository search and Git.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
@@ -7,27 +7,6 @@ import { openPath, errorToast, toast, confirmDialog, promptText, buildPaper, act
 import { openContextMenu } from './ContextMenu.jsx';
 import { visibleAgents, activityLayout } from '../../shared/activity.js';
 
-/** Text of a diagnostic for copying or quoting to an agent. */
-export function diagnosticText(d) {
-  const loc = d.file || d.line ? ` (${d.file || ''}${d.line ? `:${d.line}` : ''})` : '';
-  return `${d.severity === 'error' ? 'Error' : 'Warning'}${loc}: ${d.message}${d.context ? `\n${d.context}` : ''}`;
-}
-
-function diagnosticMenu(e, d, root) {
-  e.preventDefault();
-  const s = getState();
-  const agents = visibleAgents(activityLayout(s));
-  const tab = (s.tabs || []).find((x) => x.type === 'paper' && x.root === root) || activeTab();
-  const text = `${t('Fix this LaTeX build problem:')}\n\n\`\`\`\n${diagnosticText(d)}\n\`\`\``;
-  const name = AGENT_NAMES;
-  const add = (a) => { appendToDraft(a, tab, text); toast(t('Added to the {a} draft', { a: name[a] })); };
-  openContextMenu(e, [
-    { label: t('Copy error'), onClick: () => copyText(diagnosticText(d)) },
-    // One visible agent: add straight to it; both: choose here.
-    ...(agents.length === 1 ? [{ label: t('Add error to chat draft'), title: t('Add to the {a} draft', { a: name[agents[0]] }), onClick: () => add(agents[0]) }]
-      : agents.length === 2 ? [{ heading: t('Add error to chat draft') }, ...agents.map((a) => ({ label: name[a], onClick: () => add(a) }))] : []),
-  ], { label: t('Diagnostic') });
-}
 import { IconRefresh, IconPlus, IconMinus, IconChevronRight, IconChevronDown } from './icons.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
 import { hint } from '../hint.js';
@@ -76,63 +55,6 @@ export function SearchPanel() {
             ))}
           </div>
         ))}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
-export function DiagnosticsPanel() {
-  const repo = useStore((s) => s.repo);
-  const tab = useStore((s) => (s.tabs || []).find((x) => x.id === s.activeTabId) || null);
-  const tabs = useStore((s) => s.tabs || []);
-  const papers = tabs.filter((x) => x.type === 'paper');
-  const [root, setRoot] = useState(tab && tab.type === 'paper' ? tab.root : (papers[0] && papers[0].root));
-  const diags = useStore((s) => (s.diagnostics || {})[root] || []);
-  const status = useStore((s) => (s.paperStatus || {})[root]);
-  const output = useStore((s) => (s.buildOutput || {})[root] || '');
-  const [log, setLog] = useState(null);
-  const showLogReq = useStore((s) => s.showBuildLog || null);
-  const [showLog, setShowLog] = useState(false);
-  const logRef = useRef();
-  useEffect(() => { if (tab && tab.type === 'paper') setRoot(tab.root); }, [tab && tab.root]);
-  useEffect(() => {
-    if (!showLogReq) return;
-    if (showLogReq.root) setRoot(showLogReq.root);
-    setShowLog(true);
-    setTimeout(() => logRef.current && logRef.current.scrollIntoView({ block: 'start' }), 50);
-  }, [showLogReq && showLogReq.at]);
-  useEffect(() => {
-    if (!root) return;
-    api.get('/api/paper/log', { repo: repo.path, root }).then((r) => { setLog(r); setState((s) => ({ diagnostics: { ...s.diagnostics, [root]: r.diagnostics } })); }).catch(() => {});
-  }, [root, status && status.buildCount]);
-  if (!root) return <div class="panel"><div class="panel-title">{t('Build Diagnostics')}</div><div class="pad muted">{t('Open a paper to see its build log.')}</div></div>;
-  const errors = diags.filter((d) => d.severity === 'error');
-  const warnings = diags.filter((d) => d.severity === 'warning');
-  return (
-    <div class="panel">
-      <div class="panel-title">{t('Build Diagnostics')}</div>
-      <div class="diag-head">
-        {papers.length > 1 && <select value={root} onChange={(e) => setRoot(e.currentTarget.value)}>{papers.map((p) => <option key={p.root} value={p.root}>{p.root}</option>)}</select>}
-        <span class={`status-pill ${status && status.ok === false ? 'rejected' : 'accepted'}`}>{status ? (status.state === 'building' ? t('Building…') : status.ok === false ? t('Failed') : status.ok ? t('OK') : t('Not built')) : '…'}</span>
-        <span class="muted small">{t('{e} errors, {w} warnings', { e: errors.length, w: warnings.length })}</span>
-        <span class="spacer" />
-        <button class="btn small" onClick={() => buildPaper(root)}>{t('Build')}</button>
-        <button class="btn small" title={t('Run a full rebuild (latexmk -g)')} onClick={() => buildPaper(root, { force: true })}>{t('Force full rebuild')}</button>
-      </div>
-      {status && <div class="muted small pad">{t('Output directory: {d}', { d: status.outDir })}{status.auxDir !== status.outDir ? ` · aux: ${status.auxDir}` : ''}</div>}
-      <div class="panel-body">
-        {[...errors, ...warnings].map((d, i) => (
-          <button key={i} class={`diag ${d.severity}`} {...hint(clickTip(t('open the source line'), t('copy or send to an agent')))} onContextMenu={(e) => diagnosticMenu(e, d, root)} onClick={() => d.file && !d.file.startsWith('/') ? openPath(d.file, { line: d.line || 1 }) : (d.line ? openPath(root, { line: d.line }) : null)}>
-            <span class="diag-sev">{d.severity === 'error' ? '✖' : '⚠'}</span>
-            <span class="diag-msg">{d.message}{d.context ? <span class="muted small"> {d.context}</span> : null}</span>
-            {(d.file || d.line) && <span class="muted small diag-loc">{d.file || ''}{d.line ? `:${d.line}` : ''}</span>}
-          </button>
-        ))}
-        {!diags.length && <div class="pad muted small">{t('No problems in the last build.')}</div>}
-        <button class="linkish pad" onClick={() => setShowLog(!showLog)}>{showLog ? t('Hide build log') : t('Show build log')}</button>
-        {showLog && <pre class="build-log" ref={logRef}>{(output || (log && log.output) || '') + '\n' + ((log && log.log) || '')}</pre>}
       </div>
     </div>
   );

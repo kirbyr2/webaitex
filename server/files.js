@@ -1,5 +1,6 @@
 // File-system helpers: directory browsing before a repository is open, the
 // repository file tree, reading and writing files, and uploads.
+import { ownWrite } from './ownwrites.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -280,7 +281,7 @@ export async function writeText(repo, abs, text, { expectedMtime, encoding, recr
     throw new HttpError(422, `${enc} cannot represent ${r.unrepresentable.length >= 50 ? '50 or more characters' : `${r.unrepresentable.length} character(s)`}: ${list}. Nothing was written.`, { unrepresentable: r.unrepresentable, encoding: enc });
   }
   // Write in place (keeps symlinks, permissions and inode for watchers).
-  await fsp.writeFile(abs, r.buffer);
+  await ownWrite(abs, () => fsp.writeFile(abs, r.buffer));
   if (rel) recordEncoding(repo, rel, enc);
   const st = await fsp.stat(abs);
   return { mtimeMs: st.mtimeMs, encoding: enc, ...(out !== text ? { text: out } : {}) };
@@ -335,7 +336,7 @@ export async function saveUpload(repo, relDir, name, conflict, req) {
       req.on('aborted', () => fail(new HttpError(400, 'Upload canceled')));
       req.on('close', () => { if (!req.complete) fail(new HttpError(400, 'Upload canceled')); });
     });
-    await fsp.rename(tmp, dest);
+    await ownWrite(dest, () => fsp.rename(tmp, dest));
   } catch (e) {
     // An incomplete upload leaves nothing behind.
     await fsp.rm(tmp, { force: true }).catch(() => {});
@@ -355,7 +356,7 @@ export async function createEntry(repo, rel, type, content = '', { encoding = nu
     if (!enc) throw new HttpError(400, `Unsupported encoding: ${encoding}`);
     const r = encodeText(content, enc);
     if (r.unrepresentable) throw new HttpError(422, `${enc} cannot represent the initial text`);
-    await fsp.writeFile(abs, r.buffer, { flag: 'wx' });
+    await ownWrite(abs, () => fsp.writeFile(abs, r.buffer, { flag: 'wx' }));
     recordEncoding(repo, relPath(repo, abs), enc);
   }
   return relPath(repo, abs);
@@ -367,7 +368,7 @@ export async function renameEntry(repo, from, to) {
   assertWritable(repo, a);
   assertWritable(repo, b);
   if (fs.existsSync(b)) throw new HttpError(409, 'Target exists');
-  await fsp.rename(a, b);
+  await ownWrite([a, b], () => fsp.rename(a, b));
   return relPath(repo, b);
 }
 
@@ -378,5 +379,5 @@ export async function deleteEntry(repo, rel, remove = (abs) => fsp.rm(abs, { rec
   // Deleting a symlink removes the link only.
   const lst = await fsp.lstat(abs);
   if (!lst.isSymbolicLink()) assertWritable(repo, abs);
-  return remove(abs);
+  return ownWrite(abs, () => remove(abs));
 }

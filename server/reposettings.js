@@ -3,7 +3,7 @@
 // only, unknown and invalid keys (and invalid fields of a group); they go from
 // the file on the next save. Changing writes or deletes one key (or one field
 // of a group) and leaves the rest as it is.
-import { validActivityLayout } from '../shared/activity.js';
+import { validActivityLayout, visibleActivities } from '../shared/activity.js';
 import { REPO_SETTING_KEYS, OBJECT_SETTING_KEYS, withoutOverride } from '../shared/reposettings.js';
 import { TRIM_DEFAULTS } from './config.js';
 import { normalizeEncoding } from './encoding.js';
@@ -32,7 +32,7 @@ export const FIELD_CHECKS = {
 };
 
 const VALUE_CHECKS = {
-  activityIcons: (v) => (validActivityLayout(v) ? v : undefined),
+  activityIcons: (v) => (validActivityLayout(v) ? visibleActivities(v) : undefined),
   swapPanels: (v) => (typeof v === 'boolean' ? v : undefined),
   swapSplit: (v) => (typeof v === 'boolean' ? v : undefined),
   autoBuild: (v) => (typeof v === 'boolean' ? v : undefined),

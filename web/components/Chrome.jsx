@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
-import { holdToast } from '../actions.js';
+import { holdToast, dismissToast } from '../actions.js';
 import { t } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
 import { PasskeyChoice } from './Passkeys.jsx';
@@ -385,8 +385,8 @@ export function Toasts() {
   return (
     <div class="toasts" ref={ref}>
       {toasts.map((x) => (
-        <div key={x.id} data-toast-id={x.id} class={`toast ${x.kind} ${x.action ? 'has-action' : ''}`} role={x.kind === 'error' ? 'alert' : 'status'}>
-          <span class="toast-text">{x.message}</span>
+        <div key={x.id} data-toast-id={x.id} class={`toast ${x.kind} ${x.action || x.onClick ? 'has-action' : ''}`} role={x.kind === 'error' ? 'alert' : 'status'} data-build-root={x.buildRoot}>
+          {x.onClick ? <button type="button" class="toast-text toast-link" onClick={() => { dismissToast(x.id); x.onClick(); }}>{x.message}</button> : <span class="toast-text">{x.message}</span>}
           {x.action && <button type="button" class="btn tiny toast-action" data-action={x.action.name || undefined} onClick={x.action.onClick}>{x.action.label}</button>}
         </div>
       ))}

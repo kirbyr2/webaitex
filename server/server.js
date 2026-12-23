@@ -29,7 +29,7 @@ import { configFilesIn } from './configfiles.js';
 import { HttpError, assertRepo, repoPath, relPath, canWrite, LOCAL_DIR } from './files.js';
 import { findRoot, paperOfPdf, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs, resetTexInstallRoot } from './papers.js';
 import { texStatus } from './texenv.js';
-import { getRepoContext, allContexts, dropRepoContext } from './repos.js';
+import { getRepoContext, openRepoContext, allContexts, dropRepoContext } from './repos.js';
 import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
 import * as git from './git.js';
 import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './search.js';
@@ -1882,6 +1882,7 @@ agents.on('models', (caps) => broadcastAll({ type: 'models', capabilities: caps 
 // A task the agent started by itself (a goal it continues): shown as running;
 // its change review starts now (the paper of the request that resumed it).
 agents.on('taskStart', ({ repo, agent, sessionId, task }) => {
+  openRepoContext(repo)?.reports.taskStarted(task.id);
   broadcastRepo(repo, { type: 'task-start', agent, sessionId, task });
   if (!task.auto) return;
   const hint = agents.nextAutoTask && agents.nextAutoTask.agent === agent && (!agents.nextAutoTask.sessionId || agents.nextAutoTask.sessionId === sessionId) ? agents.nextAutoTask : null;
@@ -1890,6 +1891,7 @@ agents.on('taskStart', ({ repo, agent, sessionId, task }) => {
   taskRounds({ repo, directoryOnly, paper: hint && hint.paper, agent, sessionId })(task).then((ids) => { task.rounds = ids; }).catch((e) => console.error('review', e));
 });
 agents.on('taskEnd', async ({ repo, agent, sessionId, task, status, stopReason }) => {
+  if (task) openRepoContext(repo)?.reports.taskEnded(task.id);
   broadcastRepo(repo, { type: 'task-end', agent, sessionId, task, status, stopReason: stopReason || null });
   // One net comparison per task, recorded when it finished or was stopped (not when it failed).
   const record = status !== 'failed';

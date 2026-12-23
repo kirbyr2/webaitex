@@ -18,7 +18,9 @@
 // { type: 'tool_use', name, input }], pause: ms } answers like Claude Code
 // with --include-partial-messages: stream events for each block, then each
 // block as its own assistant event (one message id), pausing after each;
-// model: the model name recorded with it (default 'fake').
+// model: the model name recorded with it (default 'fake'). Between them, also
+// { type: 'write', files: { "path": "content" } } (an edit at that moment) and
+// { type: 'sleep', ms }.
 // With $CLAUDE_CONFIG_DIR set (never the real ~/.claude), each user message is
 // also appended to the session's transcript there, as Claude Code does, so the
 // conversation reloads with it. FAKE_CLAUDE_SESSION=unique: each new
@@ -90,6 +92,8 @@ async function reply(blocks, pause, model = 'fake') {
   const stream = (event) => out({ type: 'stream_event', event, session_id: sessionId, parent_tool_use_id: null });
   stream({ type: 'message_start', message: { id, role: 'assistant', model, content: [], usage: { input_tokens: 1, output_tokens: 0 } } });
   for (const [index, b0] of blocks.entries()) {
+    if (b0.type === 'write') { for (const [rel, content] of Object.entries(b0.files)) fs.writeFileSync(rel, content); continue; }
+    if (b0.type === 'sleep') { await sleep(b0.ms); continue; }
     const b = b0.type === 'tool_use' ? { id: `toolu_fake_${turn}_${index}`, input: {}, ...b0 } : b0.type === 'thinking' ? { signature: 'fake', ...b0 } : b0;
     stream({ type: 'content_block_start', index, content_block: b.type === 'text' ? { type: 'text', text: '' } : b.type === 'thinking' ? { type: 'thinking', thinking: '' } : { ...b, input: {} } });
     if (b.type === 'text') {

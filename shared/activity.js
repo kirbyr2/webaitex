@@ -1,11 +1,13 @@
 // Icons at the top of the left panel whose order and visibility the user can
 // change (Settings → Panel icon layout). The Settings gear is not part of the
 // layout: it always stays at the end of the row.
-export const activityIds = ['files', 'search', 'diagnostics', 'codex', 'claude', 'antigravity', 'terminal', 'git'];
+export const activityIds = ['files', 'search', 'codex', 'claude', 'antigravity', 'terminal', 'git'];
 
 export function validActivityLayout(ids) {
-  return Array.isArray(ids) && ids.length === new Set(ids).size && ids.every((id) => activityIds.includes(id));
+  return Array.isArray(ids) && ids.length === new Set(ids).size && ids.every((id) => activityIds.includes(id) || REMOVED_IDS.includes(id));
 }
+// Build Diagnostics was an icon until update38: a saved layout may list it (it is ignored).
+const REMOVED_IDS = ['diagnostics'];
 
 /** The visible icons of a saved layout, dropping ids that no longer exist. */
 export function visibleActivities(saved) {

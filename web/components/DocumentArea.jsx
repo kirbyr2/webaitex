@@ -35,6 +35,8 @@ import { createNote, createSourceNote, locateNote } from '../notes.js';
 import { viewerApis, editorApis } from '../panes.js';
 import { Toolbar, SplitBody, Splitter, UndoRedo } from './DocToolbar.jsx';
 import { MarkdownTab } from './MarkdownTab.jsx';
+import { BuildPanel } from './BuildPanel.jsx';
+import { openBuildPanel } from '../buildpanel.js';
 import { IconClose, IconPdf, IconPanelHide, IconTarget, IconMaximize, IconMinimize } from './icons.jsx';
 
 export { viewerApis, editorApis };
@@ -497,8 +499,9 @@ function PaperTab({ tab }) {
     <div class="paper-tab" data-tab-pane={tab.id}>
       <Toolbar tab={tab} kind="paper" status={status} pdfUrl={url} pageInfo={pageInfo} round={round} onFind={() => setFind({ at: Date.now() })} />
       {find && <FindBar tab={tab} hasSource viewerApi={viewerApis.get(tab.id) || { current: null }} focusAt={find.at} onClose={() => { setFind(null); setFindHl([]); setTexMarks(null); }} onTexMatch={onTexMatch} onPdfHighlights={onPdfHighlights} />}
-      {status && status.ok === false && status.pdf && <div class="file-banner warn small">{t('The last build failed; showing the last readable PDF.')} <button class="linkish" onClick={() => setState({ activity: 'diagnostics' })}>{t('Show diagnostics')}</button></div>}
+      {status && status.ok === false && status.pdf && <div class="file-banner warn small">{t('The last build failed; showing the last readable PDF.')} <button class="linkish" onClick={() => openBuildPanel(tab.root)}>{t('Show diagnostics')}</button></div>}
       <SplitBody tab={tab} source={tex} rendered={pdf} showSource={view !== 'pdf'} keepSource={prepared} showRendered={view !== 'tex'} below={<ReviewPanel tab={tab} round={round} />} />
+      <BuildPanel tab={tab} />
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { visibleActivities, visibleAgents, activityIds, activityLayout, AGENT_ID
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath, openDirectoryWorkspace, saveActivityLayout } from '../actions.js';
-import { IconFiles, IconSearch, IconWarning, IconGpt, IconClaude, IconGit, IconSettings, IconTerminal, IconTrash, IconRecent } from './icons.jsx';
+import { IconFiles, IconSearch, IconGpt, IconClaude, IconGit, IconSettings, IconTerminal, IconTrash, IconRecent } from './icons.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { RecentPanel } from '../repository-browser/RecentPanel.jsx';
 import { matchesKey, keyBinding, settingsInUse } from '../prefs.js';
@@ -26,7 +26,7 @@ import { HomeBrowser } from '../repository-browser/HomeBrowser.jsx';
 import { DesktopHome, nativeProjects } from './Projects.jsx';
 import { ChoiceDialog } from '../repository-browser/transfer.jsx';
 import { ShareDialog } from './ShareDialog.jsx';
-import { SearchPanel, DiagnosticsPanel, GitPanel } from './Panels.jsx';
+import { SearchPanel, GitPanel } from './Panels.jsx';
 import { SettingsPanel } from './Settings.jsx';
 import { AgentPanel } from './AgentPanel.jsx';
 import { DocumentArea, reverseSync, forwardSync, syncMarkdown, syncHtml } from './DocumentArea.jsx';
@@ -95,17 +95,11 @@ function ActivityBar({ onMoveStart }) {
   const repo = useStore((s) => s.repo);
   // Set once the Repositories screen shows a directory.
   const browserPath = useStore((s) => s.browserPath || null);
-  const errorCount = useStore((s) => {
-    const tab = (s.tabs || []).find((x) => x.id === s.activeTabId);
-    if (tab && tab.type === 'paper') return ((s.paperStatus || {})[tab.root] || {}).errors || 0;
-    return Object.values(s.paperStatus || {}).reduce((a, p) => a + (p.errors || 0), 0);
-  });
   useStore((s) => JSON.stringify((s.settings || {}).agentAppearance || null)); // names and icons follow Settings
   const running = useStore((s) => Object.entries(s.chats || {}).filter(([, c]) => c && c.running).map(([k]) => k.split(':')[0]));
   const items = [
     { id: 'files', icon: <IconFiles size={20} />, label: t('Files') },
     { id: 'search', icon: <IconSearch size={20} />, label: t('Search'), needsRepo: true },
-    { id: 'diagnostics', icon: <IconWarning size={20} />, label: t('Build Diagnostics'), badge: errorCount, needsRepo: true },
     { id: 'codex', icon: <AgentIcon agent="codex" size={20} />, label: agentName('codex'), needsRepo: true, busy: running.includes('codex') },
     { id: 'claude', icon: <AgentIcon agent="claude" size={20} />, label: agentName('claude'), needsRepo: true, busy: running.includes('claude') },
     { id: 'antigravity', icon: <AgentIcon agent="antigravity" size={20} />, label: agentName('antigravity'), needsRepo: true, busy: running.includes('antigravity') },
@@ -189,7 +183,6 @@ function ActivityBar({ onMoveStart }) {
             onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(ACTIVITY_MIME, it.id); setDrag({ id: it.id, at: null, trash: false }); }}
             onDragEnd={() => setDrag(null)}>
             {it.icon}
-            {it.badge ? <span class="act-badge">{it.badge}</span> : null}
             {it.busy ? <span class="act-busy" /> : null}
           </button>
         ))}
@@ -216,7 +209,6 @@ function SidebarPanel() {
   switch (activity) {
     case 'files': return repo.directoryOnly ? <HomeTools /> : <FileTree />;
     case 'search': return <SearchPanel />;
-    case 'diagnostics': return <DiagnosticsPanel />;
     case 'codex': return <AgentPanel key="codex" agent="codex" />;
     case 'claude': return <AgentPanel key="claude" agent="claude" />;
     case 'antigravity': return <AgentPanel key="antigravity" agent="antigravity" />;

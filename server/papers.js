@@ -1,5 +1,6 @@
 // Papers: root detection, latexmk builds, diagnostics, dependency watching
 // and SyncTeX navigation.
+import { failureId } from './buildreport.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -394,10 +395,12 @@ export class Paper extends EventEmitter {
     this.queued = false;
     this.lastResult = null; // { ok, startedAt, finishedAt, log, diagnostics }
     this.deps = new Set();
+    this.depsKnown = false; // from a good build: complete, even if it is only the main file
     this.externalWatches = new Map();
     this.proc = null;
     this.waiters = [];
     this.buildCount = 0;
+    this.reported = null; // a failed build the pages were told about: { errors, id } (buildreport.js)
     this.held = false; // an agent is building: WebAiTeX doesn't
     this.rerun = false; // a build was asked for (or stopped) while held
   }
@@ -516,6 +519,8 @@ export class Paper extends EventEmitter {
     try {
       const log = await fsp.readFile(path.join(this.auxDir, `${this.jobname}.log`), 'utf8');
       this.lastResult = { ok: fs.existsSync(this.pdfPath), log: '', diagnostics: parseLog(log, this.mainDir, this.repo), finishedAt: null };
+      const errors = this.lastResult.diagnostics.filter((d) => d.severity === 'error').length;
+      if (errors) this.reported = { errors, id: failureId(this.lastResult.diagnostics) };
     } catch { /* none */ }
     this.indexSynctex();
     // Detect stale output.
@@ -548,7 +553,7 @@ export class Paper extends EventEmitter {
     if (this.isOutput(abs)) return false;
     const base = path.basename(abs);
     if (base === '.latexmkrc' || base === 'latexmkrc') return true;
-    if (this.deps.size > 1) {
+    if (this.depsKnown || this.deps.size > 1) {
       if (this.deps.has(abs)) return true;
       try { if (this.deps.has(fs.realpathSync(abs))) return true; } catch { /* deleted */ }
       // New source files that may be referenced next build.
@@ -638,6 +643,7 @@ export class Paper extends EventEmitter {
       errors: this.lastResult ? this.lastResult.diagnostics.filter((d) => d.severity === 'error').length : 0,
       warnings: this.lastResult ? this.lastResult.diagnostics.filter((d) => d.severity === 'warning').length : 0,
       buildCount: this.buildCount,
+      reported: this.reported,
       autoBuild: !!this.settings.autoBuild,
       reviewMode: this.settings.reviewMode || 'direct',
     };
@@ -720,6 +726,7 @@ export class Paper extends EventEmitter {
     this.buildCount += 1;
     const deps = await readDeps(this.mainDir, this.auxDir, this.jobname);
     if (deps.length) { this.deps = new Set(deps); this.deps.add(this.mainAbs); }
+    this.depsKnown = ok && deps.length > 0;
     this.watchExternal();
     if (!ok && !pdfOk && pendingAtStart) this.pending = this.pending || false;
     this.state = 'idle';

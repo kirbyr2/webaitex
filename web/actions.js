@@ -12,6 +12,7 @@ import { rememberRootState, urlRepo } from './links.js';
 import { encodePath, parseDirectLink } from '../shared/links.js';
 import { api, live } from './api.js';
 import { getState, setState, updateIn, subscribe } from './store.js';
+import { buildFailed, buildSucceeded, forgetBuildPanel } from './buildpanel.js';
 import { resetStateText } from './repostate.js';
 import { t, withLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
@@ -375,7 +376,7 @@ export async function openDirectoryWorkspace(path, agent, { prompt = null } = {}
     setState({
       repo: { path: r.path, name: r.path.split('/').pop() || '/', directoryOnly: true },
       activity: agent, lastAgent: agent, sessionScope: 'repo', treeVersion: 0,
-      chats: {}, conversations: {}, agentSettings: {}, reviews: {}, paperStatus: {},
+      chats: {}, conversations: {}, agentSettings: {}, reviews: {}, paperStatus: {}, buildPanels: {},
       draftStore: normalizeStore((r.workspace || {}).draftStore), suggestions: {},
     });
     workspaceReady = true;
@@ -490,13 +491,13 @@ export async function openRepo(repo) {
       ...tabs,
       layout: { sidebarSize: 400, ...(ws.layout || {}) },
       // (the sidebar side chosen by dragging stays for this browser session, across repositories)
-      activity: ws.activity || 'files',
+      activity: ws.activity && ws.activity !== 'diagnostics' ? ws.activity : 'files',
       conversations: savedConversations(ws.conversations),
       agentSettings: ws.agentSettings || {},
       treeVersion: 1,
       expandedDirs: ws.expandedDirs || {},
       selectedDir: ws.selectedDir || '.',
-      draftStore: normalizeStore(ws.draftStore), suggestions: ws.suggestions || {}, chats: {}, reviews: {}, paperStatus: {},
+      draftStore: normalizeStore(ws.draftStore), suggestions: ws.suggestions || {}, chats: {}, reviews: {}, paperStatus: {}, buildPanels: {},
       readingPositions: ws.readingPositions && typeof ws.readingPositions === 'object' ? ws.readingPositions : {},
     });
     // The drafts as loaded (normalized) are this page's saved state: another page's drafts may replace them.
@@ -682,7 +683,7 @@ export async function applyStateReset(repoPath) {
   lastSaved = '';
   savedParts = {};
   setState({
-    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, pdfMargins: null, deletedFiles: {}, paperStatus: {},
+    tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, pdfMargins: null, deletedFiles: {}, paperStatus: {}, buildPanels: {},
     elementSelection: null, elementDrag: null, activeNoteId: null, popupNoteId: null,
   });
   await openRepo(repoPath);
@@ -1028,6 +1029,8 @@ export function closeTab(id) {
     return { tabs, activeTabId, docSplit };
   });
   clearReturn(id);
+  const closed = before.find((x) => x.id === id);
+  if (closed && closed.type === 'paper') forgetBuildPanel(closed.root);
   // The last tab of a file closed: its cached document is released.
   const r = getState().repo;
   if (r) releaseClosedTabs(r.path, before, getState().tabs);
@@ -1212,31 +1215,13 @@ export function openIndependentPreview(rel, { anchor = null, page = null, frac =
 // ---------------------------------------------------------------------------
 // Papers and builds.
 
-// A failed build waits before it says so (update36): its toast shows 3 s
-// later, once, unless another build of that paper starts (or is about to:
-// sources changed with automatic builds) in that time; then the next build
-// decides again. The banner over the PDF, Build Diagnostics and the status
-// update at once, as before.
-export const BUILD_FAIL_TOAST_MS = 3000;
-const failToasts = new Map(); // root -> timer
-const buildComing = (status) => !!status && (status.state === 'building' || (!!status.pending && !!status.autoBuild));
-function dropFailToast(root) { clearTimeout(failToasts.get(root)); failToasts.delete(root); }
-function failToastLater(root, errors) {
-  dropFailToast(root);
-  failToasts.set(root, setTimeout(() => {
-    failToasts.delete(root);
-    if (buildComing((getState().paperStatus || {})[root])) return;
-    toast(t('Build failed with {n} error(s). The last readable PDF stays open.', { n: errors }), 'error');
-  }, BUILD_FAIL_TOAST_MS));
-}
-
 export function applyPaperStatus(root, status) {
   if (!status) return;
   // An older status than the one shown (a slow answer after a live event).
   const cur = (getState().paperStatus || {})[root];
   if (cur && cur.stamp > status.stamp) return;
+  if (status.state === 'building' && !(cur && cur.state === 'building')) updateIn('buildOutput', root, () => '');
   updateIn('paperStatus', root, () => status);
-  if (buildComing(status)) dropFailToast(root);
   // Notes whose code was edited since the PDF they were made on: once the
   // paper is rebuilt, their box goes and they send Code only (0.4.0 §7).
   if (status.version == null) return;
@@ -1316,11 +1301,11 @@ export function handleLive(msg) {
       applyPaperStatus(msg.root, msg.status);
       if (s.repo) texPaperBuilt(s.repo.path, msg.root); // numbers and links follow the new .aux
       updateIn('diagnostics', msg.root, () => msg.diagnostics || []);
-      dropFailToast(msg.root);
-      if (!msg.ok) {
-        const errors = (msg.diagnostics || []).filter((d) => d.severity === 'error').length;
-        if (errors && !buildComing(msg.status)) failToastLater(msg.root, errors);
-      }
+      if (msg.ok) buildSucceeded(msg.root);
+      break;
+    case 'build-report':
+      applyPaperStatus(msg.root, msg.status);
+      buildFailed(msg.root, msg.status);
       break;
     case 'build-output':
       updateIn('buildOutput', msg.root, (cur) => `${cur || ''}${msg.chunk}`.slice(-200000));

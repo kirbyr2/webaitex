@@ -471,10 +471,10 @@ test('Send to and the folder buttons follow the sidebar order; a hidden agent is
     return items;
   };
   const homeButtons = (page) => page.eval(`[...document.querySelectorAll('.browser-actions [data-agent]')].map((b) => b.dataset.agent)`);
-  await put(['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git']);
+  await put(['files', 'search', 'codex', 'claude', 'terminal', 'git']);
   let page = await openPage([]);
   assert.deepEqual(await sendTo(page), ['send-to-codex', 'send-to-claude']);
-  await put(['files', 'claude', 'search', 'diagnostics', 'codex', 'terminal', 'git']);
+  await put(['files', 'claude', 'search', 'codex', 'terminal', 'git']);
   page = await openPage([]);
   assert.deepEqual(await sendTo(page), ['send-to-claude', 'send-to-codex']);
   // Claude hidden: left out of Send to; Settings still lists both agents.
@@ -497,7 +497,7 @@ test('Send to and the folder buttons follow the sidebar order; a hidden agent is
   assert.deepEqual(await homeButtons(await emptyFolder()), ['codex', 'claude']);
   await put(['files', 'codex', 'terminal']);
   assert.deepEqual(await homeButtons(await emptyFolder()), ['codex']);
-  await put(['files', 'search', 'diagnostics', 'codex', 'claude', 'terminal', 'git']);
+  await put(['files', 'search', 'codex', 'claude', 'terminal', 'git']);
 });
 
 test('switches are the accent blue, 2 × 1.1429 em with a 12/14 em knob, no taller than their label and centered on its first line', { skip }, async () => {
@@ -4479,7 +4479,7 @@ test('hiding Codex for repository A (Set for repository) leaves it in repository
   fs.mkdirSync(other, { recursive: true });
   if (!fs.existsSync(path.join(other, '.git'))) execFileSync('git', ['init', '-q', other]);
   fs.writeFileSync(path.join(other, 'b.md'), '# B\n');
-  const all = ['files', 'search', 'diagnostics', 'codex', 'claude', 'antigravity', 'terminal', 'git'];
+  const all = ['files', 'search', 'codex', 'claude', 'antigravity', 'terminal', 'git'];
   const api = (url, body) => fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
   await api('/api/settings', { activityIcons: all });
   await api('/api/repo/settings', { repo, unset: ['activityIcons'] });
@@ -5097,7 +5097,7 @@ test('a Markdown box\'s Code: edited in place and undone in the source tab; both
 });
 
 // update25: a document Note's send icon.
-const AGENT_LAYOUT = ['files', 'search', 'diagnostics', 'codex', 'claude', 'antigravity', 'terminal', 'git'];
+const AGENT_LAYOUT = ['files', 'search', 'codex', 'claude', 'antigravity', 'terminal', 'git'];
 const putJson = (url, body) => fetch(`${base}${url}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) }).then(async (r) => { const text = await r.text(); assert.ok(r.ok, `${url}: ${r.status} ${text}`); return JSON.parse(text); });
 const sendIcon = (page) => page.eval(`(() => { const b = document.querySelector('.note-popup [data-action=note-send]'); if (!b) return null; return { agent: b.dataset.agent || null, state: b.dataset.sendState || null, title: b.title, label: b.getAttribute('aria-label'), disabled: b.disabled, bg: getComputedStyle(b).backgroundColor }; })()`);
 /** The colour a CSS variable gives as a background. */
@@ -5139,16 +5139,16 @@ test('a document Note\'s send icon: the recipient\'s colour, name and state at o
   await page.click('[data-activity=files]');
   await page.waitFor('!!document.querySelector(".panel-body.tree")');
   assert.equal((await sendIcon(page)).agent, 'codex');
-  await putJson('/api/settings', { activityIcons: ['files', 'search', 'diagnostics', 'claude', 'codex', 'terminal', 'git'] });
+  await putJson('/api/settings', { activityIcons: ['files', 'search', 'claude', 'codex', 'terminal', 'git'] });
   await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).dataset?.agent === 'claude'`, 5000);
   await putJson('/api/settings', { agentAppearance: { claude: { enabled: true, name: 'Helper Bot' } } });
   await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).title === 'Send to Helper Bot'`, 5000);
   assert.equal((await sendIcon(page)).label, 'Send to Helper Bot');
   await putJson('/api/settings', { agentAppearance: { claude: { enabled: false } } });
   // Every agent hidden: off.
-  await putJson('/api/settings', { activityIcons: ['files', 'search', 'diagnostics', 'terminal', 'git'] });
+  await putJson('/api/settings', { activityIcons: ['files', 'search', 'terminal', 'git'] });
   await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).disabled === true`, 5000);
-  await putJson('/api/settings', { activityIcons: ['files', 'search', 'diagnostics', 'claude', 'codex', 'terminal', 'git'] });
+  await putJson('/api/settings', { activityIcons: ['files', 'search', 'claude', 'codex', 'terminal', 'git'] });
   await page.waitFor(`(document.querySelector('.note-popup [data-action=note-send]') || {}).dataset?.agent === 'claude'`, 5000);
 
   /** A draft of two Notes, a general prompt and an attachment; the Files panel shown at the end. */
@@ -6236,39 +6236,6 @@ test('Antigravity replies stay after each turn (update36): three messages, every
   // A match in the last reply (the latest message of the conversation).
   const last = Math.max(...r.matches.map((m) => m.seq));
   assert.ok(r.matches.some((m) => m.seq === last && /^agy-a/.test(m.id)), JSON.stringify(r).slice(0, 300));
-  assert.deepEqual(page.errors, []);
-});
-
-test('a failed build waits 3 s before its toast (update36): broken then fixed at once, no toast; broken and left, one toast about 3 s after the failure', { skip: paperSkip }, async () => {
-  const root = 'toastpaper/paper.tex';
-  const good = '\\documentclass{article}\n\\begin{document}\nFine paper.\n\\end{document}\n';
-  const bad = '\\documentclass{article}\n\\begin{document}\nBroken \\undefinedmacro paper.\n\\end{document}\n';
-  await buildPaper(root, good);
-  const page = await openPage([]);
-  const status = async () => (await (await fetch(`${base}/api/paper/status?repo=${encodeURIComponent(repo)}&root=${encodeURIComponent(root)}`)).json()).status;
-  const settle = async (ok) => { const end = Date.now() + 60000; for (;;) { const st = await status(); if (st.state !== 'building' && st.ok === ok) return st; if (Date.now() > end) assert.fail(JSON.stringify(st)); await new Promise((r) => setTimeout(r, 100)); } };
-  const build = async (tex) => { fs.writeFileSync(path.join(repo, root), tex); await post('/api/paper/build', { repo, root, force: true }); };
-  const toasts = () => page.eval(`[...document.querySelectorAll('.toast')].filter((x) => /Build failed with/.test(x.textContent)).length`);
-  // Broken, then fixed right after the failure: no toast.
-  await build(bad);
-  await settle(false);
-  await build(good);
-  await settle(true);
-  await new Promise((r) => setTimeout(r, 4000));
-  assert.equal(await toasts(), 0, 'an error already gone shows no toast');
-  // Broken and left: the banner at once, the toast about 3 s later, once.
-  await build(bad);
-  await settle(false);
-  const failedAt = Date.now();
-  await new Promise((r) => setTimeout(r, 1500));
-  assert.equal(await toasts(), 0, 'not yet');
-  await page.waitFor(`[...document.querySelectorAll('.toast')].some((x) => /Build failed with/.test(x.textContent))`, 6000);
-  const after = Date.now() - failedAt;
-  assert.ok(after >= 2500, `${after} ms`);
-  await new Promise((r) => setTimeout(r, 3500));
-  assert.equal(await toasts(), 1, 'once');
-  await build(good);
-  await settle(true);
   assert.deepEqual(page.errors, []);
 });
 

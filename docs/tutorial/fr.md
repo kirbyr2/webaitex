@@ -17,7 +17,7 @@ Ce guide décrit les **valeurs par défaut de l’installation**. Pour voir ou m
 | Conversation de l’historique | Continuer la conversation | **Épingler**, **Renommer**, **Copier la commande de reprise**, **Ouvrir le dépôt correspondant**, **Masquer la conversation** |
 | Fichier de l’arborescence | L’ouvrir | Nouveau, renommer, supprimer, **Télécharger sur l’appareil** |
 | Onglet de document | Afficher l’onglet | **Déplacer vers l’autre volet**, **Afficher dans l’arborescence**, **Copier le chemin relatif**, **Fermer les autres onglets** |
-| Bouton **Compiler** | Compiler (chevron : menu de compilation) | **Forcer une recompilation complète**, **Voir le journal de compilation** |
+| Bouton **Compiler** | Compiler (chevron : menu de compilation) | **Compilation automatique**, **Forcer une recompilation complète**, **Voir le journal de compilation**, **Diagnostic de compilation** |
 | Champ du numéro de page | Saisir une page puis Entrée | **Copier le numéro de page**, **Copier la page en image** |
 | Diagnostic de compilation | Aller à la ligne source | **Copier l’erreur**, **Ajouter l’erreur au brouillon** |
 | Rangée d’icônes de la barre latérale | Changer de panneau ; glisser une icône pour réordonner ; glisser un espace vide de l’autre côté pour échanger la barre latérale et le document | **Disposition des icônes du panneau** |
@@ -98,9 +98,9 @@ En mode **Relecture**, **Autres modifications** présente toutes les modificatio
 ### Onglets, compilations, pages et diagnostics
 
 - **Onglet de document :** clic droit pour **Déplacer vers l’autre volet**, **Afficher dans l’arborescence**, **Copier le chemin relatif** ou **Fermer les autres onglets**.
-- **Compiler :** clic droit sur le bouton, ou clic sur son chevron, pour **Forcer une recompilation complète** (`latexmk -g`) et **Voir le journal de compilation**.
+- **Compiler :** clic droit sur le bouton, ou clic sur son chevron, pour **Forcer une recompilation complète** (`latexmk -g`), **Voir le journal de compilation** et **Diagnostic de compilation**, un panneau au bas du document. **Compilation automatique** n’y change que ce document ; de même **Examiner chaque modification** au chevron du bouton des modifications.
 - **Numéro de page :** clic droit sur le champ de page pour **Copier le numéro de page** ou **Copier la page en image** (la page entière, pas seulement la partie visible).
-- **Ajouter une erreur de compilation à un brouillon :** ouvrez **Diagnostic de compilation**, faites un clic droit sur l’erreur et choisissez **Ajouter l’erreur au brouillon**. Si les deux agents sont visibles, choisissez lequel. L’erreur est ajoutée à la fin du brouillon de cet agent ; le texte, les Notes et les images existants restent, et rien n’est envoyé avant que vous cliquiez sur **Envoyer**.
+- **Ajouter une erreur de compilation à un brouillon :** ouvrez **Diagnostic de compilation**, faites un clic droit sur l’erreur et choisissez **Ajouter l’erreur au brouillon**. Si plusieurs agents sont visibles, choisissez lequel. L’erreur est ajoutée à la fin du brouillon de cet agent ; le texte, les Notes et les images existants restent, et rien n’est envoyé avant que vous cliquiez sur **Envoyer**.
 
 ## Raccourcis clavier
 

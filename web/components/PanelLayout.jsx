@@ -6,15 +6,15 @@ import { t } from '../i18n.js';
 import { useStore } from '../store.js';
 import { activityIds, visibleActivities } from '../../shared/activity.js';
 import { useScope, Mark } from './SettingScope.jsx';
-import { IconFiles, IconSearch, IconWarning, IconGpt, IconClaude, IconGit, IconTerminal } from './icons.jsx';
+import { IconFiles, IconSearch, IconGpt, IconClaude, IconGit, IconTerminal } from './icons.jsx';
 import { agentName } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 
-const icons = { files: IconFiles, search: IconSearch, diagnostics: IconWarning, codex: IconGpt, claude: IconClaude, terminal: IconTerminal, git: IconGit };
+const icons = { files: IconFiles, search: IconSearch, codex: IconGpt, claude: IconClaude, terminal: IconTerminal, git: IconGit };
 const MIME = 'application/x-webaitex-activity';
 
 export function activityLabel(id) {
-  return { files: t('Files'), search: t('Search'), diagnostics: t('Build Diagnostics'), codex: agentName('codex'), claude: agentName('claude'), antigravity: agentName('antigravity'), terminal: t('Terminal'), git: t('Git') }[id];
+  return { files: t('Files'), search: t('Search'), codex: agentName('codex'), claude: agentName('claude'), antigravity: agentName('antigravity'), terminal: t('Terminal'), git: t('Git') }[id];
 }
 
 /** Drag icons within Visible to reorder, to Hidden to hide, and back to restore. */

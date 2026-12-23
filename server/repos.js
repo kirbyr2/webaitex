@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { Paper } from './papers.js';
 import { ReviewManager } from './review.js';
 import { DocModes } from './docmodes.js';
+import { BuildReports } from './buildreport.js';
 import { LOCAL_DIR, ensureLocalDir, relPath, writeText } from './files.js';
 import { loadConfig, writeJsonAtomic } from './config.js';
 import { indexChanged } from './fileindex.js';
@@ -40,6 +41,11 @@ export class RepoContext extends EventEmitter {
     this.own = cleanRepoSettings(readStateFile(this.settingsFile, { localDir }) || {});
     // Each open document's build and review mode; the settings are their defaults.
     this.modes = new DocModes(() => this.settings);
+    // Failed builds are reported when they are due (buildreport.js), to every page.
+    this.reports = new BuildReports((root) => {
+      const p = this.papers.get(root);
+      if (p) this.emit('broadcast', { type: 'build-report', root, status: p.status() });
+    });
     // What every paper reads: always the values in effect now.
     const ctx = this;
     this.liveSettings = {
@@ -77,6 +83,7 @@ export class RepoContext extends EventEmitter {
         if (!fs.existsSync(p.mainAbs)) {
           p.dispose();
           this.papers.delete(root);
+          this.reports.forget(root);
           this.paperInits.delete(root);
           continue;
         }
@@ -148,6 +155,7 @@ export class RepoContext extends EventEmitter {
     });
     if (this.agentBuilds.size) p.hold();
     this.papers.set(root, p);
+    this.reports.watch(p); // (before the listeners below: they send its status)
     const init = p.init().catch(() => {});
     this.paperInits.set(root, init);
     p.on('state', () => this.emit('broadcast', { type: 'paper', root, status: p.status() }));
@@ -233,6 +241,7 @@ export class RepoContext extends EventEmitter {
     for (const t of this.agentBuilds.values()) clearTimeout(t);
     this.agentBuilds.clear();
     this.modes.dispose();
+    this.reports.dispose();
     for (const p of this.papers.values()) p.dispose();
     this.texIndex.close();
   }
@@ -243,6 +252,9 @@ export function getRepoContext(repo) {
   if (!c) { c = new RepoContext(repo); contexts.set(repo, c); }
   return c;
 }
+
+/** A repository's runtime state if it is in use here, else null. */
+export const openRepoContext = (repo) => contexts.get(repo) || null;
 
 export function allContexts() { return [...contexts.values()]; }
 

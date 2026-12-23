@@ -17,7 +17,7 @@ Diese Anleitung beschreibt die **Standards der Installation**. Um die aktiven Be
 | Unterhaltung im Verlauf | Unterhaltung fortsetzen | **Anheften**, **Umbenennen**, **Terminal-Fortsetzungsbefehl kopieren**, **Zugehöriges Repository öffnen**, **Unterhaltung ausblenden** |
 | Datei im Dateibaum | Öffnen | Neu, umbenennen, löschen, **Auf das Gerät herunterladen** |
 | Dokument-Tab | Tab anzeigen | **In den anderen Bereich verschieben**, **Im Dateibaum anzeigen**, **Relativen Pfad kopieren**, **Andere Tabs schließen** |
-| Schaltfläche **Kompilieren** | Kompilieren (Pfeil: Build-Menü) | **Vollständigen Neuaufbau erzwingen**, **Build-Protokoll anzeigen** |
+| Schaltfläche **Kompilieren** | Kompilieren (Pfeil: Build-Menü) | **Automatisch kompilieren**, **Vollständigen Neuaufbau erzwingen**, **Build-Protokoll anzeigen**, **Kompilierdiagnose** |
 | Seitenzahlfeld im PDF | Seite eingeben und Enter drücken | **Aktuelle Seitenzahl kopieren**, **Seite als Bild kopieren** |
 | Build-Diagnose | Zur Quellzeile springen | **Fehler kopieren**, **Fehler zum Chat-Entwurf hinzufügen** |
 | Symbolleiste der Seitenleiste | Bereich wechseln; Symbol ziehen zum Umordnen; leere Fläche auf die andere Seite ziehen, um Seitenleiste und Dokument zu tauschen | **Layout der Bereichssymbole** |
@@ -98,9 +98,9 @@ Im Modus **Prüfen** listet **Weitere Änderungen** alle Änderungen der Runde a
 ### Tabs, Builds, Seiten und Diagnosen
 
 - **Dokument-Tab:** Rechtsklick für **In den anderen Bereich verschieben**, **Im Dateibaum anzeigen**, **Relativen Pfad kopieren** oder **Andere Tabs schließen**.
-- **Kompilieren:** Rechtsklick auf die Schaltfläche oder Klick auf den Pfeil für **Vollständigen Neuaufbau erzwingen** (`latexmk -g`) und **Build-Protokoll anzeigen**.
+- **Kompilieren:** Rechtsklick auf die Schaltfläche oder Klick auf den Pfeil für **Vollständigen Neuaufbau erzwingen** (`latexmk -g`), **Build-Protokoll anzeigen** und **Kompilierdiagnose**, einen Bereich unten im Dokument. **Automatisch kompilieren** dort gilt nur für dieses Dokument; ebenso **Jede Änderung prüfen** beim Pfeil der Schaltfläche für Änderungen.
 - **Seitenzahl:** Rechtsklick auf das Seitenfeld für **Aktuelle Seitenzahl kopieren** oder **Seite als Bild kopieren** (die ganze Seite, nicht nur den sichtbaren Teil).
-- **Einen Compilerfehler zu einem Entwurf hinzufügen:** Öffnen Sie **Kompilierdiagnose**, klicken Sie mit rechts auf den Fehler und wählen Sie **Fehler zum Chat-Entwurf hinzufügen**. Sind beide Agenten sichtbar, wählen Sie einen aus. Der Fehler wird an den Entwurf dieses Agenten angehängt; vorhandener Text, Notizen und Bilder bleiben, und gesendet wird erst, wenn Sie **Senden** drücken.
+- **Einen Compilerfehler zu einem Entwurf hinzufügen:** Öffnen Sie **Kompilierdiagnose**, klicken Sie mit rechts auf den Fehler und wählen Sie **Fehler zum Chat-Entwurf hinzufügen**. Sind mehrere Agenten sichtbar, wählen Sie einen aus. Der Fehler wird an den Entwurf dieses Agenten angehängt; vorhandener Text, Notizen und Bilder bleiben, und gesendet wird erst, wenn Sie **Senden** drücken.
 
 ## Tastenkürzel
 

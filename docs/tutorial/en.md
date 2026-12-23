@@ -17,7 +17,7 @@ This guide lists the **installation defaults**. To see or change the bindings th
 | A conversation in the history list | Continue the conversation | **Pin**, **Rename**, **Copy terminal resume command**, **Open containing repository**, **Hide conversation** |
 | A file in the file tree | Open it | New file, rename, delete, **Download to device** |
 | A document tab | Show the tab | **Move to other pane**, **Reveal in file tree**, **Copy relative path**, **Close other tabs** |
-| **Build** button | Build (chevron: build menu) | **Force full rebuild**, **View build log** |
+| **Build** button | Build (chevron: build menu) | **Automatic build**, **Force full rebuild**, **View build log**, **Build Diagnostics** |
 | PDF page-number field | Type a page and press Enter | **Copy current page number**, **Copy page as image** |
 | A build diagnostic | Jump to the source line | **Copy error**, **Add error to chat draft** |
 | Sidebar icon row | Switch panel; drag an icon to reorder it; drag empty space to the other side to swap the sidebar and the document | **Panel icon layout** |
@@ -98,9 +98,9 @@ In **Review** mode, **Other changes** lists every change of the round as cards i
 ### Tabs, builds, pages and diagnostics
 
 - **Document tab:** right-click it for **Move to other pane**, **Reveal in file tree**, **Copy relative path** or **Close other tabs**.
-- **Build:** right-click the button, or click its chevron, for **Force full rebuild** (`latexmk -g`) and **View build log**.
+- **Build:** right-click the button, or click its chevron, for **Force full rebuild** (`latexmk -g`), **View build log** and **Build Diagnostics**, a panel at the bottom of the document. **Automatic build** there switches this document only; the Changes button’s chevron has **Review each change** the same way.
 - **Page number:** right-click the page field for **Copy current page number** or **Copy page as image** (the whole page, not just the visible part).
-- **Add a compiler error to a draft:** open **Build Diagnostics**, right-click the error and choose **Add error to chat draft**. If both agents are visible, choose which one. The error is appended to that agent’s draft; existing text, Notes and images stay, and nothing is sent until you press **Send**.
+- **Add a compiler error to a draft:** open **Build Diagnostics**, right-click the error and choose **Add error to chat draft**. If several agents are visible, choose which one. The error is appended to that agent’s draft; existing text, Notes and images stay, and nothing is sent until you press **Send**.
 
 ## Keyboard shortcuts
 

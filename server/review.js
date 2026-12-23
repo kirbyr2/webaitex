@@ -1,5 +1,6 @@
 // Rounds of agent edits: baseline snapshots, change items, typeset
 // comparison data and accept/reject.
+import { ownWrite } from './ownwrites.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -448,8 +449,12 @@ export class ReviewManager extends EventEmitter {
   }
 
   /** Revert one item in the working tree. Returns 'rejected' or 'conflict'. */
-  async revertItem(round, item) {
+  revertItem(round, item) {
     const abs = path.join(this.repo, item.file);
+    return ownWrite(abs, () => this.revertFile(round, item, abs));
+  }
+
+  async revertFile(round, item, abs) {
     if (item.created) {
       // The file did not exist before the round.
       try {

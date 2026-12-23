@@ -15,10 +15,11 @@ import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRep
 import { trimCommand, trimKindOf, marginsWithDefault } from '../pdf/trim.js';
 import { viewerApis } from '../panes.js';
 import {
-  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconTrimNone, IconOutline,
+  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconTrimNone, IconOutline, IconWarning,
 } from './icons.jsx';
 import { openContextMenu, SwitchRow } from './ContextMenu.jsx';
 import { openDefaultOf } from '../opensettings.js';
+import { openBuildPanel } from '../buildpanel.js';
 import { placeMenu, visibleView } from '../menuplace.js';
 import { noteToolClicked } from './GestureTip.jsx';
 import { flushPendingSaves } from './TextFilePane.jsx';
@@ -289,18 +290,21 @@ function FileMenu({ tab, kind, status, close }) {
 /** The Build split button: the icon builds; the chevron (or a right-click anywhere on it) opens the build menu. */
 function BuildButton({ tab, status }) {
   const building = status && status.state === 'building';
+  const errors = status && status.reported ? status.reported.errors : 0;
   const menu = (e) => {
     e.preventDefault();
     openContextMenu(e.type === 'contextmenu' ? e : e.currentTarget.closest('.build-split'), () => [
       modeSwitch(tab.root, 'autoBuild'),
       { sep: true },
       { label: t('Force full rebuild'), title: t('Run latexmk -g for this paper, including its bibliography rules'), disabled: ((getState().paperStatus || {})[tab.root] || {}).state === 'building', onClick: () => buildPaper(tab.root, { force: true }) },
-      { label: t('View build log'), onClick: () => setState({ activity: 'diagnostics', showBuildLog: { root: tab.root, at: Date.now() } }) },
+      { label: t('View build log'), onClick: () => openBuildPanel(tab.root, { page: 'log' }) },
+      { label: t('Build Diagnostics'), action: 'build-diagnostics', onClick: () => openBuildPanel(tab.root) },
     ], { label: t('Build options') });
   };
   return (
     <div class="build-split" onContextMenu={menu}>
       <button class="build-btn" {...hint(clickTip(t('build this paper'), t('open the build menu')))} aria-label={t('Build')} onClick={() => buildPaper(tab.root)} disabled={building}><IconPlay size={18} /></button>
+      {errors > 0 && <span class="badge" data-build-errors={errors} aria-label={t('{n} errors in the last build', { n: errors })}>{errors}</span>}
       <button class="build-chevron" {...hint(clickTip(t('open the build menu'), t('open the build menu')))} aria-label={t('Build options')} aria-haspopup="menu" onClick={menu}><IconChevronDown size={12} /></button>
     </div>
   );
@@ -488,6 +492,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
             {isPaper && <>
               <div class="menu-label">{t('Build')}</div>
               <MenuItem role="menuitem" data-action="build" disabled={!!status && status.state === 'building'} onClick={() => { setMenu(false); buildPaper(tab.root); }}><IconPlay size={14} /> {t('Build now')}</MenuItem>
+              <MenuItem role="menuitem" data-action="build-diagnostics" onClick={() => { setMenu(false); openBuildPanel(tab.root); }}><IconWarning size={14} /> {t('Build Diagnostics')}</MenuItem>
               <SwitchRow {...modeSwitch(tab.root, 'autoBuild', () => setMenu(false))} />
               <SwitchRow {...modeSwitch(tab.root, 'reviewMode', () => setMenu(false))} />
               <div class="menu-sep" />

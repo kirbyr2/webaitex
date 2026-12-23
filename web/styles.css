@@ -593,7 +593,6 @@ code, pre { font-family: var(--mono); }
 .act:hover:not(:disabled) { background: var(--bg-sunken); }
 .act.on { background: var(--accent-soft); color: var(--accent); }
 .act:disabled { opacity: .35; cursor: default; }
-.act-badge { position: absolute; top: 1px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--red-fill); color: var(--c-button-on-text); font-size: 10.5px; line-height: 16px; font-weight: 600; }
 .act-busy { position: absolute; bottom: 4px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-fill); animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
 
@@ -1026,6 +1025,8 @@ code, pre { font-family: var(--mono); }
 /* A toast with a button (Release session…) takes clicks on itself only. */
 .toast.has-action { pointer-events: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .toast .toast-text { flex: 1 1 200px; min-width: 0; }
+.toast .toast-link { border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 0; cursor: pointer; }
+.toast .toast-link:hover { text-decoration: underline; }
 .toast .toast-action { background: var(--c-toast-toast-action-bg); color: var(--c-toast-toast-action-text); border-color: var(--c-toast-toast-action-line); }
 .lightbox { position: fixed; inset: 0; background: var(--c-lightbox-bg); display: grid; place-items: center; z-index: 150; cursor: zoom-out; }
 .lightbox img { max-width: 92vw; max-height: 92vh; background: var(--c-lightbox-img-bg); }
@@ -1097,7 +1098,13 @@ code, pre { font-family: var(--mono); }
 .search-hit:hover { background: var(--bg-sunken); }
 .hit-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .hit-text mark { background: var(--c-hit-text-mark-bg); }
-.diag-head { display: flex; align-items: center; gap: 8px; padding: 4px 12px 6px; flex-wrap: wrap; }
+/* The build panel: the bottom of a paper's tab, as wide as the document area. */
+.build-panel { position: relative; flex: none; display: flex; flex-direction: column; min-height: 90px; max-height: calc(100% - 120px); border-top: 1px solid var(--border-strong); background: var(--bg); }
+.build-panel-grip { position: absolute; top: -5px; left: 0; right: 0; height: 10px; cursor: row-resize; z-index: 2; touch-action: none; }
+.build-panel-head { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--bg-soft); flex: none; }
+.build-panel-counts { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.build-panel-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
+.build-panel-body .build-log { max-height: none; overflow: visible; margin: 4px 8px 8px; }
 .diag { display: flex; gap: 8px; width: 100%; text-align: left; border: 0; background: none; padding: 6px 12px; cursor: pointer; align-items: baseline; font-size: 13px; }
 .diag:hover { background: var(--bg-sunken); }
 .diag.error .diag-sev { color: var(--red); }
@@ -1567,9 +1574,10 @@ code, pre { font-family: var(--mono); }
 .btn.on .split-arrows .arrow-other, .seg button.on .split-arrows .arrow-other { stroke: var(--c-button-on-text); }
 .seg button.on .split-arrows .arrow-source { stroke: var(--c-split-arrows-arrow-source-text); }
 .btn.on .split-arrows .arrow-other { stroke: var(--muted); }
-.build-split { display: inline-flex; align-items: stretch; flex: none; }
+.build-split { position: relative; display: inline-flex; align-items: stretch; flex: none; }
 .build-split > .build-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; width: 44px; }
 .build-chevron { border: 0; border-left: 1px solid var(--c-build-chevron-line); background: var(--green-btn); color: var(--c-button-on-text); border-radius: 0 8px 8px 0; padding: 0 6px; height: 36px; cursor: pointer; display: inline-flex; align-items: center; }
+.build-split .badge { position: absolute; top: -6px; right: -6px; z-index: 1; pointer-events: none; background: var(--red-fill); color: var(--c-button-on-text); border-radius: 9px; font-size: 10.5px; line-height: 16px; padding: 0 5px; font-weight: 600; }
 .build-chevron:hover { filter: brightness(.92); }
 
 /* ===== Review panel spanning Split ===== */
