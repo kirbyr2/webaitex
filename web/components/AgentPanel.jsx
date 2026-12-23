@@ -7,7 +7,7 @@ import { api } from '../api.js';
 import { ContextReminder } from './ContextReminder.jsx';
 import { t, uiLocale } from '../i18n.js';
 import {
-  CONV_KEY, convTabs, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
+  CONV_KEY, convTabs, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, ensureHistory, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
   steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState, holdLineState, openContextPanel,
@@ -838,7 +838,9 @@ export function AgentPanel({ agent }) {
   useReplyGestures(listRef, agent, sessionId);
   const toolClass = useChatToolClass(agent, sessionId);
 
-  useEffect(() => { if (sessionId && !chat) loadChat(agent, sessionId); }, [agent, sessionId]);
+  // Its history, whatever of the conversation arrived first (a queue, a running turn, a request), and again after a lost connection.
+  const reconnects = useStore((s) => s.reconnects || 0);
+  useEffect(() => { if (sessionId) ensureHistory(agent, sessionId); }, [agent, sessionId, !!(chat && chat.loaded), !!(chat && chat.stale), reconnects]);
 
   const [showHidden, setShowHidden] = useState(false);
   const loadSessions = async (sc = scope) => {
@@ -1052,11 +1054,11 @@ export function AgentPanel({ agent }) {
     return { ...(k || { id, cwd: c && c.cwd, updatedAt: 0 }), id, title: String((k && k.title) || (c && c.title) || (first && first.text) || id).replace(/\s+/g, ' ') };
   };
   // After a jump the newer messages are unloaded: live ones arriving meanwhile wait below (update28).
-  const msgs = ((chat && chat.messages) || []).filter((m) => !(chat.bottomCollapsed && m.seq == null));
+  const msgs = ((chat && chat.messages) || []).filter((m) => !(chat.bottomCollapsed && (m.seq == null || m.turn)));
   const paging = sessionId && chat ? {
     start: chat.start || 0, bottomCollapsed: !!chat.bottomCollapsed,
     loadingOlder: !!chat.loadingOlder, olderError: chat.olderError || null, loadingNewer: !!chat.loadingNewer, newerError: chat.newerError || null,
-    olderVersion: chat.olderVersion || 0, jumpVersion: chat.jumpVersion || 0,
+    olderVersion: chat.olderVersion || 0, jumpVersion: chat.jumpVersion || 0, fillVersion: chat.fillVersion || 0,
     // The navigation rail (update31): the turns, from the server's index and what was shown since; the messages in all.
     rail: railTurns(chat.rail, chat.railTotal, msgs), total: Math.max(chat.total || 0, chat.railTotal || 0) + msgs.filter((m) => m.seq == null).length, sentCount: chat.sentCount || 0,
     onOlder: () => loadOlder(agent, sessionId), onNewer: () => loadNewer(agent, sessionId), onLatest: () => jumpToLatest(agent, sessionId),
@@ -1071,6 +1073,10 @@ export function AgentPanel({ agent }) {
       return listRef.current ? listRef.current.querySelector(`[data-seq="${m.seq}"]`) : null;
     },
   } : null;
+  // Reading the history, apart from the turn's own progress below; a failed read is repeated by itself, nothing is sent again.
+  const historyState = !chat || !sessionId ? null : chat.error && !chat.loading
+    ? <div class="history-state bad small" role="alert" data-history-state="error">{t('The conversation’s history could not be loaded: {e}', { e: chat.error })} <button class="btn small" data-action="retry-history" onClick={() => loadChat(agent, sessionId, { silent: !!chat.loaded })}>{t('Retry')}</button></div>
+    : chat.loading ? <div class="history-state muted small" role="status" data-history-state="loading"><span class="spinner" /> {t('Loading conversation…')}</div> : null;
   const lastAssistant = (() => { for (let k = msgs.length - 1; k >= 0; k -= 1) if (msgs[k].role === 'assistant') return k; return -1; })();
 
   return (
@@ -1095,8 +1101,7 @@ export function AgentPanel({ agent }) {
         </div>
       )}
       <ChatHistory agent={agent} chatId={chatKey(agent, sessionId)} listRef={listRef} toolClass={toolClass} version={historyVersion} onCopy={copyMathSource} paging={paging}>
-        {chat && chat.loading && <div class="muted small pad">{t('Loading conversation…')}</div>}
-        {chat && chat.error && <div class="msg-error">{chat.error}</div>}
+        {chat && !chat.loaded && historyState}
         {!sessionId && !(chat && chat.messages && chat.messages.length) && (
           <div class="empty-chat">
             <div class="recent-convs" data-recent-conversations>
@@ -1137,6 +1142,7 @@ export function AgentPanel({ agent }) {
             ? <UserMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} />
             : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />;
         })}
+        {chat && chat.loaded && historyState}
         {!phone && approvals.map((a) => <ApprovalCard key={`${sessionId}:${a.requestId}`} agent={agent} sessionId={sessionId} req={a} menu={permissions} />)}
         {chat && chat.hold && chat.hold.phase === 'waiting' && <LimitNotice agent={agent} hold={chat.hold} queued={(chat.queue || []).length} />}
         {running && <div class="running-line"><span class="spinner" /> {approvals.length ? (approvals[0].kind === 'question' ? t('Waiting for your answer') : t('Waiting for approval')) : t('{a} is working…', { a: AGENT_NAMES[agent] })} {chat.task && chat.task.paper ? <span class="muted small">({chat.task.paper})</span> : ''}</div>}

@@ -2117,4 +2117,6 @@ export default {
   "Not sent: {e}": "Не отправлено: {e}",
   "Choose again to retry.": "Чтобы повторить, выберите ещё раз.",
   "This request is no longer waiting.": "Этот запрос больше не ожидает ответа.",
+  "The conversation’s history could not be loaded: {e}": "Не удалось загрузить историю беседы: {e}",
+  "The server did not answer in time.": "Сервер не ответил вовремя.",
 };

@@ -2118,4 +2118,6 @@ export default {
   "Not sent: {e}": "Non envoyé : {e}",
   "Choose again to retry.": "Choisissez à nouveau pour réessayer.",
   "This request is no longer waiting.": "Cette demande n’est plus en attente.",
+  "The conversation’s history could not be loaded: {e}": "L’historique de la conversation n’a pas pu être chargé : {e}",
+  "The server did not answer in time.": "Le serveur n’a pas répondu à temps.",
 };

@@ -2118,4 +2118,6 @@ export default {
   "Not sent: {e}": "未发送：{e}",
   "Choose again to retry.": "请再次选择以重试。",
   "This request is no longer waiting.": "此请求已不再等待。",
+  "The conversation’s history could not be loaded: {e}": "无法加载对话的历史记录：{e}",
+  "The server did not answer in time.": "服务器未及时响应。",
 };

@@ -2118,4 +2118,6 @@ export default {
   "Not sent: {e}": "送信できませんでした: {e}",
   "Choose again to retry.": "もう一度選ぶと再試行します。",
   "This request is no longer waiting.": "このリクエストはもう待機していません。",
+  "The conversation’s history could not be loaded: {e}": "会話の履歴を読み込めませんでした：{e}",
+  "The server did not answer in time.": "サーバーが時間内に応答しませんでした。",
 };

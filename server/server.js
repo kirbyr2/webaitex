@@ -1929,9 +1929,9 @@ agents.on('writes', ({ repo, agent, sessionId, task, id, files: named, running, 
 agents.on('models', (caps) => broadcastAll({ type: 'models', capabilities: caps }));
 // A task the agent started by itself (a goal it continues): shown as running;
 // its change review starts now (the paper of the request that resumed it).
-agents.on('taskStart', ({ repo, agent, sessionId, task }) => {
+agents.on('taskStart', ({ repo, agent, sessionId, task, turn }) => {
   openRepoContext(repo)?.reports.taskStarted(task.id);
-  broadcastRepo(repo, { type: 'task-start', agent, sessionId, task });
+  broadcastRepo(repo, { type: 'task-start', agent, sessionId, task, turn });
   if (!task.auto) return;
   const hint = agents.nextAutoTask && agents.nextAutoTask.agent === agent && (!agents.nextAutoTask.sessionId || agents.nextAutoTask.sessionId === sessionId) ? agents.nextAutoTask : null;
   agents.nextAutoTask = null;
@@ -2367,7 +2367,7 @@ export async function startServer({ host, port, local = false } = {}) {
             const repo = files.agentDirectory(m.repo, m.directoryOnly === true);
             entry.repo = repo;
             if (m.directoryOnly !== true) { wireContext(getRepoContext(repo)); hold(repo); } else hold(null);
-            ws.send(JSON.stringify({ type: 'subscribed', repo, running: agents.running(repo), tasks: taskMonitor.list(repo), queues: queues.list(repo) }));
+            ws.send(JSON.stringify({ type: 'subscribed', repo, running: agents.running(repo), ended: agents.recentlyEnded(repo), tasks: taskMonitor.list(repo), queues: queues.list(repo) }));
           } catch (e) { ws.send(JSON.stringify({ type: 'error', message: e.message })); }
         }
         if (m.type === 'ping') ws.send('{"type":"pong"}');

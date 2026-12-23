@@ -993,6 +993,8 @@ code, pre { font-family: var(--mono); }
 .msg-error { color: var(--red); background: var(--red-soft); border-radius: 6px; padding: 6px 8px; font-size: 13px; white-space: pre-wrap; }
 .msg-note-line { color: var(--muted); font-size: 12.5px; }
 .running-line { color: var(--muted); font-size: 13px; }
+.history-state { padding: 6px 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.history-state.bad { color: var(--red); }
 .approval { border: 1px solid var(--c-approval-line); background: var(--c-approval-bg); border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; }
 .approval-title { font-weight: 600; }
 .approval-detail { font-size: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px; max-height: 180px; overflow: auto; margin: 0; white-space: pre-wrap; }

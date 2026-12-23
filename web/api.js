@@ -103,6 +103,8 @@ function putOnce(url, key, body, { onProgress, signal }) {
 // ---------------------------------------------------------------------------
 // WebSocket with automatic reconnect.
 
+const WAKE_PING_MS = 4000;
+
 export class Live {
   constructor() {
     this.handlers = new Set();
@@ -119,25 +121,52 @@ export class Live {
   connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    clearTimeout(this.timer);
     this.ws = ws;
+    this.watchWake();
     this.setConnState(this.state === 'idle' || this.state === 'connecting' ? 'connecting' : 'reconnecting');
-    ws.onopen = () => {
+    // A connection given up on (wake) does not report again.
+    const mine = (fn) => (e) => { if (this.ws === ws) fn(e); };
+    ws.onopen = mine(() => {
       this.retry = 500;
       this.setConnState('connected');
       if (this.repo) this.subscribe(this.repo, this.directoryOnly);
       this.emit({ type: 'connected' });
-    };
-    ws.onmessage = (e) => {
+    });
+    ws.onmessage = mine((e) => {
       let msg;
       try { msg = JSON.parse(e.data); } catch { return; }
       this.emit(msg);
-    };
-    ws.onclose = (e) => {
+    });
+    ws.onclose = mine((e) => {
       this.setConnState('disconnected');
       this.emit({ type: 'disconnected', code: e.code });
-      if (e.code === 4401) { onUnauthorized(); return; }
-      if (!this.closed) setTimeout(() => this.connect(), this.retry = Math.min(this.retry * 2, 10000));
-    };
+      if (e.code === 4401) { this.ws = null; onUnauthorized(); return; }
+      if (!this.closed) this.timer = setTimeout(() => this.connect(), this.retry = Math.min(this.retry * 2, 10000));
+    });
+  }
+
+  /** Back on the page (a phone unlocked, another app left) or on the network: connect now, or make sure the connection still works. */
+  watchWake() {
+    if (this.watching || typeof document === 'undefined') return;
+    this.watching = true;
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.wake(); });
+    window.addEventListener('pageshow', (e) => { if (e.persisted) this.wake(); });
+    window.addEventListener('online', () => this.wake());
+  }
+
+  async wake() {
+    if (this.closed || !this.ws) return;
+    const ws = this.ws;
+    if (ws.readyState === 1) {
+      if (await this.ping(WAKE_PING_MS) != null || this.ws !== ws || ws.readyState !== 1) return;
+      // No answer: a connection that broke while the page slept can take minutes to say so.
+      this.ws = null;
+      try { ws.close(); } catch { /* broken */ }
+      this.setConnState('disconnected');
+      this.emit({ type: 'disconnected', code: 1006 });
+      this.connect();
+    } else if (ws.readyState === 3 && this.state === 'disconnected') { this.retry = 500; this.connect(); }
   }
 
   subscribe(repo, directoryOnly = false) {

@@ -164,6 +164,13 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     const r = first.getBoundingClientRect();
     return { seq: first.dataset.seq, offset: r.top - top, frac: r.height > 0 ? Math.max(0, Math.min(1, (top - r.top) / r.height)) : 0 };
   };
+  // What is on screen while reading away from the end: a refreshed history keeps it there.
+  const place = useRef([]);
+  const readPlace = (el) => {
+    const box = el.getBoundingClientRect();
+    place.current = [...el.querySelectorAll(':scope > .msg')].map((m) => [m, m.getBoundingClientRect()]).filter(([, r]) => r.bottom > box.top + 1 && r.top < box.bottom)
+      .slice(0, 6).map(([m, r]) => ({ seq: m.dataset.seq, id: m.dataset.msgId, offset: r.top - box.top }));
+  };
   const readPosition = (el) => { const a = readAnchor(el); setReading(a ? { seq: Number(a.seq), frac: a.frac } : null); };
   // The rail: appears collapsed (a desktop conversation of more than RAIL_MIN_MESSAGES messages), goes with a short fade.
   const railAllowed = () => {
@@ -205,6 +212,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     if (atBottom.current && !user && !programmatic.current && gap < 300 && !(paging && paging.bottomCollapsed)) { scrollTo(el.scrollHeight); return; }
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_PX && !(paging && paging.bottomCollapsed);
     atBottom.current = bottom;
+    if (bottom) place.current = []; else readPlace(el);
     if (railShown) readPosition(el);
     // Scrolled up two screens (what loads above does not count: the distance is from the bottom).
     if (!bottom && (!railShown || railLeaving) && railAllowed() && (paging.bottomCollapsed || gap >= APPEAR_SCREENS * el.clientHeight)) { showRail(); readPosition(el); }
@@ -224,6 +232,17 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     el.scrollTop += (m.getBoundingClientRect().top - el.getBoundingClientRect().top) - a.offset;
     requestAnimationFrame(() => { programmatic.current = false; });
   }, [paging && paging.olderVersion]);
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el || atBottom.current) return;
+    for (const a of place.current) {
+      const m = (a.seq != null && el.querySelector(`:scope > .msg[data-seq="${a.seq}"]`)) || (a.id && el.querySelector(`:scope > .msg[data-msg-id="${CSS.escape(a.id)}"]`));
+      if (!m) continue;
+      const by = (m.getBoundingClientRect().top - el.getBoundingClientRect().top) - a.offset;
+      if (Math.abs(by) > 1) { programmatic.current = true; el.scrollTop += by; requestAnimationFrame(() => { programmatic.current = false; }); }
+      return;
+    }
+  }, [paging && paging.fillVersion]);
   // At the end, it stays there while what is shown grows without a scroll (a message settling at its height).
   useEffect(() => {
     const el = listRef.current;
@@ -232,7 +251,8 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
       if (!atBottom.current || (paging && paging.bottomCollapsed)) return;
       if (el.scrollHeight - el.scrollTop - el.clientHeight > 2) scrollTo(el.scrollHeight);
     });
-    const watch = () => { ro.disconnect(); for (const c of el.children) ro.observe(c); };
+    // (The list itself too: the composer or an approval below it takes height from it.)
+    const watch = () => { ro.disconnect(); ro.observe(el); for (const c of el.children) ro.observe(c); };
     watch();
     const mo = new MutationObserver(watch);
     mo.observe(el, { childList: true });

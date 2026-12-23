@@ -24,6 +24,7 @@ import { holdWaiting } from './holdui.js';
 import { sendQueues, sendButtonState, holdLineState, btwAvailable } from './sendstate.js';
 import { agentName } from './agentnames.js';
 import { MAX_CONV_TABS } from './convtabs.js';
+import { turnPart, joinTurn, withSnapshot } from '../shared/liveturn.js';
 
 export { sendQueues, sendButtonState, holdLineState, btwAvailable };
 
@@ -376,7 +377,7 @@ export async function openDirectoryWorkspace(path, agent, { prompt = null } = {}
     setState({
       repo: { path: r.path, name: r.path.split('/').pop() || '/', directoryOnly: true },
       activity: agent, lastAgent: agent, sessionScope: 'repo', treeVersion: 0,
-      chats: {}, conversations: {}, agentSettings: {}, reviews: {}, paperStatus: {}, buildPanels: {},
+      chats: noChats(), conversations: {}, agentSettings: {}, reviews: {}, paperStatus: {}, buildPanels: {},
       draftStore: normalizeStore((r.workspace || {}).draftStore), suggestions: {},
     });
     workspaceReady = true;
@@ -497,7 +498,7 @@ export async function openRepo(repo) {
       treeVersion: 1,
       expandedDirs: ws.expandedDirs || {},
       selectedDir: ws.selectedDir || '.',
-      draftStore: normalizeStore(ws.draftStore), suggestions: ws.suggestions || {}, chats: {}, reviews: {}, paperStatus: {}, buildPanels: {},
+      draftStore: normalizeStore(ws.draftStore), suggestions: ws.suggestions || {}, chats: noChats(), reviews: {}, paperStatus: {}, buildPanels: {},
       readingPositions: ws.readingPositions && typeof ws.readingPositions === 'object' ? ws.readingPositions : {},
     });
     // The drafts as loaded (normalized) are this page's saved state: another page's drafts may replace them.
@@ -1405,7 +1406,7 @@ export function handleLive(msg) {
       break;
     case 'task-start':
       // Also a task the agent started by itself (a goal it continues).
-      if (msg.sessionId && !(msg.task && taskChats.has(msg.task.id))) markRunning(msg);
+      if (msg.sessionId && !(msg.task && taskChats.has(msg.task.id))) markRunning(msg, { started: true });
       break;
     case 'task-state':
       onTaskState(msg.task, msg);
@@ -1435,12 +1436,13 @@ export function handleLive(msg) {
       setState({ settings: withLanguage(msg.settings), ...(msg.root ? { serverRoot: msg.root } : {}) });
       break;
     case 'subscribed':
-      for (const r of msg.running || []) markRunning(r);
+      syncTasks(msg.running || [], msg.ended || []);
       // The requests that wait now: this page may have missed one, or its answer.
       setState((st) => ({ chats: withApprovals(st.chats, msg.running || []) }));
       setState({ tasks: {} });
       for (const task of msg.tasks || []) onTaskState(task, {});
       for (const conv of msg.queues || []) applyQueue(conv);
+      if (wasDropped) { wasDropped = false; refreshHistories(); }
       loadMarkdownCounts();
       loadPdfMargins();
       checkDeleted([...tabFilesOf(getState().tabs)], 0);
@@ -1464,6 +1466,7 @@ export function handleLive(msg) {
       if (s.repo) for (const tab of s.tabs || []) if (tab.type === 'paper') refreshPaper(tab.root);
       break;
     case 'disconnected':
+      wasDropped = true;
       setState({ connected: false });
       break;
     default: break;
@@ -1864,7 +1867,7 @@ export function closeConversationTab(agent, id) {
     return { conversations: { ...c, [CONV_KEY]: { ...(c[CONV_KEY] || {}), [agent]: next }, tabs: { ...(c.tabs || {}), [agent]: rest } } };
   });
   if (shown === id) {
-    if (next) loadChat(agent, next); else newConversation(agent, null);
+    if (next) openHistory(agent, next); else newConversation(agent, null);
   }
   scheduleWorkspaceSave();
 }
@@ -1951,7 +1954,7 @@ export function selectConversation(agent, _tab, sessionId) {
   void k;
   setState((s) => ({ conversations: withConversation(s.conversations, agent, sessionId) }));
   scheduleWorkspaceSave();
-  if (sessionId) loadChat(agent, sessionId);
+  if (sessionId) openHistory(agent, sessionId);
 }
 
 // ---------------------------------------------------------------------------
@@ -1976,22 +1979,28 @@ export async function loadOlder(agent, sessionId) {
   const c = getState().chats[key];
   if (!c || !(c.start > 0) || c.loadingOlder) return;
   updateIn('chats', key, { loadingOlder: true, olderError: null });
+  let hidden = false;
   try {
     const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'before', before: c.start, limit: CHAT_BATCH, ...railHave(agent, sessionId) });
     updateIn('chats', key, (cur) => {
       if (!cur || cur.start !== c.start) return { ...(cur || {}), loadingOlder: false };
-      let messages = [...withDetails(r.messages, cur.details || {}), ...(cur.messages || [])];
+      let messages = [...withDetails(r.messages, cur.details || {}), ...historyPart(cur)];
+      const loaded = messages.length;
       let end = cur.end;
       let collapsed = !!cur.bottomCollapsed;
       // Too many: the newest loaded ones go (loaded again when the reader comes back down).
       if (messages.length > MAX_WINDOW) {
-        const keep = messages.filter((m) => m.seq != null).slice(0, MAX_WINDOW);
+        const keep = messages.slice(0, MAX_WINDOW);
         messages = keep;
         end = keep.length ? keep[keep.length - 1].seq + 1 : r.start;
         collapsed = end < Math.max(r.total, cur.total || 0) || collapsed;
       }
+      messages = withTurn(messages, cur, { apart: collapsed });
+      // All of it is part of the running turn, which is shown already: the batch before it.
+      hidden = !collapsed && r.start > 0 && loaded > 0 && !historyPart({ messages }).length;
       return { ...cur, loadingOlder: false, messages, start: r.start, end, total: r.total, ...railOf(r, cur), bottomCollapsed: collapsed, olderVersion: (cur.olderVersion || 0) + 1 };
     });
+    if (hidden) await loadOlder(agent, sessionId);
   } catch (e) {
     updateIn('chats', key, { loadingOlder: false, olderError: e.message });
   }
@@ -2007,10 +2016,11 @@ export async function loadNewer(agent, sessionId) {
     const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'after', after: c.end, limit: CHAT_BATCH, ...railHave(agent, sessionId) });
     updateIn('chats', key, (cur) => {
       if (!cur || cur.end !== c.end) return { ...(cur || {}), loadingNewer: false };
-      let messages = [...(cur.messages || []).filter((m) => m.seq != null), ...withDetails(r.messages, cur.details || {})];
+      let messages = [...historyPart(cur), ...withDetails(r.messages, cur.details || {})];
       let start = cur.start;
       if (messages.length > MAX_WINDOW) { messages = messages.slice(messages.length - MAX_WINDOW); start = messages[0].seq; }
       const collapsed = r.end < r.total;
+      messages = withTurn(messages, cur, { apart: collapsed });
       // Back at the end: the live messages (sent or streamed meanwhile) come back with a fresh read.
       if (!collapsed) setTimeout(() => loadChat(agent, sessionId, { silent: true }), 0);
       return { ...cur, loadingNewer: false, messages, start, end: r.end, total: r.total, ...railOf(r, cur), bottomCollapsed: collapsed };
@@ -2025,11 +2035,23 @@ export async function loadAround(agent, sessionId, { target = null, seq = null }
   const key = chatKey(agent, sessionId);
   const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'around', ...(target ? { target } : {}), ...(seq != null ? { seq } : {}), ...railHave(agent, sessionId) });
   updateIn('chats', key, (cur) => ({
-    ...(cur || {}), loading: false, error: null, cwd: r.cwd || (cur && cur.cwd) || null,
-    messages: withDetails(r.messages, (cur && cur.details) || {}), start: r.start, end: r.end, total: r.total, ...railOf(r, cur),
+    ...(cur || {}), loading: false, loaded: true, error: null, cwd: r.cwd || (cur && cur.cwd) || null,
+    messages: withTurn(withDetails(r.messages, (cur && cur.details) || {}), cur, { apart: r.end < r.total }), start: r.start, end: r.end, total: r.total, ...railOf(r, cur),
     bottomCollapsed: r.end < r.total, olderError: null, newerError: null, jumpVersion: ((cur && cur.jumpVersion) || 0) + 1,
   }));
   return r;
+}
+
+/** The loaded history, without the running turn. */
+const historyPart = (c) => { const all = (c && c.messages) || []; return all.slice(0, all.length - turnPart(all).length); };
+
+/** A window of the history with the running turn after it, nothing twice; apart: the window ends before it (the turn waits below, not shown). */
+function withTurn(history, cur, { running = false, apart = false } = {}) {
+  if (!cur || !(cur.running || running)) return history;
+  const turn = turnPart(cur.messages);
+  if (!turn.length) return history;
+  if (apart) return [...history, ...turn];
+  return joinTurn(history, turn, { after: turn[0].seq != null ? turn[0].seq : cur.loaded && !cur.bottomCollapsed && cur.end != null ? cur.end : null });
 }
 
 /** Whether a position is in the loaded window. */
@@ -2056,7 +2078,7 @@ export function trimChatTop(agent, sessionId) {
 export async function jumpToLatest(agent, sessionId) {
   const c = getState().chats[chatKey(agent, sessionId)];
   if (c && c.bottomCollapsed) {
-    updateIn('chats', chatKey(agent, sessionId), { bottomCollapsed: false, messages: [], start: null, end: null });
+    updateIn('chats', chatKey(agent, sessionId), (cur) => ({ ...cur, bottomCollapsed: false, messages: cur.running ? turnPart(cur.messages) : [], start: null, end: null }));
     await loadChat(agent, sessionId, { silent: true });
   }
 }
@@ -2137,36 +2159,99 @@ export async function compactConversation(agent, sessionId) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// The history of a conversation, the one loader for computers and phones.
+// chat.loaded: its latest batch has been read (a chat also exists before that:
+// a queue, a running turn or a request can arrive first); chat.loading: the
+// first read runs; chat.error: a read failed (Retry reads again); chat.stale:
+// something may be missing, read again when shown.
+
+let chatEpoch = 0; // another repository was opened: answers for the previous one are dropped
+const noChats = () => { chatEpoch += 1; historyLoads.clear(); return {}; };
+const historyLoads = new Map(); // chat key -> the read in progress { epoch, again }
+let wasDropped = false; // the connection was lost since the last subscription
+const HISTORY_TIMEOUT_MS = 30_000;
+const GAP_BATCHES = 5;
+
+const timed = (promise) => {
+  let timer;
+  return Promise.race([promise, new Promise((_, no) => { timer = setTimeout(() => no(new Error(t('The server did not answer in time.'))), HISTORY_TIMEOUT_MS); })]).finally(() => clearTimeout(timer));
+};
+
+/** Show a conversation's history: read it unless that is under way, quietly when it is there already. */
+export function openHistory(agent, sessionId) {
+  if (historyLoads.has(chatKey(agent, sessionId))) return;
+  const c = getState().chats[chatKey(agent, sessionId)];
+  loadChat(agent, sessionId, { silent: !!(c && c.loaded) });
+}
+
+/** The shown conversation's history, when it is missing or may have gaps. */
+export function ensureHistory(agent, sessionId) {
+  const c = getState().chats[chatKey(agent, sessionId)];
+  if (!c || !c.loaded || c.stale || c.error) openHistory(agent, sessionId);
+}
+
+/** Connected again: what is open may have gaps, and an answer still awaited may never come. */
+function refreshHistories() {
+  historyLoads.clear();
+  setState((s) => ({
+    chats: Object.fromEntries(Object.entries(s.chats).map(([k, c]) => [k, c ? { ...c, loading: false, stale: true } : c])),
+    reconnects: (s.reconnects || 0) + 1,
+  }));
+}
+
+/** Read the latest batch (joined to what is loaded) and the running turn after it. A read in progress is followed by another. */
 export async function loadChat(agent, sessionId, { silent = false } = {}) {
   const key = chatKey(agent, sessionId);
-  const prev = getState().chats[key];
-  if (!silent) updateIn('chats', key, { loading: true });
+  const pending = historyLoads.get(key);
+  if (pending) { pending.again = true; return pending.done; }
+  const load = { epoch: chatEpoch, again: false, running: !!(getState().chats[key] || {}).running };
+  historyLoads.set(key, load);
+  const current = () => historyLoads.get(key) === load && load.epoch === chatEpoch;
+  if (!silent) updateIn('chats', key, { loading: true, error: null });
+  load.done = readHistory(agent, sessionId, key, load, current);
+  await load.done;
+  if (!current()) return undefined;
+  historyLoads.delete(key);
+  return load.again ? loadChat(agent, sessionId, { silent: true }) : undefined;
+}
+
+async function readHistory(agent, sessionId, key, load, current) {
   try {
-    const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'latest', limit: CHAT_BATCH, ...railHave(agent, sessionId) });
-    const details = (prev && prev.details) || {};
+    const r = await timed(api.get('/api/agents/session', { agent, id: sessionId, page: 'latest', limit: CHAT_BATCH, ...railHave(agent, sessionId) }));
+    if (!current()) return;
+    // More than a batch behind (a long time away): the batches between, so the history has no gap.
+    let batch = r.messages;
+    let first = r.start;
+    const had = getState().chats[key];
+    if (had && had.loaded && !had.bottomCollapsed && had.end != null && historyPart(had).length) {
+      for (let i = 0; i < GAP_BATCHES && first > had.end; i += 1) {
+        const more = await timed(api.get('/api/agents/session', { agent, id: sessionId, page: 'before', before: first, limit: CHAT_BATCH, railHave: r.total }));
+        if (!current()) return;
+        batch = [...more.messages, ...batch];
+        first = more.start;
+      }
+    }
     updateIn('chats', key, (cur) => {
+      const seen = { loading: false, loaded: true, stale: false, error: null };
       // After a jump the window stays (the newer messages stay unloaded); only the total follows.
-      if (cur && cur.bottomCollapsed) return { ...cur, loading: false, error: null, total: r.total, ...railOf(r, cur) };
-      // A turn running here (a queued message may have started it meanwhile, or the
-      // conversation is opened again mid-turn): keep its live view until it ends;
-      // native history may not hold its message yet.
-      const keepLive = cur && cur.running && (silent || (cur.messages || []).length);
+      if (cur && cur.bottomCollapsed) return { ...cur, ...seen, total: r.total, ...railOf(r, cur) };
       // The window: the latest batch, joined to the older ones still loaded above it.
-      const older = cur && cur.start != null && cur.start < r.start && (cur.end == null || cur.end >= r.start)
-        ? (cur.messages || []).filter((m) => m.seq != null && m.seq < r.start) : [];
-      const win = keepLive ? { ...railOf(r, cur) } : { start: older.length ? older[0].seq : r.start, end: r.end, total: r.total, ...railOf(r, cur) };
+      const older = cur && cur.start != null && cur.start < first && (cur.end == null || cur.end >= first)
+        ? historyPart(cur).filter((m) => m.seq < first) : [];
       return {
-        ...(cur || {}), loading: false, error: null, cwd: r.cwd || null, ...win,
-        messages: keepLive ? cur.messages : [...older, ...withDetails(r.messages, details)],
-      live: cur && cur.running ? cur.live : null,
-      autoNotes: mergeNotes((cur && cur.autoNotes) || [], r.autoNotes || []),
-      permState: r.permState || (cur && cur.permState) || null,
-      // The goal as the native record holds it (live goal events update it).
-      goal: r.goal !== undefined && !(cur && cur.running && cur.goal !== undefined) ? r.goal : cur && cur.goal,
+        ...(cur || {}), ...seen, cwd: r.cwd || null, start: older.length ? older[0].seq : first, end: r.end, total: r.total, ...railOf(r, cur),
+        // A turn that runs, or ran when this was asked for: its live view stays until the next read.
+        messages: withTurn([...older, ...withDetails(batch, (cur && cur.details) || {})], cur, { running: load.running }),
+        fillVersion: ((cur && cur.fillVersion) || 0) + 1,
+        autoNotes: mergeNotes((cur && cur.autoNotes) || [], r.autoNotes || []),
+        permState: r.permState || (cur && cur.permState) || null,
+        // The goal as the native record holds it (live goal events update it).
+        goal: r.goal !== undefined && !(cur && cur.running && cur.goal !== undefined) ? r.goal : cur && cur.goal,
       };
     });
   } catch (e) {
-    updateIn('chats', key, { loading: false, error: e.message });
+    if (current()) updateIn('chats', key, { loading: false, error: e.message });
   }
 }
 
@@ -2184,9 +2269,56 @@ function withApprovals(chats, running) {
   return out;
 }
 
-function markRunning({ agent, sessionId, task, goal }) {
+/** The server says a conversation's turn runs. turn: what it has shown so far; started: it begins now. */
+function markRunning({ agent, sessionId, task, goal, turn }, { started = false } = {}) {
+  if (!sessionId) return;
   const key = chatKey(agent, sessionId);
-  updateIn('chats', key, (c) => ({ ...(c || {}), running: true, task, ...(goal !== undefined ? { goal } : {}) }));
+  updateIn('chats', key, (c) => {
+    const messages = (c && c.messages) || [];
+    return {
+      ...(c || {}), running: true, task, ...(goal !== undefined ? { goal } : {}),
+      ...(turn ? { messages: started ? [...messages, ...turn.messages] : withSnapshot(messages, turn) } : {}),
+    };
+  });
+}
+
+/** A new conversation received its native session id: its chat, tab and settings follow. */
+function nameConversation(info, agent, sessionId) {
+  const real = chatKey(agent, sessionId);
+  if (info.key === real) return;
+  setState((s) => {
+    const chats = { ...s.chats };
+    // All of it is here: nothing to load.
+    chats[real] = { ...(chats[info.key] || {}), ...(chats[real] || {}), messages: (chats[info.key] || {}).messages || [], loaded: true };
+    delete chats[info.key];
+    const conv = { ...s.conversations };
+    conv[info.tabKey] = { ...(conv[info.tabKey] || {}), [agent]: sessionId };
+    const agentSettings = { ...s.agentSettings };
+    if (agentSettings[info.key]) { agentSettings[real] = agentSettings[info.key]; delete agentSettings[info.key]; }
+    return { chats, conversations: conv, agentSettings };
+  });
+  info.key = real;
+  scheduleWorkspaceSave();
+}
+
+/**
+ * The server's list of running tasks (and those that just ended) for a page
+ * that connects: what this page missed. A turn shown as running that the
+ * server no longer runs has ended.
+ */
+function syncTasks(running, ended) {
+  for (const r of running) {
+    const info = r.task && taskChats.get(r.task.id);
+    if (info && r.sessionId) nameConversation(info, r.agent, r.sessionId);
+    markRunning(r);
+  }
+  for (const e of ended) if (e.task && taskChats.has(e.task.id)) onTaskEnd(e);
+  const now = new Set(running.map((r) => chatKey(r.agent, r.sessionId)));
+  for (const [key, c] of Object.entries(getState().chats)) {
+    if (!c || !c.running || now.has(key) || (c.messages || []).some((m) => m.pending)) continue;
+    if (running.some((r) => r.task && (taskChats.get(r.task.id) || {}).key === key)) continue; // a new conversation without an id yet
+    updateIn('chats', key, (cur) => ({ ...cur, running: false, approvals: [], stale: true, messages: (cur.messages || []).map((m) => (m.live ? settled(m) : m)) }));
+  }
 }
 
 /**
@@ -2239,6 +2371,9 @@ export function openTaskSettings(agent, sessionId, taskId) {
   setState({ taskSettings: { agent, sessionId, taskId: taskId || null, at: Date.now() } });
 }
 
+/** A reply that no longer grows (its tools' cards go). */
+const settled = (m) => ({ ...m, live: false, items: (m.items || []).filter((i) => i.kind !== 'tool').map((i) => ({ ...i, streaming: false })) });
+
 function liveAssistant(cur) {
   const msgs = [...((cur && cur.messages) || [])];
   let last = msgs[msgs.length - 1];
@@ -2268,22 +2403,7 @@ function onAgentEvent(msg) {
   let key = resolveChatKey(msg);
   if (msg.type === 'session' && msg.sessionId) {
     const info = msg.task && taskChats.get(msg.task.id);
-    const real = chatKey(msg.agent, msg.sessionId);
-    if (info && info.key !== real) {
-      // A new conversation received its native session id.
-      setState((s) => {
-        const chats = { ...s.chats };
-        chats[real] = { ...(chats[info.key] || {}), ...(chats[real] || {}), messages: (chats[info.key] || {}).messages || [] };
-        delete chats[info.key];
-        const conv = { ...s.conversations };
-        conv[info.tabKey] = { ...(conv[info.tabKey] || {}), [msg.agent]: msg.sessionId };
-        const agentSettings = { ...s.agentSettings };
-        if (agentSettings[info.key]) { agentSettings[real] = agentSettings[info.key]; delete agentSettings[info.key]; }
-        return { chats, conversations: conv, agentSettings };
-      });
-      info.key = real;
-      scheduleWorkspaceSave();
-    }
+    if (info) nameConversation(info, msg.agent, msg.sessionId);
     return;
   }
   switch (msg.type) {
@@ -2429,6 +2549,7 @@ function refreshFolderListing() {
 
 function onTaskEnd(msg) {
   const info = msg.task && taskChats.get(msg.task.id);
+  if (info && msg.sessionId) nameConversation(info, msg.agent, msg.sessionId);
   const key = info ? info.key : chatKey(msg.agent, msg.sessionId);
   updateIn('chats', key, { running: false, approvals: [] });
   if (msg.sessionId) setTimeout(() => loadChat(msg.agent, msg.sessionId, { silent: true }), 400);
@@ -2638,20 +2759,7 @@ async function deliver(agent, key, item) {
     }));
     if (r.sessionId && !sessionId) {
       // Codex returns the thread id immediately.
-      const real = chatKey(agent, r.sessionId);
-      if (info.key !== real) {
-        setState((st) => {
-          const chats = { ...st.chats };
-          chats[real] = { ...(chats[info.key] || {}) };
-          delete chats[info.key];
-          const conv = { ...st.conversations, [item.convKey]: { ...(st.conversations[item.convKey] || {}), [agent]: r.sessionId } };
-          const agentSettings = { ...st.agentSettings };
-          if (agentSettings[info.key]) { agentSettings[real] = agentSettings[info.key]; delete agentSettings[info.key]; }
-          return { chats, conversations: conv, agentSettings };
-        });
-        info.key = real;
-        scheduleWorkspaceSave();
-      }
+      nameConversation(info, agent, r.sessionId);
     }
     return true;
   } catch (e) {
@@ -2733,6 +2841,11 @@ function applyQueue(conv) {
   updateIn('chats', key, (c) => ({ ...(c || {}), queueKey: conv.key, hold: conv.hold || null, queue: conv.items.map((i) => ({ ...i, convKey: CONV_KEY })) }));
 }
 
+const withSent = (messages, sent) => {
+  const i = sent.task ? messages.findIndex((m) => m.role === 'user' && m.task === sent.task) : -1;
+  return i < 0 ? [...messages, sent] : messages.map((m, k) => (k === i ? { ...sent, id: m.id } : m));
+};
+
 /** The server sent a queued message: it shows as the conversation's next message. */
 function applyQueueSent(msg) {
   const key = msg.sessionId ? chatKey(msg.agent, msg.sessionId) : queueChatKey({ agent: msg.agent, taskId: msg.taskId });
@@ -2741,7 +2854,8 @@ function applyQueueSent(msg) {
   updateIn('chats', key, (c) => ({
     ...(c || {}),
     queue: ((c && c.queue) || []).filter((q) => q.id !== it.id),
-    messages: [...((c && c.messages) || []), { id: newId('u'), role: 'user', text: it.text || '', images: it.images || [], at: new Date().toISOString() }],
+    // (The turn may have started, with its message, before this.)
+    messages: withSent((c && c.messages) || [], { id: newId('u'), role: 'user', text: it.text || '', images: it.images || [], at: new Date().toISOString(), task: msg.taskId || null }),
     running: true, suggestion: null, typedSince: true,
   }));
   if (it.draftId) setTimeout(() => releaseDraft(it.draftId), 0);

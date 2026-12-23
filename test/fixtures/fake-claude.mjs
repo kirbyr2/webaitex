@@ -54,6 +54,13 @@ const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : 
 const sessionId = resume || (process.env.FAKE_CLAUDE_SESSION === 'cwd' ? `fake-${process.cwd().split('/').pop()}`
   : process.env.FAKE_CLAUDE_SESSION === 'unique' ? `fake-${process.pid}-${Date.now().toString(36)}` : 'fake-session-1');
 let lastUuid = null;
+// A resumed conversation goes on from its transcript's last entry.
+if (resume && process.env.CLAUDE_CONFIG_DIR) {
+  try {
+    const lines = fs.readFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), `${resume}.jsonl`), 'utf8').trim().split('\n');
+    lastUuid = JSON.parse(lines[lines.length - 1]).uuid || null;
+  } catch { /* none yet */ }
+}
 /** Append an entry to the transcript (only with $CLAUDE_CONFIG_DIR). */
 function record(entry) {
   if (!process.env.CLAUDE_CONFIG_DIR) return;
@@ -94,13 +101,14 @@ async function reply(blocks, pause, model = 'fake') {
   const id = `msg_fake_${turn}_${Date.now().toString(36)}`;
   const stream = (event) => out({ type: 'stream_event', event, session_id: sessionId, parent_tool_use_id: null });
   stream({ type: 'message_start', message: { id, role: 'assistant', model, content: [], usage: { input_tokens: 1, output_tokens: 0 } } });
-  for (const [index, b0] of blocks.entries()) {
+  let place = 0;
+  for (const [step, b0] of blocks.entries()) {
     if (b0.type === 'write') { for (const [rel, content] of Object.entries(b0.files)) fs.writeFileSync(rel, content); continue; }
     if (b0.type === 'edit' || b0.type === 'bash') {
       const calls = b0.type === 'bash' ? [['Bash', { command: b0.command || 'sh edit.sh' }, Object.entries(b0.files)]]
         : Object.entries(b0.files).map(([rel, content]) => ['Write', { file_path: path.resolve(rel), content: String(content).slice(0, 200) }, [[rel, content]]]);
       for (const [k, [name, input, files]] of calls.entries()) {
-        const b = { type: 'tool_use', id: `toolu_fake_${turn}_${index}_${k}_${Date.now().toString(36)}`, name, input };
+        const b = { type: 'tool_use', id: `toolu_fake_${turn}_${step}_${k}_${Date.now().toString(36)}`, name, input };
         const message = { id, type: 'message', role: 'assistant', model, content: [b], usage: { input_tokens: 1, output_tokens: 1 } };
         out({ type: 'assistant', message, session_id: sessionId, parent_tool_use_id: null });
         record({ type: 'assistant', message });
@@ -119,12 +127,13 @@ async function reply(blocks, pause, model = 'fake') {
     // Permission requests, all at once; the turn goes on when each is answered.
     if (b0.type === 'ask') {
       await Promise.all(b0.requests.map((r, k) => new Promise((done) => {
-        const rid = `ask-${turn}-${index}-${k}`;
+        const rid = `ask-${turn}-${step}-${k}`;
         open.set(rid, r.tool); answered.set(rid, done);
         out({ type: 'control_request', request_id: rid, request: { subtype: 'can_use_tool', tool_name: r.tool, input: r.input || {}, ...(r.description ? { description: r.description } : {}), ...(r.suggestions ? { permission_suggestions: r.suggestions } : {}) } });
       })));
       continue;
     }
+    const index = place++; // (its number among the message's blocks: the writes, waits and requests between are none)
     const b = b0.type === 'tool_use' ? { id: `toolu_fake_${turn}_${index}`, input: {}, ...b0 } : b0.type === 'thinking' ? { signature: 'fake', ...b0 } : b0;
     stream({ type: 'content_block_start', index, content_block: b.type === 'text' ? { type: 'text', text: '' } : b.type === 'thinking' ? { type: 'thinking', thinking: '' } : { ...b, input: {} } });
     if (b.type === 'text') {

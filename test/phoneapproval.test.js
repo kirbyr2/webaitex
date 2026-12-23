@@ -119,7 +119,7 @@ test('the page opened again: the request is there while the history still loads,
   await page.click(NOTICE);
   await page.waitFor(`document.querySelector('${DOCK} .approval-target')?.textContent === '/x/b.md'`);
   assert.equal(await page.eval(`document.querySelector('${P}').dataset.sessionId`), id);
-  assert.equal(await page.eval(`document.querySelector('${P}').textContent.includes('write it') && !!document.querySelector('${P} .msg.user')`), false, 'the history is not there yet');
+  assert.equal(await page.eval(`document.querySelector('${P} [data-history-state]')?.dataset.historyState`), 'loading', 'the history is not there yet');
   await page.click(`${DOCK} [data-option=allow]`);
   await page.waitFor(`document.querySelector('${DOCK} .approval-error')?.textContent.includes('The network is down')`);
   await page.click(`${DOCK} [data-option=allow]`);

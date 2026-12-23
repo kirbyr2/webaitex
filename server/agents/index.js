@@ -10,16 +10,20 @@ import { codexServer } from './codex.js';
 import * as antigravity from './antigravity.js';
 import { AGENT_IDS } from '../../shared/activity.js';
 import { FEATURES } from '../../shared/agentfeatures.js';
+import { newTurn, addToTurn, turnSnapshot } from '../../shared/liveturn.js';
 
 export { FEATURES };
 
 export const AGENTS = AGENT_IDS;
+
+const ENDED_KEEP = 100;
 
 class AgentService extends EventEmitter {
   constructor() {
     super();
     this.sessions = new Map(); // key -> { session, repo, agent, task }
     this.models = { claude: claude.cachedModels(), codex: { models: [], fetchedAt: 0 }, antigravity: antigravity.shared.models };
+    this.ended = [];
     this.permissionModes = { claude: [], codex: ['untrusted', 'on-request', 'never'] };
     // Close idle native processes; a later message resumes the session from history.
     this.reaper = setInterval(() => this.reapIdle(), 60_000);
@@ -144,6 +148,7 @@ class AgentService extends EventEmitter {
       if (ev.type === 'approval_request') entry.approvals.set(ev.requestId, ev);
       if (ev.type === 'approval_resolved') entry.approvals.delete(ev.requestId);
       if (ev.type === 'turn_completed') entry.approvals.clear();
+      if (entry.turn) addToTurn(entry.turn, ev);
       // An agent's build command (server/agentbuild.js): it ends with its result or with the turn.
       if (ev.type === 'build_command') {
         const key = `${agent}:${ev.id}`;
@@ -166,12 +171,15 @@ class AgentService extends EventEmitter {
       // task of WebAiTeX's: it is a task of its own, from now until it stops.
       if (ev.type === 'turn_started' && ev.auto && !entry.task) {
         entry.task = { id: crypto.randomBytes(6).toString('hex'), paper: null, startedAt: Date.now(), rounds: null, auto: true };
+        entry.turn = newTurn({ id: entry.task.id });
         this.emit('taskStart', { agent, repo, sessionId: session.sessionId, task: entry.task });
       }
       this.emit('event', { agent, repo, sessionId: session.sessionId, task: entry.task, ...ev });
       if (ev.type === 'turn_completed' && !ev.continues) {
         const task = entry.task;
         entry.task = null;
+        entry.turn = null;
+        if (task) this.ended = [...this.ended, { agent, repo, sessionId: session.sessionId, task: { id: task.id } }].slice(-ENDED_KEEP);
         // A turn the user (or a stop condition) stopped ends as interrupted, whatever the CLI reports.
         const status = entry.interruptRequested ? 'interrupted' : ev.status;
         const stopReason = entry.interruptRequested ? (entry.stopReason || 'user') : null;
@@ -203,12 +211,15 @@ class AgentService extends EventEmitter {
     Object.defineProperty(task, 'input', { value: parts, enumerable: false });
     if (onStart) task.rounds = await onStart(task);
     entry.task = task;
-    this.emit('taskStart', { agent, repo, sessionId: entry.session.sessionId, task });
+    // What the turn shows, from its message on, for a page that connects later.
+    entry.turn = newTurn({ id: task.id, parts: parts || [] });
+    this.emit('taskStart', { agent, repo, sessionId: entry.session.sessionId, task, turn: turnSnapshot(entry.turn) });
     let details;
     try {
       details = await entry.session.send(parts);
     } catch (e) {
       entry.task = null;
+      entry.turn = null;
       this.emit('taskEnd', { agent, repo, sessionId: entry.session.sessionId, task, status: 'failed', error: e.message });
       throw e;
     }
@@ -395,8 +406,11 @@ class AgentService extends EventEmitter {
   }
 
   running(repo) {
-    return [...this.sessions.values()].filter((e) => e.session.running && (!repo || e.repo === repo)).map((e) => ({ agent: e.agent, repo: e.repo, sessionId: e.session.sessionId, task: e.task, goal: e.goal || null, approvals: [...e.approvals.values()] }));
+    return [...this.sessions.values()].filter((e) => e.session.running && (!repo || e.repo === repo)).map((e) => ({ agent: e.agent, repo: e.repo, sessionId: e.session.sessionId, task: e.task, goal: e.goal || null, approvals: [...e.approvals.values()], turn: turnSnapshot(e.turn) }));
   }
+
+  /** The latest tasks that ended, for a page that was away meanwhile. */
+  recentlyEnded(repo) { return this.ended.filter((e) => e.repo === repo); }
 
   async listSessions(agent, repo) {
     if (agent === 'claude') return { sessions: await claude.listSessions(repo) };
