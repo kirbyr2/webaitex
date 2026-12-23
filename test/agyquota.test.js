@@ -175,7 +175,7 @@ test('server: held with its image and queue, across a restart, no browser; a min
   assert.equal(held.items[0].kind, 'resend');
   assert.ok(Math.abs(held.hold.until - (t0 + 590_033_000 + 60_000)) < 8000, 'the reset plus a minute');
   await until(() => got.length, 5000, 'the notice');
-  assert.match(got[0], /Antigravity reached its usage limit in thesis\./);
+  assert.match(got[0], /Gemini reached its usage limit in thesis\./);
   assert.match(got[0], /The queue sends at .+ \(in 6 d 19 h\)|The queue sends at .+ \(in 6 d 20 h\)/);
   assert.match(got[0], /Open: https:\/\/example\.org\/.*antigravity/);
   // A restart keeps the deadline; opening the conversation neither sends nor notifies.

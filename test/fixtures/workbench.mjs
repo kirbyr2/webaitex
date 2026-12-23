@@ -134,7 +134,7 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
     async close() {
       await browser.close();
       await stop();
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // (a program just stopped may still write)
     },
   };
   return wb;

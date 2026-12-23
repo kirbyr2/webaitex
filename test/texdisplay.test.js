@@ -262,7 +262,7 @@ test('reply Notes and copying take a formula or a reference as its source, whole
   const notes = fs.readFileSync(path.join(ROOT, 'web/replynotes.jsx'), 'utf8');
   assert.match(notes, /if \(n\.dataset && n\.dataset\.tex != null\) \{[\s\S]*?text \+= n\.dataset\.tex;/);
   assert.match(notes, /offsetOf\(map, r\.endContainer, r\.endOffset, true\)/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'web/math.js'), 'utf8'), /querySelector\('\.math, \.katex, \.tex-refs'\)/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'web/math.js'), 'utf8'), /querySelector\('\.math, \.katex, \.tex-refs, \.file-ref\[data-tex\]'\)/);
   // Clicks and hovers on references (chat and preview), and the refresh after builds and macro edits.
   const refs = fs.readFileSync(path.join(ROOT, 'web/filerefs.js'), 'utf8');
   assert.match(refs, /export function fileRefClick\(e\) \{\s+if \(chatLinkIgnored\(e\)\) return false;\s+const ref = texRefOf\(e\.target\);/);

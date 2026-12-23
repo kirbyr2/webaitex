@@ -24,7 +24,8 @@ test('Settings lists every agent, in sidebar order, hidden ones last', () => {
 
 test('no agent list is hard-coded any more; the phone falls back to the main agent', () => {
   // NoteEditor.jsx has no agent list since 0.4.0 §8 (no send buttons in a Note).
-  for (const f of ['components/FilesPanel.jsx', 'components/Workbench.jsx', 'components/Panels.jsx', 'mobile/MobileApp.jsx', 'repository-browser/HomeBrowser.jsx', 'repository-browser/NewRepo.jsx']) {
+  // Panels.jsx has none since update38 (a build's errors are at the bottom of the document).
+  for (const f of ['components/FilesPanel.jsx', 'components/Workbench.jsx', 'mobile/MobileApp.jsx', 'repository-browser/HomeBrowser.jsx', 'repository-browser/NewRepo.jsx']) {
     const s = src(f);
     assert.doesNotMatch(s, /\[\s*'(codex|claude)',\s*'(codex|claude)'\s*\]\.(map|filter)/, f);
     assert.match(s, /visibleAgents\(|firstVisibleAgent\(/, f);
