@@ -124,7 +124,7 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
 
 - In **Direct** mode, agent edits are applied immediately. **Changes** compares the typeset paper before and after.
 - In **Review** mode, every change waits for you. The changes view shows typeset Before and After excerpts, which you accept or reject one by one.
-- **Settings → LaTeX → Building and review** has the default for documents as they open: **Build mode** and **Review mode**, for every repository or, with **Set for repository**, for one. An open document keeps its own.
+- **Settings → LaTeX → Building and review** has the default for documents as they open: **Build mode** and **Review mode**, for every repository or, with **Set for repository**, for one. An open document keeps its own: **Review each change** in the menu of the Changes button (its chevron) and **Automatic build** in the Build button's switch it on every device, until the document is closed everywhere.
 - **Discard review rounds…** in a paper's “…” menu deletes the repository's saved review rounds (the before/after comparisons, with the changes still waiting for review). It first says how many rounds and pending changes it would remove; with none, it is disabled.
 
 ### Workspace and tools

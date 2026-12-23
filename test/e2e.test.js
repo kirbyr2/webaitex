@@ -4629,6 +4629,7 @@ test('Discard review rounds…: a confirmation naming 1 pending change; Cancel k
   const putRepo = (body) => fetch(`${base}/api/repo/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ repo, ...body }) });
   t.after(() => putRepo({ unset: ['reviewMode', 'autoBuild'] }));
   await putRepo({ set: { reviewMode: 'review', autoBuild: true } });
+  await post('/api/paper/mode', { repo, root: 'notepaper/paper.tex', reviewMode: 'review', autoBuild: true }); // (a page of the test before may just have closed it)
   await post('/api/review/clear-cache', { repo });
   const summary = async () => (await (await fetch(`${base}/api/review/summary?repo=${encodeURIComponent(repo)}`)).json());
   t.after(() => restorePaper('notepaper/paper.tex', NOTE_PAPER));

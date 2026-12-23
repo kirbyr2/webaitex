@@ -2078,4 +2078,6 @@ export default {
   "Go to default settings": "Zu den Standardeinstellungen",
   "Only this document, on every device that has it open; the default is in Settings.": "Nur dieses Dokument, auf jedem Gerät, auf dem es geöffnet ist; der Standard steht in den Einstellungen.",
   "Build now": "Jetzt kompilieren",
+  "Review options": "Prüfoptionen",
+  "On: each of the agents’ changes waits for you to accept or reject it. Off: direct edits. Only this document, on every device that has it open; the default is in Settings.": "Ein: Jede Änderung der Agenten wartet auf Ihre Annahme oder Ablehnung. Aus: direkte Änderungen. Nur dieses Dokument, auf jedem Gerät, auf dem es geöffnet ist; der Standard steht in den Einstellungen.",
 };

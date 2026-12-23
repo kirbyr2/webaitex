@@ -126,3 +126,50 @@ test('Automatic build: switched off for A only, on every device; the default and
   await wb.until(async () => (await wb.status('a.tex')).buildCount > a0.buildCount, 30000, 'an automatic build');
   for (const p of [page, other, phone]) assert.deepEqual(p.errors, []);
 });
+
+test('Review each change: on for A only, from the Review button\'s menu; one turn that edits both: A\'s changes wait for review, B\'s count as direct edits; on another device too, back to the default once closed', { skip: paperSkip }, async () => {
+  await wb.build('a.tex');
+  await wb.build('b.tex');
+  const page = await wb.open('b.tex');
+  await wb.file(page, 'a.tex');
+  await openMenu(page, '.changes-chevron');
+  assert.equal(await page.eval(`!!document.querySelector('.context-menu > :first-child [data-action=review-each-change]')`), true);
+  assert.equal(await switchOn(page, 'review-each-change'), 'off');
+  await page.click('.context-menu [data-action=review-each-change]');
+  await wb.until(async () => (await wb.status('a.tex')).reviewMode === 'review');
+  assert.equal((await wb.status('b.tex')).reviewMode, 'direct');
+  await closeMenu(page);
+  // The button itself opens the comparison, as before.
+  await page.click('.changes-btn');
+  await page.waitFor(`document.querySelector('.changes-btn').classList.contains('active')`);
+  await page.click('.changes-btn');
+  await page.waitFor(`!document.querySelector('.changes-btn').classList.contains('active')`);
+  // The turn is asked from B and edits both.
+  await wb.tab(page, 'b.tex');
+  wb.script({ write: { 'a.tex': paper('Alpha by the agent'), 'b.tex': paper('Bravo by the agent') }, blocks: [{ type: 'text', text: 'Edited both.' }] });
+  await wb.ask(page, 'Edit both papers.');
+  await wb.idle(page);
+  const rounds = await wb.until(async () => { const r = (await wb.get('/api/review/rounds', { repo: wb.repo })).rounds; return r['a.tex']?.status === 'ready' && r['b.tex']?.status === 'ready' && r; }, 40000, 'both rounds');
+  assert.deepEqual([rounds['a.tex'].reviewMode, rounds['b.tex'].reviewMode], ['review', 'direct']);
+  assert.deepEqual([rounds['a.tex'].items.map((i) => i.file), rounds['b.tex'].items.map((i) => i.file)], [['a.tex'], ['b.tex']]);
+  assert.equal(await page.eval(`!!document.querySelector('.changes-btn.active')`), false, 'B: no review opened');
+  await wb.tab(page, 'a.tex');
+  await page.waitFor(`!!document.querySelector('.changes-btn.active')`, 10000);
+  // Another device; Settings still says Direct edits.
+  const other = await wb.open('a.tex');
+  await openMenu(other, '.changes-chevron');
+  assert.equal(await switchOn(other, 'review-each-change'), 'on');
+  await other.click('.context-menu [data-action=default-reviewMode]');
+  await other.waitFor(`document.activeElement?.matches('[data-setting=reviewMode]')`);
+  assert.equal(await other.eval(`document.activeElement.value`), 'direct');
+  // Narrow: the Review button goes into "…", and its switch with it.
+  await other.eval(`(document.querySelector('.main').style.maxWidth = '330px')`);
+  await other.waitFor(`document.querySelector('.toolbar').dataset.level >= 4`);
+  assert.equal(await other.eval(`!!document.querySelector('.toolbar .changes-split')`), false);
+  await other.click('.toolbar .menu-toggle');
+  assert.equal(await switchOn(other, 'review-each-change'), 'on');
+  assert.equal(await other.eval(`!!document.querySelector('.toolbar .menu .changes-btn')`), true);
+  for (const p of [page, other]) await p.eval(`[...document.querySelectorAll('[role=tab][data-tab-id]')].find((e) => e.textContent.includes('a.tex')).querySelector('.tab-close').click()`);
+  await wb.until(async () => (await wb.status('a.tex')).reviewMode === 'direct', 5000, 'the default');
+  for (const p of [page, other]) assert.deepEqual(p.errors, []);
+});

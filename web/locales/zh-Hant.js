@@ -2078,4 +2078,6 @@ export default {
   "Go to default settings": "前往預設設定",
   "Only this document, on every device that has it open; the default is in Settings.": "僅用於此文件，在所有開啟它的裝置上生效；預設值在「設定」中。",
   "Build now": "立即編譯",
+  "Review options": "審閱選項",
+  "On: each of the agents’ changes waits for you to accept or reject it. Off: direct edits. Only this document, on every device that has it open; the default is in Settings.": "開：代理的每處改動都等待你接受或拒絕。關：直接修改。僅用於此文件，在所有開啟它的裝置上生效；預設值在「設定」中。",
 };

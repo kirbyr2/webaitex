@@ -93,7 +93,7 @@ const modeSwitch = (root, which, done = null) => {
   const link = { label: t('Go to default settings'), action: `default-${which}`, onClick: () => { done?.(); openDefaultOf(which); } };
   return which === 'autoBuild'
     ? { switch: true, label: t('Automatic build'), action: 'auto-build', checked: !!status.autoBuild, title: t('Only this document, on every device that has it open; the default is in Settings.'), onChange: (on) => setDocMode(root, { autoBuild: on }), link }
-    : null;
+    : { switch: true, label: t('Review each change'), action: 'review-each-change', checked: status.reviewMode === 'review', title: t('On: each of the agents’ changes waits for you to accept or reject it. Off: direct edits. Only this document, on every device that has it open; the default is in Settings.'), onChange: (on) => setDocMode(root, { reviewMode: on ? 'review' : 'direct' }), link };
 };
 
 export function Splitter({ onDrag }) {
@@ -438,6 +438,16 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
       <IconChanges />{pending > 0 && <span class="badge" aria-label={t('{n} changes to review', { n: pending })}>{pending}</span>}
     </button>
   );
+  // In the toolbar a paper's has its menu, like the Build button; in "…" the switch is a row of its own.
+  const reviewMenu = (e) => openContextMenu(e.currentTarget.closest('.changes-split'), () => [
+    modeSwitch(tab.root, 'reviewMode'),
+  ], { label: t('Review options') });
+  const reviewButton = isPaper ? (
+    <div class="changes-split">
+      {changesBtn}
+      <button class={`changes-chevron ${tab.changesOpen ? 'active' : ''}`} title={t('Review options')} aria-label={t('Review options')} aria-haspopup="menu" onClick={reviewMenu}><IconChevronDown size={12} /></button>
+    </div>
+  ) : changesBtn;
   const buildState = isPaper && (
     <>
       {status && status.pending && !status.autoBuild && status.state !== 'building' && <span class="build-pending">{t('Build pending')}</span>}
@@ -479,6 +489,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
               <div class="menu-label">{t('Build')}</div>
               <MenuItem role="menuitem" data-action="build" disabled={!!status && status.state === 'building'} onClick={() => { setMenu(false); buildPaper(tab.root); }}><IconPlay size={14} /> {t('Build now')}</MenuItem>
               <SwitchRow {...modeSwitch(tab.root, 'autoBuild', () => setMenu(false))} />
+              <SwitchRow {...modeSwitch(tab.root, 'reviewMode', () => setMenu(false))} />
               <div class="menu-sep" />
             </>}
             <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
@@ -512,7 +523,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
       {level < 1 && findBtn}
       {level < 3 && zoom}
       <span class="spacer" />
-      {level < 4 && changesBtn}
+      {level < 4 && reviewButton}
       {level < 4 && buildState}
       {isPaper && <BuildButton tab={tab} status={status} />}
       <div class="menu-wrap">
@@ -523,6 +534,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
           {level >= 2 && <div class="menu-row overflow-row tools-overflow">{tools}</div>}
           {level >= 1 && onFind && <MenuItem role="menuitem" data-action="find" onClick={() => { setMenu(false); onFind(); }}><IconSearch size={14} /> {t('Find')} <span class="muted small">{isMac ? '⌘F' : 'Ctrl+F'}</span></MenuItem>}
           {level >= 3 && <div class="menu-row overflow-row zoom-overflow">{zoom}{level >= 4 && changesBtn}</div>}
+          {level >= 4 && isPaper && <SwitchRow {...modeSwitch(tab.root, 'reviewMode', () => setMenu(false))} />}
           {level >= 4 && isPaper && status && (status.pending || status.state === 'building') && <div class="menu-row">{buildState}</div>}
           {level >= 1 && <div class="menu-sep" />}
           {showSource && (

@@ -1686,12 +1686,15 @@ route('POST', '/api/agents/send', async ({ body, session, req }) => {
 
 /**
  * Change review for a task (from its start to its end): Markdown per
- * repository, TeX for the targeted paper. Returns the paper round id.
+ * repository, TeX for the targeted paper and every other open document, each
+ * in its own review mode. Returns the paper rounds' ids.
  */
 function taskRounds({ repo, directoryOnly, paper, agent, sessionId, ctx }) {
   return async (task) => {
     if (!directoryOnly) await startMarkdownRound(repo, task, agent).catch((e) => console.error('markdown round', e));
-    return paper ? (ctx || getRepoContext(repo)).review.startRound({ paper, agent, sessionId }) : null;
+    if (directoryOnly) return null;
+    const c = ctx || getRepoContext(repo);
+    return c.review.startRounds({ paper, others: c.modes.openRoots(), agent, sessionId });
   };
 }
 
@@ -1884,7 +1887,7 @@ agents.on('taskStart', ({ repo, agent, sessionId, task }) => {
   const hint = agents.nextAutoTask && agents.nextAutoTask.agent === agent && (!agents.nextAutoTask.sessionId || agents.nextAutoTask.sessionId === sessionId) ? agents.nextAutoTask : null;
   agents.nextAutoTask = null;
   const directoryOnly = hint ? hint.directoryOnly : !fs.existsSync(path.join(repo, '.git'));
-  taskRounds({ repo, directoryOnly, paper: hint && hint.paper, agent, sessionId })(task).then((id) => { task.roundId = id; }).catch((e) => console.error('review', e));
+  taskRounds({ repo, directoryOnly, paper: hint && hint.paper, agent, sessionId })(task).then((ids) => { task.rounds = ids; }).catch((e) => console.error('review', e));
 });
 agents.on('taskEnd', async ({ repo, agent, sessionId, task, status, stopReason }) => {
   broadcastRepo(repo, { type: 'task-end', agent, sessionId, task, status, stopReason: stopReason || null });
@@ -1894,8 +1897,8 @@ agents.on('taskEnd', async ({ repo, agent, sessionId, task, status, stopReason }
   const deleted = new Map();
   const onDeleted = (rel, text) => { if (!deleted.has(rel)) deleted.set(rel, text); };
   const md = endMarkdownRound(repo, task, { record, onDeleted }).then((changed) => { if (changed && changed.length) broadcastRepo(repo, { type: 'markdown-round', id: task.id, changed, counts: markdownCounts(repo).counts }); }).catch((e) => console.error('markdown round', e));
-  if (task && task.roundId) {
-    try { await getRepoContext(repo).review.endRound(task.roundId, { record, onDeleted }); } catch (e) { console.error('review', e); }
+  if (task && task.rounds && task.rounds.length) {
+    try { await getRepoContext(repo).review.endRounds(task.rounds, { record, onDeleted }); } catch (e) { console.error('review', e); }
   }
   await md;
   if (deleted.size) await trashAgentDeletions(repo, deleted, { by: agent, title: (sessionId && (conversationMeta()[`${agent}:${sessionId}`] || {}).title) || (task && task.title) || '' });

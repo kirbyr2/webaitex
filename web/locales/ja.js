@@ -2078,4 +2078,6 @@ export default {
   "Go to default settings": "既定の設定へ",
   "Only this document, on every device that has it open; the default is in Settings.": "この文書だけに、これを開いているすべてのデバイスで適用されます。既定値は「設定」にあります。",
   "Build now": "今すぐビルド",
+  "Review options": "レビューのオプション",
+  "On: each of the agents’ changes waits for you to accept or reject it. Off: direct edits. Only this document, on every device that has it open; the default is in Settings.": "オン：エージェントの変更を一つずつ承認または却下します。オフ：直接編集。この文書だけに、これを開いているすべてのデバイスで適用されます。既定値は「設定」にあります。",
 };

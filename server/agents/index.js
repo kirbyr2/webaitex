@@ -154,7 +154,7 @@ class AgentService extends EventEmitter {
       // A turn the agent started by itself (a goal it continues) without a
       // task of WebAiTeX's: it is a task of its own, from now until it stops.
       if (ev.type === 'turn_started' && ev.auto && !entry.task) {
-        entry.task = { id: crypto.randomBytes(6).toString('hex'), paper: null, startedAt: Date.now(), roundId: null, auto: true };
+        entry.task = { id: crypto.randomBytes(6).toString('hex'), paper: null, startedAt: Date.now(), rounds: null, auto: true };
         this.emit('taskStart', { agent, repo, sessionId: session.sessionId, task: entry.task });
       }
       this.emit('event', { agent, repo, sessionId: session.sessionId, task: entry.task, ...ev });
@@ -187,10 +187,10 @@ class AgentService extends EventEmitter {
     if (pending && settings) pending.session.applySettings(settings);
     if (entry.session.running) throw new Error('A task is already running in this conversation');
     const firstLine = plainLinks((parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join(' ')).replace(/\s+/g, ' ').trim().slice(0, 80);
-    const task = { id: (typeof clientTaskId === 'string' && /^[\w-]{1,64}$/.test(clientTaskId)) ? clientTaskId : crypto.randomBytes(6).toString('hex'), paper: paper || null, startedAt: Date.now(), roundId: null, title: firstLine };
+    const task = { id: (typeof clientTaskId === 'string' && /^[\w-]{1,64}$/.test(clientTaskId)) ? clientTaskId : crypto.randomBytes(6).toString('hex'), paper: paper || null, startedAt: Date.now(), rounds: null, title: firstLine };
     // The message itself, for sending it again after a usage limit refused it (never broadcast).
     Object.defineProperty(task, 'input', { value: parts, enumerable: false });
-    if (onStart) task.roundId = await onStart(task);
+    if (onStart) task.rounds = await onStart(task);
     entry.task = task;
     this.emit('taskStart', { agent, repo, sessionId: entry.session.sessionId, task });
     let details;

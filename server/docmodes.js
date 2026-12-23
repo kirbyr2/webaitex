@@ -6,7 +6,7 @@
 import { HttpError } from './files.js';
 
 /** A page that went away without closing its documents (a reload) has this long to come back. */
-export const RELOAD_GRACE_MS = 10_000;
+export const RELOAD_GRACE_MS = 5000;
 /** A page that lost its connection (a sleeping phone) still counts as open this long. */
 export const AWAY_MS = 12 * 3600_000;
 
@@ -28,6 +28,8 @@ export class DocModes {
   }
 
   isOpen(root) { return this.docs.has(root); }
+
+  openRoots() { return [...this.docs.keys()]; }
 
   /** A page opens a document: its modes start from the settings unless it is open already. */
   open(root) {

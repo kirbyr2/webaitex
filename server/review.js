@@ -187,16 +187,48 @@ export class ReviewManager extends EventEmitter {
   /** Every paper's latest round, by paper root. */
   all() { return Object.fromEntries([...this.rounds].map(([paper, r]) => [paper, this.publicRound(r)])); }
 
-  /** Called when the user sends a turn targeting a paper. */
-  async startRound({ paper, agent, sessionId }) {
+  /**
+   * A turn starts: one round for the paper it targets (if any) and one for
+   * each other open document, from one snapshot. Their ids, for endRounds.
+   */
+  async startRounds({ paper = null, others = [], agent, sessionId }) {
+    const roots = [...new Set([paper, ...others.filter((r) => fs.existsSync(path.join(this.repo, r)))].filter(Boolean))];
+    if (!roots.length) return null;
+    const papers = await Promise.all(roots.map((r) => this.ctx.getPaper(r)));
+    const snapshot = await this.snapshot(papers);
+    const ids = [];
+    for (const r of roots) ids.push(await this.startRound({ paper: r, agent, sessionId, snapshot, target: r === paper }));
+    return ids;
+  }
+
+  /**
+   * The turn ended: each changed file goes to one round, the targeted paper's
+   * unless only another open document reads it (so an edit counts by its own
+   * document's review mode).
+   */
+  async endRounds(ids, opts = {}) {
+    const rounds = ids.map((id) => this.pendingRound && this.pendingRound.get(id)).filter(Boolean);
+    if (!rounds.length) return;
+    const papers = await Promise.all(rounds.map((r) => this.ctx.getPaper(r.paper)));
+    const current = opts.record === false ? null : await this.snapshot(papers);
+    const files = rounds.map((r, i) => new Set([...r.deps, ...papers[i].deps])); // what each read, before and after
+    const reads = (i, f) => files[i].has(f);
+    const order = rounds.map((r, i) => i).sort((a, b) => (rounds[b].target - rounds[a].target) || ((papers[b].settings.reviewMode === 'review') - (papers[a].settings.reviewMode === 'review')));
+    const ownerOf = (f) => order.find((i) => reads(i, f)) ?? rounds.findIndex((r) => r.target);
+    for (const [i, r] of rounds.entries()) await this.endRound(r.id, { ...opts, current, mine: (f) => ownerOf(f) === i });
+  }
+
+  snapshot(papers) { return snapshotRepo(this.repo, [path.join(this.repo, LOCAL_DIR), ...papers.flatMap((p) => p.outputDirs())]); }
+
+  /** One round; `snapshot`: the repository's sources now, when the caller has them. */
+  async startRound({ paper, agent, sessionId, snapshot = null, target = true }) {
     const p = await this.ctx.getPaper(paper);
-    const skip = [path.join(this.repo, LOCAL_DIR), ...p.outputDirs()];
-    const snapshot = await snapshotRepo(this.repo, skip);
+    snapshot = snapshot || await this.snapshot([p]);
     const id = crypto.randomBytes(6).toString('hex');
     const dir = temDir(this.repo, paper);
     const round = {
       id, paper, agent, sessionId, startedAt: Date.now(), status: 'running', items: [], snapshot,
-      before: null, after: null, chatOnly: false, reviewMode: this.ctx.settings.reviewMode,
+      before: null, after: null, chatOnly: false, reviewMode: p.settings.reviewMode, target, deps: new Set(p.deps),
       baselineStale: p.pending,
     };
     // Baseline PDF: the PDF corresponding to the source before the round.
@@ -219,15 +251,15 @@ export class ReviewManager extends EventEmitter {
    * `record` is false for a failed task: the previous round stays.
    * onDeleted(rel, text): each text file the start snapshot held that the
    * task deleted (to the trash, from that text; nothing more is read).
+   * mine(abs): whether a changed file belongs to this round (default: all).
    */
-  async endRound(id, { record = true, onDeleted = null } = {}) {
+  async endRound(id, { record = true, onDeleted = null, current = null, mine = () => true } = {}) {
     const round = this.pendingRound && this.pendingRound.get(id);
     if (!round) return null;
     this.pendingRound.delete(id);
     if (!record) { this.cleanupFiles(round); return null; }
     const p = await this.ctx.getPaper(round.paper);
-    const skip = [path.join(this.repo, LOCAL_DIR), ...p.outputDirs()];
-    const current = await snapshotRepo(this.repo, skip);
+    current = current || await this.snapshot([p]);
     const items = [];
     const files = {};
     const allFiles = new Set([...round.snapshot.keys(), ...current.keys()]);
@@ -236,6 +268,7 @@ export class ReviewManager extends EventEmitter {
       const after = current.get(f);
       if (before === after) continue;
       if (onDeleted && before != null && after == null && !before.includes('\uFFFD') && !fs.existsSync(f)) onDeleted(relPath(this.repo, f), before);
+      if (!mine(f)) continue;
       // Per changed file: one modification time per side, and the after text's hash
       // (to tell whether the file still is that version when both sources are rebuilt).
       files[relPath(this.repo, f)] = {
@@ -269,7 +302,10 @@ export class ReviewManager extends EventEmitter {
     round.files = files;
     round.status = 'awaiting-build';
     round.finishedAt = Date.now();
+    // The mode in effect now, for all of the turn's edits; a later switch is for later ones.
+    round.reviewMode = p.settings.reviewMode;
     delete round.snapshot;
+    delete round.deps;
     this.rounds.set(round.paper, round);
     this.persist(round);
     this.emit('round', { paper: round.paper, round: this.publicRound(round) });
@@ -320,7 +356,6 @@ export class ReviewManager extends EventEmitter {
     await this.computeGeometry(round, p);
     round.status = 'ready';
     round.readyAt = Date.now();
-    round.reviewMode = this.ctx.settings.reviewMode;
     this.persist(round);
     this.emit('round', { paper: round.paper, round: this.publicRound(round), ready: true });
   }
