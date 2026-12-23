@@ -1,7 +1,7 @@
 // Text search and replace across repository or paper source files.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { relPath, canWrite, HttpError } from './files.js';
+import { relPath, canWrite, HttpError, readText, writeText } from './files.js';
 import { repoFiles } from './fileindex.js';
 
 const TEXT_EXTS = ['.tex', '.bib', '.sty', '.cls', '.bst', '.txt', '.md', '.ltx', '.dtx', '.def', '.cfg', '.latexmkrc', '.json', '.yaml', '.yml', '.py', '.js', '.sh', '.csv', '.tikz', '.bbx', '.cbx', ''];
@@ -58,7 +58,7 @@ export async function applyReplacements(repo, edits) {
   for (const [file, list] of byFile) {
     const abs = path.isAbsolute(file) ? file : path.join(repo, file);
     if (!canWrite(repo, abs)) { skipped.push(...list.map((e) => ({ ...e, reason: 'read-only' }))); continue; }
-    const text = await fsp.readFile(abs, 'utf8');
+    const { text, encoding } = await readText(abs, { repo });
     const lines = text.split('\n');
     list.sort((a, b) => b.line - a.line || b.column - a.column);
     let n = 0;
@@ -68,7 +68,7 @@ export async function applyReplacements(repo, edits) {
       lines[e.line - 1] = l.slice(0, e.column) + e.replacement + l.slice(e.column + e.length);
       n += 1;
     }
-    if (n) { await fsp.writeFile(abs, lines.join('\n')); changed.push({ file, count: n }); }
+    if (n) { await writeText(repo, abs, lines.join('\n'), { encoding }); changed.push({ file, count: n }); }
   }
   return { changed, skipped };
 }

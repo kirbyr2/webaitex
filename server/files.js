@@ -1,6 +1,8 @@
 // File-system helpers: directory browsing before a repository is open, the
 // repository file tree, reading and writing files, and uploads.
+import { HttpError, LOCAL_DIR } from './basics.js';
 import { ownWrite } from './ownwrites.js';
+import { assertText, assertTextWritable } from './filekind.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -10,11 +12,8 @@ import { detectEncoding, decodeBuffer, encodeText, normalizeEncoding, recordEnco
 
 const execFileP = promisify(execFile);
 
-export class HttpError extends Error {
-  constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
-}
 
-export const LOCAL_DIR = '.webaitex-local';
+export { HttpError, LOCAL_DIR };
 
 export function isGitRepo(dir) {
   try { return fs.existsSync(path.join(dir, '.git')); } catch { return false; }
@@ -242,7 +241,8 @@ export async function walkFiles(repo, { exts = null, max = 20000, skipDirs = [] 
 export async function readText(abs, { repo = null } = {}) {
   const st = await fsp.stat(abs).catch(() => null);
   if (!st || !st.isFile()) throw new HttpError(404, 'File not found');
-  if (st.size > 20 * 1024 * 1024) throw new HttpError(413, 'File too large to edit');
+  await assertText(abs, st.size);
+  if (st.size > 20 * 1024 * 1024) throw new HttpError(413, 'File too large to edit', { kind: 'large', size: st.size });
   const buf = await fsp.readFile(abs);
   const rel = repo && (abs === repo || abs.startsWith(repo + path.sep)) ? relPath(repo, abs) : null;
   const encoding = detectEncoding(buf, { repo, rel });
@@ -253,16 +253,15 @@ export async function readText(abs, { repo = null } = {}) {
  * Write a text file. `encoding` converts it (default: the file's current
  * encoding); characters the encoding cannot represent are reported (422)
  * before anything is written, and an existing `% !TeX encoding` directive is
- * kept consistent with the conversion.
- */
-/**
- * Write a text file. expectedMtime: the version the editor loaded; the file
+ * kept consistent with the conversion. Build output and files that are no
+ * text are refused (filekind.js). expectedMtime: the version the editor loaded; the file
  * changed since (409) or was deleted (409, deleted) is not overwritten, so a
  * save never recreates a deleted file by itself. recreate: Save Again, which
  * writes a deleted file back (with its folders).
  */
 export async function writeText(repo, abs, text, { expectedMtime, encoding, recreate = false } = {}) {
   assertWritable(repo, abs);
+  await assertTextWritable(repo, abs);
   const st0 = await fsp.stat(abs).catch(() => null);
   if (expectedMtime != null && !st0 && !recreate) throw new HttpError(409, 'The file was deleted', { deleted: true });
   if (expectedMtime != null && st0 && Math.abs(st0.mtimeMs - expectedMtime) > 1) {

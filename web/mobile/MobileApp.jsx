@@ -23,6 +23,7 @@ import { TabContent } from '../components/DocumentArea.jsx';
 import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconGpt, IconClaude, IconSettings, IconHome } from '../components/icons.jsx';
 import { ServerVersion } from '../components/Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
+import { mediaKind } from '../../shared/filekind.js';
 import { AgentIcon } from '../components/AgentIcon.jsx';
 import { phoneViewport } from './viewport.js';
 
@@ -171,7 +172,7 @@ function readingView(tab) {
   if (tab.type === 'markdown' || tab.type === 'html') return tab.view === 'preview' ? null : 'preview';
   return null;
 }
-const READABLE = /\.(tex|pdf|djvu?|md|markdown|html?|png|jpe?g|gif|svg|webp)$/i;
+const readable = (name) => /\.(tex|pdf|djvu?|md|markdown|html?)$/i.test(name) || !!mediaKind(name);
 
 function MobileWorkbench({ repo }) {
   const tabs = useStore((s) => s.tabs);
@@ -281,7 +282,7 @@ function MobileFiles({ repo, onOpened }) {
     await rootCheck([repo.path]);
     const off = linkable(repo.path) ? {} : { disabled: true, title: outsideTip() };
     openContextMenu(ev, [
-      READABLE.test(e.name) && { label: t('Open'), onClick: () => openFile(e) },
+      readable(e.name) && { label: t('Open'), onClick: () => openFile(e) },
       { label: t('Download'), onClick: () => downloadPaths([e.path]) },
       { label: t('Copy direct link'), ...off, onClick: () => copyLink('direct', repo.path, relOf(e.path)) },
       { label: t('Copy WebAiTeX link'), ...off, onClick: () => copyLink('webaitex', repo.path, relOf(e.path)) },
@@ -314,7 +315,7 @@ function MobileFiles({ repo, onOpened }) {
           ))}
           {listing.entries.filter((e) => !e.isDir).map((e) => (
             <div key={e.path} class="m-row is-file" data-path={e.path} data-rel={relOf(e.path)}>
-              <button class="m-main" onClick={(ev) => (READABLE.test(e.name) ? openFile(e) : menu(ev, e))}><IconFile size={16} /><span class="m-name">{e.name}</span><span class="m-sub muted small">{fmtSize(e.size)}</span></button>
+              <button class="m-main" onClick={(ev) => (readable(e.name) ? openFile(e) : menu(ev, e))}><IconFile size={16} /><span class="m-name">{e.name}</span><span class="m-sub muted small">{fmtSize(e.size)}</span></button>
               <button class="btn icon" data-action="download" aria-label={t('Download {n}', { n: e.name })} onClick={() => downloadPaths([e.path])}><IconDownload size={15} /></button>
               <button class="btn icon" aria-label={t('More actions for {n}', { n: e.name })} onClick={(ev) => menu(ev, e)}><IconMore size={15} /></button>
             </div>

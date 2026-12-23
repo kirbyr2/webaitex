@@ -29,6 +29,7 @@ import { configFilesIn } from './configfiles.js';
 import { HttpError, assertRepo, repoPath, relPath, canWrite, LOCAL_DIR } from './files.js';
 import { findRoot, paperOfPdf, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs, resetTexInstallRoot } from './papers.js';
 import { texStatus } from './texenv.js';
+import { fileKind } from './filekind.js';
 import { getRepoContext, openRepoContext, allContexts, dropRepoContext } from './repos.js';
 import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
 import * as git from './git.js';
@@ -86,7 +87,9 @@ const MIME = {
   '.json': 'application/json', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
   '.svg': 'image/svg+xml', '.webp': 'image/webp', '.txt': 'text/plain; charset=utf-8', '.tex': 'text/plain; charset=utf-8', '.bib': 'text/plain; charset=utf-8',
   '.map': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.bcmap': 'application/octet-stream', '.ico': 'image/x-icon',
-  '.wasm': 'application/wasm', '.djvu': 'image/vnd.djvu', '.djv': 'image/vnd.djvu',
+  '.wasm': 'application/wasm', '.djvu': 'image/vnd.djvu', '.djv': 'image/vnd.djvu', '.bmp': 'image/bmp', '.avif': 'image/avif',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.flac': 'audio/flac',
 };
 
 // ---------------------------------------------------------------------------
@@ -1098,7 +1101,8 @@ route('GET', '/api/repo/file', async ({ url }) => {
   const r = await files.readText(abs, { repo });
   let real = abs;
   try { real = fs.realpathSync(abs); } catch { /* keep */ }
-  return { ...r, writable: canWrite(repo, abs), realPath: real !== abs ? real : null };
+  const kind = await fileKind(repo, abs);
+  return { ...r, kind, writable: kind !== 'build' && canWrite(repo, abs), realPath: real !== abs ? real : null };
 });
 route('PUT', '/api/repo/file', async ({ body }) => {
   const repo = repoOf(body.repo);
@@ -1493,7 +1497,7 @@ route('POST', '/api/paper/snippet', async ({ body }) => {
   const ctxN = body.context ?? 3;
   const from = Math.max(1, body.from - ctxN);
   const to = Math.min(lines.length, (body.to || body.from) + ctxN);
-  return { file: toRepoRelOrAbs(repo, abs), from, to, lines: lines.slice(from - 1, to), mtimeMs, writable: canWrite(repo, abs), matchFrom: body.from, matchTo: body.to || body.from };
+  return { file: toRepoRelOrAbs(repo, abs), from, to, lines: lines.slice(from - 1, to), mtimeMs, writable: canWrite(repo, abs) && await fileKind(repo, abs) !== 'build', matchFrom: body.from, matchTo: body.to || body.from };
 });
 
 // Review / Changes.

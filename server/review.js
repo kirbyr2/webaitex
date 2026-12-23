@@ -1,6 +1,8 @@
 // Rounds of agent edits: baseline snapshots, change items, typeset
 // comparison data and accept/reject.
 import { ownWrite } from './ownwrites.js';
+import { buildRecords, fileKind } from './filekind.js';
+import { looksBinary } from '../shared/filekind.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -12,33 +14,28 @@ import { synctexForward } from './papers.js';
 import { readStateFile, isObject } from './localstate.js';
 
 const MAX_FILE = 2 * 1024 * 1024;
-const OUTPUT_EXT = new Set(['.aux', '.log', '.fls', '.fdb_latexmk', '.out', '.toc', '.bbl', '.blg', '.gz', '.synctex', '.pdf', '.dvi', '.xdv', '.bcf', '.nav', '.snm', '.vrb', '.lof', '.lot', '.run', '.xml', '.png', '.jpg', '.jpeg', '.gif', '.zip', '.tar', '.eps']);
 
 export function temDir(repo, root) {
   const key = root.replace(/[^A-Za-z0-9._-]+/g, '_');
   return path.join(repo, LOCAL_DIR, 'temfile', key);
 }
 
-function isBinary(buf) {
-  const n = Math.min(buf.length, 8000);
-  for (let i = 0; i < n; i += 1) if (buf[i] === 0) return true;
-  return false;
-}
-
 async function snapshotRepo(repo, skipDirs) {
   const files = await repoFiles(repo, { max: 8000 });
+  const records = await buildRecords(repo);
   const snap = new Map();
   snap.mtimes = new Map(); // one modification time per file and snapshot (the source comparison's labels)
   let total = 0;
   for (const f of files) {
     if (skipDirs.some((d) => f.startsWith(d + path.sep))) continue;
-    if (OUTPUT_EXT.has(path.extname(f).toLowerCase())) continue;
+    // Sources only (filekind.js), without EPS figures: text, but nobody reviews them line by line.
+    if (/\.eps$/i.test(f) || await fileKind(repo, f, records) !== 'source') continue;
     let st;
     try { st = await fsp.lstat(f); } catch { continue; }
     if (st.isSymbolicLink()) continue; // agents cannot write through links outside the repo
     if (st.size > MAX_FILE) continue;
     const buf = await fsp.readFile(f).catch(() => null);
-    if (!buf || isBinary(buf)) continue;
+    if (!buf || looksBinary(buf)) continue;
     total += buf.length;
     if (total > 80 * 1024 * 1024) break;
     snap.set(f, buf.toString('utf8'));

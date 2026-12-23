@@ -36,6 +36,8 @@ import { viewerApis, editorApis } from '../panes.js';
 import { Toolbar, SplitBody, Splitter, UndoRedo } from './DocToolbar.jsx';
 import { MarkdownTab } from './MarkdownTab.jsx';
 import { BuildPanel } from './BuildPanel.jsx';
+import { MediaView } from './FileViews.jsx';
+import { mediaKind } from '../../shared/filekind.js';
 import { openBuildPanel } from '../buildpanel.js';
 import { IconClose, IconPdf, IconPanelHide, IconTarget, IconMaximize, IconMinimize } from './icons.jsx';
 
@@ -592,11 +594,8 @@ function PdfTab({ tab }) {
 }
 
 function FileTab({ tab }) {
-  const lower = tab.path.toLowerCase();
-  const repo = useStore((s) => s.repo);
-  if (/\.(png|jpe?g|gif|svg|webp)$/.test(lower)) {
-    return <div class="image-view"><img src={api.rawUrl({ repo: repo.path, path: tab.path })} alt={tab.path} /></div>;
-  }
+  const media = mediaKind(tab.path);
+  if (media) return <MediaView path={tab.path} kind={media} />;
   return (
     <div class="file-tab">
       <div class="toolbar file-toolbar"><UndoRedo tab={tab} /><span class="spacer" /></div>

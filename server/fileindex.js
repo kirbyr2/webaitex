@@ -8,7 +8,8 @@
 // Without an open workbench, callers walk the tree as before.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { LOCAL_DIR, walkFiles } from './files.js';
+import { LOCAL_DIR } from './basics.js';
+import { walkFiles } from './files.js';
 
 const SKIP = new Set(['.git', LOCAL_DIR, 'node_modules']);
 const MAX_ENTRIES = 100000;
