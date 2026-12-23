@@ -3314,7 +3314,7 @@ test('tab shortcuts: the document pair switches document tabs from the prompt bo
   await page.close();
 });
 
-test('icons and avatar: a 1000×400 SVG uploaded as Codex\'s icon is stored as a PNG of at most 256×256 and shows in the sidebar, panel title, Agents list and the reply mark (also over GPT); Remove brings GPT back; the avatar: default, Delete, Restore default', { skip }, async () => {
+test('icons and avatar: a 1000×400 SVG uploaded as Codex\'s icon is stored as a PNG of at most 256×256 and shows in the sidebar, Agents list and the reply mark (also over GPT); Remove brings GPT back; the avatar: default, Delete, Restore default', { skip }, async () => {
   const api = (method, url, body) => fetch(`${base}${url}`, { method, headers: { 'Content-Type': 'application/json', Origin: base }, body: body && JSON.stringify(body) });
   const settings = async () => (await (await fetch(`${base}/api/settings`)).json()).settings;
   const reset = { codex: { enabled: false, name: '', icon: '' }, claude: { enabled: false, name: '', icon: '' } };
@@ -3350,14 +3350,12 @@ test('icons and avatar: a 1000×400 SVG uploaded as Codex\'s icon is stored as a
     assert.ok(w <= 256 && h <= 256, `${w}×${h}`);
     const alpha = await page.eval(`new Promise((resolve) => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0); const a = (px, py) => x.getImageData(px, py, 1, 1).data[3]; resolve({ w: im.width, top: a(128, 30), mid: a(128, 128), left: a(2, 128), bottom: a(128, 226) }); }; im.src = '/api/icons?name=${icon}'; })`);
     assert.deepEqual(alpha, { w: 256, top: 0, mid: 255, left: 255, bottom: 0 });
-    // Shown: the preview, the sidebar, the panel title, the Agents list's model half.
+    // Shown: the preview, the sidebar, the Agents list's model half.
     await page.waitFor(`!!document.querySelector('[data-setting=agent-icon] .image-preview [data-uploaded-icon="${icon}"]')`);
     await page.waitFor(`!!document.querySelector('[data-activity=codex] [data-uploaded-icon="${icon}"]')`);
     await page.click('.settings-back');
     await page.waitFor(`!!document.querySelector('.settings-cat.agent-entry[data-agent=codex] [data-icon=model][data-uploaded-icon="${icon}"]')`);
-    await page.click('[data-activity=codex]');
-    await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=codex] .agent-icon [data-uploaded-icon="${icon}"]')`);
-    assert.ok(await page.eval(`document.querySelector('.agent-panel[data-agent=codex] .agent-icon img').naturalWidth > 0`), 'the image loads');
+    assert.ok(await page.eval(`document.querySelector('[data-activity=codex] [data-uploaded-icon] img').naturalWidth > 0`), 'the image loads');
     // The reply mark (the test server's agent is the fake Claude Code): the custom icon replaces the GPT mark.
     assert.ok((await api('PUT', '/api/settings', { agentAppearance: { claude: { enabled: true, icon } } })).ok);
     await page.click('[data-activity=claude]');

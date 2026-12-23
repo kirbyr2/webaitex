@@ -24,7 +24,7 @@ test('without customizing: the model\'s name, GPT and Claude; the list is "harne
   assert.deepEqual(n.agentListParts('claude', s), { harness: 'Claude Code', model: 'Claude', icon: null });
   assert.equal(n.agentName('codex', { settings: {} }), 'GPT');
   assert.deepEqual(n.NATIVE_NAMES, { codex: 'Codex', claude: 'Claude Code', antigravity: 'Antigravity' });
-  assert.deepEqual(n.agentListParts('antigravity', s), { harness: 'Antigravity', model: 'Antigravity', icon: null });
+  assert.deepEqual(n.agentListParts('antigravity', s), { harness: 'Antigravity', model: 'Gemini', icon: null });
 });
 
 test('switched on: the name and icon are the model\'s; the harness stays; each harness its own', () => {

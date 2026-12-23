@@ -922,7 +922,6 @@ code, pre { font-family: var(--mono); }
 /* Agent panel */
 .agent-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .agent-head { position: relative; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-.agent-icon { display: grid; place-items: center; }
 .session-btn { flex: 1; display: flex; align-items: center; gap: 6px; border: 0; background: none; cursor: pointer; text-align: left; min-width: 0; padding: 4px 6px; border-radius: 6px; font-weight: 600; }
 .session-btn:hover { background: var(--bg-sunken); }
 .session-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

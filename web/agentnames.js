@@ -1,5 +1,5 @@
-// The two agents as the user sees them: a harness (Codex, Claude Code) and the
-// model behind it (GPT, Claude). Wherever one name is shown it is the model's,
+// The agents as the user sees them: a harness (Codex, Claude Code, Antigravity)
+// and the model behind it (GPT, Claude, Gemini). Wherever one name is shown it is the model's,
 // beside the model's icon; the harness's own name stays where the harness is
 // meant (Settings → Agents shows "harness + model", signing in, installing,
 // messages about its CLI). A third-party model can have a custom display name

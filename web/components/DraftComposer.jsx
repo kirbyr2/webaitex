@@ -19,7 +19,7 @@ import { IconClose, IconEdit } from './icons.jsx';
 import { noteQuote } from '../../shared/message.js';
 import { noteQuoteAs } from '../../shared/draftmodel.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
-import { AGENT_NAMES } from '../agentnames.js';
+import { useAgentName } from '../agentnames.js';
 import { hint as quickHint } from '../hint.js';
 
 const letters = (x) => String(x || '').replace(/[^\p{L}\p{N}]/gu, '');
@@ -75,6 +75,7 @@ function useSelectionExit() {
  *   onUpArrow(): ↑ in the empty input (recall the last prompt)
  */
 export function DraftComposer({ agent, big = false, onSend, sending = false, suggestion = null, onUpArrow = null, hint = null }) {
+  const agentName = useAgentName(agent);
   const draft = useStore((s) => getDraft(s));
   const draftId = useStore((s) => activeDraftId(s));
   const activeNoteId = useStore((s) => s.activeNoteId);
@@ -115,7 +116,7 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
 
   // The empty conversation's settings in the placeholder: the input keeps the
   // height that fits them until the first message, so typing does not move it.
-  const placeholder = notes.length ? t('General comment (optional)') : t('Message {a}…', { a: AGENT_NAMES[agent] || agent });
+  const placeholder = notes.length ? t('General comment (optional)') : t('Message {a}…', { a: agentName });
   const showHint = !!hint && !big;
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -204,7 +205,7 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
             class={`general-input${showHint ? ' with-hint' : ''}`}
             aria-describedby={showHint ? hintId : undefined}
             placeholder={suggestion && suggestion.inline ? '' : showHint ? '' : placeholder}
-            aria-label={suggestion && suggestion.inline ? t(phone ? 'Message {a}. Suggested: {s}. Type a space to accept.' : 'Message {a}. Suggested: {s}. Press Tab to accept.', { a: AGENT_NAMES[agent], s: suggestion.inline }) : t('Message {a}', { a: AGENT_NAMES[agent] || agent })}
+            aria-label={suggestion && suggestion.inline ? t(phone ? 'Message {a}. Suggested: {s}. Type a space to accept.' : 'Message {a}. Suggested: {s}. Press Tab to accept.', { a: agentName, s: suggestion.inline }) : t('Message {a}', { a: agentName })}
             value={text}
             rows={big ? 6 : 3}
             readOnly={selecting}

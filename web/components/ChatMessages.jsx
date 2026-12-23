@@ -27,8 +27,8 @@ import { AgentIcon, UploadedIcon, UserMark } from './AgentIcon.jsx';
 // Tiny identity marks: the user's avatar (upper right of their messages) and
 // the model's logo (upper left of replies). With the harness customized and an
 // icon uploaded, always that icon (the model name recorded with a reply is the
-// harness's view of it); otherwise guessed from the model name, else the
-// agent's icon. Marks of model families (transparent PNG, built by
+// harness's view of it); otherwise guessed from the model name (Antigravity's
+// replies are Gemini's whichever model wrote them), else the agent's icon. Marks of model families (transparent PNG, built by
 // branding/build-model-icons.cjs); the OpenAI mark has a variant for dark themes.
 const MODEL_MARKS = [[/claude|opus|sonnet|haiku|fable/i, 'claude', false], [/gpt|codex|openai|^o\d/i, 'openai', true]];
 function ReplyMark({ agent, model }) {
@@ -36,7 +36,7 @@ function ReplyMark({ agent, model }) {
   const custom = useStore((s) => agentIcon(agent, s));
   const title = model || agentName(agent);
   if (custom) return <span class={`reply-mark custom agent-${agent}`} title={title} aria-hidden="true"><UploadedIcon name={custom} size={11} /></span>;
-  const hit = model && !failed ? MODEL_MARKS.find(([re]) => re.test(model)) : null;
+  const hit = model && !failed && agent !== 'antigravity' ? MODEL_MARKS.find(([re]) => re.test(model)) : null;
   if (hit) {
     return (
       <span class="reply-mark" title={title} aria-hidden="true">

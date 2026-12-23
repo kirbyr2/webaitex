@@ -112,7 +112,7 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
   - Notices: the event **Usage limit** in Settings → Notifications (Telegram on by default; its help text says when each fires) sends *limit hit* (once per agent and reset, naming where it happened first, with the limit, the start time and the queue's first line; a limit without a reset time also notifies, at most once per agent per hour), *started* (not when the queue was emptied) and *paused*; *finished* goes through the channels of Long task finished. Each names the agent, repository and conversation, with a link that opens it, and shows times as "11:51 PM (in 3 h 20 min)" in the time zone of the browser last used with the server.
   - A limit without a reset time is shown, and nothing is held. WebAiTeX never lets the CLI wait inside a request (`CLAUDE_CODE_RETRY_WATCHDOG` is removed from its environment), so every limit ends the turn.
   - Queued messages use the conversation's settings at the moment they go out. For runs that should finish unattended, choose **Allow all (in sandbox)**: a request that needs approval otherwise waits for you, with the usual notification.
-- **Send to Claude / Send to Codex / Send to Antigravity** in the file tree's context menu (also for several items picked with ⌘/Ctrl-click or Shift-click, and for folders) puts each path into the prompt as a link (`[name](<path>)`), at the cursor of the agent's last focused prompt or Note, else at the end of the prompt. The agent reads the files itself; nothing is attached.
+- **Send to Claude / Send to Codex / Send to Gemini** in the file tree's context menu (also for several items picked with ⌘/Ctrl-click or Shift-click, and for folders) puts each path into the prompt as a link (`[name](<path>)`), at the cursor of the agent's last focused prompt or Note, else at the end of the prompt. The agent reads the files itself; nothing is attached.
 - **Goals.** The agents' native goal mode (`/goal`): set a completion condition and the agent keeps working until it is met. An indicator shows the goal's state, and the Goal menu sets, edits or clears it (Codex goals can also be paused and resumed).
 - **Suggestions.** A suggested next message after each reply; press **Tab** to accept it. This can be turned off per agent.
 - **Editing, retrying and branching.** Edit and resend an earlier message, retry a reply with another model or effort (both rewind the conversation natively), branch a conversation from a reply, or recall your last prompt with ↑.
@@ -658,7 +658,7 @@ WebAiTeX is written and maintained by [kirbyr2](https://github.com/kirbyr2). Que
 
 Thanks to Claude, which wrote all of WebAiTeX's code with [Claude Code](https://claude.com/claude-code), Anthropic's agentic coding tool, and to [Oracle Cloud](https://www.oracle.com/cloud/), which provides the development machine.
 
-OpenAI, Codex, Claude, Claude Code, Google and Antigravity are trademarks of their respective owners. WebAiTeX is an independent project and is not affiliated with or endorsed by OpenAI, Anthropic or Google. The small agent marks in the interface only show which tool wrote a reply, and they are not covered by the MIT license.
+OpenAI, Codex, Claude, Claude Code, Google, Gemini and Antigravity are trademarks of their respective owners. WebAiTeX is an independent project and is not affiliated with or endorsed by OpenAI, Anthropic or Google. The small agent marks in the interface only show which tool wrote a reply, and they are not covered by the MIT license.
 
 ## License
 

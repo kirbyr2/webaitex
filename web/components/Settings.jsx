@@ -558,15 +558,13 @@ function AgentList() {
         const st = agentAuth && agentAuth[a];
         const Harness = HARNESS_ICONS[a];
         const parts = agentListParts(a, { settings });
-        // Antigravity is its own model's name: one part, unless a custom model name or icon is set.
-        const single = parts.harness === parts.model && !parts.icon;
         return (
           <button key={a} class={`settings-cat agent-entry ${a}`} data-agent={a} onClick={() => go(`agent:${a}`)} title={t('Open {x} settings', { x: AGENT_NAME[a] })}>
             {/* "harness + model", each with its icon; an uploaded icon is the model's. */}
             <span class="settings-cat-text"><b data-agent-label class="agent-parts">
               <Harness size={18} data-icon="harness" /><span data-part="harness">{parts.harness}</span>
-              {!single && <><span class="plus">+</span>
-                <AgentIcon agent={a} size={18} data-icon="model" /><span data-part="model">{parts.model}</span></>}
+              <span class="plus">+</span>
+              <AgentIcon agent={a} size={18} data-icon="model" /><span data-part="model">{parts.model}</span>
             </b>
               <span class={`status-pill ${st && st.signedIn ? 'accepted' : 'rejected'}`}>{st ? (st.signedIn ? t('Signed in') : t('Not signed in')) : '…'}</span>
             </span>

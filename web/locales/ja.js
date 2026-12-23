@@ -2026,7 +2026,7 @@ export default {
   "Antigravity runs in its own sandbox (agy acp --sandbox), in its Auto mode or, where that isn’t offered, in Accept edits, and WebAiTeX approves what it still asks. Where this system can’t provide that sandbox, the flag has no effect.": "Antigravity は自身のサンドボックス（agy acp --sandbox）で、Auto モード（提供されない場合は Accept edits）で動作し、それでも求められる許可は WebAiTeX が承認します。このシステムでサンドボックスを使えない場合、このフラグは効果がありません。",
   "WebAiTeX denies every request of Antigravity without asking; what its own permission rules allow still runs. Open requests are denied.": "WebAiTeX は Antigravity のすべての要求を確認せずに拒否します。Antigravity 自身の権限ルールが許可する操作は引き続き実行されます。未回答の要求は拒否されます。",
   "Modes offered by the installed Antigravity CLI. It works in {f} under its own permission rules (~/.gemini/antigravity-cli/settings.json).": "インストールされている Antigravity CLI が提供するモードです。Antigravity は {f} で、自身の権限ルール（~/.gemini/antigravity-cli/settings.json）に従って作業します。",
-  "Send to Antigravity": "Antigravity に送信",
+  "Send to Gemini": "Gemini に送信",
   "Codex, Claude Code and Antigravity: sign-in, default model, effort and speed": "Codex、Claude Code、Antigravity：サインイン、既定のモデル、推論レベル、速度",
   "Sandbox: Claude Code — {c}; Codex — {x}; Antigravity — its own (agy acp --sandbox with Allow all).": "サンドボックス：Claude Code — {c}、Codex — {x}、Antigravity — 独自のもの（「すべて許可」では agy acp --sandbox）。",
   "Installation": "インストール",
