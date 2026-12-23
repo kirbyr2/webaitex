@@ -198,7 +198,7 @@ export function useAnimatedTabs(items, keyOf, containerRef) {
   const prev = useRef(null);
   const ghosts = useRef([]);
   const known = useRef(null);
-  const widths = useRef(new Map());
+  const places = useRef(new Map()); // key → offsetLeft
   const order = useRef([]);
   const keys = items.map(keyOf);
   if (known.current == null) known.current = new Set(keys);
@@ -207,7 +207,7 @@ export function useAnimatedTabs(items, keyOf, containerRef) {
     const now = performance.now();
     prev.current.forEach((it, i) => {
       const k = keyOf(it);
-      if (!live.has(k) && !ghosts.current.some((g) => g.key === k)) ghosts.current.push({ key: k, item: it, index: i, at: now, w: widths.current.get(k) || 0 });
+      if (!live.has(k) && !ghosts.current.some((g) => g.key === k)) ghosts.current.push({ key: k, item: it, index: i, at: now });
     });
   }
   ghosts.current = ghosts.current.filter((g) => !keys.includes(g.key));
@@ -231,7 +231,6 @@ export function useAnimatedTabs(items, keyOf, containerRef) {
     for (const n of nodes) {
       if (n.classList.contains('tab-closing')) continue;
       pos.set(n.dataset.animKey, n.offsetLeft);
-      widths.current.set(n.dataset.animKey, n.offsetWidth);
     }
     // A reorder (same tabs, another order): glide from the old place.
     const before = order.current;
@@ -239,16 +238,16 @@ export function useAnimatedTabs(items, keyOf, containerRef) {
     const sameSet = before.length === now.length && before.every((k) => now.includes(k));
     if (sameSet && before.join('\n') !== now.join('\n') && !reduced()) {
       for (const n of nodes) {
-        const old = widths.current.get(`@${n.dataset.animKey}`);
+        const old = places.current.get(n.dataset.animKey);
         const cur = pos.get(n.dataset.animKey);
         if (old != null && cur != null && old !== cur && n.animate) n.animate([{ transform: `translateX(${old - cur}px)` }, { transform: 'none' }], { duration: TAB_MS, easing: EASE });
       }
     }
-    for (const [k, x] of pos) widths.current.set(`@${k}`, x);
+    places.current = pos;
     order.current = now;
   });
   const list = items.map((it) => ({ item: it, key: keyOf(it), closing: false, entering: entering.has(keyOf(it)) }));
-  for (const g of [...ghosts.current].sort((a, b) => a.index - b.index)) list.splice(Math.min(g.index, list.length), 0, { item: g.item, key: g.key, closing: true, entering: false, width: g.w });
+  for (const g of [...ghosts.current].sort((a, b) => a.index - b.index)) list.splice(Math.min(g.index, list.length), 0, { item: g.item, key: g.key, closing: true, entering: false });
   return { list, busy: ghosts.current.length > 0 };
 }
 
@@ -257,7 +256,6 @@ export function animProps(entry, extraClass = '') {
   return {
     'data-anim-key': entry.key,
     class: `${extraClass} ${entry.entering ? 'tab-entering' : ''} ${entry.closing ? 'tab-closing' : ''}`,
-    style: entry.closing ? { '--tab-w': `${entry.width || 0}px` } : undefined,
     'aria-hidden': entry.closing ? 'true' : undefined,
   };
 }

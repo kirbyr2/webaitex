@@ -663,12 +663,11 @@ code, pre { font-family: var(--mono); }
 .doc-area { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .tabbar { display: flex; align-items: flex-end; gap: 0; background: var(--bg-soft); border-bottom: 1px solid var(--border); padding: 6px 6px 0; overflow-x: auto; flex: none; min-height: 44px; }
 .tab { display: flex; align-items: center; gap: 8px; padding: 9px 12px 9px 16px; border: 1px solid var(--border); border-bottom: 0; margin-right: 4px; border-radius: 8px 8px 0 0; background: var(--bg-soft); cursor: pointer; max-width: 260px; font-size: 15px; position: relative; }
-/* Many tabs first narrow (their names shorten with an ellipsis) down to
-   min-width; only when even that does not fit does the strip scroll sideways.
-   Longer names give up more width (flex-shrink is weighted by size). The
-   enter/close animations run max-width from 0, so they lift the floor. */
-.tabbar > .tab { flex: 0 1 auto; min-width: 116px; }
-.tabbar > .tab.tab-entering, .tabbar > .tab.tab-closing { min-width: 0; }
+/* Tabs of a strip (files, conversations, drafts; update37) share its width
+   equally, whatever their titles; at their least width the strip scrolls.
+   Equal widths need equal padding and borders within a strip. */
+.tabbar > .tab, .conv-tabs > .conv-tab, .draft-strip > .draft-tab { flex: 1 1 0; min-width: 100px; }
+.tabbar > .tab > .tab-title { flex: 1 1 auto; }
 .tab > .tab-side, .tab > .tab-close { flex: none; }
 .tab.active { background: var(--bg); box-shadow: inset 0 -3px 0 var(--accent); }
 .tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -1709,13 +1708,13 @@ code, pre { font-family: var(--mono); }
 .draft-strip-wrap.collapsed { grid-template-rows: 0fr; min-height: 7px; opacity: .0; }
 .draft-strip-wrap.collapsed:focus-within { opacity: 1; }
 .draft-strip-wrap > .draft-strip { min-height: 0; }
-.draft-strip { display: flex; align-items: stretch; gap: 3px; overflow-x: auto; overflow-y: hidden; white-space: nowrap; padding: 2px 2px 4px; scrollbar-width: thin; outline: none; }
+.draft-strip { --tab-gap: 3px; display: flex; align-items: stretch; gap: 3px; overflow-x: auto; overflow-y: hidden; white-space: nowrap; padding: 2px 2px 4px; scrollbar-width: thin; outline: none; }
 .draft-strip-wrap.collapsed > .draft-strip { padding-top: 0; padding-bottom: 0; }
 .draft-strip:focus-visible { box-shadow: 0 0 0 2px var(--accent) inset; border-radius: 6px; }
-.draft-tab { flex: none; display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 3px 6px 3px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-soft); font-size: 12px; cursor: pointer; user-select: none; color: var(--muted); transition: margin 0.12s, background-color .1s, border-color .1s; overflow: hidden; }
+.draft-tab { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-soft); font-size: 12px; cursor: pointer; user-select: none; color: var(--muted); transition: margin 0.12s, background-color .1s, border-color .1s; overflow: hidden; }
 .draft-tab.active { background: var(--bg); color: var(--text); border-color: var(--border-strong); font-weight: 600; }
 .draft-tab.drop-over, .draft-plus-zone.drop-over .draft-plus { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); color: var(--text); }
-.draft-tab.drop-preview { opacity: .5; border-style: dashed; border-color: var(--accent); color: var(--text); pointer-events: none; }
+.draft-tab.drop-preview { flex: none; width: 120px; opacity: .5; border-style: dashed; border-color: var(--accent); color: var(--text); pointer-events: none; }
 .draft-tab.gap-before { margin-left: 26px; }
 .draft-gap-end { flex: none; width: 26px; }
 .draft-tab.checked { border-color: var(--accent); }
@@ -1723,13 +1722,14 @@ code, pre { font-family: var(--mono); }
 .draft-tab-close { flex: none; }
 .draft-tab-close { border: 0; background: transparent; color: var(--muted); padding: 1px; border-radius: 4px; display: inline-flex; cursor: pointer; }
 .draft-tab-close:hover { background: var(--border); color: var(--text); }
-/* The + and all empty space to its right accept dropped Notes. */
-.draft-plus-zone { flex: 1 0 auto; display: flex; align-items: stretch; gap: 3px; min-width: 30px; }
+/* The + accepts dropped Notes; it takes no share of the tabs' width. */
+.draft-plus-zone { flex: none; display: flex; align-items: stretch; gap: 3px; min-width: 30px; }
 .draft-plus { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; border: 1px dashed var(--border-strong); border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; }
 .draft-plus:disabled { opacity: .45; cursor: not-allowed; }
 /* Chrome-like tab transitions (document and draft strips). */
-@keyframes tab-in { from { max-width: 0; opacity: 0; padding-left: 0; padding-right: 0; margin-right: 0; } to { max-width: 240px; opacity: 1; } }
-@keyframes tab-out { from { max-width: var(--tab-w); opacity: 1; } to { max-width: 0; opacity: 0; padding-left: 0; padding-right: 0; margin-right: 0; border-width: 0; } }
+/* A tab's share of the strip grows from nothing and goes back to it (with the gap beside it). */
+@keyframes tab-in { from { flex-grow: 0.001; min-width: 0; opacity: 0; padding-left: 0; padding-right: 0; margin-right: calc(0px - var(--tab-gap, 0px)); border-left-width: 0; border-right-width: 0; } }
+@keyframes tab-out { to { flex-grow: 0.001; min-width: 0; opacity: 0; padding-left: 0; padding-right: 0; margin-right: calc(0px - var(--tab-gap, 0px)); border-left-width: 0; border-right-width: 0; } }
 .tab-entering { animation: tab-in .16s cubic-bezier(.2,0,0,1); }
 .tab-closing { animation: tab-out .16s cubic-bezier(.2,0,0,1) forwards; pointer-events: none; overflow: hidden; white-space: nowrap; }
 .notes-drag-image { position: fixed; left: -1000px; top: -1000px; padding: 4px 10px; border-radius: 12px; background: var(--accent-fill); color: var(--c-button-on-text); font: 600 12px/1.4 system-ui, sans-serif; box-shadow: var(--shadow); white-space: nowrap; }
@@ -2582,12 +2582,10 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .code-viewer-body { flex: 1; min-height: 0; overflow: auto; margin: 8px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-soft); font-family: var(--mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .code-viewer-body.nowrap { white-space: pre; overflow-wrap: normal; }
 
-/* Conversation tabs (update28): fitted by web/tabfit.js; long titles narrow first, then the row scrolls. */
-.conv-tabs { display: flex; align-items: stretch; gap: 3px; padding: 2px 6px 4px; overflow-x: hidden; overflow-y: hidden; white-space: nowrap; flex: none; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
-.conv-tabs.scrolling { overflow-x: auto; }
-.conv-tab { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: none; padding: 3px 4px 3px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-soft); font-size: 12.5px; cursor: pointer; color: var(--muted); }
+/* Conversation tabs (update28). */
+.conv-tabs { display: flex; align-items: stretch; gap: 3px; padding: 2px 6px 4px; overflow-x: auto; overflow-y: hidden; white-space: nowrap; flex: none; --tab-gap: 3px; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
+.conv-tab { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-soft); font-size: 12.5px; cursor: pointer; color: var(--muted); }
 .conv-tab.active { background: var(--bg); color: var(--text); border-color: var(--border-strong); font-weight: 600; }
-.conv-tab.new { padding-right: 9px; font-style: italic; }
 .conv-tab-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-tab-close { flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; opacity: .7; }
 .conv-tab-close:hover { opacity: 1; background: var(--accent-soft); }
@@ -2730,7 +2728,7 @@ html.phone.vv-short .agent-panel > .draft { max-height: calc(100% - 80px); }
 .conv-head > .conv-tabs { flex: 1 1 auto; min-width: 0; border-bottom: 0; padding: 2px 0; outline: none; }
 .conv-head > .conv-tabs:focus-visible { box-shadow: 0 0 0 2px var(--accent) inset; border-radius: 6px; }
 .conv-head > .conv-new { flex: none; }
-.conv-tab { flex: none; overflow: hidden; }
+.conv-tab { overflow: hidden; }
 .conv-tab .run-dot { flex: none; }
 .conv-tab-pin { flex: none; display: inline-flex; color: var(--accent); }
 .conv-tab .conv-rename { min-width: 60px; flex: 1 1 auto; font: inherit; padding: 0 3px; }

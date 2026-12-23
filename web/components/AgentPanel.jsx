@@ -39,7 +39,6 @@ import { foldNotes, noteCounts } from '../chatfold.js';
 import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
-import { layoutTabs } from '../tabfit.js';
 import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
 import { railTurns } from '../chatrail.js';
 
@@ -779,9 +778,8 @@ function replyModel(msgs, k, chat) {
  * while no conversation is shown. A click shows one, × or a middle click
  * closes it (the conversation stays), a double-click or F2 renames it, a
  * right-click opens the conversation menu; a pin shows on a pinned one and
- * the running dot on a running one. The row fits its width
- * (web/tabfit.js): long titles narrow first, down to their shortest form,
- * before it scrolls; the shown tab scrolls into view. Wheel and trackpad
+ * the running dot on a running one. The tabs share the row's width equally
+ * (CSS) and it scrolls when they no longer fit; the shown tab scrolls into view. Wheel and trackpad
  * gestures, the arrow keys and the animations are the draft tabs'
  * (web/tabstrip.js).
  */
@@ -797,14 +795,6 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
   const selected = sessionId || 'new';
   const step = (dir) => stepConversationTab(dir, agent);
   useStripGestures(strip, step, [agent]);
-  useLayoutEffect(() => {
-    const el = strip.current;
-    if (!el) return undefined;
-    layoutTabs(el);
-    const ro = new ResizeObserver(() => layoutTabs(el));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [info, editing]);
   useEffect(() => { requestAnimationFrame(() => revealSelected(strip.current)); }, [selected, row.length]);
   const close = (id) => {
     if (id !== 'new') { closeConversationTab(agent, id); return; }

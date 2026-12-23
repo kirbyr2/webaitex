@@ -3984,6 +3984,91 @@ test('a first retry that succeeds is silent and logged once: no notice, one entr
   assert.deepEqual(page.errors, []);
 });
 
+// update37: the tabs of a strip share its width equally (CSS); titles and history don't matter.
+test('equal-width tabs: a draft typed and deleted, a rename and another agent change no width; every strip shares its room, scrolling only below the least width; quick opening and closing leaves nothing behind (update37)', { skip, timeout: 120000 }, async () => {
+  const dir = path.join(tmp, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const ids = ['w', 'A conversation with quite a long title'].map((name, k) => {
+    const id = `width-${k}-${Date.now().toString(36)}`;
+    fs.writeFileSync(path.join(dir, `${id}.jsonl`), `${JSON.stringify({ type: 'user', message: { role: 'user', content: name }, uuid: `${id}-u0`, parentUuid: null, sessionId: id, cwd: repo, timestamp: new Date().toISOString() })}\n`);
+    return id;
+  });
+  const page = await openPage(['notes.md']);
+  await showClaudePanel(page);
+  const panel = '.agent-panel[data-agent=claude]';
+  const still = () => page.waitFor(`!document.getAnimations().some((a) => /^tab-/.test(a.animationName || '')) && !document.querySelector('.tab-closing')`);
+  /** The tabs' widths of a strip, and by how much its content overflows it. */
+  const strip = (sel, tab) => page.eval(`(() => { const e = document.querySelector('${sel}'); return { w: [...e.querySelectorAll(':scope > ${tab}')].map((x) => x.getBoundingClientRect().width), over: e.scrollWidth - e.clientWidth, last: e.getBoundingClientRect().right - [...e.children].pop().getBoundingClientRect().right }; })()`);
+  const drafts = () => strip(`${panel} .draft-strip`, '.draft-tab');
+  const equal = (w, why) => assert.ok(Math.max(...w) - Math.min(...w) < 0.6, `${why}: ${w}`);
+  const n0 = (await drafts()).w.length;
+  // (An empty draft is used again by ＋: each gets some text.)
+  const write = async (text) => { await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`); await page.type(text); };
+  for (let i = 0; i < 2; i += 1) { await write(`draft ${i}`); await page.eval(`document.querySelector('${panel} .draft-plus').click()`); await page.waitFor(`document.querySelectorAll('${panel} .draft-strip > .draft-tab[data-draft-id]').length === ${n0 + i + 1}`, 5000); }
+  await still();
+  const empty = await drafts();
+  equal(empty.w, 'empty');
+  assert.ok(empty.last < 4, 'the tabs and + fill the strip');
+  // Typed, then deleted one by one through the hidden and the visible text.
+  await page.eval(`document.querySelector('${panel} textarea.general-input').focus()`);
+  await page.type('A long draft whose title runs far beyond its tab, words and words');
+  assert.deepEqual((await drafts()).w, empty.w);
+  for (let i = 0; i < 65; i += 1) { await page.key('Backspace', 'Backspace', 8); if (i % 8 === 0 || i > 50) assert.deepEqual((await drafts()).w, empty.w, `after ${i + 1} deleted`); }
+  // Conversations: a rename; another agent and back.
+  for (const id of ids) {
+    if (!await page.eval(`!!document.querySelector('${panel} [data-conv-tab=new][aria-selected=true]')`)) await page.click(`${panel} button[aria-label="Start a new conversation"]`);
+    await page.waitFor(`!!document.querySelector('${panel} .sessions-list [data-session=${q(id)}]')`);
+    await page.click(`${panel} .sessions-list [data-session=${q(id)}]`);
+    await page.waitFor(`!!document.querySelector('${panel} [data-conv-tab=${q(id)}][aria-selected=true]')`);
+  }
+  await still();
+  const convs = () => strip(`${panel} .conv-tabs`, '.conv-tab');
+  const before = await convs();
+  equal(before.w, 'conversations');
+  await page.click(`${panel} [data-conv-tab=${q(ids[0])}] .conv-tab-title`);
+  await page.waitFor(`!!document.querySelector('${panel} [data-conv-tab=${q(ids[0])}][aria-selected=true]')`);
+  await new Promise((r) => setTimeout(r, 300));
+  await page.eval(`document.querySelector('${panel} [data-conv-tab=${q(ids[0])}]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))`);
+  await page.waitFor(`!!document.querySelector('${panel} input.conv-rename, ${panel} .conv-tab input')`, 5000);
+  assert.deepEqual((await convs()).w, before.w, 'while renaming');
+  await page.type('Renamed to something far longer than it was before');
+  await page.key('Enter', 'Enter', 13);
+  await page.waitFor(`!document.querySelector('${panel} .conv-rename') && /Renamed/.test(document.querySelector('${panel} [data-conv-tab=${q(ids[0])}]').textContent)`);
+  assert.deepEqual((await convs()).w, before.w, 'renamed');
+  const draftsNow = (await drafts()).w;
+  await page.click('[data-activity=codex]');
+  await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=codex] .draft-strip')`);
+  await page.click('[data-activity=claude]');
+  await page.waitFor(`!!document.querySelector('${panel} .conv-tabs')`);
+  await still();
+  assert.deepEqual([(await convs()).w, (await drafts()).w], [before.w, draftsNow]);
+  // At, just above and just below the least width (100px a tab): it scrolls only below; back again, the same widths.
+  const count = draftsNow.length;
+  const setWidth = (px) => page.eval(`document.querySelector('${panel} .draft-strip').style.width = ${px == null ? "''" : `'${px}px'`}`);
+  const rest = await page.eval(`(() => { const e = document.querySelector('${panel} .draft-strip'); const cs = getComputedStyle(e); return parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + ${count} * parseFloat(cs.columnGap) + e.querySelector('.draft-plus-zone').getBoundingClientRect().width; })()`);
+  for (const [extra, w, over] of [[30, 100 + 30 / count, 0], [1, 100 + 1 / count, 0], [0, 100, 0], [-1, 100, 1], [-40, 100, 40], [0, 100, 0], [30, 100 + 30 / count, 0]]) {
+    await setWidth(rest + 100 * count + extra);
+    const s = await drafts();
+    equal(s.w, String(extra));
+    assert.ok(Math.abs(s.w[0] - w) < 0.1 && Math.abs(s.over - over) <= 1 && (over > 0) === (s.over > 0), `${extra}: ${JSON.stringify(s)}`);
+  }
+  await setWidth(null);
+  assert.deepEqual((await drafts()).w, draftsNow);
+  // Files: equal, 260px at most.
+  const files = () => strip('.tabbar', '.tab');
+  assert.ok((await files()).w.every((x) => x <= 260.5));
+  equal((await files()).w, 'files');
+  // Opened and closed in quick succession.
+  for (let i = 0; i < 4; i += 1) { await write('quick'); await page.eval(`document.querySelector('${panel} .draft-plus').click()`); }
+  assert.equal((await drafts()).w.length, count + 4);
+  for (let i = 0; i < 4; i += 1) { await page.eval(`document.querySelector('${panel} .draft-tab.active .draft-tab-close').click()`); await new Promise((r) => setTimeout(r, 30)); }
+  await still();
+  assert.deepEqual((await drafts()).w, draftsNow);
+  assert.equal(await page.eval(`[...document.querySelectorAll('.draft-tab, .conv-tab, .tabbar > .tab')].filter((x) => x.getAttribute('style')).length`), 0, 'no inline widths');
+  await setWidth(300 + rest); equal((await drafts()).w, 'after a resize'); await setWidth(null);
+  assert.deepEqual(page.errors, []);
+});
+
 test('Mod+T makes a draft tab and Mod+Shift+T reopens a closed one, wherever the focus is; closing a draft with content asks nothing and offers Reopen; an empty one is not kept (update30)', { skip }, async () => {
   const page = await openPage(['notes.md']);
   await showClaudePanel(page);

@@ -3,13 +3,11 @@
 // gap between the chat history and the composer; hovering the gap reveals it.
 // Tabs reorder by drag and close with × or a middle-click. Right-clicking a
 // tab selects it and opens the same menu as the Send dropdown.
-// The tabs fit the width like the conversation tabs (web/tabfit.js, update29):
-// long titles narrow first, down to their shortest form, before the strip scrolls.
+// The tabs share the strip's width equally, like the conversation tabs (CSS, update37).
 // While draft elements are dragged (web/draftdrag.js) a tab under the pointer
-// highlights at once and is selected after 150 ms; + and the empty space to
-// its right show a translucent preview tab.
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { layoutTabs } from '../tabfit.js';
+// highlights at once and is selected after 150 ms; + shows a translucent
+// preview tab.
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
@@ -73,16 +71,6 @@ export function DraftStrip({ onTabMenu }) {
   }, [multiNow]);
 
   useStripGestures(strip, stepDraftTab, []);
-  const fitKey = JSON.stringify([d.items.map((x) => x.title), !!gap, list.length]);
-  useLayoutEffect(() => {
-    const el = strip.current;
-    if (!el) return undefined;
-    const fit = () => layoutTabs(el, { tab: '.draft-tab[data-draft-id]', title: '.draft-tab-title' });
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [fitKey]);
   useEffect(() => { requestAnimationFrame(() => revealSelected(strip.current)); }, [d.selected, d.items.length]);
   useEffect(() => {
     const end = () => { setGap(null); draggingTab.current = null; };

@@ -65,7 +65,7 @@ test('every stylesheet color is a theme variable with a light and a dark value',
   const used = new Set([...read('web/styles.css').matchAll(/var\((--[\w-]+)/g), ...read('web/components/document-tools.css').matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]));
   const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
   // Set inline by the components at run time (sizes, cursors, a note's own color).
-  const RUNTIME = new Set(['--rect-cursor', '--total-scale-factor', '--note-color', '--tab-w', '--tabbar-h']);
+  const RUNTIME = new Set(['--rect-cursor', '--total-scale-factor', '--note-color', '--tabbar-h', '--vv-top', '--vv-pan', '--vv-h', '--stack']);
   assert.deepEqual([...used].filter((n) => !defined.has(n) && !RUNTIME.has(n)), []);
   // PDF and DjVu pages are inverted in dark mode; overlays are not.
   assert.match(css, /:root\[data-scheme="dark"\] \.pdf-canvas canvas[^{]*\{[^}]*invert\(1\) hue-rotate\(180deg\)/);
