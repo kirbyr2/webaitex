@@ -5,6 +5,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { Paper } from './papers.js';
 import { ReviewManager } from './review.js';
+import { DocModes } from './docmodes.js';
 import { LOCAL_DIR, ensureLocalDir, relPath, writeText } from './files.js';
 import { loadConfig, writeJsonAtomic } from './config.js';
 import { indexChanged } from './fileindex.js';
@@ -37,10 +38,11 @@ export class RepoContext extends EventEmitter {
     // The repository's own settings (update24): only what it sets; everything
     // else follows the global settings, read each time (ctx.settings).
     this.own = cleanRepoSettings(readStateFile(this.settingsFile, { localDir }) || {});
-    // What a paper reads: always the values in effect now.
+    // Each open document's build and review mode; the settings are their defaults.
+    this.modes = new DocModes(() => this.settings);
+    // What every paper reads: always the values in effect now.
     const ctx = this;
     this.liveSettings = {
-      get autoBuild() { return ctx.settings.autoBuild; },
       get texmfHome() { return ctx.settings.texmfHome; },
       get bibInputs() { return ctx.settings.bibInputs; },
     };
@@ -137,7 +139,13 @@ export class RepoContext extends EventEmitter {
       await this.paperInits.get(root);
       return this.papers.get(root);
     }
-    const p = new Paper(this.repo, root, this.liveSettings);
+    const { liveSettings, modes } = this;
+    const p = new Paper(this.repo, root, {
+      get autoBuild() { return modes.of(root).autoBuild; },
+      get reviewMode() { return modes.of(root).reviewMode; },
+      get texmfHome() { return liveSettings.texmfHome; },
+      get bibInputs() { return liveSettings.bibInputs; },
+    });
     if (this.agentBuilds.size) p.hold();
     this.papers.set(root, p);
     const init = p.init().catch(() => {});
@@ -187,18 +195,24 @@ export class RepoContext extends EventEmitter {
     return next;
   }
 
+  /** An open document's own build or review mode (update38): every page sees it, the settings stay. */
+  async setMode(root, patch) {
+    const p = await this.getPaper(root);
+    this.modes.set(root, patch);
+    p.autoBuildChanged();
+    p.emit('state');
+    return p;
+  }
+
   /**
-   * The settings in effect changed (its own, or global ones it follows): a
-   * paper starts or stops building automatically, and a different TeX tree
-   * rebuilds the open papers.
+   * The settings in effect changed (its own, or global ones it follows). An
+   * open document keeps its modes; the others follow the new default. A
+   * different TeX tree rebuilds the open papers.
    */
   settingsChanged(before) {
     const now = this.settings;
     if (before.autoBuild !== now.autoBuild) {
-      for (const p of this.papers.values()) {
-        if (!now.autoBuild) clearTimeout(p.timer);
-        else if (p.pending && !p.held) p.scheduleBuild(100);
-      }
+      for (const [root, p] of this.papers) if (!this.modes.isOpen(root)) p.autoBuildChanged();
     }
     if (before.texmfHome !== now.texmfHome || before.bibInputs !== now.bibInputs) {
       for (const p of this.papers.values()) if (fs.existsSync(p.mainAbs)) { p.forceNext = true; p.sourceChanged(p.mainAbs); }
@@ -218,6 +232,7 @@ export class RepoContext extends EventEmitter {
     this.dirWatchers = new Map();
     for (const t of this.agentBuilds.values()) clearTimeout(t);
     this.agentBuilds.clear();
+    this.modes.dispose();
     for (const p of this.papers.values()) p.dispose();
     this.texIndex.close();
   }

@@ -2075,4 +2075,7 @@ export default {
   "Denied automatically ({n})": "已自動拒絕（{n}）",
   "This link can’t be opened here: {p}": "無法在此開啟這個連結：{p}",
   "{p} does not exist": "{p} 不存在",
+  "Go to default settings": "前往預設設定",
+  "Only this document, on every device that has it open; the default is in Settings.": "僅用於此文件，在所有開啟它的裝置上生效；預設值在「設定」中。",
+  "Build now": "立即編譯",
 };

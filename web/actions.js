@@ -11,12 +11,12 @@ import { clearReturn } from './returnpos.js';
 import { rememberRootState, urlRepo } from './links.js';
 import { encodePath, parseDirectLink } from '../shared/links.js';
 import { api, live } from './api.js';
-import { getState, setState, updateIn } from './store.js';
+import { getState, setState, updateIn, subscribe } from './store.js';
 import { resetStateText } from './repostate.js';
 import { t, withLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
-import { newViewPrefs, newTabView, KEY_SET, settingsInUse } from './prefs.js';
+import { newViewPrefs, newTabView, KEY_SET } from './prefs.js';
 import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
@@ -1219,7 +1219,7 @@ export function openIndependentPreview(rel, { anchor = null, page = null, frac =
 // update at once, as before.
 export const BUILD_FAIL_TOAST_MS = 3000;
 const failToasts = new Map(); // root -> timer
-const buildComing = (status) => !!status && (status.state === 'building' || (!!status.pending && !!settingsInUse(getState()).autoBuild));
+const buildComing = (status) => !!status && (status.state === 'building' || (!!status.pending && !!status.autoBuild));
 function dropFailToast(root) { clearTimeout(failToasts.get(root)); failToasts.delete(root); }
 function failToastLater(root, errors) {
   dropFailToast(root);
@@ -1232,6 +1232,9 @@ function failToastLater(root, errors) {
 
 export function applyPaperStatus(root, status) {
   if (!status) return;
+  // An older status than the one shown (a slow answer after a live event).
+  const cur = (getState().paperStatus || {})[root];
+  if (cur && cur.stamp > status.stamp) return;
   updateIn('paperStatus', root, () => status);
   if (buildComing(status)) dropFailToast(root);
   // Notes whose code was edited since the PDF they were made on: once the
@@ -1257,6 +1260,30 @@ export async function refreshPaper(root) {
     updateIn('reviews', root, () => r.review);
   } catch { /* paper may be gone */ }
 }
+
+/** Switch this document's automatic builds or review mode, on every device that has it open; the settings stay (update38). */
+export async function setDocMode(root, patch) {
+  const s = getState();
+  const before = s.paperStatus[root];
+  if (before) updateIn('paperStatus', root, patch); // the switch moves at once
+  try {
+    const r = await api.post('/api/paper/mode', { repo: s.repo.path, root, ...patch });
+    applyPaperStatus(root, r.status);
+  } catch (e) {
+    if (before) updateIn('paperStatus', root, () => before);
+    errorToast(e);
+  }
+}
+
+// The server keeps those modes while any page has the document open: this page names its open ones.
+let docsKey = '';
+subscribe((s = getState()) => {
+  const roots = s.repo && !s.repo.directoryOnly ? [...new Set((s.tabs || []).filter((x) => x.type === 'paper' && !x.guest).map((x) => x.root))].sort() : [];
+  const key = `${s.repo ? s.repo.path : ''}\n${roots.join('\n')}`;
+  if (key === docsKey) return;
+  docsKey = key;
+  live.setDocs(s.repo ? s.repo.path : null, PAGE_ID, roots);
+});
 
 export async function buildPaper(root, { force = false } = {}) {
   const s = getState();

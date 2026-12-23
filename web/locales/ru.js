@@ -2074,4 +2074,7 @@ export default {
   "Denied automatically ({n})": "Запрещено автоматически ({n})",
   "This link can’t be opened here: {p}": "Эту ссылку нельзя открыть здесь: {p}",
   "{p} does not exist": "{p} не существует",
+  "Go to default settings": "К настройкам по умолчанию",
+  "Only this document, on every device that has it open; the default is in Settings.": "Только этот документ, на всех устройствах, где он открыт; значение по умолчанию — в настройках.",
+  "Build now": "Собрать сейчас",
 };

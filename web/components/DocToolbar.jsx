@@ -11,13 +11,14 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { copyLink, linkable, outsideTip, sharingAvailable } from '../links.js';
 import { openShareDialog } from './ShareDialog.jsx';
-import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins, openPageOutline, trimDefaultOf, discardReviewRounds } from '../actions.js';
+import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins, openPageOutline, trimDefaultOf, discardReviewRounds, setDocMode } from '../actions.js';
 import { trimCommand, trimKindOf, marginsWithDefault } from '../pdf/trim.js';
 import { viewerApis } from '../panes.js';
 import {
   IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconTrimNone, IconOutline,
 } from './icons.jsx';
-import { openContextMenu } from './ContextMenu.jsx';
+import { openContextMenu, SwitchRow } from './ContextMenu.jsx';
+import { openDefaultOf } from '../opensettings.js';
 import { placeMenu, visibleView } from '../menuplace.js';
 import { noteToolClicked } from './GestureTip.jsx';
 import { flushPendingSaves } from './TextFilePane.jsx';
@@ -80,13 +81,20 @@ export const MenuItem = ({ checked, onClick, children, disabled, role, checkSlot
  * menu stays open. Pick-one rows keep MenuItem's check mark.
  */
 export const MenuSwitch = ({ checked, onChange, children, disabled, ...rest }) => (
-  <label class={`menu-item menu-switch ${disabled ? 'disabled' : ''}`} data-action={rest['data-action']} title={rest.title}>
-    <span class="menu-switch-label">{children}</span>
-    <input type="checkbox" role="switch" checked={!!checked} aria-checked={!!checked} disabled={disabled}
-      onChange={() => onChange(!checked)}
-      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onChange(!checked); } }} />
-  </label>
+  <SwitchRow checked={checked} onChange={onChange} label={children} disabled={disabled} action={rest['data-action']} title={rest.title} />
 );
+
+/**
+ * A document's own mode (update38): its switch, and a link to the default it
+ * started from. A row of the Build menu, or of "…" when its button is there.
+ */
+const modeSwitch = (root, which, done = null) => {
+  const status = (getState().paperStatus || {})[root] || {};
+  const link = { label: t('Go to default settings'), action: `default-${which}`, onClick: () => { done?.(); openDefaultOf(which); } };
+  return which === 'autoBuild'
+    ? { switch: true, label: t('Automatic build'), action: 'auto-build', checked: !!status.autoBuild, title: t('Only this document, on every device that has it open; the default is in Settings.'), onChange: (on) => setDocMode(root, { autoBuild: on }), link }
+    : null;
+};
 
 export function Splitter({ onDrag }) {
   const start = (e) => {
@@ -283,8 +291,10 @@ function BuildButton({ tab, status }) {
   const building = status && status.state === 'building';
   const menu = (e) => {
     e.preventDefault();
-    openContextMenu(e.type === 'contextmenu' ? e : e.currentTarget.closest('.build-split'), [
-      { label: t('Force full rebuild'), title: t('Run latexmk -g for this paper, including its bibliography rules'), disabled: building, onClick: () => buildPaper(tab.root, { force: true }) },
+    openContextMenu(e.type === 'contextmenu' ? e : e.currentTarget.closest('.build-split'), () => [
+      modeSwitch(tab.root, 'autoBuild'),
+      { sep: true },
+      { label: t('Force full rebuild'), title: t('Run latexmk -g for this paper, including its bibliography rules'), disabled: ((getState().paperStatus || {})[tab.root] || {}).state === 'building', onClick: () => buildPaper(tab.root, { force: true }) },
       { label: t('View build log'), onClick: () => setState({ activity: 'diagnostics', showBuildLog: { root: tab.root, at: Date.now() } }) },
     ], { label: t('Build options') });
   };
@@ -301,7 +311,6 @@ function BuildButton({ tab, status }) {
  * source/preview/split.
  */
 export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, count = null }) {
-  const settings = useStore((s) => settingsInUse(s));
   const swapped = useStore((s) => splitSwapped(tab, s));
   const reader = useStore((s) => readerDefaults(s));
   const ref = useRef();
@@ -431,7 +440,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   );
   const buildState = isPaper && (
     <>
-      {status && status.pending && !settings.autoBuild && status.state !== 'building' && <span class="build-pending">{t('Build pending')}</span>}
+      {status && status.pending && !status.autoBuild && status.state !== 'building' && <span class="build-pending">{t('Build pending')}</span>}
       {status && status.state === 'building' && <span class="build-pending building"><span class="spinner" />{t('Building…')}</span>}
     </>
   );
@@ -465,6 +474,13 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
             {outlineItem}
             {trimItems}
             {(outlineItem || trimItems) && <div class="menu-sep" />}
+            {/* A phone's toolbar has no Build button: its commands and switch are here. */}
+            {isPaper && <>
+              <div class="menu-label">{t('Build')}</div>
+              <MenuItem role="menuitem" data-action="build" disabled={!!status && status.state === 'building'} onClick={() => { setMenu(false); buildPaper(tab.root); }}><IconPlay size={14} /> {t('Build now')}</MenuItem>
+              <SwitchRow {...modeSwitch(tab.root, 'autoBuild', () => setMenu(false))} />
+              <div class="menu-sep" />
+            </>}
             <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
           </Menu>
         </div>

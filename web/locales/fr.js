@@ -2075,4 +2075,7 @@ export default {
   "Denied automatically ({n})": "Refusé automatiquement ({n})",
   "This link can’t be opened here: {p}": "Impossible d’ouvrir ce lien ici : {p}",
   "{p} does not exist": "{p} n’existe pas",
+  "Go to default settings": "Aller aux réglages par défaut",
+  "Only this document, on every device that has it open; the default is in Settings.": "Ce document seulement, sur tous les appareils où il est ouvert ; la valeur par défaut est dans les Réglages.",
+  "Build now": "Compiler maintenant",
 };

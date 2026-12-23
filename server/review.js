@@ -294,7 +294,7 @@ export class ReviewManager extends EventEmitter {
       if (this.rounds.get(round.paper) !== round || round.status !== 'awaiting-build') { p.off('built', onBuilt); return; }
       if (!fresh(res)) {
         // A newer source change is waiting for its build.
-        if (res && res.ok && this.ctx.settings.autoBuild && p.state !== 'building') p.scheduleBuild(100);
+        if (res && res.ok && p.settings.autoBuild && p.state !== 'building') p.scheduleBuild(100);
         return;
       }
       p.off('built', onBuilt);
@@ -303,7 +303,7 @@ export class ReviewManager extends EventEmitter {
     p.on('built', onBuilt);
     if (p.state === 'building') return; // the running build will report
     if (fresh(p.lastResult)) { p.off('built', onBuilt); await this.captureAfter(round, p); return; }
-    if (this.ctx.settings.autoBuild) p.build();
+    if (p.settings.autoBuild) p.build();
     // Manual builds: the PDF shows "Build pending" until the user builds.
   }
 

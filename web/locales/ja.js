@@ -2075,4 +2075,7 @@ export default {
   "Denied automatically ({n})": "自動的に拒否（{n}）",
   "This link can’t be opened here: {p}": "このリンクはここでは開けません：{p}",
   "{p} does not exist": "{p} は存在しません",
+  "Go to default settings": "既定の設定へ",
+  "Only this document, on every device that has it open; the default is in Settings.": "この文書だけに、これを開いているすべてのデバイスで適用されます。既定値は「設定」にあります。",
+  "Build now": "今すぐビルド",
 };

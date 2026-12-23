@@ -373,6 +373,11 @@ function killBuild(p) {
   try { process.kill(-p.pid, 'SIGKILL'); } catch { try { p.kill('SIGKILL'); } catch { /* gone */ } }
 }
 
+// When a status was taken, always increasing (also over a restart): an answer
+// to a request can arrive after a newer event, and a page keeps the newer one.
+let lastStamp = 0;
+const nextStamp = () => { lastStamp = Math.max(lastStamp + 1, Date.now() * 1000); return lastStamp; };
+
 export class Paper extends EventEmitter {
   constructor(repo, root, settings) {
     super();
@@ -579,6 +584,12 @@ export class Paper extends EventEmitter {
     else this.emit('state');
   }
 
+  /** Automatic builds were switched on or off: build what waits, or stop waiting to. */
+  autoBuildChanged() {
+    if (!this.settings.autoBuild) clearTimeout(this.timer);
+    else if (this.pending && !this.held && this.state !== 'building') this.scheduleBuild(100);
+  }
+
   /** An agent's build started: stop building until release(). */
   hold() {
     if (this.held) return;
@@ -611,6 +622,7 @@ export class Paper extends EventEmitter {
   status() {
     return {
       root: this.root,
+      stamp: nextStamp(),
       state: this.state,
       pending: this.pending,
       held: this.held,
@@ -626,6 +638,8 @@ export class Paper extends EventEmitter {
       errors: this.lastResult ? this.lastResult.diagnostics.filter((d) => d.severity === 'error').length : 0,
       warnings: this.lastResult ? this.lastResult.diagnostics.filter((d) => d.severity === 'warning').length : 0,
       buildCount: this.buildCount,
+      autoBuild: !!this.settings.autoBuild,
+      reviewMode: this.settings.reviewMode || 'direct',
     };
   }
 

@@ -2075,4 +2075,7 @@ export default {
   "Denied automatically ({n})": "Automatisch abgelehnt ({n})",
   "This link can’t be opened here: {p}": "Dieser Link lässt sich hier nicht öffnen: {p}",
   "{p} does not exist": "{p} ist nicht vorhanden",
+  "Go to default settings": "Zu den Standardeinstellungen",
+  "Only this document, on every device that has it open; the default is in Settings.": "Nur dieses Dokument, auf jedem Gerät, auf dem es geöffnet ist; der Standard steht in den Einstellungen.",
+  "Build now": "Jetzt kompilieren",
 };

@@ -103,6 +103,8 @@ window.addEventListener('mousedown', (e) => { if (e.button === 1) middleGesture 
 window.addEventListener('mouseup', (e) => { if (e.button === 1 && middleGesture) { e.preventDefault(); middleGesture = false; } });
 
 live.on(handleLive);
+window.addEventListener('pagehide', () => live.leaving());
+window.addEventListener('pageshow', (e) => { if (e.persisted) live.sendDocs(); });
 live.on((msg) => {
   if (msg.type === 'notification') handleNotification(msg.event);
   if (msg.type === 'notifications') setState({ notifications: msg.view });

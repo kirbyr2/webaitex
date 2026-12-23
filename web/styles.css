@@ -644,6 +644,10 @@ code, pre { font-family: var(--mono); }
 .menu-item.menu-switch { justify-content: space-between; gap: 16px; cursor: pointer; user-select: none; }
 .menu-item.menu-switch.disabled { opacity: .45; cursor: default; }
 .menu-switch .menu-switch-label { min-width: 0; }
+/* A document's own mode: its switch, and beside it the link to the default in Settings. */
+.menu-switch-row { display: flex; align-items: center; gap: 4px; }
+.menu-switch-row > .menu-switch { flex: 1 1 auto; width: auto; min-width: 0; }
+.menu-switch-link { flex: none; border: 0; background: none; padding: 7px 10px 7px 4px; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; text-decoration: underline; }
 .popover.up { bottom: calc(100% + 6px); left: 0; }
 .popover.down { top: calc(100% + 4px); left: 0; right: 0; }
 .pop-title { font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 8px; display: flex; align-items: center; justify-content: space-between; }

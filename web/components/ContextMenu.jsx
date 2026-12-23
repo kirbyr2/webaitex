@@ -8,8 +8,10 @@ import { placeMenu, visibleView } from '../menuplace.js';
 /**
  * Open a menu at the pointer. items: [{ label, onClick, disabled, title, danger }
  * | { sep: true } | { heading } | { info, infoLabel, disabled } (a read-only row)
- * | { checkbox: true, checked, label, onClick, disabled, title } | { note }], or
- * a function returning them: the menu then follows the store while it is open.
+ * | { checkbox: true, checked, label, onClick, disabled, title } | { note }
+ * | { switch: true, checked, label, onChange(on), link: { label, onClick } } (stays
+ * open when switched, its link beside it)], or a function returning them: the
+ * menu then follows the store while it is open.
  */
 export function openContextMenu(at, items, { label = '', className = '', anchor = null } = {}) {
   const x = at.clientX ?? at.x ?? 0;
@@ -25,11 +27,29 @@ export function openContextMenu(at, items, { label = '', className = '', anchor 
 
 export function closeContextMenu() { if (getState().contextMenu) setState({ contextMenu: null }); }
 
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled])';
+
+/** An on/off row with a link beside it (update38: a document's own mode, and its default in Settings). */
+export function SwitchRow({ checked, label, onChange, action, title, disabled = false, link = null }) {
+  return (
+    <div class="menu-switch-row">
+      <label class={`menu-item menu-switch ${disabled ? 'disabled' : ''}`} data-action={action} title={title}>
+        <span class="menu-switch-label">{label}</span>
+        <input type="checkbox" role="switch" checked={!!checked} aria-checked={!!checked} disabled={disabled}
+          onChange={() => onChange(!checked)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onChange(!checked); } }} />
+      </label>
+      {link && <button type="button" class="link-btn menu-switch-link" data-action={link.action} onClick={(e) => { e.stopPropagation(); closeContextMenu(); link.onClick(); }}>{link.label}</button>}
+    </div>
+  );
+}
+
 export function ContextMenuHost() {
   const menu = useStore((s) => s.contextMenu);
   // A live menu re-renders with the conversations and tasks it shows.
   useStore((s) => (menu && typeof menu.items === 'function' ? s.chats : null));
   useStore((s) => (menu && typeof menu.items === 'function' ? s.tasks : null));
+  useStore((s) => (menu && typeof menu.items === 'function' ? s.paperStatus : null));
   const ref = useRef();
   const [pos, setPos] = useState(null);
   useLayoutEffect(() => {
@@ -49,7 +69,7 @@ export function ContextMenuHost() {
     window.addEventListener('resize', blur);
     return () => { clearTimeout(h); document.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', key, true); window.removeEventListener('blur', blur); window.removeEventListener('resize', blur); };
   }, [menu && menu.at]);
-  useEffect(() => { if (menu && ref.current) ref.current.querySelector('button:not([disabled])')?.focus({ preventScroll: true }); }, [menu && menu.at, pos]);
+  useEffect(() => { if (menu && ref.current) ref.current.querySelector(FOCUSABLE)?.focus({ preventScroll: true }); }, [menu && menu.at, pos]);
   if (!menu) return null;
   const items = (typeof menu.items === 'function' ? menu.items() : menu.items).filter(Boolean);
   return (
@@ -59,7 +79,7 @@ export function ContextMenuHost() {
       onKeyDown={(e) => {
         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
         e.preventDefault();
-        const list = [...ref.current.querySelectorAll('button:not([disabled])')];
+        const list = [...ref.current.querySelectorAll(FOCUSABLE)];
         const i = list.indexOf(document.activeElement);
         list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus();
       }}>
@@ -67,6 +87,7 @@ export function ContextMenuHost() {
         if (it.sep) return <div key={i} class="menu-sep" />;
         if (it.heading) return <div key={i} class="menu-label">{it.heading}</div>;
         if (it.note) return <div key={i} class="menu-note muted small" data-note={it.action || undefined}>{it.note}</div>;
+        if (it.switch) return <SwitchRow key={i} {...it} />;
         if (it.checkbox) {
           return (
             <button key={i} class="menu-item menu-checkbox" role="menuitemcheckbox" aria-checked={it.checked ? 'true' : 'false'} data-action={it.action || undefined} disabled={it.disabled} title={it.title || undefined}

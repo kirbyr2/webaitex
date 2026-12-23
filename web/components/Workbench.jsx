@@ -34,6 +34,7 @@ import { viewerApis, editorApis } from '../panes.js';
 import { agentName } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
+import { openSettingsAt } from '../opensettings.js';
 
 const ACTIVITY_MIME = 'application/x-webaitex-activity';
 
@@ -204,13 +205,6 @@ function ActivityBar({ onMoveStart }) {
       </div>}
     </div>
   );
-}
-
-/** Open Settings at a page (and scroll to a section). */
-export function openSettingsAt(page, anchor = null, { repoMode = false } = {}) {
-  const s = getState();
-  const repo = repoMode && s.repo && s.repo.path && !s.repo.directoryOnly ? s.repo.path : null;
-  setState({ activity: 'settings', settingsPage: page, settingsAnchor: anchor ? { id: anchor, at: Date.now() } : null, settingsRepoMode: repo ? { page, repo } : null });
 }
 
 function SidebarPanel() {

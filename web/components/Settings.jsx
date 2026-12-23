@@ -1152,6 +1152,7 @@ export function SettingsPanel() {
       const mark = anchor.path ? body.current.querySelector(`[data-setting-path="${anchor.path}"]`) : null;
       const el = mark ? mark.closest('.field, .check, section') || mark : anchor.id ? body.current.querySelector(`#${anchor.id}`) : null;
       if (el) { el.scrollIntoView({ block: anchor.path ? 'center' : 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); }
+      if (el && anchor.focus) el.querySelector('select, input, textarea')?.focus({ preventScroll: true });
     } else body.current.scrollTop = 0;
   }, [page, anchor && anchor.at]);
   let title = t('Settings');

@@ -1339,8 +1339,9 @@ route('POST', '/api/paper/open', async ({ body }) => {
   const repo = repoOf(body.repo);
   const root = await findRoot(repo, body.file);
   const ctx = getRepoContext(repo);
+  ctx.modes.open(root);
   const p = await ctx.getPaper(root);
-  if (ctx.settings.autoBuild && (p.pending || !p.pdfVersion()) && p.state !== 'building') p.scheduleBuild(50);
+  if (p.settings.autoBuild && (p.pending || !p.pdfVersion()) && p.state !== 'building') p.scheduleBuild(50);
   return { root, status: p.status(), review: ctx.review.get(root) };
 });
 // A PDF that is a paper's build output (its SyncTeX names the paper): that paper's root, else null.
@@ -1357,6 +1358,13 @@ route('POST', '/api/paper/build', async ({ body }) => {
   const { p } = await paperOf(body);
   if (body.force === true) p.forceNext = true; // latexmk -g: a full rebuild, bibliography included
   p.build();
+  return { status: p.status() };
+});
+// The document's own automatic builds or review mode, while it is open (docmodes.js).
+route('POST', '/api/paper/mode', async ({ body }) => {
+  const ctx = getRepoContext(repoOf(body.repo));
+  const patch = Object.fromEntries(['autoBuild', 'reviewMode'].filter((k) => k in body).map((k) => [k, body[k]]));
+  const p = await ctx.setMode(body.root, patch);
   return { status: p.status() };
 });
 // A damaged PDF (two writers at once): delete it and its SyncTeX, then build again.
@@ -1820,6 +1828,29 @@ function broadcastRepo(repo, msg) {
   for (const s of sockets) if (s.repo === repo && s.ws.readyState === 1) s.ws.send(data);
 }
 
+/**
+ * The documents a page has open (docmodes.js): it names them after connecting
+ * and whenever they change. Going to another repository closes them here.
+ */
+function openDocs(entry, repo, page, roots) {
+  let ctx = null;
+  if (repo && entry.repo) { try { const r = repoOf(repo); if (r === entry.repo) ctx = getRepoContext(r); } catch { /* not a repository */ } }
+  if (entry.docs && entry.docs.ctx !== ctx) { entry.docs.ctx.modes.page(entry.docs.page, []); entry.docs = null; }
+  if (!ctx || typeof page !== 'string' || !/^[\w-]{1,64}$/.test(page) || !Array.isArray(roots)) return;
+  entry.docs = { ctx, page };
+  ctx.modes.page(page, roots.filter((r) => typeof r === 'string').slice(0, 500), entry.sessionId);
+}
+
+/** Its connection ended: 1001 and 1000 are a page that was closed, left or reloaded, anything else a lost connection. */
+function pageGone(entry, code) {
+  if (!entry.docs) return;
+  const { ctx, page } = entry.docs;
+  entry.docs = null;
+  // Reconnected meanwhile (the same page on a new connection): still open.
+  if ([...sockets].some((s) => s.docs && s.docs.ctx === ctx && s.docs.page === page)) return;
+  ctx.modes.pageGone(page, { closed: code === 1001 || code === 1000 });
+}
+
 const wiredContexts = new WeakSet();
 function wireContext(ctx) {
   if (wiredContexts.has(ctx)) return;
@@ -2264,13 +2295,15 @@ export async function startServer({ host, port, local = false } = {}) {
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      const entry = { ws, sessionId: session.id, repo: null, held: null };
+      const entry = { ws, sessionId: session.id, repo: null, held: null, docs: null };
       sockets.add(entry);
       // The repository file index lives while a workbench has the repository open.
       const hold = (repo) => { if (entry.held === repo) return; if (entry.held) releaseIndex(entry.held); entry.held = repo; if (repo) holdIndex(repo); };
       ws.on('message', (data) => {
         let m; try { m = JSON.parse(String(data)); } catch { return; }
-        if (m.type === 'unsubscribe') { entry.repo = null; hold(null); }
+        if (m.type === 'unsubscribe') { entry.repo = null; hold(null); openDocs(entry, null, null, []); }
+        if (m.type === 'docs') openDocs(entry, m.repo, m.page, m.roots);
+        if (m.type === 'leaving') pageGone(entry, 1001); // its connection may stay for a while (kept for the Back button)
         // The time zone of the browser last used: notices show times in it (usage-limit holds).
         if (typeof m.timeZone === 'string' && m.timeZone.length < 64 && m.timeZone !== loadConfig().lastTimeZone) {
           try { new Intl.DateTimeFormat('en-US', { timeZone: m.timeZone }); saveConfig({ lastTimeZone: m.timeZone }); } catch { /* unknown zone */ }
@@ -2285,7 +2318,7 @@ export async function startServer({ host, port, local = false } = {}) {
         }
         if (m.type === 'ping') ws.send('{"type":"pong"}');
       });
-      ws.on('close', () => { sockets.delete(entry); hold(null); });
+      ws.on('close', (code) => { sockets.delete(entry); hold(null); pageGone(entry, code); });
     });
   });
 

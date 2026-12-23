@@ -147,6 +147,21 @@ export class Live {
     let timeZone;
     try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { timeZone = undefined; }
     if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ type: repo ? 'subscribe' : 'unsubscribe', repo, directoryOnly, timeZone }));
+    this.sendDocs();
+  }
+
+  /** The TeX documents this page has open (their roots), sent now and again on every new connection. */
+  setDocs(repo, page, roots) {
+    this.docs = { repo, page, roots };
+    this.sendDocs();
+  }
+
+  /** The page is being left or reloaded (pagehide). */
+  leaving() { if (this.ws && this.ws.readyState === 1) this.ws.send('{"type":"leaving"}'); }
+
+  sendDocs() {
+    const { docs } = this;
+    if (docs && docs.repo && docs.repo === this.repo && !this.directoryOnly && this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ type: 'docs', ...docs }));
   }
 
   /**
