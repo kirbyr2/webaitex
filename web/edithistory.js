@@ -104,6 +104,12 @@ export class Unsaved {
     this.last = kind && ranges ? { at: now, kind, from: goesOn ? Math.min(set.mapPos(l.from, -1), from) : from, to: goesOn ? Math.max(set.mapPos(l.to, 1), to) : to } : null;
   }
 
+  /** The last two steps, when together they change nothing. */
+  dropPair() {
+    const [a, b] = this.steps.slice(-2);
+    if (a && b && !a.sending && !b.sending && a.set.compose(b.set).empty) { this.steps.splice(-2); this.last = null; }
+  }
+
   /** What a save sends; the steps are kept until sent() or failed(). */
   take() {
     for (const s of this.steps) s.sending = true;
@@ -298,6 +304,7 @@ export function attachEditor(repo, path, view, { rev = null, onServerText = null
   e.editors.add(ed);
   if (!(e.unsaved && e.unsaved.dirty)) { e.doc = null; e.unsaved = null; }
   learn(e, meta);
+  handleOf.set(view, ed);
   return ed;
 }
 export function detachEditor(repo, path, ed) {
@@ -308,11 +315,21 @@ export function detachEditor(repo, path, ed) {
   if (unused(e)) release(e); else notify(e.key);
 }
 /** An editor's update (CodeEditor's listener): whether it was an edit of this page. */
+const handleOf = new WeakMap(); // EditorView → its handle
+const tookBack = Annotation.define();
+/** What is typed next is a step of its own (gestures.js). */
+export function stepBoundary(view) { const ed = handleOf.get(view); if (ed) ed.unsaved.last = null; }
+/** Text a gesture's key typed goes away again, with its step unless that was saved meanwhile. */
+export function takeBack(view, doc, selection) {
+  const ch = minimalChange(view.state.doc.toString(), doc);
+  view.dispatch({ ...(ch ? { changes: ch } : {}), selection, annotations: tookBack.of(true) });
+}
+
 export function editorChanged(repo, path, ed, u) {
   const e = entries.get(historyKey(repo, path));
   const server = u.transactions.some((tr) => tr.annotation(fromServer));
   const ev = u.transactions.map((tr) => tr.annotation(Transaction.userEvent)).find(Boolean) || null;
-  if (!server) ed.unsaved.add(u.changes, ev);
+  if (!server) { ed.unsaved.add(u.changes, ev); if (u.transactions.some((tr) => tr.annotation(tookBack))) ed.unsaved.dropPair(); }
   fileEdited(repo, path, u.changes, u.startState.doc, u.state.doc, ev);
   if (e) notify(e.key);
   return !server;

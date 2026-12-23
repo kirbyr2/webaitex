@@ -2108,4 +2108,6 @@ export default {
   "Automatic: phone mode on a phone’s screen, desktop mode on any other.": "自動: スマートフォンの画面ではスマートフォンモード、それ以外ではデスクトップモードです。",
   "Sending to {a}…": "{a} に送信中…",
   "Open document": "開いている文書",
+  "Automatically focus the Prompt": "入力欄に自動でフォーカスする",
+  "On a computer: typing while you read a document or the chat goes to the Prompt, and the Prompt has the focus again when a reply ends, if you had stayed there. Tab accepts a suggestion either way.": "パソコンの場合: 文書やチャットを読みながら入力すると、文字は入力欄に入ります。返信が終わると、入力欄から離れていなければフォーカスが戻ります。どちらの設定でも、Tab で提案を受け入れられます。",
 };

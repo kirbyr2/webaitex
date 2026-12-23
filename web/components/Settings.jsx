@@ -537,6 +537,10 @@ function UiPage() {
         <section>
           <h4>{t('General')}</h4>
           <div id="root-setting"><RootSetting settings={settings} info={info} /></div>
+          <div id="auto-focus-prompt" data-setting="autoFocusPrompt">
+            <Check checked={settings.autoFocusPrompt !== false} onChange={(v) => saveSettings({ autoFocusPrompt: v })}>{t('Automatically focus the Prompt')}</Check>
+            <p class="muted small">{t('On a computer: typing while you read a document or the chat goes to the Prompt, and the Prompt has the focus again when a reply ends, if you had stayed there. Tab accepts a suggestion either way.')}</p>
+          </div>
           <AvatarSetting />
         </section>
       </GlobalOnly>

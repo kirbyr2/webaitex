@@ -30,6 +30,7 @@ import { UpdateNoticesDialog, checkUpdateNotices } from './components/Updates.js
 import { PasskeyHandoffPage, PasskeyReminder, checkPasskeyReminder, openPasskeySettingsFromUrl } from './components/Passkeys.jsx';
 import { startDesktopMenu } from './desktopmenu.js';
 import { startDraftFieldMemory } from './sendtoagent.js';
+import { startTypeFocus } from './typefocus.js';
 import { followNoteSources } from './notes.js';
 import { OpenInAppPrompt, decideOpenInApp } from './components/OpenInApp.jsx';
 import { LocalRefusal, HttpWarning } from './components/Safety.jsx';
@@ -79,6 +80,7 @@ async function boot() {
 // Desktop apps: the menu bar shows this window's shortcuts and enabled items (also before sign-in).
 startDesktopMenu();
 startDraftFieldMemory();
+startTypeFocus();
 followNoteSources(); // Notes follow edits of the code they quote
 
 window.addEventListener('webaitex:origin-rejected', (e) => setState({ originRejected: e.detail }));

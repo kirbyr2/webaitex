@@ -14,7 +14,7 @@ import { isLoopbackHost } from './localmode.js';
 import { FIELD_CHECKS } from './reposettings.js';
 
 /** Settings that web Settings may change. */
-export const EDITABLE_SETTINGS = new Set(['httpWarning', 'activityIcons', 'swapPanels', 'swapSplit', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'trimDefault', 'uiLanguage', 'uiAppearance', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
+export const EDITABLE_SETTINGS = new Set(['autoFocusPrompt', 'httpWarning', 'activityIcons', 'swapPanels', 'swapSplit', 'fileBrowserRoot', 'autoBuild', 'reviewMode', 'trimDefault', 'uiLanguage', 'uiAppearance', 'texmfHome', 'bibInputs', 'texBinDir', 'sessionDays', 'theme', 'cookieSecure', 'host', 'port', 'trustProxy', 'agentDefaults',
   'predictNext', 'contextReminder', 'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings',
   'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar', 'agentAppearance']);
 
@@ -151,7 +151,7 @@ export async function checkSettings(body, { local = false, cli = false } = {}) {
   if ('activityIcons' in patch && patch.activityIcons !== null && !validActivityLayout(patch.activityIcons)) throw bad('Invalid activity icon layout');
   if ('swapPanels' in patch && typeof patch.swapPanels !== 'boolean') throw bad('Invalid panel position');
   if ('swapSplit' in patch && typeof patch.swapSplit !== 'boolean') throw bad('Invalid split order');
-  for (const k of ['autoBuild', 'trustProxy', 'httpWarning']) if (k in patch && typeof patch[k] !== 'boolean') throw bad(`${k} must be true or false`);
+  for (const k of ['autoBuild', 'trustProxy', 'httpWarning', 'autoFocusPrompt']) if (k in patch && typeof patch[k] !== 'boolean') throw bad(`${k} must be true or false`);
   if ('cookieSecure' in patch && ![true, false, 'auto'].includes(patch.cookieSecure)) throw bad('cookieSecure must be auto, true or false');
   if ('theme' in patch && !THEMES.includes(patch.theme)) throw bad(`theme must be one of: ${THEMES.join(', ')}`);
   if ('sessionDays' in patch && !(Number.isInteger(Number(patch.sessionDays)) && Number(patch.sessionDays) >= 1 && Number(patch.sessionDays) <= 3650)) throw bad('Session lifetime must be 1–3650 days');

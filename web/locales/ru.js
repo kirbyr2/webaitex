@@ -2107,4 +2107,6 @@ export default {
   "Automatic: phone mode on a phone’s screen, desktop mode on any other.": "Автоматически: режим телефона на экране телефона, режим компьютера на любом другом.",
   "Sending to {a}…": "Отправка: {a}…",
   "Open document": "Открытый документ",
+  "Automatically focus the Prompt": "Автоматически переводить фокус в поле ввода",
+  "On a computer: typing while you read a document or the chat goes to the Prompt, and the Prompt has the focus again when a reply ends, if you had stayed there. Tab accepts a suggestion either way.": "На компьютере: текст, набираемый во время чтения документа или чата, попадает в поле ввода, а по окончании ответа фокус возвращается в него, если вы его не покидали. Tab принимает подсказку в любом случае.",
 };

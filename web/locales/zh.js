@@ -2108,4 +2108,6 @@ export default {
   "Automatic: phone mode on a phone’s screen, desktop mode on any other.": "自动：手机屏幕使用手机模式，其他屏幕使用桌面模式。",
   "Sending to {a}…": "正在发送给 {a}…",
   "Open document": "打开的文档",
+  "Automatically focus the Prompt": "自动聚焦输入框",
+  "On a computer: typing while you read a document or the chat goes to the Prompt, and the Prompt has the focus again when a reply ends, if you had stayed there. Tab accepts a suggestion either way.": "在电脑上：阅读文档或聊天时直接键入，内容会进入输入框；回复结束时，如果您一直停留在输入框，焦点会回到那里。无论是否开启，Tab 都可以接受建议。",
 };

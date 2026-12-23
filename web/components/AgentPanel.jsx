@@ -34,6 +34,7 @@ import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, Ico
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
 import { can } from '../../shared/agentfeatures.js';
 import { registerPromptSend } from '../promptsend.js';
+import { registerPrompt, focusPromptAfterReply, isCatcher } from '../typefocus.js';
 import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';
 import { foldNotes, noteCounts } from '../chatfold.js';
 import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
@@ -984,21 +985,45 @@ export function AgentPanel({ agent }) {
   // While Claude Code works on a nonempty draft: Queue (Enter) and BTW (Cmd/Ctrl+Enter).
   const btwMode = sendState.btw;
 
-  const doSend = async (id = null) => {
+  const doSend = async (id = null, here = true) => {
     if (sending) return;
     setSending(true);
+    if (here) stayed.current = cKey;
     await sendDraft({ agent, tab, draftId: id });
     setSending(false);
   };
-  const onSend = () => {
+  const onSend = (from) => {
     // With nothing written, Send accepts the visible suggestion and submits it once.
     if (draftEmpty && convSuggestion) { dismissSuggestion(agent, sessionId); setPromptText(convSuggestion); }
-    doSend();
+    doSend(null, from !== 'note');
   };
   // Enter in a Note popup's question field submits this prompt box's draft (update24).
   const onSendRef = useRef(onSend);
   onSendRef.current = onSend;
-  useEffect(() => registerPromptSend(agent, () => onSendRef.current()), [agent]);
+  useEffect(() => registerPromptSend(agent, () => onSendRef.current('note')), [agent]);
+  // Typing while reading and Tab (typefocus.js).
+  const promptApi = useRef({});
+  Object.assign(promptApi.current, { accept: convSuggestion ? acceptSuggestion : null, text: () => getDraft().text || '', setText: (v) => setPromptText(v), draftId: () => activeDraftId() });
+  useEffect(() => registerPrompt(agent, promptApi.current), [agent]);
+  // The end of a reply: the Prompt has the focus again if the user stayed in the composer since sending.
+  const stayed = useRef(null); // the conversation sent to from here, until the user does something else
+  useEffect(() => {
+    const away = (e) => { if (!draftRef.current || !(e.target instanceof Node) || !(draftRef.current.contains(e.target) || isCatcher(e.target))) stayed.current = null; };
+    const reading = (e) => { if (!e.target.closest || !e.target.closest('.agent-panel')) stayed.current = null; };
+    window.addEventListener('pointerdown', away, true);
+    window.addEventListener('focusin', away, true);
+    window.addEventListener('wheel', reading, { capture: true, passive: true });
+    return () => { window.removeEventListener('pointerdown', away, true); window.removeEventListener('focusin', away, true); window.removeEventListener('wheel', reading, true); };
+  }, []);
+  const ran = useRef({ key: null, running: false });
+  useEffect(() => {
+    const was = ran.current;
+    ran.current = { key: cKey, running };
+    // (A new conversation gets its id during its first reply.)
+    if (was.key !== cKey && !(was.key === chatKey(agent, null) && was.running && stayed.current === was.key)) { stayed.current = null; return; }
+    if (was.key !== cKey) stayed.current = cKey;
+    if (was.running && !running && stayed.current === cKey) focusPromptAfterReply(agent);
+  }, [cKey, running]);
   const onBtw = () => {
     if (!btwMode || hasImage) return;
     const text = draftMessagePreview(activeDraftId()).text;

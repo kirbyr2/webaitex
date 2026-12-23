@@ -124,6 +124,17 @@ export async function launchBrowser(exe = findChrome()) {
       },
       /** Turn the phone, or another screen: the browser's own new size. */
       screen: (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true, screenWidth: width, screenHeight: height, screenOrientation: width > height ? { type: 'landscapePrimary', angle: 90 } : { type: 'portraitPrimary', angle: 0 } }),
+      /** An input method: its key, the text being composed so far in the focused field, then the chosen words. */
+      async compose(parts, text) {
+        await toFront();
+        for (const [i, p] of parts.entries()) {
+          await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Process', code: `Key${p.slice(-1).toUpperCase()}`, windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 });
+          await call('Input.imeSetComposition', { text: p, selectionStart: p.length, selectionEnd: p.length });
+          await call('Input.dispatchKeyEvent', { type: 'keyUp', key: p.slice(-1), code: `Key${p.slice(-1).toUpperCase()}`, windowsVirtualKeyCode: p.slice(-1).toUpperCase().charCodeAt(0) });
+          if (i === 0) await new Promise((r) => setTimeout(r, 60));
+        }
+        await call('Input.insertText', { text });
+      },
       /** Two fingers from the points a to the points b (each [x, y, x, y]). */
       async pinch(a, b, steps = 8) {
         const at = (k) => [0, 1].map((i) => ({ x: a[2 * i] + (b[2 * i] - a[2 * i]) * k, y: a[2 * i + 1] + (b[2 * i + 1] - a[2 * i + 1]) * k, id: i }));
@@ -216,6 +227,15 @@ export async function launchBrowser(exe = findChrome()) {
         await call('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, text, unmodifiedText: text, autoRepeat: repeat, modifiers });
       },
       async keyUp(key, code = key, keyCode = 0, { modifiers = 0 } = {}) { await toFront(); await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers }); },
+      /** Text as real key presses, one per character: the page's key handlers see them. */
+      async press(text) {
+        for (const c of text) {
+          const code = /[a-z]/i.test(c) ? `Key${c.toUpperCase()}` : c === ' ' ? 'Space' : /\d/.test(c) ? `Digit${c}` : '';
+          const n = code ? c.toUpperCase().charCodeAt(0) : 0; // (33, the character code of "!", is Page Up)
+          await page.keyDown(c, code, n, { text: c });
+          await page.keyUp(c, code, n);
+        }
+      },
       /** Type text into the focused element. */
       async type(text) { await toFront(); await call('Input.insertText', { text }); },
       /** A key press; modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift. */

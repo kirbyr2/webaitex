@@ -16,7 +16,7 @@
 // binding uses keep their ordinary behaviour.
 import { useEffect, useRef } from 'preact/hooks';
 import { EditorView } from '@codemirror/view';
-import { undo, isolateHistory } from '@codemirror/commands';
+import { stepBoundary, takeBack } from './edithistory.js';
 import { gestureBindings, gesturesEnabled, isMac } from './prefs.js';
 
 /** PDF links take no pointer events (the reader hit-tests them): is the pointer over one? */
@@ -77,8 +77,7 @@ function rememberField(target) {
   if (cm) {
     const view = EditorView.findFromDOM(cm);
     if (!view) return null;
-    // The spaces start a history event of their own, so one undo removes exactly them.
-    view.dispatch({ annotations: isolateHistory.of('full') });
+    stepBoundary(view); // the spaces are steps of their own, so taking them back removes exactly them
     return { kind: 'cm', view, doc: view.state.doc.toString(), sel: view.state.selection };
   }
   if (target.matches && target.matches('input, textarea') && typeof target.value === 'string') {
@@ -99,10 +98,7 @@ function restoreField(f) {
   }
   const { view } = f;
   if (!view.dom.isConnected || view.state.doc.toString() === f.doc) return;
-  undo(view);
-  if (view.state.doc.toString() !== f.doc) {
-    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: f.doc }, selection: f.sel, annotations: isolateHistory.of('full') });
-  } else view.dispatch({ selection: f.sel });
+  takeBack(view, f.doc, f.sel);
 }
 
 const winOf = (el) => (el && el.ownerDocument && el.ownerDocument.defaultView) || window;

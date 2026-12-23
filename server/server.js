@@ -678,7 +678,7 @@ route('PUT', '/api/settings', async ({ body }) => {
  * data (repositories, documents, conversations, drafts, shares).
  */
 const PREFERENCE_KEYS = ['theme', 'activityIcons', 'swapPanels', 'swapSplit', 'autoBuild', 'reviewMode', 'trimDefault', 'uiLanguage', 'uiAppearance', 'agentDefaults', 'predictNext', 'contextReminder',
-  'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings', 'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar'];
+  'readerDefaults', 'editorDefaults', 'gitignoreTemplate', 'latexmkrcTemplate', 'newTexDefaults', 'mdEncoding', 'gestures', 'keyBindings', 'reverseTrackpadTabs', 'reverseWheelTabs', 'userAvatar', 'autoFocusPrompt'];
 route('POST', '/api/settings/restore-defaults', async () => {
   const patch = {};
   for (const k of PREFERENCE_KEYS) if (k in DEFAULTS) patch[k] = structuredClone(DEFAULTS[k]);

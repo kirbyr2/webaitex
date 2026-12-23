@@ -2108,4 +2108,6 @@ export default {
   "Automatic: phone mode on a phone’s screen, desktop mode on any other.": "Automatique : mode téléphone sur l’écran d’un téléphone, mode ordinateur sur tout autre.",
   "Sending to {a}…": "Envoi à {a}…",
   "Open document": "Document ouvert",
+  "Automatically focus the Prompt": "Donner automatiquement le focus à la zone de saisie",
+  "On a computer: typing while you read a document or the chat goes to the Prompt, and the Prompt has the focus again when a reply ends, if you had stayed there. Tab accepts a suggestion either way.": "Sur un ordinateur : ce que vous tapez en lisant un document ou la discussion va dans la zone de saisie, et celle-ci reprend le focus à la fin d’une réponse si vous y étiez resté. Dans les deux cas, Tab accepte une suggestion.",
 };

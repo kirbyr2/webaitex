@@ -906,6 +906,9 @@ code, pre { font-family: var(--mono); }
 .text-pane { position: relative; }
 .undo-wait { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--bg) 55%, transparent); cursor: progress; }
 .undo-wait span { padding: 8px 14px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow); }
+/* Catches an input method's first key while a document is read (typefocus.js): over the Prompt, seen only while composing. */
+.type-catcher { position: fixed; z-index: 5; margin: 0; resize: none; overflow: hidden; outline: none; opacity: 0; pointer-events: none; }
+.type-catcher.on { opacity: 1; }
 .native-undo { position: fixed; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .tex-head { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--border); background: var(--bg-soft); flex: none; }
 .file-select { max-width: 100%; border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; background: var(--bg); font-family: var(--mono); font-size: 12.5px; }
