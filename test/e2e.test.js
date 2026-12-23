@@ -5590,6 +5590,42 @@ test('Antigravity, the third agent (update33): its panel sends through agy acp, 
   assert.deepEqual(page.errors, []);
 });
 
+/** Antigravity's panel on a new conversation, in `mode` (a stored permission mode; null: as it is). */
+const AGY = '.agent-panel[data-agent=antigravity]';
+async function agyPanel(page, mode = null) {
+  await fetch(`${base}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify({ activityIcons: AGENT_LAYOUT }) });
+  await page.waitFor(`!!document.querySelector('[data-activity=antigravity]')`);
+  if (!(await page.eval(`!!document.querySelector('${AGY}')`))) await page.click('[data-activity=antigravity]');
+  await page.waitFor(`!!document.querySelector('${AGY} textarea.general-input')`);
+  if (!(await page.eval(`!!document.querySelector('${AGY} .empty-chat')`))) await page.click(`${AGY} .conv-new`);
+  await page.waitFor(`!!document.querySelector('${AGY} .empty-chat')`);
+  if (!mode) return;
+  await page.click(`${AGY} .shield-btn`);
+  await page.waitFor(`!!document.querySelector('.perm-pop.agent-antigravity .perm-list')`);
+  await page.eval(`[...document.querySelectorAll('.perm-pop.agent-antigravity .perm-list button')].find((b) => b.textContent.includes(${q(mode)})).click()`);
+}
+async function agySend(page, text) {
+  await page.eval(`document.querySelector('${AGY} textarea.general-input').focus()`);
+  await page.type(text);
+  await page.click(`${AGY} [data-action=send]`);
+}
+
+test('reasoning and automatic answers fold (update37): one Reasoning (N) for the thoughts between tool calls, one line with the count and the mode for the answers; a click opens each', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  await agyPanel(page, 'Allow all');
+  await agySend(page, 'steps 4');
+  await page.waitFor(`/Antigravity reply to: steps 4/.test(document.querySelector('${AGY} .messages')?.textContent || '')`, 15000);
+  await idle(page);
+  const rows = (sel) => page.eval(`[...document.querySelectorAll('${AGY} ${sel}')].map((d) => [d.open, d.querySelector('summary').textContent, d.querySelectorAll('.md, .auto-note').length])`);
+  assert.deepEqual(await rows('details.reasoning'), [[false, 'Reasoning (5)', 5]]);
+  assert.deepEqual(await rows('details.auto-notes'), [[false, 'Allowed automatically (4) · Allow all (in sandbox)', 4]]);
+  await page.click(`${AGY} details.reasoning summary`);
+  assert.match(await page.eval(`document.querySelector('${AGY} details.reasoning').innerText`), /Thought number 1\.\s+Thought number 2\.\s+Thought number 3\./);
+  await page.click(`${AGY} details.auto-notes summary`);
+  assert.equal(await page.eval(`[...document.querySelectorAll('${AGY} .auto-notes .auto-note')].filter((n) => n.getClientRects().length && n.textContent === 'Allowed automatically: shell command · Allow all (in sandbox)').length`), 4);
+  assert.deepEqual(page.errors, []);
+});
+
 test('Russian in a narrow window (update33): a browser in ru-RU gets Russian; buttons, tabs and settings labels show their whole text', { skip }, async () => {
   const page = await openPage(['notes.md'], { languages: ['ru-RU', 'ru'], width: 900, height: 760 });
   await page.waitFor(`document.documentElement.lang === 'ru'`, 10000);

@@ -21,6 +21,7 @@ import { replyBase } from '../replynotes.jsx';
 import { effortLabel } from './AgentPanel.jsx';
 import { IconCopy, IconInfo, IconImage, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
 import { AGENT_NAMES, agentName, agentIcon } from '../agentnames.js';
+import { foldReasoning } from '../chatfold.js';
 import { AgentIcon, UploadedIcon, UserMark } from './AgentIcon.jsx';
 
 // Tiny identity marks: the user's avatar (upper right of their messages) and
@@ -177,6 +178,16 @@ function AgentImage({ agent, sessionId, cwd, item }) {
 
 /** Tool cards are shown only while their tool runs (Codex and Claude Code alike). */
 const visibleItem = (it) => it.kind !== 'tool' || it.status === 'running';
+
+/** Thinking between two visible parts of a reply: one collapsed row, its segments in order. */
+function Reasoning({ items }) {
+  return (
+    <details class="reasoning">
+      <summary>{items.length > 1 ? t('Reasoning ({n})', { n: items.length }) : t('Reasoning')}</summary>
+      {items.map((it, i) => <div key={it.id || i} class="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} />)}
+    </details>
+  );
+}
 
 /** Clicks on the controls inside rendered Markdown: code copy and wrap, table and formula copy. */
 function markdownControls(e) {
@@ -385,7 +396,8 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
         if (!floatBtn || floatBtn.hidden) hoverCopy(e); /* back after a key or scroll hid it, pointer still on the table */
       }}>
       <ReplyMark agent={agent} model={msg.model || model} />
-      {msg.items.map((it, i) => {
+      {foldReasoning(msg.items, visibleItem).map(({ item: it, reasoning }, i) => {
+        if (reasoning) return <Reasoning key={reasoning[0].id || i} items={reasoning} />;
         if (it.kind === 'assistant') {
           const base = it.streaming ? null : replyBase(agent, sessionId, { ...it, turnId: it.turnId || msg.turnId });
           return (
@@ -395,9 +407,7 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
           );
         }
         if (it.kind === 'image') return <AgentImage key={it.id || i} agent={agent} sessionId={sessionId} cwd={cwd} item={it} />;
-        if (!visibleItem(it)) return null;
         if (it.kind === 'tool') return <ToolItem key={it.id || i} item={it} />;
-        if (it.kind === 'reasoning') return <details key={it.id || i} class="reasoning"><summary>{t('Reasoning')}</summary><div class="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text) }} /></details>;
         if (it.kind === 'plan') return <div key={it.id || i} class="plan md" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text, mdOpts) }} />;
         if (it.kind === 'error') return <div key={it.id || i} class="msg-error">{it.text}</div>;
         if (it.kind === 'note') return <div key={it.id || i} class="msg-note-line">{it.text}</div>;

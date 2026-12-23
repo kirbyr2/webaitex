@@ -2070,4 +2070,7 @@ export default {
   "Warn about unencrypted HTTP connections": "对未加密的 HTTP 连接发出警告",
   "A banner when WebAiTeX is opened over plain HTTP at an address that isn’t the server’s computer. Turning it on again forgets the addresses where Don’t show again was chosen.": "当 WebAiTeX 通过明文 HTTP、在不是服务器所在计算机的地址上打开时显示横幅。重新开启会忘记所有选过“不再显示”的地址。",
   "Press, drag to a tool and release: choose it at once": "按住、拖到某个工具上再松开：直接选中它",
+  "Reasoning ({n})": "推理过程（{n}）",
+  "Allowed automatically ({n})": "已自动允许（{n}）",
+  "Denied automatically ({n})": "已自动拒绝（{n}）",
 };

@@ -2070,4 +2070,7 @@ export default {
   "Warn about unencrypted HTTP connections": "暗号化されていない HTTP 接続を警告する",
   "A banner when WebAiTeX is opened over plain HTTP at an address that isn’t the server’s computer. Turning it on again forgets the addresses where Don’t show again was chosen.": "サーバーのコンピューターではないアドレスで WebAiTeX が平文の HTTP で開かれたときにバナーを表示します。再びオンにすると、「今後表示しない」を選んだアドレスはすべて忘れられます。",
   "Press, drag to a tool and release: choose it at once": "押したままツールまでドラッグして離す：すぐに選択",
+  "Reasoning ({n})": "推論（{n}）",
+  "Allowed automatically ({n})": "自動的に許可（{n}）",
+  "Denied automatically ({n})": "自動的に拒否（{n}）",
 };

@@ -2070,4 +2070,7 @@ export default {
   "Warn about unencrypted HTTP connections": "Vor unverschlüsselten HTTP-Verbindungen warnen",
   "A banner when WebAiTeX is opened over plain HTTP at an address that isn’t the server’s computer. Turning it on again forgets the addresses where Don’t show again was chosen.": "Ein Banner, wenn WebAiTeX über einfaches HTTP unter einer Adresse geöffnet wird, die nicht der Computer des Servers ist. Wieder einschalten vergisst die Adressen, für die „Nicht mehr anzeigen“ gewählt wurde.",
   "Press, drag to a tool and release: choose it at once": "Drücken, auf ein Werkzeug ziehen und loslassen: sofort auswählen",
+  "Reasoning ({n})": "Denkprozess ({n})",
+  "Allowed automatically ({n})": "Automatisch erlaubt ({n})",
+  "Denied automatically ({n})": "Automatisch abgelehnt ({n})",
 };

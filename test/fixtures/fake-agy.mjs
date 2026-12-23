@@ -78,6 +78,16 @@ async function runTurn(l, firstText) {
     update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: ok ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: ok ? 'paper.tex' : 'Denied by the user' } }] });
     if (t.cancelled) return 'cancelled';
   }
+  // "steps <n>": n thoughts, each followed by a command outside the sandbox (asked in every mode).
+  const steps = /steps (\d+)/.exec(body);
+  for (let i = 1; steps && i <= Number(steps[1]) && !t.cancelled; i++) {
+    const call = { toolCallId: `step-${i}`, title: `$ step ${i}`, kind: 'execute', rawInput: { command: `step ${i}` } };
+    update(s, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: `Thought number ${i}.` } });
+    update(s, { sessionUpdate: 'tool_call', ...call, status: 'pending' });
+    const r = await ask('session/request_permission', { sessionId: s.id, toolCall: call, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+    const ok = r && r.outcome && r.outcome.optionId === 'allow';
+    update(s, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: ok ? 'completed' : 'failed' });
+  }
   const w = /write (\S+) ([^\n]+)/.exec(body);
   if (w) {
     if (/ask first/.test(body) && l.mode === 'default') await ask('session/request_permission', { sessionId: s.id, toolCall: { toolCallId: 'edit-1', title: `Edit ${w[1]}`, kind: 'edit' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });

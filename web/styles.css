@@ -968,6 +968,7 @@ code, pre { font-family: var(--mono); }
 .tool-body pre { margin: 0; padding: 6px 8px; font-size: 11.5px; max-height: 240px; overflow: auto; border-top: 1px solid var(--border); white-space: pre-wrap; }
 .tool-body pre.out { background: var(--bg-soft); }
 .reasoning summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.reasoning .md + .md { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
 .msg-error { color: var(--red); background: var(--red-soft); border-radius: 6px; padding: 6px 8px; font-size: 13px; white-space: pre-wrap; }
 .msg-note-line { color: var(--muted); font-size: 12.5px; }
 .running-line { color: var(--muted); font-size: 13px; }
@@ -1334,6 +1335,8 @@ code, pre { font-family: var(--mono); }
 .chat-perm-btn { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .perm-picker.card { margin-left: auto; }
 .auto-note.error { color: var(--red); }
+.auto-notes > summary { cursor: pointer; }
+.auto-notes > .auto-note { padding-left: 14px; }
 /* The empty conversation's settings, in the input's placeholder. */
 .input-hint { position: absolute; left: 0; right: 0; top: 0; z-index: 1; pointer-events: none; user-select: none; padding: 11px 13px 10px; display: flex; flex-direction: column; gap: 3px; font-size: 15px; line-height: 1.35; color: var(--muted); }
 .input-hint.hidden { visibility: hidden; }

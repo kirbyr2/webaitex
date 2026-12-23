@@ -34,6 +34,7 @@ import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../sh
 import { can } from '../../shared/agentfeatures.js';
 import { registerPromptSend } from '../promptsend.js';
 import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';
+import { foldNotes, noteCounts } from '../chatfold.js';
 import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
@@ -642,6 +643,18 @@ function AutoNote({ agent, note }) {
   return <div class={`msg-note-line auto-note ${note.decision}`} data-note={note.id}>{label}</div>;
 }
 
+/** Automatic answers in a row: one collapsed summary with the counts and the mode; a click shows each line. */
+function AutoNotes({ agent, notes }) {
+  const { allowed, denied } = noteCounts(notes);
+  const text = [allowed && t('Allowed automatically ({n})', { n: allowed }), denied && t('Denied automatically ({n})', { n: denied }), modeText(agent, notes[0].mode)].filter(Boolean).join(' · ');
+  return (
+    <details class="auto-notes">
+      <summary class="msg-note-line">{text}</summary>
+      {notes.map((n) => <AutoNote key={n.id} agent={agent} note={n} />)}
+    </details>
+  );
+}
+
 /**
  * The empty conversation's settings, shown in the input's placeholder below
  * its first line: the values this conversation will use, so they can be set
@@ -1134,7 +1147,8 @@ export function AgentPanel({ agent }) {
             <p class="muted small">{t('Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds one sentence to its instructions: compile checks go to its temporary directory.', { a: NATIVE_NAMES[agent] })}</p>
           </div>
         )}
-        {chat && interleaveNotes(msgs, chat.autoNotes).map(({ msg: m, note }) => {
+        {chat && foldNotes(interleaveNotes(msgs, chat.autoNotes)).map(({ msg: m, note, notes }) => {
+          if (notes) return <AutoNotes key={notes[0].id} agent={agent} notes={notes} />;
           if (note) return <AutoNote key={note.id} agent={agent} note={note} />;
           const k = msgs.indexOf(m);
           return m.role === 'user'

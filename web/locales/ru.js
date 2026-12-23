@@ -2069,4 +2069,7 @@ export default {
   "Warn about unencrypted HTTP connections": "Предупреждать о незашифрованных HTTP-соединениях",
   "A banner when WebAiTeX is opened over plain HTTP at an address that isn’t the server’s computer. Turning it on again forgets the addresses where Don’t show again was chosen.": "Баннер, когда WebAiTeX открыт по обычному HTTP по адресу, который не является компьютером сервера. Повторное включение забывает адреса, где было выбрано «Больше не показывать».",
   "Press, drag to a tool and release: choose it at once": "Нажмите, перетащите на инструмент и отпустите: выбрать сразу",
+  "Reasoning ({n})": "Рассуждения ({n})",
+  "Allowed automatically ({n})": "Разрешено автоматически ({n})",
+  "Denied automatically ({n})": "Запрещено автоматически ({n})",
 };
