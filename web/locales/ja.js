@@ -2073,4 +2073,6 @@ export default {
   "Reasoning ({n})": "推論（{n}）",
   "Allowed automatically ({n})": "自動的に許可（{n}）",
   "Denied automatically ({n})": "自動的に拒否（{n}）",
+  "This link can’t be opened here: {p}": "このリンクはここでは開けません：{p}",
+  "{p} does not exist": "{p} は存在しません",
 };

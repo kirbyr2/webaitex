@@ -8,6 +8,7 @@
 // the line. An open file reuses its tab and view. Back (mouse button 4) or the
 // reading-position shortcut returns to the chat message and its position.
 // Hovering shows an excerpt: the PDF region or rendered preview when possible.
+import { parseFileRef, repoRelative } from '../shared/fileref.js';
 import { api } from './api.js';
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
@@ -19,50 +20,7 @@ import { docVersion } from './doccache.js';
 import { decodeTexRef, texContext } from './texdisplay.js';
 import { selectFromLink } from './gestures.js';
 
-/** "dir/a.tex:12", "/abs/b.md#L5-L9", "c.html#intro", "x.pdf#page=11" → { path, line, anchor, page }. */
-export function parseFileRef(target) {
-  let s = String(target || '').trim();
-  try { s = decodeURI(s); } catch { /* keep */ }
-  if (!s || /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(mailto|javascript|data):/i.test(s)) return null;
-  let line = null;
-  let anchor = null;
-  let page = null;
-  const hash = s.indexOf('#');
-  if (hash >= 0) {
-    const h = s.slice(hash + 1);
-    s = s.slice(0, hash);
-    const m = /^L(\d+)(?:C\d+)?(?:-L?\d+)?$/i.exec(h);
-    const pg = /^page=(\d+)(?:&|$)/i.exec(h);
-    if (m) line = Number(m[1]); else if (pg && Number(pg[1]) > 0) page = Number(pg[1]); else if (h) anchor = h;
-  }
-  const lc = /:(\d+)(?::\d+)?(?:-\d+)?$/.exec(s);
-  if (lc && !line) { line = Number(lc[1]); s = s.slice(0, lc.index); }
-  if (!s) return null;
-  return { path: s, line, anchor, page };
-}
-
-const normalize = (p) => {
-  const out = [];
-  for (const seg of p.split('/')) {
-    if (!seg || seg === '.') continue;
-    if (seg === '..') { if (!out.length) return null; out.pop(); } else out.push(seg);
-  }
-  return out.join('/');
-};
-
-/** The repository-relative path, or null for a file outside the repository. */
-export function repoRelative(p, repoPath, cwd = repoPath) {
-  if (!repoPath) return null;
-  const root = repoPath.replace(/\/+$/, '');
-  let abs = p;
-  if (abs.startsWith('~/')) return null;
-  if (!abs.startsWith('/')) abs = `${(cwd || root).replace(/\/+$/, '')}/${abs}`;
-  const n = normalize(abs);
-  if (n == null) return null;
-  const full = `/${n}`;
-  if (full === root) return '.';
-  return full.startsWith(`${root}/`) ? full.slice(root.length + 1) : null;
-}
+export { parseFileRef, repoRelative };
 
 const kindOf = (rel) => {
   const l = rel.toLowerCase();
@@ -125,7 +83,8 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
   const ref = parseFileRef(anchorEl.dataset.fileRef);
   const s = getState();
   const fromTabId = s.activeTabId;
-  if (!ref || !s.repo) return;
+  if (!s.repo) return;
+  if (!ref) { toast(t('This link can’t be opened here: {p}', { p: anchorEl.dataset.fileRef }), 'error'); return; }
   const spot = chatSpot(anchorEl);
   const chatCwd = anchorEl.closest('[data-chat-cwd]')?.dataset.chatCwd || s.repo.path;
   const rel = repoRelative(ref.path, s.repo.path, chatCwd);
@@ -140,6 +99,11 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
   }
   const kind = kindOf(rel);
   const open = existingTab(rel);
+  // A file that isn't there says so instead of opening an empty tab.
+  if (!open) {
+    const there = await api.post('/api/repo/exists', { repo: s.repo.path, paths: [rel] }).catch(() => null);
+    if (there && there.exists && there.exists[rel] === false) { toast(t('{p} does not exist', { p: rel }), 'error'); return; }
+  }
   let tab = null;
   if (kind === 'tex') {
     if (open) {

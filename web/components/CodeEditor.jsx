@@ -488,9 +488,10 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
     apiRef.current = {
       view: () => view.current,
       focus: () => view.current && view.current.focus(),
+      /** Show a line; false while the editor isn't created yet. */
       gotoLine(line, col = 0, { flash = true, length = 0 } = {}) {
         const v = view.current;
-        if (!v) return;
+        if (!v) return false;
         const ln = v.state.doc.line(Math.min(Math.max(1, line), v.state.doc.lines));
         const from = Math.min(ln.from + Math.max(0, col), ln.to);
         v.dispatch({ selection: { anchor: from, head: Math.min(from + length, ln.to) }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });

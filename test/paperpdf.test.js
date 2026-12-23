@@ -59,9 +59,9 @@ test('plain PDFs: SyncTeX naming a paper with another output, no SyncTeX file, a
 });
 
 test('links: #page=N is a page (no longer an anchor); #L12 a line; other anchors stay', () => {
-  assert.deepEqual(parseFileRef('/abs/build/x.pdf#page=11'), { path: '/abs/build/x.pdf', line: null, anchor: null, page: 11 });
+  assert.deepEqual(parseFileRef('/abs/build/x.pdf#page=11'), { path: '/abs/build/x.pdf', line: null, endLine: null, anchor: null, page: 11 });
   assert.equal(parseFileRef('x.pdf#page=3&zoom=100').page, 3);
-  assert.deepEqual(parseFileRef('build/x.pdf:120'), { path: 'build/x.pdf', line: 120, anchor: null, page: null });
+  assert.deepEqual(parseFileRef('build/x.pdf:120'), { path: 'build/x.pdf', line: 120, endLine: null, anchor: null, page: null });
   assert.equal(parseFileRef('a.md#intro').anchor, 'intro');
   assert.equal(parseFileRef('a.md#intro').page, null);
   assert.equal(parseFileRef('a.tex#L5').line, 5);

@@ -2073,4 +2073,6 @@ export default {
   "Reasoning ({n})": "Raisonnement ({n})",
   "Allowed automatically ({n})": "Autorisé automatiquement ({n})",
   "Denied automatically ({n})": "Refusé automatiquement ({n})",
+  "This link can’t be opened here: {p}": "Impossible d’ouvrir ce lien ici : {p}",
+  "{p} does not exist": "{p} n’existe pas",
 };

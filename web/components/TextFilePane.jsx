@@ -168,8 +168,8 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
   const doReveal = () => {
     if (!reveal || !reveal.line || !editorApi.current || file.loading || file.path !== path) return false;
     if (reveal.file && reveal.file !== path) return false;
-    editorApi.current.gotoLine(reveal.line, reveal.column || 0, { flash: reveal.flash !== false, length: reveal.length || 0 });
-    return true;
+    // false: the editor isn't created yet (a file just loaded).
+    return editorApi.current.gotoLine(reveal.line, reveal.column || 0, { flash: reveal.flash !== false, length: reveal.length || 0 }) !== false;
   };
   useLayoutEffect(() => { shownInLayout.current = doReveal(); }, [reveal && reveal.at, file.loading, file.path]);
   useEffect(() => { if (!shownInLayout.current) doReveal(); shownInLayout.current = false; }, [reveal && reveal.at, file.loading, file.path]);

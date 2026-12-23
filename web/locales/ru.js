@@ -2072,4 +2072,6 @@ export default {
   "Reasoning ({n})": "Рассуждения ({n})",
   "Allowed automatically ({n})": "Разрешено автоматически ({n})",
   "Denied automatically ({n})": "Запрещено автоматически ({n})",
+  "This link can’t be opened here: {p}": "Эту ссылку нельзя открыть здесь: {p}",
+  "{p} does not exist": "{p} не существует",
 };

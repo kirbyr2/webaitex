@@ -5648,6 +5648,31 @@ test('images sent to Antigravity stay (update37): a history that leaves them out
   assert.deepEqual(page.errors, []);
 });
 
+test('Antigravity\'s file links open (update37): file:// addresses, relative and absolute paths, at the line, also after the conversation is read again; another host\'s, a file outside and a missing file say so', { skip }, async () => {
+  fs.mkdirSync(path.join(repo, 'code'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'code', 'long name.js'), Array.from({ length: 300 }, (_, i) => `const line${i + 1} = ${i + 1};`).join('\n'));
+  const page = await openPage(['notes.md']);
+  await agyPanel(page);
+  await agySend(page, `[uri.js](file://${repo}/code/long%20name.js#L140-L144) [rel](<code/long name.js:60>) [abs](<${repo}/code/long name.js#L230>) [host](file://elsewhere.example/a.js) [outside](file:///etc/hostname) [gone](file://${repo}/code/gone.js)`);
+  const reply = `${AGY} .msg.assistant a.file-ref`;
+  await page.waitFor(`document.querySelectorAll('${reply}').length === 6`, 15000);
+  await idle(page);
+  const link = (label) => page.eval(`[...document.querySelectorAll('${reply}')].find((a) => a.textContent === ${q(label)}).click()`);
+  const at = (n) => page.waitFor(`(() => { const s = [...document.querySelectorAll('.cm-scroller')].find((x) => x.getClientRects().length && x.textContent.includes('const line')); const r = s && s.getBoundingClientRect(); return !!r && [...document.querySelectorAll('.cm-line')].some((l) => { const b = l.getBoundingClientRect(); return l.textContent.startsWith('const line${n} ') && b.top >= r.top && b.bottom <= r.bottom; }); })()`, 8000);
+  await link('uri.js'); await at(140);
+  assert.match(await activeTitle(page), /long name\.js/);
+  await link('rel'); await at(60);
+  await page.goto(workbench());
+  await page.waitFor(`document.querySelectorAll('${reply}').length === 6`, 15000);
+  await link('abs'); await at(230);
+  const says = async (label, re) => { await link(label); await page.waitFor(`[...document.querySelectorAll('.toast')].some((x) => ${re}.test(x.textContent))`, 5000); };
+  await says('host', '/can’t be opened here: file:\\/\\/elsewhere/');
+  await says('outside', '/etc\\/hostname is not a file of this repository/');
+  await says('gone', '/code\\/gone\\.js does not exist/');
+  assert.equal((await tabTitles(page)).filter((x) => /hostname|elsewhere|gone/.test(x)).length, 0);
+  assert.deepEqual(page.errors, []);
+});
+
 test('Russian in a narrow window (update33): a browser in ru-RU gets Russian; buttons, tabs and settings labels show their whole text', { skip }, async () => {
   const page = await openPage(['notes.md'], { languages: ['ru-RU', 'ru'], width: 900, height: 760 });
   await page.waitFor(`document.documentElement.lang === 'ru'`, 10000);

@@ -2073,4 +2073,6 @@ export default {
   "Reasoning ({n})": "推理過程（{n}）",
   "Allowed automatically ({n})": "已自動允許（{n}）",
   "Denied automatically ({n})": "已自動拒絕（{n}）",
+  "This link can’t be opened here: {p}": "無法在此開啟這個連結：{p}",
+  "{p} does not exist": "{p} 不存在",
 };
