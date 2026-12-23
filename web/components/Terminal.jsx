@@ -7,6 +7,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { useStore } from '../store.js';
 import { t } from '../i18n.js';
+import { toast } from '../actions.js';
 import { IconRefresh } from './icons.jsx';
 import { terminalTheme, onSchemeChange } from '../colorscheme.js';
 
@@ -16,6 +17,8 @@ export function terminalCwd(s) {
   return s.browserPath || (s.terminalCommand && s.serverInfo && s.serverInfo.home) || null;
 }
 
+let lastCommand = 0; // the last command handed to a shell (terminalCommand.at)
+
 function Shell({ cwd, visible, onExit, command }) {
   const host = useRef();
   const term = useRef(null);
@@ -23,14 +26,14 @@ function Shell({ cwd, visible, onExit, command }) {
   const ws = useRef(null);
   const sendRef = useRef(null);
   const pendingCommand = useRef(null);
-  const ranAt = useRef(0);
   useEffect(() => {
-    if (!command || command.at === ranAt.current) return;
-    ranAt.current = command.at;
-    // run: false types the command at the prompt for the user to read and run with Enter.
-    const data = command.run === false ? command.text : `${command.text}\r`;
-    if (ws.current && ws.current.readyState === 1) sendRef.current({ type: 'input', data });
-    else pendingCommand.current = data;
+    // Each command once, also when the shell is replaced (another folder); an ended shell leaves it to the next.
+    if (!command || command.at === lastCommand || (ws.current && ws.current.readyState > 1)) return;
+    lastCommand = command.at;
+    // run: false types the command at the prompt for the user to read and run with Enter, unless a program runs there.
+    const m = command.run === false ? { type: 'type', text: command.text, id: command.at } : { type: 'input', data: `${command.text}\r` };
+    if (ws.current && ws.current.readyState === 1) sendRef.current(m);
+    else pendingCommand.current = m;
   }, [command && command.at]);
   useEffect(() => {
     // The theme's terminal colors (light or dark with the device), switched live.
@@ -54,13 +57,14 @@ function Shell({ cwd, visible, onExit, command }) {
     sendRef.current = send;
     sock.addEventListener('open', () => {
       // A command handed over before the shell connected (an agent sign-in, or an install command to type).
-      const data = pendingCommand.current;
-      if (data) { pendingCommand.current = null; setTimeout(() => send({ type: 'input', data }), 300); }
+      const m = pendingCommand.current;
+      if (m) { pendingCommand.current = null; setTimeout(() => send(m), 300); }
     });
     sock.onmessage = (e) => {
       if (typeof e.data !== 'string') { x.write(new Uint8Array(e.data)); return; }
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.type === 'exit') { x.write(`\r\n\x1b[2m[${t('Shell exited')}${m.code ? ` (${m.code})` : ''}]\x1b[0m\r\n`); onExit(); }
+      if (m.type === 'typed' && !m.ok) toast(t('A program is running in the Terminal, so nothing was typed. Click again once it ends.'), 'info', 8000);
       if (m.type === 'error') x.write(`\r\n\x1b[31m${m.message}\x1b[0m\r\n`);
     };
     sock.onclose = (e) => { if (e.code !== 1000) { x.write(`\r\n\x1b[2m[${t('Terminal disconnected')}]\x1b[0m\r\n`); onExit(); } };
@@ -85,6 +89,8 @@ export function TerminalPanel({ visible }) {
   const [exited, setExited] = useState(false);
   const [started, setStarted] = useState(null);
   useEffect(() => { if (visible && cwd && started !== cwd) { setStarted(cwd); setExited(false); } }, [visible, cwd]);
+  // A command for a shell that has ended starts a new one.
+  useEffect(() => { if (command && exited && command.at !== lastCommand) { setExited(false); setGeneration((g) => g + 1); } }, [command && command.at]);
   if (!started) return visible ? <div class="panel"><div class="panel-title">{t('Terminal')}</div><div class="panel-body pad muted">{t('Choose a folder or open a repository first.')}</div></div> : null;
   return (
     <div class="panel terminal-panel" hidden={!visible}>

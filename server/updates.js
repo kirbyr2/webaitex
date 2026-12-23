@@ -14,6 +14,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { loadConfig, CONFIG_DIR, writeJsonAtomic } from './config.js';
 import { compareVersions, CHECK_EVERY } from './latest.js';
+import { updateCommand } from './cliinstall.js';
 
 // WEBAITEX_NPM_REGISTRY: only for the tests (a local stand-in for the registry).
 const REGISTRY = (process.env.WEBAITEX_NPM_REGISTRY || 'https://registry.npmjs.org').replace(/\/$/, '');
@@ -22,9 +23,9 @@ const AGY_MANIFESTS = (process.env.WEBAITEX_AGY_MANIFESTS || 'https://antigravit
 /** This server's platform as Antigravity's manifests name it (darwin_arm64, linux_amd64, windows_amd64, …). */
 export const agyPlatform = (platform = process.platform, arch = process.arch) => `${platform === 'win32' ? 'windows' : platform}_${arch === 'x64' ? 'amd64' : arch}`;
 export const CLIS = {
-  codex: { name: 'Codex', pkg: '@openai/codex', path: () => loadConfig().codexPath || 'codex', command: 'npm install -g @openai/codex@latest' },
-  claude: { name: 'Claude Code', pkg: '@anthropic-ai/claude-code', path: () => loadConfig().claudePath || 'claude', command: 'claude update' },
-  antigravity: { name: 'Antigravity', manifest: () => `${AGY_MANIFESTS}/${agyPlatform()}.json`, path: () => loadConfig().antigravityPath || 'agy', command: 'agy update' },
+  codex: { name: 'Codex', pkg: '@openai/codex', path: () => loadConfig().codexPath || 'codex' },
+  claude: { name: 'Claude Code', pkg: '@anthropic-ai/claude-code', path: () => loadConfig().claudePath || 'claude', own: 'claude update' },
+  antigravity: { name: 'Antigravity', manifest: () => `${AGY_MANIFESTS}/${agyPlatform()}.json`, path: () => loadConfig().antigravityPath || 'agy', own: 'agy update' },
 };
 const FILE = path.join(CONFIG_DIR, 'updates.json');
 
@@ -81,9 +82,11 @@ export async function cliStatus(agent) {
   const s = load().cli[agent] || {};
   const latest = typeof s.latest === 'string' ? s.latest : null;
   const running = loaded[agent] || null;
+  const update = !!(installed && latest && compareVersions(installed, latest) < 0);
   return {
-    agent, name: CLIS[agent].name, installed, latest, running, checkedAt: s.checkedAt || null, command: CLIS[agent].command,
-    update: !!(installed && latest && compareVersions(installed, latest) < 0),
+    agent, name: CLIS[agent].name, installed, latest, running, checkedAt: s.checkedAt || null, update,
+    // How to update it, for the user to run (Settings types it into the Terminal).
+    ...(update ? { how: updateCommand(agent, CLIS[agent], { executable: CLIS[agent].path() }) } : {}),
     reload: !!(installed && running && installed !== running),
   };
 }
@@ -97,7 +100,7 @@ export async function pendingNotices({ version, latest }) {
   const st = await Promise.all(Object.keys(CLIS).map((a) => cliStatus(a)));
   for (const s of st) if (s.reload) out.push({ type: 'reload', agent: s.agent, name: s.name, installed: s.installed, running: s.running });
   if (latest && latest.newer) out.push({ type: 'webaitex', running: version, latest: latest.version, url: latest.url });
-  for (const s of st) if (s.update && !s.reload) out.push({ type: 'cli', agent: s.agent, name: s.name, installed: s.installed, latest: s.latest, command: s.command });
+  for (const s of st) if (s.update && !s.reload) out.push({ type: 'cli', agent: s.agent, name: s.name, installed: s.installed, latest: s.latest });
   return out;
 }
 

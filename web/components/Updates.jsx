@@ -1,119 +1,122 @@
-// Update checks (update28): the notices after a sign-in (WebAiTeX, the CLIs,
-// and Reload after a CLI update), "Check for updates now" in About Server,
-// in Settings → Agents and in the model list, and Reload of a CLI.
-import { useEffect, useState } from 'preact/hooks';
+// Updates (update28, update38): the notices after a sign-in, WebAiTeX's own
+// check (About Server) and the CLI version section of each agent's settings,
+// the one place where a CLI's update and Reload are.
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { desktop } from '../desktop.js';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
 import { setState, useStore, getState } from '../store.js';
-import { copyText, errorToast } from '../actions.js';
-import { IconRefresh, IconCopy } from './icons.jsx';
+import { errorToast } from '../actions.js';
+import { openSettingsAt } from '../opensettings.js';
+import { IconRefresh, IconTerminal } from './icons.jsx';
 
 const lang = () => (getState().settings && getState().settings.language) || 'en';
-export const updateGuideUrl = () => {
+const updateGuideUrl = () => {
   const l = ['en', 'zh', 'zh-Hant', 'ja', 'fr', 'de', 'ru'].includes(lang()) ? lang() : 'en';
   return `https://github.com/kirbyr2/webaitex/blob/main/docs/install/${l}.md#update`;
 };
 
 /** Reload a CLI: its processes restart (busy ones once idle), then its model list; the pickers follow. */
-export async function reloadCli(agent) {
+async function reloadCli(agent) {
   const r = await api.post('/api/agents/reload', { agent });
   setState({ caps: r.capabilities });
   return r;
 }
 
-/** One check, now (bypassing the 6-hour schedule): 'webaitex', 'codex', 'claude' or 'antigravity'. */
-export function useUpdateCheck(target) {
+/** WebAiTeX's own check, now (bypassing the 6-hour schedule), with its result beside it (About Server). */
+export function CheckForUpdatesButton() {
   const [st, setSt] = useState({ phase: 'idle' });
   const run = async () => {
     setSt({ phase: 'checking' });
     try {
-      const r = await api.post('/api/updates/check', { target });
-      if (!r.ok) setSt({ phase: r.error === 'not-installed' ? 'missing' : 'error', error: r.error, status: r.status || null });
-      else setSt({ phase: 'done', ...r });
-    } catch (e) { setSt({ phase: 'error', error: e.message }); }
+      const r = await api.post('/api/updates/check', { target: 'webaitex' });
+      setSt(r.ok ? { phase: 'done', latest: r.latest } : { phase: 'error' });
+    } catch { setSt({ phase: 'error' }); }
   };
-  return [st, run, setSt];
-}
-
-/**
- * An update command, shown at once under its version line (update29): a
- * monospace code block on a background of its own in both themes, with Copy
- * on its right.
- */
-export function UpdateCommand({ command }) {
+  const l = st.latest;
   return (
-    <div class="update-command" data-update-command>
-      <code>{command}</code>
-      <button class="btn icon tiny" data-action="copy-update-command" title={t('Copy')} aria-label={t('Copy')} onClick={() => copyText(command)}><IconCopy size={13} /></button>
-    </div>
-  );
-}
-
-/** The result in place: Up to date, the update available with its command, a Reload, or Retry on failure. */
-export function UpdateCheckResult({ target, st, retry, onChange }) {
-  const [reloading, setReloading] = useState(false);
-  if (st.phase === 'idle' || st.phase === 'checking') return null;
-  if (st.phase === 'error') return <span class="update-result bad small" data-update-result="error">{t('The check failed.')} <button class="linkish" onClick={retry}>{t('Retry')}</button></span>;
-  if (st.phase === 'missing') return <span class="update-result muted small" data-update-result="missing">{t('Not installed')}</span>;
-  if (target === 'webaitex') {
-    const l = st.latest;
-    if (l && l.newer) {
-      return (
+    <span class="update-check" data-update-check="webaitex">
+      <button class="btn small" data-action="check-updates" disabled={st.phase === 'checking'} onClick={run}>
+        <IconRefresh size={13} /> {st.phase === 'checking' ? t('Checking…') : t('Check for updates now')}
+      </button>
+      {st.phase === 'error' && <span class="update-result bad small" data-update-result="error">{t('The check failed.')} <button class="linkish" onClick={run}>{t('Retry')}</button></span>}
+      {st.phase === 'done' && (l && l.newer ? (
         <span class="update-result small" data-update-result="update">{t('A new version {v} is available.', { v: l.version })}{' '}
           <a href={l.url} target="_blank" rel="noopener noreferrer">{t('Release notes')}</a>{' · '}
           <a href={updateGuideUrl()} target="_blank" rel="noopener noreferrer">{t('Update guide')}</a>
         </span>
-      );
-    }
-    return <span class="update-result ok small" data-update-result="current">{t('Up to date')}</span>;
-  }
-  const s = st.status || {};
-  if (s.reload) {
-    return (
-      <span class="update-result small" data-update-result="reload">
-        {t('{name} has been updated. Reload it to refresh the model list.', { name: s.name })}{' '}
-        <button class="btn small primary" disabled={reloading} onClick={async () => {
-          setReloading(true);
-          try { const r = await reloadCli(target); onChange && onChange({ phase: 'done', ok: true, status: r.status }); } catch (e) { errorToast(e); } finally { setReloading(false); }
-        }}>{reloading ? t('Reloading…') : t('Reload')}</button>
-      </span>
-    );
-  }
-  if (s.update) {
-    return (
-      <span class="update-result small" data-update-result="update">
-        {t('{name} {latest} is available (installed: {installed}).', { name: s.name, latest: s.latest, installed: s.installed })}
-        {s.command && <UpdateCommand command={s.command} />}
-      </span>
-    );
-  }
-  return <span class="update-result ok small" data-update-result="current">{t('Up to date')}{s.installed ? ` (${s.installed})` : ''}</span>;
-}
-
-/** A "Check for updates now" button with its result beside it (About Server, Settings → Agents). */
-export function CheckForUpdatesButton({ target }) {
-  const [st, run, setSt] = useUpdateCheck(target);
-  return (
-    <span class="update-check" data-update-check={target}>
-      <button class="btn small" data-action="check-updates" disabled={st.phase === 'checking'} onClick={run}>
-        <IconRefresh size={13} /> {st.phase === 'checking' ? t('Checking…') : t('Check for updates now')}
-      </button>
-      <UpdateCheckResult target={target} st={st} retry={run} onChange={setSt} />
+      ) : <span class="update-result ok small" data-update-result="current">{t('Up to date')}</span>)}
     </span>
   );
 }
 
-/** The model list header's refresh icon: spins while checking; the result shows in the popover. */
-export function ModelListUpdateCheck({ agent }) {
-  const [st, run, setSt] = useUpdateCheck(agent);
+/** An agent's CLI version section: where its updates and reloads are (the notices and the model list link here). */
+export const openCliVersion = (agent) => openSettingsAt(`agent:${agent}`, 'cli-version');
+
+/**
+ * Settings → Agents → CLI version: the installed, running and latest versions;
+ * on computers the update command, typed into the Terminal for the user to
+ * run; Reload when the running processes are of another version than the
+ * installed one. Read again whenever the section or the page is returned to.
+ */
+export function CliVersion({ agent }) {
+  const phone = useStore((s) => !!s.mobile);
+  const [st, setSt] = useState(null); // the server's answer (updates.js cliStatus)
+  const [busy, setBusy] = useState(null); // 'check' | 'reload'
+  const [failed, setFailed] = useState(false);
+  const shown = useRef(agent);
+  shown.current = agent;
+  const take = (r) => { if (shown.current === agent && r && r.status) setSt(r.status); };
+  const read = () => api.get('/api/updates/cli', { agent }).then(take, () => {});
+  useEffect(() => {
+    setSt(null); setFailed(false);
+    read();
+    const again = () => { if (document.visibilityState === 'visible') read(); };
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => { window.removeEventListener('focus', again); document.removeEventListener('visibilitychange', again); };
+  }, [agent]);
+  const check = async () => {
+    setBusy('check'); setFailed(false);
+    try { const r = await api.post('/api/updates/check', { target: agent }); take(r); setFailed(!r.ok && r.error !== 'not-installed'); } catch { setFailed(true); } finally { setBusy(null); }
+  };
+  const reload = async () => {
+    setBusy('reload');
+    try { take(await reloadCli(agent)); } catch (e) { errorToast(e); } finally { setBusy(null); }
+  };
+  if (!st) return <div class="muted small">…</div>;
+  if (!st.installed) return <div class="muted small" data-cli-state="missing">{t('Not installed')}</div>;
+  const update = st.update && !phone;
+  const row = (label, v, key) => <div key={key}><span class="muted small">{label}</span> <code data-cli-version={key}>{v}</code></div>;
   return (
-    <>
-      <button class={`model-update-check${st.phase === 'checking' ? ' spinning' : ''}`} data-action="model-check-updates" title={t('Check for updates now')} aria-label={t('Check for updates now')} disabled={st.phase === 'checking'} onClick={run}>
-        <IconRefresh size={14} />
-      </button>
-      {st.phase !== 'idle' && st.phase !== 'checking' && <div class="model-update-result" data-model-update-result><UpdateCheckResult target={agent} st={st} retry={run} onChange={setSt} /></div>}
-    </>
+    <div class="cli-version" data-cli-state={st.reload ? 'reload' : update ? 'update' : 'current'}>
+      <div class="cli-versions">
+        {row(t('Installed'), st.installed, 'installed')}
+        {st.reload && row(t('Running'), st.running, 'running')}
+        {!phone && st.latest && row(t('Latest'), st.latest, 'latest')}
+      </div>
+      {st.reload && (
+        <div class="cli-reload">
+          <p class="small">{t('{name} was updated, but conversations still run the older version. Reload starts the installed one; a conversation that is working switches once it is idle.', { name: st.name })}</p>
+          <button class="btn small primary" data-action="reload-cli" disabled={!!busy} onClick={reload}>{busy === 'reload' ? t('Reloading…') : t('Reload')}</button>
+        </div>
+      )}
+      {update && (
+        <div class="cli-update">
+          <code class="cli-command" data-update-command>{st.how.command}</code>
+          {!st.how.method && <p class="muted small" data-update-unrecognized>{t('Installation method not recognized; adjust the command to how you installed it.')}</p>}
+          <p class="muted small">{t('The button types this command into the Terminal panel; it runs when you press Enter there.')}</p>
+        </div>
+      )}
+      {!phone && (
+        <div class="row-actions">
+          {update && <button class={`btn small ${st.reload ? '' : 'primary'}`} data-action="update-in-terminal" onClick={() => setState({ activity: 'terminal', terminalCommand: { text: st.how.command, run: false, at: Date.now() } })}><IconTerminal size={13} /> {t('Update in Terminal')}</button>}
+          <button class="btn small" data-action="check-updates" disabled={!!busy} onClick={check}><IconRefresh size={13} /> {busy === 'check' ? t('Checking…') : t('Check for updates now')}</button>
+          {failed ? <span class="update-result bad small" data-update-result="error">{t('The check failed.')}</span>
+            : !st.update && st.latest && !st.reload && <span class="update-result ok small" data-update-result="current">{t('Up to date')}</span>}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -126,15 +129,16 @@ export async function checkUpdateNotices() {
     if (d && d.serverUpdateShown && notices.some((n) => n.type === 'webaitex')) {
       try { if (await d.serverUpdateShown()) notices = notices.filter((n) => n.type !== 'webaitex'); } catch { /* keep it */ }
     }
+    // Phones have no terminal to update a CLI in: nothing about the CLIs there.
+    if (getState().mobile) notices = notices.filter((n) => n.type === 'webaitex');
     if (notices.length) setState({ updateNotices: notices });
     return notices.length > 0;
   } catch { return false; }
 }
 
-/** The notices in one dialog: Reload first, then WebAiTeX, then the CLIs; Remind me later defers to the next sign-in. */
+/** The notices in one dialog: a Reload first, then WebAiTeX, then the CLIs, which only link to their settings; Remind me later defers to the next sign-in. */
 export function UpdateNoticesDialog() {
   const notices = useStore((s) => s.updateNotices);
-  const [busy, setBusy] = useState(null);
   const [done, setDone] = useState({});
   useEffect(() => {
     if (!notices) return undefined;
@@ -152,14 +156,6 @@ export function UpdateNoticesDialog() {
         <div class="modal-title">{t('Updates')}</div>
         {notices.map((n, i) => (done[i] ? null : (
           <div class="update-notice" key={i} data-notice={n.type} data-agent={n.agent || null}>
-            {n.type === 'reload' && <>
-              <p>{t('{name} has been updated. Reload it to refresh the model list.', { name: n.name })}</p>
-              <p class="muted small">{t('Running: {a} · Installed: {b}', { a: n.running, b: n.installed })}</p>
-              <div class="row-actions">
-                <button class="btn small primary" disabled={busy === i} onClick={async () => { setBusy(i); try { await reloadCli(n.agent); later(i); } catch (e) { errorToast(e); } finally { setBusy(null); } }}>{busy === i ? t('Reloading…') : t('Reload')}</button>
-                <button class="btn small" onClick={() => later(i)}>{t('Remind me later')}</button>
-              </div>
-            </>}
             {n.type === 'webaitex' && <>
               <p>{t('WebAiTeX {v} is available.', { v: n.latest })}</p>
               <p class="muted small">{t('This server runs {v}.', { v: n.running })}</p>
@@ -169,10 +165,10 @@ export function UpdateNoticesDialog() {
                 <button class="btn small" onClick={() => later(i)}>{t('Remind me later')}</button>
               </div>
             </>}
-            {n.type === 'cli' && <>
-              <p>{t('{name} {latest} is available (installed: {installed}).', { name: n.name, latest: n.latest, installed: n.installed })}</p>
-              {n.command && <UpdateCommand command={n.command} />}
+            {n.agent && <>
+              <p>{n.type === 'reload' ? t('{name} was updated and needs a reload.', { name: n.name }) : t('{name} has an update.', { name: n.name })}</p>
               <div class="row-actions">
+                <button class="btn small primary" data-action="open-cli-version" onClick={() => { setState({ updateNotices: null }); openCliVersion(n.agent); }}>{t('Go to settings')}</button>
                 <button class="btn small" onClick={() => later(i)}>{t('Remind me later')}</button>
               </div>
             </>}

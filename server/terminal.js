@@ -2,7 +2,9 @@
 //
 // A small Python helper owns the pseudo-terminal, so no native Node addon is
 // needed. It relays bytes between its stdio and the PTY and applies window
-// size changes received on file descriptor 3 ("rows cols\n" per change).
+// size changes received on file descriptor 3 ("rows cols\n" per change); to
+// "front\n" there it answers 1 or 0 on descriptor 4: whether the shell itself
+// is in the foreground, not a program it runs.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +22,10 @@ def size(r, c):
     except OSError: pass
 size(rows, cols)
 buf = b''
+def at_prompt():
+    # The shell itself in the foreground: nothing it started holds the terminal.
+    try: return os.tcgetpgrp(fd) == pid
+    except OSError: return False
 inputs = [0, fd, 3]
 while True:
     try: ready, _, _ = select.select(inputs, [], [])
@@ -44,6 +50,9 @@ while True:
         buf += data
         while b'\n' in buf:
             line, buf = buf.split(b'\n', 1)
+            if line == b'front':
+                os.write(4, b'1' if at_prompt() else b'0')
+                continue
             try:
                 r, c = (int(x) for x in line.split())
                 size(r, c)
@@ -52,6 +61,7 @@ _, status = os.waitpid(pid, 0)
 sys.exit(os.waitstatus_to_exitcode(status) & 255)
 `;
 
+const STARTUP_MS = 5000;
 const terminals = new Set();
 const clampSize = (n, lo, hi, d) => (Number.isInteger(n) && n >= lo && n <= hi ? n : d);
 
@@ -76,7 +86,7 @@ export function attachTerminal(ws, { cwd, rows, cols, sessionId }) {
   const proc = spawn('python3', ['-c', HELPER, String(clampSize(rows, 2, 500, 24)), String(clampSize(cols, 2, 1000, 80)), shell], {
     cwd: dir,
     env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', PWD: dir, WEBAITEX_TERMINAL: '1' },
-    stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe', 'pipe', 'pipe'],
   });
   const entry = { ws, proc, sessionId };
   terminals.add(entry);
@@ -95,10 +105,24 @@ export function attachTerminal(ws, { cwd, rows, cols, sessionId }) {
     terminals.delete(entry);
     if (ws.readyState === 1) { ws.send(JSON.stringify({ type: 'exit', code })); ws.close(1000, 'Shell exited'); }
   });
+  // A command to type at the prompt, for the user to run with Enter: only while no program runs in the
+  // terminal. A shell that has just started gets a moment (its startup files run programs too).
+  const asked = [];
+  proc.stdio[4].on('data', (d) => { for (const c of String(d)) { const f = asked.shift(); if (f) f(c === '1'); } });
+  const atPrompt = () => new Promise((resolve) => { asked.push(resolve); proc.stdio[3].write('front\n'); });
+  const started = Date.now();
+  const typeAtPrompt = async (text, id) => {
+    let free = await atPrompt();
+    while (!free && Date.now() - started < STARTUP_MS && ws.readyState === 1) { await new Promise((r) => setTimeout(r, 150)); free = await atPrompt(); }
+    if (free) proc.stdin.write(text.replace(/[\r\n]+/g, ' '));
+    if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'typed', id, ok: free }));
+  };
+  for (const s of [proc.stdio[3], proc.stdio[4], proc.stdin]) s.on('error', () => { /* the shell ended */ });
   ws.on('message', (data, isBinary) => {
     if (isBinary) { proc.stdin.write(data); return; }
     let m; try { m = JSON.parse(String(data)); } catch { return; }
     if (m.type === 'input' && typeof m.data === 'string') proc.stdin.write(m.data);
+    else if (m.type === 'type' && typeof m.text === 'string') typeAtPrompt(m.text, m.id);
     else if (m.type === 'resize') proc.stdio[3].write(`${clampSize(m.rows, 2, 500, 24)} ${clampSize(m.cols, 2, 1000, 80)}\n`);
   });
   ws.on('close', close);

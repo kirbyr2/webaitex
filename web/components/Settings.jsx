@@ -22,7 +22,7 @@ import {
 } from '../prefs.js';
 import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
-import { CheckForUpdatesButton } from './Updates.jsx';
+import { CheckForUpdatesButton, CliVersion } from './Updates.jsx';
 import { RestartBackend } from './RestartBackend.jsx';
 import { confirmRisky, cliText, cliValue } from './risky.jsx';
 import { desktop } from '../desktop.js';
@@ -780,7 +780,7 @@ function AgentPage({ agent }) {
       <SignIn agent={agent} />
       <section id="cli-version" data-agent={agent}>
         <h4>{t('CLI version')}</h4>
-        <CheckForUpdatesButton target={agent} />
+        <CliVersion agent={agent} />
       </section>
       <AppearanceSetting agent={agent} settings={settings} />
       <section id="agent-defaults" data-agent={agent}>
@@ -1131,7 +1131,7 @@ function AboutPage() {
     <section class="about-page" data-about>
       <h4>WebAiTeX</h4>
       <div class="problem-path"><span class="muted small">{t('Server')}</span><code data-about-address>{address || '—'}</code></div>
-      <div class="problem-path"><span class="muted small">{t('Running version')}</span><code data-about-server>{info.version || '—'}</code> <CheckForUpdatesButton target="webaitex" /></div>
+      <div class="problem-path"><span class="muted small">{t('Running version')}</span><code data-about-server>{info.version || '—'}</code> <CheckForUpdatesButton /></div>
       {latest && (latest.newer ? (
         <div class="small" data-about-latest="new">{t('A new version {v} is available.', { v: latest.version })}{' '}
           <a href={latest.url} target="_blank" rel="noopener noreferrer">{t('Release notes')}</a>{' · '}

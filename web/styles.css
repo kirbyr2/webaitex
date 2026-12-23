@@ -2732,15 +2732,13 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .update-check { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .update-result.ok { color: var(--green); }
 .update-result.bad { color: var(--red); }
-/* An update command (update29): a code block of its own colour in both themes, Copy on its right. */
-.update-command { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0; padding: 6px 6px 6px 10px; border-radius: 6px; background: var(--bg-sunken); border: 1px solid var(--border-strong); }
-.update-command code { flex: 1 1 auto; min-width: 0; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; background: none; padding: 0; user-select: text; }
-.update-command .btn { flex: none; }
-.update-result .update-command { display: flex; }
-.model-update-check { margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; }
-.model-update-check:hover { background: var(--bg-sunken); color: var(--text); }
-.model-update-check.spinning svg { animation: spin 1s linear infinite; }
-.model-update-result { padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.cli-version { display: flex; flex-direction: column; gap: 8px; }
+.cli-version p { margin: 0; }
+.cli-versions { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.cli-update, .cli-reload { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.cli-command { align-self: stretch; padding: 6px 10px; border-radius: 6px; background: var(--bg-sunken); border: 1px solid var(--border-strong); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.cli-version-link { margin-left: auto; font-weight: normal; font-size: 12px; }
+html.phone .cli-reload .btn { min-height: 44px; padding: 0 16px; }
 .model-list-stale { padding: 6px 10px; }
 .modal.update-notices { max-width: 520px; }
 .update-notices .update-notice { padding: 10px 0; border-top: 1px solid var(--border); }
@@ -2750,7 +2748,6 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .home-screen ol { padding-left: 1.4em; display: grid; gap: 6px; }
 html.phone .home-screen .btn { min-height: 44px; padding: 0 16px; }
 .model-list-view .pop-title { flex-wrap: wrap; }
-.model-list-view .pop-title .model-update-result { flex-basis: 100%; font-weight: normal; color: var(--text); border-bottom: 0; padding: 4px 0 2px; }
 
 /* Long conversations (update28): the edges of the loaded window; offscreen messages are not rendered. */
 

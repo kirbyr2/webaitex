@@ -28,7 +28,7 @@ import { useReplyGestures, useChatToolClass, ReplyMarkers } from '../replynotes.
 import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
-import { ModelListUpdateCheck } from './Updates.jsx';
+import { openCliVersion } from './Updates.jsx';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack, IconPointer, IconTextCursor, IconRect } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
@@ -420,7 +420,7 @@ function ModelSelector({ agent, sessionId }) {
           </div>
         ) : (
           <div class="model-list-view">
-            <div class="pop-title"><button class="linkish" onClick={() => setList(false)}>‹ {t('Back')}</button><span>{t('Model')}</span><ModelListUpdateCheck agent={agent} /></div>
+            <div class="pop-title"><button class="linkish" onClick={() => setList(false)}>‹ {t('Back')}</button><span>{t('Model')}</span>{!getState().mobile && <button class="linkish cli-version-link" data-action="open-cli-version" onClick={() => { setOpen(false); openCliVersion(agent); }}>{t('CLI version')}</button>}</div>
             {c.error && r.models.length > 0 && (
               <div class="model-list-stale muted small" data-models-stale>{t('The model list could not be refreshed; this is the previous list.')} <button class="linkish" onClick={() => refreshModels(agent)}>{t('Retry')}</button></div>
             )}

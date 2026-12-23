@@ -305,6 +305,12 @@ route('GET', '/api/updates/notices', async ({ session }) => {
   if (!owed) return { notices: [] };
   return { notices: await updates.pendingNotices({ version: VERSION, latest: latestFor(VERSION) }) };
 });
+/** A CLI's versions: the installed one (read now), the running one and the latest known, with how to update it. */
+route('GET', '/api/updates/cli', async ({ url }) => {
+  const agent = q(url, 'agent');
+  if (!updates.CLIS[agent]) throw new HttpError(400, 'Unknown agent');
+  return { status: await updates.cliStatus(agent) };
+});
 /** Check for updates now: WebAiTeX (GitHub) or one CLI (its registry), bypassing the 6-hour schedule. */
 route('POST', '/api/updates/check', async ({ body }) => {
   const target = String((body && body.target) || '');
