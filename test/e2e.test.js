@@ -87,7 +87,7 @@ before(async () => {
   fs.mkdirSync(path.join(tmp, 'empty'));
   fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: FAKE, antigravityPath: FAKE_AGY, sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: tmp }));
   const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'webaitex.js'), 'serve', '--local', '--port', '0'], {
-    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_CONTEXT: contextFile, FAKE_AGY_DIR: path.join(tmp, 'agy') }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_CONTEXT: contextFile, FAKE_AGY_DIR: path.join(tmp, 'agy'), FAKE_AGY_IMAGES: 'drop' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   server = child;
   base = await new Promise((resolve, reject) => {
@@ -5623,6 +5623,28 @@ test('reasoning and automatic answers fold (update37): one Reasoning (N) for the
   assert.match(await page.eval(`document.querySelector('${AGY} details.reasoning').innerText`), /Thought number 1\.\s+Thought number 2\.\s+Thought number 3\./);
   await page.click(`${AGY} details.auto-notes summary`);
   assert.equal(await page.eval(`[...document.querySelectorAll('${AGY} .auto-notes .auto-note')].filter((n) => n.getClientRects().length && n.textContent === 'Allowed automatically: shell command · Allow all (in sandbox)').length`), 4);
+  assert.deepEqual(page.errors, []);
+});
+
+test('images sent to Antigravity stay (update37): a history that leaves them out shows each on its own message after a reload, also a message of an image alone; a click opens it large', { skip }, async () => {
+  const page = await openPage(['notes.md']);
+  await agyPanel(page);
+  const send = async (words, reply) => {
+    await pasteImage(page);
+    await page.waitFor(`!!document.querySelector('${AGY} .draft .attach-chip')`);
+    if (words) { await page.eval(`document.querySelector('${AGY} textarea.general-input').focus()`); await page.type(words); }
+    await page.click(`${AGY} [data-action=send]`);
+    await page.waitFor(`document.querySelectorAll('${AGY} .msg.assistant .reply-tools').length === ${reply}`, 15000);
+    await idle(page);
+  };
+  await send('', 1);
+  await send('with words', 2);
+  await page.goto(workbench());
+  await page.waitFor(`document.querySelectorAll('${AGY} .msg.user').length === 2`, 15000);
+  const imgs = `[...document.querySelectorAll('${AGY} .msg')].map((m) => m.classList.contains('user') ? [m.classList.contains('image-only'), [...m.querySelectorAll('.msg-images img')].map((i) => i.naturalWidth)] : 'reply')`;
+  await page.waitFor(`JSON.stringify(${imgs}) === ${q(JSON.stringify([[true, [8]], 'reply', [false, [8]], 'reply']))}`, 10000);
+  await page.click(`${AGY} .msg.user.image-only .msg-images img`);
+  await page.waitFor(`!!document.querySelector('.lightbox img')`);
   assert.deepEqual(page.errors, []);
 });
 

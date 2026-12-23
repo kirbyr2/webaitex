@@ -36,6 +36,7 @@ import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './searc
 import { agents, AGENTS } from './agents/index.js';
 import { NATIVE_NAMES } from '../shared/agentnames.js';
 import { historyStamp as antigravityStamp } from './agents/antigravity.js';
+import { copyFile as agyImageCopy } from './agents/agysent.js';
 import { sandboxStatus, removeSessionTempDirsSync, sweepOrphanTempDirs } from './sandbox.js';
 import { attachTerminal, closeTerminals, terminalDirectory } from './terminal.js';
 import { temDir, alignRows } from './review.js';
@@ -1590,7 +1591,14 @@ route('GET', '/api/agents/session', async ({ url }) => {
   return { ...rest, ...sl, ...rail, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
 });
 // An image of a batch, on demand (cached by the browser).
-route('GET', '/api/agents/session/image', async ({ url, res }) => {
+route('GET', '/api/agents/session/image', async ({ url, req, res }) => {
+  if (q(url, 'copy')) {
+    // WebAiTeX's own copy of an image sent to Antigravity (agysent.js).
+    const c = agyImageCopy(q(url, 'copy'));
+    if (!c) throw new HttpError(404, 'The image is no longer in this conversation');
+    await streamFile(req, res, c.file, { contentType: c.mime });
+    return undefined;
+  }
   const full = await conversation(q(url, 'agent'), q(url, 'id'));
   const m = (full.messages || [])[Number(q(url, 'seq'))];
   const img = m && convpage.imageAt(m, q(url, 'path'));

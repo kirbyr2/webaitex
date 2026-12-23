@@ -23,6 +23,7 @@ import { loadConfig, CONFIG_DIR, writeJsonAtomic } from '../config.js';
 import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { FULL_ACCESS, autoDecision, nativeValue } from '../../shared/permission-modes.js';
 import { COMPILE_INSTRUCTION } from './instructions.js';
+import { recordSent, noteSent, mergeSent, REPLY_CHARS } from './agysent.js';
 import { isBuildCommand } from '../agentbuild.js';
 
 export function cli() { return loadConfig().antigravityPath || 'agy'; }
@@ -235,6 +236,14 @@ const commandOf = (tc) => {
   return c ? (Array.isArray(c) ? c.join(' ') : String(c)) : '';
 };
 
+/** An image of a user message: its data, or (some histories) only the file it is kept in. */
+function imagePart(c) {
+  const mime = c.mimeType || (c.type === 'image' ? 'image/png' : null);
+  if (c.type === 'image') return { type: 'image', mime, ...(c.data ? { data: c.data } : { uri: c.uri || null, name: c.uri ? path.basename(c.uri) : undefined }) };
+  if (c.type === 'resource_link' && (/^image\//.test(mime || '') || /\.(?:png|jpe?g|gif|webp)$/i.test(c.uri || ''))) return { type: 'image', mime: mime || 'image/png', uri: c.uri, name: c.name || path.basename(c.uri || '') };
+  return null;
+}
+
 const stripInstruction = (s) => (s.startsWith(COMPILE_INSTRUCTION) ? s.slice(COMPILE_INSTRUCTION.length).replace(/^\s+/, '') : s);
 
 /**
@@ -244,9 +253,11 @@ const stripInstruction = (s) => (s.startsWith(COMPILE_INSTRUCTION) ? s.slice(COM
 export class Transcript {
   constructor() { this.messages = []; this.tools = new Map(); this.open = null; this.n = 0; }
 
-  user() {
+  /** The user message being replayed; mid: the chunk's messageId, where the CLI sends one. */
+  user(mid = null) {
     const last = this.messages[this.messages.length - 1];
-    if (last && last.role === 'user' && this.open === 'user') return last;
+    if (last && last.role === 'user' && this.open === 'user' && (!mid || !this.userMid || mid === this.userMid)) return last;
+    this.userMid = mid;
     const m = { id: `agy-u${this.n++}`, role: 'user', parts: [], text: '' };
     this.messages.push(m);
     this.open = 'user';
@@ -265,9 +276,10 @@ export class Transcript {
     if (!u) return;
     switch (u.sessionUpdate) {
       case 'user_message_chunk': {
-        const m = this.user();
+        const m = this.user(u.messageId || null);
         const c = u.content || {};
-        if (c.type === 'image' && c.data) m.parts.push({ type: 'image', mime: c.mimeType || 'image/png', data: c.data });
+        const image = imagePart(c);
+        if (image) m.parts.push(image);
         else {
           const s = textOf(c);
           const last = m.parts[m.parts.length - 1];
@@ -286,7 +298,7 @@ export class Transcript {
         if (c.type === 'image' && c.data) { m.items.push({ id: `agy-i${this.n++}`, kind: 'image', mime: c.mimeType || 'image/png', data: c.data }); this.open = null; break; }
         const last = m.items[m.items.length - 1];
         if (last && last.kind === kind && this.open === kind) last.text += textOf(c);
-        else { m.items.push({ id: `agy-t${this.n++}`, kind, text: textOf(c) }); this.open = kind; }
+        else { m.items.push({ id: `agy-t${this.n++}`, kind, text: textOf(c), ...(u.messageId ? { mid: u.messageId } : {}) }); this.open = kind; }
         break;
       }
       case 'tool_call':
@@ -437,7 +449,7 @@ class AcpShared {
         await c.request('session/load', { sessionId: id, cwd: dir, mcpServers: [] }, { timeoutMs: 120_000 });
         if (c.can('close')) await c.request('session/close', { sessionId: id }, { timeoutMs: 5000 }).catch(() => {});
       }, (p) => { if (p.sessionId === id) transcript.add(p.update); });
-      return { messages: transcript.result(), cwd: dir, goal: null };
+      return { messages: mergeSent(id, transcript.result()), cwd: dir, goal: null };
     })();
     this.reading.set(id, run);
     try { return await run; } finally { this.reading.delete(id); }
@@ -683,6 +695,8 @@ export class AntigravitySession extends EventEmitter {
     this.emitPermState();
     const first = !!this.fresh;
     this.fresh = false;
+    this.sent = recordSent(this.sessionId, parts);
+    this.replyAt = null;
     this.prompt(c, this.input(parts, first));
     return { agent: 'antigravity', cwd: this.repo, sessionId: this.sessionId, model: this.settings.model || '(native default)', effort: this.settings.effort || '(native default)', permissionMode: this.settings.permissionMode || '(native default)', rpc: { method: 'session/prompt', launch: ['acp', ...(LAUNCH[this.settings.permissionMode] || [])] } };
   }
@@ -718,6 +732,9 @@ export class AntigravitySession extends EventEmitter {
     this.running = false;
     this.prompts = 0;
     this.stopRequested = false;
+    // Refused before any reply: Antigravity doesn't keep the message.
+    if (this.sent && !this.replyAt && status === 'failed' && !this.turnWork) noteSent(this.sessionId, this.sent, { dropped: true });
+    this.sent = null;
     changed(this.sessionId);
     this.emit('event', { type: 'turn_completed', status, error, didWork: !!this.turnWork });
     this.emitPermState();
@@ -729,9 +746,17 @@ export class AntigravitySession extends EventEmitter {
     const s = this.stream;
     if (!s) return;
     this.stream = null;
+    if (s.kind === 'assistant' && s.text.trim()) this.replyStarts({ mid: s.mid, text: s.text.replace(/\s+/g, ' ').trim().slice(0, REPLY_CHARS) });
     if (s.kind === 'assistant') this.emit('event', { type: 'item', item: { id: s.id, kind: 'assistant', text: s.text } });
     else if (s.text.trim()) this.emit('event', { type: 'item', item: { id: s.id, kind: 'reasoning', text: s.text } });
     if (s.kind === 'assistant' && s.text.trim()) this.turnWork = true;
+  }
+
+  /** Where the reply to the recorded message starts, to find its place in a history that leaves the message out. */
+  replyStarts(at) {
+    if (!this.sent || this.replyAt) return;
+    this.replyAt = at;
+    noteSent(this.sessionId, this.sent, { reply: at });
   }
 
   onNotification(m) {
@@ -746,7 +771,7 @@ export class AntigravitySession extends EventEmitter {
         const c = u.content || {};
         if (c.type === 'image' && c.data) { this.flush(); this.emit('event', { type: 'item', item: { id: `agy-i${crypto.randomBytes(4).toString('hex')}`, kind: 'image', mime: c.mimeType || 'image/png', data: c.data } }); break; }
         const text = textOf(c);
-        if (!this.stream || this.stream.kind !== kind) { this.flush(); this.stream = { id: `agy-${kind[0]}${crypto.randomBytes(4).toString('hex')}`, kind, text: '' }; }
+        if (!this.stream || this.stream.kind !== kind) { this.flush(); this.stream = { id: `agy-${kind[0]}${crypto.randomBytes(4).toString('hex')}`, kind, text: '', mid: u.messageId }; }
         this.stream.text += text;
         if (kind === 'assistant' && text) this.emit('event', { type: 'text_delta', itemId: this.stream.id, text });
         break;
@@ -754,6 +779,7 @@ export class AntigravitySession extends EventEmitter {
       case 'tool_call':
       case 'tool_call_update': {
         this.flush();
+        this.replyStarts({ tool: u.toolCallId });
         const prev = this.tools.get(u.toolCallId);
         const tc = { ...(prev ? prev.tc : {}), ...u };
         const item = toolItem(tc);
@@ -876,6 +902,8 @@ export class AntigravitySession extends EventEmitter {
     const prompt = this.input(parts, false);
     if (!prompt.some((b) => b.type === 'image' || b.text)) throw new Error('The message is empty');
     this.flush();
+    this.sent = recordSent(this.sessionId, parts);
+    this.replyAt = null;
     this.prompt(this.conn, prompt);
     this.emit('event', { type: 'user_message', clientId, mode: 'active', text: (parts || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n\n') });
     return { status: 'delivered' };

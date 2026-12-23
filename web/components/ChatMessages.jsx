@@ -92,6 +92,7 @@ export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, fo
  * shows just the images, with no text container).
  */
 export function UserMessageBody({ text, images, cwd = null, foldKey = null }) {
+  const [broken, setBroken] = useState({}); // addresses that failed to load
   const gallery = images.map((im) => ({ src: imageSrc(im), name: im.name })).filter((x) => x.src);
   return (
     <>
@@ -101,7 +102,8 @@ export function UserMessageBody({ text, images, cwd = null, foldKey = null }) {
           {images.map((im, i) => {
             const src = imageSrc(im);
             // A reopened conversation's images load as they come into view, in space reserved by their size (update28).
-            return src ? <img key={i} src={src} alt={im.name || ''} loading={im.lazy ? 'lazy' : undefined} width={im.w || undefined} height={im.h || undefined} style={im.w && im.h ? { aspectRatio: `${im.w} / ${im.h}` } : undefined} onClick={() => openLightbox(gallery, gallery.findIndex((g) => g.src === src))} /> : <span key={i} class="attach-chip">{im.name || im.path || t('image')}</span>;
+            if (im.unavailable || broken[src]) return <span key={i} class="agent-image unavailable"><IconImage size={15} /> {t('Image preview unavailable')}{im.name ? <code>{im.name}</code> : null}</span>;
+            return src ? <img key={i} src={src} onError={() => setBroken((b) => ({ ...b, [src]: true }))} alt={im.name || ''} loading={im.lazy ? 'lazy' : undefined} width={im.w || undefined} height={im.h || undefined} style={im.w && im.h ? { aspectRatio: `${im.w} / ${im.h}` } : undefined} onClick={() => openLightbox(gallery, gallery.findIndex((g) => g.src === src))} /> : <span key={i} class="attach-chip">{im.name || im.path || t('image')}</span>;
           })}
         </div>
       )}

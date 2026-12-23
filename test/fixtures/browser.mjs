@@ -19,10 +19,10 @@ export function findChrome() {
   return null;
 }
 
-/** Launch Chrome: { newPage(url), close() }. */
+/** Launch Chrome: { newPage(url), close() }. password-store: never the desktop keyring (it can hold a start up for 25 s). */
 export async function launchBrowser(exe = findChrome()) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-chrome-'));
-  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--no-sandbox', '--window-size=1400,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--no-sandbox', '--window-size=1400,900', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((resolve, reject) => {
     let err = '';
     const timer = setTimeout(() => reject(new Error(`Chrome did not start:\n${err}`)), 20000);

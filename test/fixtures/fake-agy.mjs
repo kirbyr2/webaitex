@@ -19,6 +19,9 @@
 // session/close, and misses what other processes added since; a fresh
 // process reads the stored conversation. $FAKE_AGY_LOADS counts loads per
 // process (a JSON file { pid: n }).
+// $FAKE_AGY_IMAGES: how the history keeps a prompt's images: as sent (default),
+// 'drop' (left out: an image-only prompt leaves nothing), or 'uri' (a file://
+// address without data).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -156,7 +159,11 @@ const handlers = {
     const l = live.get(sessionId);
     if (!l) throw Object.assign(new Error(`Session not found: ${sessionId}`), { code: -32002 });
     const text = textOf(prompt);
-    for (const b of prompt || []) update(l.s, { sessionUpdate: 'user_message_chunk', content: b });
+    const images = process.env.FAKE_AGY_IMAGES;
+    for (const b of prompt || []) {
+      if (b.type === 'image' && images === 'drop') continue;
+      update(l.s, { sessionUpdate: 'user_message_chunk', content: b.type === 'image' && images === 'uri' ? { type: 'image', mimeType: b.mimeType, data: '', uri: `file://${DIR}/uploaded_media_${l.s.updates.length}.png` } : b });
+    }
     if (!l.s.title) { l.s.title = text.split('\n').filter((x) => !/^WebAiTeX compiles/.test(x)).join(' ').trim().slice(0, 60); saveS(l.s); }
     // During a turn: it joins the turn (steering) and ends with it.
     if (l.turn) { l.turn.steers.push(text); return l.turn.done; }
