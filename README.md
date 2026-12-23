@@ -32,8 +32,8 @@ The review: the agent's edit of formula (1) is built and shown before and after,
 ![Several Notes across draft tabs, and the agent's suggestion as a new tab](https://github.com/kirbyr2/webaitex/raw/demo/drafts.gif)
 Several Notes across draft tabs, and the agent's suggestion as a new tab: two Notes selected together go onto ＋ as a draft of their own and one comes back; after the reply, the suggested next message opens in a new tab and the Notes stay where they are.
 
-![Reading a long conversation](https://github.com/kirbyr2/webaitex/raw/demo/focus.gif)
-Focus mode tucks the bars away; the navigation rail scrubs a long conversation to a prompt, and the reply's `paper/paper.tex:<line>` link moves the PDF there.
+![Following a reference and returning to the text](https://github.com/kirbyr2/webaitex/raw/demo/navigation.gif)
+Following a reference without losing your place: the navigation rail scrubs a long conversation to a prompt, and the link in its reply moves the PDF to Theorem 2; there, hovering over the reference to (1) previews the formula of an earlier page, a click goes to it, and the return control comes back to the line you were reading.
 
 ![One backend, several devices and agents](https://github.com/kirbyr2/webaitex/raw/demo/devices.gif)
 The backend runs apart from its windows: a question to GPT (Codex) from the phone shows on the computer at once, and Claude keeps its own conversation.

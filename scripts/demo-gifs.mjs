@@ -15,7 +15,7 @@
 // small). The devices clip records a computer page and a phone page at once
 // and joins each pair of frames side by side. Needs latexmk, Chrome or
 // Chromium (CHROME=…) and the dev dependencies gifenc and pngjs.
-// Clips: note, review, focus, devices, drafts (all by default, in this order:
+// Clips: note, review, navigation, devices, drafts (all by default, in this order:
 // review continues note's conversation, whose last message it waits for;
 // drafts is independent of the others).
 // DEMO_FRAMES=dir also saves six frames of each clip there as PNG (DEMO_FRAMES_N: how many);
@@ -42,6 +42,7 @@ const isMac = process.platform === 'darwin';
 
 const PAPER = String.raw`\documentclass[11pt]{article}
 \usepackage{amsmath,amssymb,amsthm}
+\usepackage[colorlinks,linkcolor=blue,citecolor=blue]{hyperref}
 \newtheorem{theorem}{Theorem}
 \newtheorem{lemma}{Lemma}
 \newcommand{\abs}[1]{\left|#1\right|}
@@ -136,8 +137,8 @@ where $C_n$ depends only on $n$ and on $\delta / \max_k |b_k - a_k|$.
 \begin{proof}
 On the circle $|z - a_k| = \delta / 2$ the harmonic measure of
 $[a_k, a_k + \varepsilon]$ in $\Omega_n$ is at most its harmonic measure in
-$\mathbb{C} \setminus [a_k, b_k]$, by the maximum principle. Theorem~\ref{thm:main},
-rescaled, bounds the latter.
+$\mathbb{C} \setminus [a_k, b_k]$, by the maximum principle. The estimate \eqref{eq:main}
+of Theorem~\ref{thm:main}, rescaled, bounds the latter.
 \end{proof}
 
 \section{Remarks}
@@ -162,7 +163,7 @@ const SEVERAL_LINE = PAPER.split('\n').findIndex((l) => l.includes('C_n \\sqrt')
 const NOTE_REPLY = 'Because φ is conformal: the Cauchy–Riemann equations u_x = v_y, u_y = −v_x make Dφ a multiple of a rotation, so the map keeps angles. That is also why C depends only on the slit: the bound comes from comparing the conformal images of [0, ε] and of the circle |z| = r, so it does not depend on z or ε.';
 
 // ---------------------------------------------------------------------------
-// The long conversation of the focus clip: a fixed transcript of 40 turns
+// The long conversation of the navigation clip: a fixed transcript of 40 turns
 // about the demo paper. TARGET is the turn the clip jumps to; its reply cites
 // the several-slit estimate.
 
@@ -723,46 +724,33 @@ const CLIPS = {
   },
 
   /**
-   * Reading a long conversation: Focus mode tucks the bars away; then the
-   * navigation rail of a long conversation, scrubbed to a prompt whose reply
-   * links to a place in the paper; the link's excerpt, and a click that
-   * moves the PDF there.
+   * Following a reference and coming back: the navigation rail of a long
+   * conversation, scrubbed to a prompt whose reply links to a place in the
+   * paper; there, equation (1) on an earlier page in the preview of its
+   * cross-reference, a click to it, and the return control back to the line.
    */
-  async focus(browser, srv) {
+  async navigation(browser, srv) {
     const longId = writeLongConversation(srv.tmp, srv.repo);
-    await srv.patch({ draftStore: null });
-    const page = await openPaper(browser, srv);
+    // Beside a narrow code pane, a PDF wide enough to read (its margins trimmed), scrolling together.
+    await srv.api('PUT', '/api/settings', { trimDefault: 'auto' });
+    await (await openPaper(browser, srv, 'split')).close();
+    let tabs = [];
+    for (let i = 0; i < 40 && !tabs.some((x) => x.type === 'paper'); i++) { await sleep(100); tabs = (await srv.workspace()).tabs || []; }
+    await srv.patch({ draftStore: null, tabs: tabs.map((x) => (x.type === 'paper' ? { ...x, view: 'split', splitRatio: 0.28, zoom: 'fit-width', syncScroll: true } : x)) });
+    const page = await openPaper(browser, srv, 'split');
     await openClaude(page);
     const list = `${PANEL} .messages`;
     const a = actor(page);
     const rec = recorder(page);
-    const FOCUS = isMac ? ['⌘⌃R', 'r', 'KeyR', 82, 4 | 2] : ['Alt+Shift+R', 'R', 'KeyR', 82, 1 | 8];
     await a.to(760, 420, 10);
     await a.show();
-    rec.start();
-    await sleep(700);
-    rec.mark('focus');
-    // Focus mode: the sidebar and the document's bars tuck away.
-    await a.keys(...FOCUS);
-    await page.waitFor(`!!document.querySelector('.workbench.sidebar-auto')`, 5000);
-    await sleep(1000);
-    // The pointer at the top edge slides the bars back; leaving tucks them away.
-    await a.to(820, 8, 700);
-    await page.waitFor(`!!document.querySelector('.doc-area.revealed')`, 5000).catch(() => {});
-    await sleep(1100);
-    await a.to(820, 430, 600);
-    await sleep(1100);
-    rec.mark('sidebar');
-    // The sidebar again (out of Focus mode), and the long conversation.
-    await a.keys(...FOCUS);
-    await page.waitFor(`!document.querySelector('.workbench.sidebar-auto')`, 5000);
-    await sleep(700);
     await a.clickOn(`${PANEL} button[aria-label="Start a new conversation"]`);
     await page.waitFor(`!!document.querySelector('${PANEL} .sessions-list [data-session=${JSON.stringify(longId)}]')`, 10000);
     await sleep(400);
     await a.clickOn(`${PANEL} .sessions-list [data-session=${JSON.stringify(longId)}]`);
     await page.waitFor(`(() => { const l = document.querySelector('${list}'); return !!l && !!l.querySelector('.msg[data-seq]') && l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`, 10000);
-    await sleep(600);
+    rec.start();
+    await sleep(500);
     rec.mark('scroll');
     // Scroll up: after two screens the rail appears, collapsed.
     const lr = await page.eval(`(() => { const r = document.querySelector('${list}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
@@ -790,19 +778,45 @@ const CLIPS = {
     await page.waitFor(`!document.querySelector('[data-rail-column]')`, 3000);
     await sleep(1200);
     rec.mark('link');
-    if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'focus-jumped.png'), await page.screenshot());
-    // The reply's link into the paper: its excerpt on hover, then the PDF moves there.
+    // The reply's link into the paper: the PDF moves to Theorem 2.
     const link = await page.waitFor(`(() => { const l = [...document.querySelectorAll('${list} a.file-ref')].find((x) => x.dataset.fileRef === 'paper/paper.tex:${SEVERAL_LINE}'); if (!l) return null; const r = l.getBoundingClientRect(); const lr = document.querySelector('${list}').getBoundingClientRect(); return r.top > lr.top && r.bottom < lr.bottom ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`, 5000);
     await a.to(link.x, link.y, 600);
-    await page.waitFor(`!!document.querySelector('.link-preview, .file-ref-preview, [data-ref-preview]')`, 8000).catch(() => {});
-    if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'focus-hover.png'), await page.screenshot());
-    await sleep(1500);
+    await sleep(500);
     await a.click(link.x, link.y, { ms: 150 });
-    await sleep(800);
-    await a.to(link.x + 160, link.y + 140, 500);
+    // The cross-reference to equation (1) in its proof: the PDF link whose target is there.
+    const REF = `(() => {
+      const box = document.querySelector('.pdf-scroll').getBoundingClientRect();
+      const text = (r) => { const c = document.caretRangeFromPoint(r.left + r.width / 2, r.top + r.height / 2); return c ? (c.startContainer.textContent || '').slice(Math.max(0, c.startOffset - 3), c.startOffset + 3) : ''; };
+      const n = [...document.querySelectorAll('.pdf-page .pdf-link.internal')].map((e) => e.getBoundingClientRect())
+        .filter((r) => r.top > box.top + box.height * 0.55 && r.bottom < box.bottom - 40).find((r) => r.width < 20 && /\\(\\s*1\\s*\\)/.test(text(r)));
+      return n ? { x: n.left + n.width / 2, y: n.top + n.height / 2 } : null;
+    })()`;
+    const ref = await page.waitFor(REF, 8000).catch(async (e) => { await debugShot(page, 'navigation-fail'); throw e; });
+    await sleep(1200);
+    rec.mark('hover');
+    await a.to(ref.x, ref.y, 900);
+    await page.waitFor(`!!document.querySelector('.link-preview img')`, 8000);
+    await sleep(2300);
+    await debugShot(page, 'navigation-hover');
+    rec.mark('jump');
+    await a.click(ref.x, ref.y, { ms: 150 });
+    await page.waitFor(`!!document.querySelector('.pdf-return')`, 5000);
     await sleep(1300);
+    const doc = await page.eval(`(() => { const r = document.querySelector('.pdf-scroll').getBoundingClientRect(); return { x: r.left + r.width * 0.6, y: r.top + r.height * 0.55 }; })()`);
+    await a.to(doc.x, doc.y, 500);
+    for (let i = 0; i < 12; i++) { await page.wheel(doc.x, doc.y, 0, -14); await sleep(60); }
+    await sleep(1100);
+    await debugShot(page, 'navigation-equation');
+    rec.mark('return');
+    await a.clickOn('.pdf-return');
+    const back = await page.waitFor(REF, 5000);
+    await sleep(400);
+    const end = await page.eval(REF) || back;
+    if (Math.abs(end.y - ref.y) > 3 || Math.abs(end.x - ref.x) > 3) throw new Error(`the return control came back to another position: ${JSON.stringify({ ref, end })}`);
+    await sleep(2300);
     rec.mark('end');
-    if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, 'focus-end.png'), await page.screenshot());
+    await debugShot(page, 'navigation-end');
+    await srv.api('PUT', '/api/settings', { trimDefault: 'whole' });
     const frames = await rec.stop();
     await page.close();
     return frames;
@@ -1003,6 +1017,9 @@ const CLIPS = {
 };
 
 // ---------------------------------------------------------------------------
+
+/** With DEMO_DEBUG: a screenshot of this moment. */
+async function debugShot(page, name) { if (process.env.DEMO_DEBUG) fs.writeFileSync(path.join(process.env.DEMO_DEBUG, `${name}.png`), await page.screenshot()); }
 
 async function main() {
   const wanted = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(CLIPS);
