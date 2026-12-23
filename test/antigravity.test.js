@@ -212,6 +212,7 @@ test('release checks read the manifest of this platform', async () => {
   const st = await updates.cliStatus('antigravity');
   assert.equal(st.installed, '1.5.31');
   assert.equal(st.update, true);
+  assert.equal(st.how.command, 'agy update');
 });
 
 test('history after each turn (update36): the conversation is read fresh, never from a process that loaded it before, so every reply stays; reads at the same time share one load', async () => {

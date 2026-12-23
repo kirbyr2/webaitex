@@ -4041,12 +4041,12 @@ test('equal-width tabs: a draft typed and deleted, a rename and another agent ch
   await page.waitFor(`!!document.querySelector('${panel} .conv-tabs')`);
   await still();
   assert.deepEqual([(await convs()).w, (await drafts()).w], [before.w, draftsNow]);
-  // At, just above and just below the least width (100px a tab): it scrolls only below; back again, the same widths.
+  // At, just above and just below the least width (60px a draft tab): it scrolls only below; back again, the same widths.
   const count = draftsNow.length;
   const setWidth = (px) => page.eval(`document.querySelector('${panel} .draft-strip').style.width = ${px == null ? "''" : `'${px}px'`}`);
   const rest = await page.eval(`(() => { const e = document.querySelector('${panel} .draft-strip'); const cs = getComputedStyle(e); return parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + ${count} * parseFloat(cs.columnGap) + e.querySelector('.draft-plus-zone').getBoundingClientRect().width; })()`);
-  for (const [extra, w, over] of [[30, 100 + 30 / count, 0], [1, 100 + 1 / count, 0], [0, 100, 0], [-1, 100, 1], [-40, 100, 40], [0, 100, 0], [30, 100 + 30 / count, 0]]) {
-    await setWidth(rest + 100 * count + extra);
+  for (const [extra, w, over] of [[30, 60 + 30 / count, 0], [1, 60 + 1 / count, 0], [0, 60, 0], [-1, 60, 1], [-40, 60, 40], [0, 60, 0], [30, 60 + 30 / count, 0]]) {
+    await setWidth(rest + 60 * count + extra);
     const s = await drafts();
     equal(s.w, String(extra));
     assert.ok(Math.abs(s.w[0] - w) < 0.1 && Math.abs(s.over - over) <= 1 && (over > 0) === (s.over > 0), `${extra}: ${JSON.stringify(s)}`);

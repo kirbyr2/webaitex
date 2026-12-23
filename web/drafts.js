@@ -17,9 +17,9 @@ import { keyBinding, keyLabel } from './prefs.js';
 export const MAX_DRAFTS = 11;
 
 /** A tab title from a draft view: its prompt text, a Note's comment or quotation, an image name ('' when empty). */
-export function draftTitle(v) {
+export function draftTitle(v, max = 22) {
   if (!v) return '';
-  const clip = (x) => { const s = String(x || '').replace(/\s+/g, ' ').trim(); return s.length > 22 ? `${s.slice(0, 22)}…` : s; };
+  const clip = (x) => { const s = String(x || '').replace(/\s+/g, ' ').trim(); return s.length > max ? `${s.slice(0, max)}…` : s; };
   if ((v.text || '').trim()) return clip(v.text);
   for (const n of v.notes || []) {
     if ((n.comment || '').trim()) return clip(n.comment);
@@ -30,7 +30,7 @@ export function draftTitle(v) {
   for (const n of v.notes || []) if (n.source || n.pdfPath) return clip((n.source ? n.source.file : n.pdfPath).split('/').pop());
   return '';
 }
-export const tabTitle = (v) => draftTitle(v) || t('Empty draft');
+export const tabTitle = (v, max) => draftTitle(v, max) || t('Empty draft');
 
 export const focusInput = () => setTimeout(() => {
   const el = document.querySelector('.agent-panel .draft-editor:not(.big) .general-input') || document.querySelector('.general-input');

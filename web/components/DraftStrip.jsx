@@ -20,14 +20,14 @@ import { IconClose, IconPlus } from './icons.jsx';
 
 const TAB_MIME = 'application/x-webaitex-draft-tab';
 
-/** The tabs as the strip shows them: [{ id, title }] (titles change only with contents). */
+/** The tabs as the strip shows them: [{ id, title, full (for the hint) }] (titles change only with contents). */
 function useTabs() {
   const key = useStore((s) => {
     const st = storeOf(s);
-    return JSON.stringify([st.order.map((id) => [id, tabTitle(draftView(s, id))]), activeDraftId(s)]);
+    return JSON.stringify([st.order.map((id) => [id, tabTitle(draftView(s, id)), tabTitle(draftView(s, id), 200)]), activeDraftId(s)]);
   });
   const [order, active] = JSON.parse(key);
-  return { items: order.map(([id, title]) => ({ id, title })), selected: active };
+  return { items: order.map(([id, title, full]) => ({ id, title, full })), selected: active };
 }
 
 export function DraftStrip({ onTabMenu }) {
@@ -107,13 +107,13 @@ export function DraftStrip({ onTabMenu }) {
 
   const tabEl = (entry, i) => {
     const { item, key } = entry;
-    const { id, title } = item;
+    const { id, title, full } = item;
     const sel = id === d.selected && !entry.closing;
     const a = animProps(entry, `draft-tab ${sel ? 'active' : ''} ${over === id ? 'drop-over' : ''} ${gap && gap.before === id ? 'gap-before' : ''}`);
     if (entry.closing) return <div key={`x${key}`} {...a} role="presentation"><span class="draft-tab-title">{title}</span></div>;
     return (
       <div key={key} {...a} role="tab" aria-selected={sel} tabIndex={-1} data-draft-id={id} data-pos={i + 1}
-        {...hint(`${i + 1} · ${title}\n${clickTip(t('show this draft'), t('open the draft menu'), t('close this tab'))}`)}
+        {...hint(`${i + 1} · ${full}\n${clickTip(t('show this draft'), t('open the draft menu'), t('close this tab'))}`)}
         draggable
         onDragStart={(e) => { draggingTab.current = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(TAB_MIME, id); e.dataTransfer.setData('text/plain', title); }}
         onDragEnd={() => { draggingTab.current = null; setGap(null); }}
