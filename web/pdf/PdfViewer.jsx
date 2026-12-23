@@ -66,6 +66,8 @@ export const normRotation = (r) => ((Math.round((Number(r) || 0) / 90) * 90) % 3
 const REDRAW_DELAY = 300;
 const textLayers = new Map(); // text layer → its endOfContent
 let selectionListening = false;
+let pressedLayer = null; // the text layer the pointer was pressed in, until its release
+const onRelease = new Set(); // what waits for that release
 let modernSelection = null;
 function resetTextLayer(end, layer) {
   layer.append(end);
@@ -79,17 +81,27 @@ function listenToSelection() {
   selectionListening = true;
   let pointerDown = false;
   let prevRange = null;
+  let released = null; // the selection as the pointer left it: its event can come after the release
+  const ends = (r) => [r.startContainer, r.startOffset, r.endContainer, r.endOffset];
+  // (After the handlers of the release, which read the selection.)
+  const letGo = () => { pointerDown = false; pressedLayer = null; const go = [...onRelease]; onRelease.clear(); if (go.length) setTimeout(() => go.forEach((f) => f()), 0); };
   const resetAll = () => { textLayers.forEach(resetTextLayer); prevRange = null; };
-  document.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+  document.addEventListener('pointerdown', (e) => { pointerDown = true; released = null; pressedLayer = (e.target.closest && e.target.closest('.textLayer')) || null; }, true);
   // Captured, so the selection is settled before a Note reads it on release.
-  window.addEventListener('pointerup', () => { pointerDown = false; resetAll(); }, true);
-  window.addEventListener('pointercancel', () => { pointerDown = false; resetAll(); }, true);
-  window.addEventListener('blur', () => { pointerDown = false; resetAll(); });
+  window.addEventListener('pointerup', () => {
+    letGo();
+    resetAll();
+    const sel = document.getSelection();
+    released = sel.rangeCount ? ends(sel.getRangeAt(0)) : null;
+  }, true);
+  window.addEventListener('pointercancel', () => { letGo(); resetAll(); }, true);
+  window.addEventListener('blur', () => { letGo(); resetAll(); });
   document.addEventListener('keyup', () => { if (!pointerDown) resetAll(); });
   document.addEventListener('selectionchange', () => {
     if (!textLayers.size) return;
     const sel = document.getSelection();
     if (!sel.rangeCount) { resetAll(); return; }
+    if (!pointerDown && released) { const now = ends(sel.getRangeAt(0)); if (released.every((x, i) => x === now[i])) return; }
     const active = new Set();
     for (let i = 0; i < sel.rangeCount; i += 1) {
       const range = sel.getRangeAt(i);
@@ -248,6 +260,9 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, onScreen, children
       rendered.current = { doc, scale };
       // Text layer.
       const content = await getTextContent(doc, num);
+      if (cancelled || !textRef.current) return;
+      // Not under a selection being dragged: the text it started on would go.
+      if (pressedLayer === textRef.current) await new Promise((r) => { onRelease.add(r); });
       if (cancelled || !textRef.current) return;
       textLayers.delete(textRef.current);
       textRef.current.replaceChildren();

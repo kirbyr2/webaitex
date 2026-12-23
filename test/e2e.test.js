@@ -5971,10 +5971,11 @@ test('Antigravity\'s file links open (update37): file:// addresses, relative and
   await page.waitFor(`document.querySelectorAll('${reply}').length === 6`, 15000);
   await link('abs'); await at(230);
   const says = async (label, re) => { await link(label); await page.waitFor(`[...document.querySelectorAll('.toast')].some((x) => ${re}.test(x.textContent))`, 5000); };
+  const open = await tabTitles(page); // (tabs of earlier tests stay)
   await says('host', '/can’t be opened here: file:\\/\\/elsewhere/');
   await says('outside', '/etc\\/hostname is not a file of this repository/');
   await says('gone', '/code\\/gone\\.js does not exist/');
-  assert.equal((await tabTitles(page)).filter((x) => /hostname|elsewhere|gone/.test(x)).length, 0);
+  assert.deepEqual(await tabTitles(page), open, 'no tab for any of them');
   assert.deepEqual(page.errors, []);
 });
 
@@ -6255,7 +6256,8 @@ test('links in the chat (update36): Option-drag across a file link selects and o
   await new Promise((r) => setTimeout(r, 1500)); // the chat replaces its live view with the history once the turn ends
   const box = await page.eval(`(() => { const r = document.querySelector('${link}').getBoundingClientRect(); return { l: r.left, r: r.right, y: (r.top + r.bottom) / 2 }; })()`);
   const selected = () => page.eval('String(window.getSelection())');
-  const opened = async () => (await tabTitles(page)).some((x) => x.includes('third.md'));
+  // (Its tab may be there from an earlier test: opened, it is the active one.)
+  const opened = async () => (await activeTitle(page)).includes('third.md');
   const pause = () => new Promise((r) => setTimeout(r, 700));
   // Option-drag from the text before the link to the text after it.
   await page.drag(box.l - 30, box.y, box.r + 25, box.y, 8, { modifiers: 1 });

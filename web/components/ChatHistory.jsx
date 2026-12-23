@@ -113,6 +113,8 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const timers = useRef([]);
   const [find, setFind] = useState(null); // focusAt while the find bar is open
   const rail = (paging && paging.rail) || [];
+  const pagingNow = useRef(paging); // for what goes on after a load
+  pagingNow.current = paging;
   const [railShown, setRailShown] = useState(false);
   const [railExpanded, setRailExpanded] = useState(false);
   const [railLeaving, setRailLeaving] = useState(false);
@@ -298,14 +300,14 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     place(m);
     // A window too short below to bring the prompt to the top: the batch after it too.
     const el = listRef.current;
-    if (el && paging.bottomCollapsed && !paging.loadingNewer && m.getBoundingClientRect().top - el.getBoundingClientRect().top > 2) {
-      await paging.onNewer();
+    if (el && pagingNow.current.bottomCollapsed && !pagingNow.current.loadingNewer && m.getBoundingClientRect().top - el.getBoundingClientRect().top > 2) {
+      await pagingNow.current.onNewer();
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const again = promptEl(i);
       if (again) { m = again; place(m); }
     }
     const l = listRef.current;
-    atBottom.current = !!l && l.scrollHeight - l.scrollTop - l.clientHeight < BOTTOM_PX && !paging.bottomCollapsed;
+    atBottom.current = !!l && l.scrollHeight - l.scrollTop - l.clientHeight < BOTTOM_PX && !pagingNow.current.bottomCollapsed;
     setDown(!atBottom.current);
     if (l) readPosition(l);
     if (flash) {

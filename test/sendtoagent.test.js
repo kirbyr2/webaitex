@@ -59,7 +59,7 @@ test('the menu, the panel switch and the focus; nothing is sent', () => {
   assert.match(send, /setState\(\{ activity: agent, lastAgent: agent \}\)/);
   assert.match(send, /el\.focus\(\);\s*try \{ el\.setSelectionRange\(caret, caret\)/);
   assert.doesNotMatch(send, /sendDraft|sendMessage|api\.post/);
-  assert.match(read('web/components/AgentPanel.jsx'), /class="agent-panel" data-agent=\{agent\}/);
+  assert.match(read('web/components/AgentPanel.jsx'), /class=\{`agent-panel[^>]*data-agent=\{agent\}/);
 });
 
 test('links in a sent message open files and folders, also in the angle-bracket form', () => {
