@@ -37,6 +37,7 @@ const { STRINGS, LANGUAGES, normalizeLanguage, pickLanguage, translate } = requi
 const { createStore } = require('./store');
 const { desktopConfigDir } = require('./paths');
 const { setupBackground } = require('./background');
+const { setupQuitting } = require('./quitting');
 const { handleSecondLaunch, bringToFront } = require('./launch');
 const { setupProjects } = require('./projects');
 const { createVersionTracker } = require('./versions');
@@ -436,6 +437,7 @@ function createApp() {
     // macOS full screen hides the page's title bar until the pointer reaches the top edge (update30).
     for (const ev of ['enter-full-screen', 'leave-full-screen']) win.on(ev, () => { try { win.webContents.send('desktop:title-changed'); } catch { /* loading */ } });
     background.attach(win);
+    quitting.watchWindow(win);
     // A new page (reload, the server list) asks for pending opens again once it is ready.
     win.webContents.on('did-start-navigation', (e, _url, isSameDocument, isMainFrame) => {
       const main = e && typeof e.isMainFrame === 'boolean' ? e.isMainFrame : isMainFrame;
@@ -541,7 +543,10 @@ function createApp() {
     rebuildMenu();
   }
 
+  // Quitting stops the servers the app started; a shutdown or logout is never held (quitting.js).
+  const quitting = setupQuitting({ app, stopServers: () => runner.stopAll() });
   const background = setupBackground(electron, {
+    quit: () => quitting.quit(),
     store, t, icon, aumid: AUMID,
     entries: liveEntries,
     lastEntry: () => focusedEntry(),
@@ -624,6 +629,7 @@ function createApp() {
         about,
         root: () => { const e = focusedEntry(); if (e && e.serverId) showRoot(e.serverId); },
         showServerLog: () => { const e = focusedEntry(); if (e && e.serverId) shell.openPath(logFile(e.serverId)); },
+        quit: () => quitting.quit(),
         closeWindow: () => { const w = BrowserWindow.getFocusedWindow() || focusedWin(); if (w && !w.isDestroyed()) w.close(); },
         toggleDevTools: () => { const w = BrowserWindow.getFocusedWindow() || focusedWin(); if (w && !w.isDestroyed()) w.webContents.toggleDevTools(); },
         help: open(`${REPO_URL}#readme`),
@@ -665,11 +671,13 @@ function createApp() {
     // A page (or an HTML preview) that asks before unloading: ask the user,
     // as a browser does (Electron would otherwise silently keep the page).
     wc.on('will-prevent-unload', (ev) => {
+      // The computer shuts down or the user logs out: never ask, never hold it.
+      if (quitting.unattended(background.quitting)) { ev.preventDefault(); return; }
       const owner = BrowserWindow.fromWebContents(wc) || focusedWin();
       const choice = dialog.showMessageBoxSync(owner && !owner.isDestroyed() ? owner : undefined, {
         type: 'question', buttons: [t('leave'), t('stay')], defaultId: 1, cancelId: 1, title: t('leaveTitle'), message: t('leaveTitle'), detail: t('leaveDetail'),
       });
-      if (choice === 0) ev.preventDefault();
+      if (choice === 0) ev.preventDefault(); else { quitting.stayed(); background.stayed(); }
     });
     wc.on('will-navigate', (ev, url) => {
       if (isServersPage(url) || isServerUrl(ownerOf(wc), url)) return;
@@ -1158,6 +1166,7 @@ function createApp() {
   });
 
   app.whenReady().then(() => {
+    quitting.watchPower(electron.powerMonitor);
     systemLanguage = pickLanguage(app.getPreferredSystemLanguages());
     if (process.platform === 'win32' && app.isPackaged) {
       try { ensureShortcut({ electronShell: shell, appData: app.getPath('appData'), exe: process.execPath }); } catch { /* best effort */ }
@@ -1178,20 +1187,9 @@ function createApp() {
   });
 
   // Closing the last window: on macOS the app stays, elsewhere it quits.
-  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') quitting.quit(); });
 
-  // Stop the servers the app started before quitting.
-  let stopped = false;
   app.on('before-quit', () => browserPasskey.abandon());
-  app.on('will-quit', (e) => {
-    if (stopped) return;
-    e.preventDefault();
-    stopped = true;
-    runner.stopAll().finally(() => app.quit());
-  });
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(sig, () => { stopped = true; runner.stopAll().finally(() => app.exit(0)); });
-  }
 
   return { store, servers, runner, registry, createWindow, moveWindow, openManager, openLink, setLanguage, language, t };
 }

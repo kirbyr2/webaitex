@@ -177,7 +177,7 @@ function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInB
   else {
     fileItems.push({ id: 'close-window', label: t('closeWindow'), click: actions.closeWindow });
     fileItems.push(sep);
-    fileItems.push({ role: 'quit', label: platform === 'win32' ? t('exit') : t('quit', app) });
+    fileItems.push({ id: 'quit', label: platform === 'win32' ? t('exit') : t('quit', app), ...(platform === 'win32' ? {} : { accelerator: 'CommandOrControl+Q' }), click: actions.quit });
   }
   // No two separators in a row.
   const tidy = (items) => items.filter((it, i, a) => !(it.type === 'separator' && (i === 0 || a[i - 1].type === 'separator' || i === a.length - 1)));
@@ -262,7 +262,8 @@ function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInB
         { role: 'hideOthers', label: t('hideOthers') },
         { role: 'unhide', label: t('showAll') },
         sep,
-        { role: 'quit', label: t('quit', app) },
+        // Not the quit role: the app tells its own Quit from the system's (quitting.js).
+        { id: 'quit', label: t('quit', app), accelerator: 'Command+Q', click: actions.quit },
       ],
     });
   }

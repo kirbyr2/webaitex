@@ -204,7 +204,7 @@ test('a failed start is reported and tried again next time', async () => {
 
 test('quitting the app stops the servers it started (main process wiring)', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'shared', 'app.js'), 'utf8');
-  assert.match(src, /app\.on\('will-quit'[\s\S]*runner\.stopAll\(\)/);
+  assert.match(src, /setupQuitting\(\{ app, stopServers: \(\) => runner\.stopAll\(\) \}\)/);
   assert.match(src, /win\.on\('closed'[\s\S]*runner\.release\(serverId, id\)/);
   assert.ok(os.EOL);
 });

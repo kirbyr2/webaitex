@@ -9,7 +9,7 @@ const ROLES = new Set(['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchSty
 const PLATFORMS = ['darwin', 'win32', 'linux'];
 const noop = () => {};
 const baseActions = () => ({
-  about: noop, page: noop, newWindow: noop, newWindowOn: noop, openLink: noop, switchServer: noop, manageServers: noop, setLanguage: noop, root: noop, closeWindow: noop, toggleDevTools: noop,
+  about: noop, page: noop, newWindow: noop, newWindowOn: noop, openLink: noop, switchServer: noop, manageServers: noop, setLanguage: noop, root: noop, closeWindow: noop, quit: noop, toggleDevTools: noop,
   help: noop, reportIssue: noop, github: noop, showServerLog: noop,
   setKeepInBackground: noop, setSystemNotifications: noop, setOpenInNewWindow: noop,
   openFolder: noop, openEntry: noop, newRepo: noop, createEntry: noop, openRecent: noop, clearRecent: noop, setIntegration: noop,
@@ -28,10 +28,10 @@ test('menus per platform', () => {
   assert.deepEqual(top(build('win32', 'local')), ['File', 'Edit', 'View', 'Window', 'Help']);
   const mac = build('darwin', 'local');
   // About and Settings… are WebAiTeX's own items on macOS (About shows the server's version too).
-  assert.deepEqual(mac[0].submenu.filter((i) => i.id).map((i) => i.id), ['about', 'page-openSettings']);
-  assert.deepEqual(mac[0].submenu.filter((i) => i.role).map((i) => i.role), ['services', 'hide', 'hideOthers', 'unhide', 'quit']);
-  assert.ok(items(build('win32', 'local')).some((i) => i.role === 'quit' && i.label === 'Exit'));
-  assert.ok(items(build('linux', 'local')).some((i) => i.role === 'quit' && i.label === 'Quit WebAiTeX'));
+  assert.deepEqual(mac[0].submenu.filter((i) => i.id).map((i) => i.id), ['about', 'page-openSettings', 'quit']);
+  assert.deepEqual(mac[0].submenu.filter((i) => i.role).map((i) => i.role), ['services', 'hide', 'hideOthers', 'unhide']);
+  assert.ok(items(build('win32', 'local')).some((i) => i.id === 'quit' && i.label === 'Exit'));
+  assert.ok(items(build('linux', 'local')).some((i) => i.id === 'quit' && i.label === 'Quit WebAiTeX'));
   for (const p of ['win32', 'linux']) {
     assert.ok(ids(build(p, 'local')).includes('about'), p);
     // Settings is in File on Windows and Linux.
@@ -131,8 +131,8 @@ test('valid roles, no shortcuts except shown ones, labelled, clickable', () => {
     { const e = 'app';
       for (const i of items(build(p, e, { page: { enabled: allEnabled, bindings: {} } }))) {
         if (i.role) assert.ok(ROLES.has(i.role), `${p} ${i.role}`);
-        // Only page items (not registered) and New Window carry a key.
-        if ('accelerator' in i) assert.ok(i.id === 'new-window' || (i.id.startsWith('page-') && i.registerAccelerator === false), `${p} ${i.label} sets an accelerator`);
+        // Only page items (not registered), New Window and Quit carry a key.
+        if ('accelerator' in i) assert.ok(i.id === 'new-window' || i.id === 'quit' || (i.id.startsWith('page-') && i.registerAccelerator === false), `${p} ${i.label} sets an accelerator`);
         if (i.type !== 'separator') assert.ok(i.label || i.role, 'unlabelled item');
         if (i.label && p !== 'darwin') assert.ok(!/(^|[^&])&([^&]|$)/.test(i.label), `${i.label}: no Alt mnemonics`);
         if (!i.role && !i.submenu && i.type !== 'separator' && i.enabled !== false) assert.equal(typeof i.click, 'function', i.label);

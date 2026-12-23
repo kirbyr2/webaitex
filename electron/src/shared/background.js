@@ -120,7 +120,7 @@ function setupBackground(electron, shell) {
     tray.setToolTip(shell.appName());
     tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate({
       t: shell.t, appName: shell.appName(), keepInBackground: keep(),
-      actions: { show: showWindow, setKeepInBackground, quit: () => app.quit() },
+      actions: { show: showWindow, setKeepInBackground, quit: shell.quit || (() => app.quit()) },
     })));
   }
 
@@ -197,6 +197,8 @@ function setupBackground(electron, shell) {
     setSystemNotifications,
     systemNotifications,
     get quitting() { return quitting; },
+    /** A page kept the app open: closing the last window hides it again. */
+    stayed() { quitting = false; },
     /**
      * Attach to a window: on macOS, closing the last open window hides it while
      * the app keeps running in the background; other windows close.
