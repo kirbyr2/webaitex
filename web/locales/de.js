@@ -2110,4 +2110,12 @@ export default {
   "Open document": "Geöffnetes Dokument",
   "Automatically focus the Prompt": "Eingabefeld automatisch fokussieren",
   "On a computer: typing while you read a document or the chat goes to the Prompt, and the Prompt has the focus again when a reply ends, if you had stayed there. Tab accepts a suggestion either way.": "Am Computer: Was Sie beim Lesen eines Dokuments oder des Chats tippen, kommt ins Eingabefeld, und dieses erhält am Ende einer Antwort wieder den Fokus, wenn Sie dort geblieben waren. Tab übernimmt einen Vorschlag in beiden Fällen.",
+  "Waiting for approval": "Wartet auf Genehmigung",
+  "Waiting for your answer": "Wartet auf Ihre Antwort",
+  "1 of {n}": "1 von {n}",
+  "Hide details": "Details ausblenden",
+  "More choices ({n})": "Weitere Optionen ({n})",
+  "Not sent: {e}": "Nicht gesendet: {e}",
+  "Choose again to retry.": "Zum Wiederholen erneut wählen.",
+  "This request is no longer waiting.": "Diese Anfrage wartet nicht mehr.",
 };

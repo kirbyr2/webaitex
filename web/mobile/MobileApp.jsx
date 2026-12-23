@@ -29,6 +29,7 @@ import { mediaKind } from '../../shared/filekind.js';
 import { AgentIcon } from '../components/AgentIcon.jsx';
 import { HeaderSlot } from './header.js';
 import { setOverlays } from './back.js';
+import { WaitingNotice } from './waiting.jsx';
 
 const AGENT_NAME = AGENT_NAMES;
 
@@ -211,6 +212,7 @@ function MobileWorkbench({ repo }) {
         )}
       </div>
       {missingFile && <div class="file-banner warn missing-file" role="alert">{missingNote || t('File not found in this repository: {p}', { p: missingFile })}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setState({ missingFile: null })}><IconClose size={12} /></button></div>}
+      {!drawer && !sending && <WaitingNotice shown={repo.directoryOnly ? shown : null} className="over" />}
       {sending && <div class="m-sending" role="status"><span class="spinner" />{t('Sending to {a}…', { a: AGENT_NAME[sending.agent] })}</div>}
       <main class="m-doc">
         {repo.directoryOnly ? <AgentPanel key={shown} agent={shown} />
@@ -256,6 +258,7 @@ function MobileDrawer({ repo, onClose }) {
           <span class="spacer" />
           <button class="btn icon" aria-label={t('Close')} data-action="close-drawer" onClick={onClose}><IconClose size={18} /></button>
         </div>
+        <WaitingNotice shown={current === 'files' ? null : current} />
         <div class="m-drawer-body">
           {current === 'files' ? <MobileFiles repo={repo} onOpened={onClose} />
             : <AgentPanel key={current} agent={current} />}

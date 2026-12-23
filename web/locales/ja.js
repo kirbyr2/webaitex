@@ -2110,4 +2110,12 @@ export default {
   "Open document": "開いている文書",
   "Automatically focus the Prompt": "入力欄に自動でフォーカスする",
   "On a computer: typing while you read a document or the chat goes to the Prompt, and the Prompt has the focus again when a reply ends, if you had stayed there. Tab accepts a suggestion either way.": "パソコンの場合: 文書やチャットを読みながら入力すると、文字は入力欄に入ります。返信が終わると、入力欄から離れていなければフォーカスが戻ります。どちらの設定でも、Tab で提案を受け入れられます。",
+  "Waiting for approval": "承認待ち",
+  "Waiting for your answer": "回答待ち",
+  "1 of {n}": "{n} 件中 1 件目",
+  "Hide details": "詳細を隠す",
+  "More choices ({n})": "その他の選択肢 ({n})",
+  "Not sent: {e}": "送信できませんでした: {e}",
+  "Choose again to retry.": "もう一度選ぶと再試行します。",
+  "This request is no longer waiting.": "このリクエストはもう待機していません。",
 };

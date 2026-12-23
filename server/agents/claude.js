@@ -149,6 +149,12 @@ export async function supportsReplay() {
   if (replayFlag === null) replayFlag = (await cliHelp()).includes('--replay-user-messages');
   return replayFlag;
 }
+/** What Remember this rule adds, as the CLI suggests it: "Bash(npm test:*)", a mode or folders. */
+export function rulesText(list) {
+  return (list || []).map((x) => (Array.isArray(x && x.rules) ? x.rules.map((r) => (r.ruleContent ? `${r.toolName}(${r.ruleContent})` : r.toolName)).join(', ')
+    : Array.isArray(x && x.directories) ? x.directories.join(', ') : (x && x.mode) || '')).filter(Boolean).join(' · ');
+}
+
 let suggestionsFlag = null;
 /** Whether the installed CLI has --prompt-suggestions (checked once). */
 export async function supportsPromptSuggestions() {
@@ -583,7 +589,7 @@ export class ClaudeSession extends EventEmitter {
         questions: isQuestion ? (req.input && req.input.questions) || [] : null,
         options: isQuestion ? [] : [
           { id: 'allow', label: 'Allow' },
-          ...(req.permission_suggestions && req.permission_suggestions.length ? [{ id: 'always', label: 'Remember this rule' }] : []),
+          ...(req.permission_suggestions && req.permission_suggestions.length ? [{ id: 'always', label: 'Remember this rule', scope: rulesText(req.permission_suggestions) }] : []),
           { id: 'deny', label: 'Deny' },
         ],
       });

@@ -1436,6 +1436,8 @@ export function handleLive(msg) {
       break;
     case 'subscribed':
       for (const r of msg.running || []) markRunning(r);
+      // The requests that wait now: this page may have missed one, or its answer.
+      setState((st) => ({ chats: withApprovals(st.chats, msg.running || []) }));
       setState({ tasks: {} });
       for (const task of msg.tasks || []) onTaskState(task, {});
       for (const conv of msg.queues || []) applyQueue(conv);
@@ -2172,6 +2174,15 @@ const taskChats = new Map(); // clientTaskId -> { key, agent, tabKey }
 // Tasks the live connection has reported (update29): a send whose task started needs no retry.
 const startedTasks = new Set();
 const sendOpts = (clientTaskId) => ({ idempotencyKey: clientTaskId, accepted: () => startedTasks.has(clientTaskId) });
+
+/** The chats with exactly these pending requests (running: the server's list for this repository). */
+function withApprovals(chats, running) {
+  const now = new Map(running.map((r) => [chatKey(r.agent, r.sessionId), r.approvals || []]));
+  const out = { ...chats };
+  for (const [k, c] of Object.entries(out)) if (c && (c.approvals || []).length && !now.has(k)) out[k] = { ...c, approvals: [] };
+  for (const [k, list] of now) if (list.length || ((out[k] || {}).approvals || []).length) out[k] = { ...(out[k] || {}), approvals: list };
+  return out;
+}
 
 function markRunning({ agent, sessionId, task, goal }) {
   const key = chatKey(agent, sessionId);
@@ -2995,8 +3006,15 @@ export async function askSideQuestion(agent, sessionId, question, { draftId = nu
 
 export const dismissSideQuestion = (agent, sessionId) => updateIn('chats', chatKey(agent, sessionId), (c) => (c ? { ...c, btw: null } : c));
 
+/** Answer one request. Returns null, or why it could not be sent (it still waits). */
 export async function respondApproval(agent, sessionId, requestId, decision, answers) {
-  try { await api.post('/api/agents/approval', { agent, sessionId, requestId, decision, answers }); } catch (e) { errorToast(e); }
+  try {
+    const r = await api.post('/api/agents/approval', { agent, sessionId, requestId, decision, answers });
+    // Answered elsewhere, or its turn ended.
+    if (r && r.ok === false) toast(t('This request is no longer waiting.'));
+  } catch (e) { return e.message; }
+  updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), approvals: ((c && c.approvals) || []).filter((a) => a.requestId !== requestId) }));
+  return null;
 }
 
 /**

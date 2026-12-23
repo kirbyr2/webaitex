@@ -8,7 +8,7 @@ import { ContextReminder } from './ContextReminder.jsx';
 import { t, uiLocale } from '../i18n.js';
 import {
   CONV_KEY, convTabs, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, chatKey, sendDraft,
-  agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, respondApproval, stopAgent, promptText, errorToast, toast, openTaskSettings,
+  agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
   steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState, holdLineState, openContextPanel,
   chatTool, selectChatTool, pinChatTool, togglePinChatTool, chatToolActionDone,
@@ -33,6 +33,7 @@ import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, Ico
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack, IconPointer, IconTextCursor, IconRect } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
 import { can } from '../../shared/agentfeatures.js';
+import { ApprovalCard, ApprovalDock } from './Approval.jsx';
 import { registerPromptSend } from '../promptsend.js';
 import { registerPrompt, focusPromptAfterReply, isCatcher } from '../typefocus.js';
 import { settingsNoticeVisible, interleaveNotes, permissionView, needsFullAccessConfirm } from '../agentsettings.js';
@@ -280,45 +281,6 @@ function ChatToolButton({ agent, sessionId }) {
           })}
         </div>
       </Popover>
-    </div>
-  );
-}
-
-function ApprovalCard({ agent, sessionId, req }) {
-  const [answers, setAnswers] = useState({});
-  if (req.kind === 'question') {
-    const qs = req.questions || [];
-    return (
-      <div class="approval" data-request-id={req.requestId}>
-        <div class="approval-title">{t(req.title)}</div>
-        {qs.map((q, i) => (
-          <div class="approval-q" key={i}>
-            <div>{q.question || q.header}</div>
-            <div class="approval-opts">
-              {(q.options || []).map((o) => (
-                <button key={o.label} class={`btn small ${answers[q.question || q.id] === o.label ? 'primary' : ''}`} title={o.description || ''} onClick={() => setAnswers({ ...answers, [q.id || q.question]: o.label })}>{o.label}</button>
-              ))}
-            </div>
-          </div>
-        ))}
-        <div class="approval-actions">
-          <button class="btn" onClick={() => respondApproval(agent, sessionId, req.requestId, 'deny')}>{t('Dismiss')}</button>
-          <button class="btn primary" onClick={() => respondApproval(agent, sessionId, req.requestId, 'allow', answers)}>{t('Answer')}</button>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div class="approval" data-request-id={req.requestId}>
-      <div class="approval-title">{t(req.title)}</div>
-      {req.tool && <div class="muted small">{req.tool}</div>}
-      {(req.detail || req.input) && <pre class="approval-detail">{req.detail || JSON.stringify(req.input, null, 2)}</pre>}
-      <div class="approval-actions">
-        {req.options.map((o) => (
-          <button key={o.id} class={`btn ${['allow', 'accept'].includes(o.id) ? 'primary' : ''}`} data-option={o.id} onClick={() => respondApproval(agent, sessionId, req.requestId, o.id)}>{t(o.label)}</button>
-        ))}
-        <PermissionsMenu agent={agent} sessionId={sessionId} variant="card" />
-      </div>
     </div>
   );
 }
@@ -973,6 +935,9 @@ export function AgentPanel({ agent }) {
   const historyVersion = `${(chat && chat.autoNotes && chat.autoNotes.length) || 0}:${(chat && chat.messages && chat.messages.length) || 0}:${chat && chat.messages && chat.messages.length ? JSON.stringify(chat.messages[chat.messages.length - 1]).length : 0}:${((chat && chat.approvals) || []).length}:${chat && chat.running ? 1 : 0}`;
 
   const running = !!(chat && chat.running);
+  const phone = useStore((s) => !!s.mobile);
+  const approvals = (chat && chat.approvals) || [];
+  const permissions = <PermissionsMenu agent={agent} sessionId={sessionId} variant="card" />;
   const queue = (chat && chat.queue) || [];
   // A usage limit holds the queue until its start time (the server sends it then).
   const hold = (chat && chat.hold) || null;
@@ -1109,7 +1074,7 @@ export function AgentPanel({ agent }) {
   const lastAssistant = (() => { for (let k = msgs.length - 1; k >= 0; k -= 1) if (msgs[k].role === 'assistant') return k; return -1; })();
 
   return (
-    <div class="agent-panel" data-agent={agent} data-session-id={sessionId || undefined} ref={panelRef}>
+    <div class={`agent-panel${phone && approvals.length ? ' waiting' : ''}`} data-agent={agent} data-session-id={sessionId || undefined} ref={panelRef}>
       <ConvTabs agent={agent} sessionId={sessionId} editing={editing && editing.startsWith('tab:') ? editing.slice(4) : null}
         infoOf={(id, s) => {
           const k = (sessions || []).find((x) => x.id === id) || (recent || []).find((x) => x.id === id);
@@ -1172,11 +1137,12 @@ export function AgentPanel({ agent }) {
             ? <UserMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} />
             : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />;
         })}
-        {chat && (chat.approvals || []).map((a) => <ApprovalCard key={a.requestId} agent={agent} sessionId={sessionId} req={a} />)}
+        {!phone && approvals.map((a) => <ApprovalCard key={`${sessionId}:${a.requestId}`} agent={agent} sessionId={sessionId} req={a} menu={permissions} />)}
         {chat && chat.hold && chat.hold.phase === 'waiting' && <LimitNotice agent={agent} hold={chat.hold} queued={(chat.queue || []).length} />}
-        {running && <div class="running-line"><span class="spinner" /> {t('{a} is working…', { a: AGENT_NAMES[agent] })} {chat.task && chat.task.paper ? <span class="muted small">({chat.task.paper})</span> : ''}</div>}
+        {running && <div class="running-line"><span class="spinner" /> {approvals.length ? (approvals[0].kind === 'question' ? t('Waiting for your answer') : t('Waiting for approval')) : t('{a} is working…', { a: AGENT_NAMES[agent] })} {chat.task && chat.task.paper ? <span class="muted small">({chat.task.paper})</span> : ''}</div>}
         {sessionId && <ReplyMarkers listRef={listRef} agent={agent} sessionId={sessionId} version={historyVersion} />}
       </ChatHistory>
+      {phone && approvals.length > 0 && <ApprovalDock agent={agent} sessionId={sessionId} requests={approvals} menu={permissions} />}
       {can(agent, 'goal') && <GoalIndicator agent={agent} sessionId={sessionId} />}
       {sessionId && can(agent, 'compact') && <ContextReminder agent={agent} sessionId={sessionId} />}
       {foreign && <div class="file-banner warn">{t('This conversation belongs to {p}. Open that repository to continue it.', { p: chat.cwd })}</div>}

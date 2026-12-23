@@ -2110,4 +2110,12 @@ export default {
   "Open document": "打开的文档",
   "Automatically focus the Prompt": "自动聚焦输入框",
   "On a computer: typing while you read a document or the chat goes to the Prompt, and the Prompt has the focus again when a reply ends, if you had stayed there. Tab accepts a suggestion either way.": "在电脑上：阅读文档或聊天时直接键入，内容会进入输入框；回复结束时，如果您一直停留在输入框，焦点会回到那里。无论是否开启，Tab 都可以接受建议。",
+  "Waiting for approval": "等待批准",
+  "Waiting for your answer": "等待您的回答",
+  "1 of {n}": "第 1 个，共 {n} 个",
+  "Hide details": "隐藏详情",
+  "More choices ({n})": "更多选项（{n}）",
+  "Not sent: {e}": "未发送：{e}",
+  "Choose again to retry.": "请再次选择以重试。",
+  "This request is no longer waiting.": "此请求已不再等待。",
 };

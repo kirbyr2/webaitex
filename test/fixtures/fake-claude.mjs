@@ -89,6 +89,7 @@ function endTurnIfDone() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** One assistant message, block by block (see the header). */
+const answered = new Map(); // a scripted request → what waits for its answer
 async function reply(blocks, pause, model = 'fake') {
   const id = `msg_fake_${turn}_${Date.now().toString(36)}`;
   const stream = (event) => out({ type: 'stream_event', event, session_id: sessionId, parent_tool_use_id: null });
@@ -115,6 +116,15 @@ async function reply(blocks, pause, model = 'fake') {
       continue;
     }
     if (b0.type === 'sleep') { await sleep(b0.ms); continue; }
+    // Permission requests, all at once; the turn goes on when each is answered.
+    if (b0.type === 'ask') {
+      await Promise.all(b0.requests.map((r, k) => new Promise((done) => {
+        const rid = `ask-${turn}-${index}-${k}`;
+        open.set(rid, r.tool); answered.set(rid, done);
+        out({ type: 'control_request', request_id: rid, request: { subtype: 'can_use_tool', tool_name: r.tool, input: r.input || {}, ...(r.description ? { description: r.description } : {}), ...(r.suggestions ? { permission_suggestions: r.suggestions } : {}) } });
+      })));
+      continue;
+    }
     const b = b0.type === 'tool_use' ? { id: `toolu_fake_${turn}_${index}`, input: {}, ...b0 } : b0.type === 'thinking' ? { signature: 'fake', ...b0 } : b0;
     stream({ type: 'content_block_start', index, content_block: b.type === 'text' ? { type: 'text', text: '' } : b.type === 'thinking' ? { type: 'thinking', thinking: '' } : { ...b, input: {} } });
     if (b.type === 'text') {
@@ -157,13 +167,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       } else if (process.env.FAKE_CLAUDE_REFUSE === r.mode) {
         out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: `refused ${r.mode}` } });
       } else { mode = r.mode; ok({ mode }); }
-    } else if (r.subtype === 'interrupt') { open.clear(); ok({}); endTurnIfDone(); }
+    } else if (r.subtype === 'interrupt') { open.clear(); answered.clear(); ok({}); endTurnIfDone(); }
     else out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'unsupported' } });
     return;
   }
   if (m.type === 'control_response') {
     const id = m.response && m.response.request_id;
-    if (open.has(id)) { open.delete(id); endTurnIfDone(); }
+    if (open.has(id)) { open.delete(id); const go = answered.get(id); if (go) { answered.delete(id); go(); } else endTurnIfDone(); }
     return;
   }
   if (m.type === 'user') {

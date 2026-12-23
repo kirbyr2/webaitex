@@ -849,14 +849,14 @@ export class CodexSession extends EventEmitter {
     switch (m.method) {
       case 'item/commandExecution/requestApproval':
       case 'execCommandApproval':
-        ev = { kind: 'command', title: 'Run command?', detail: [p.command && (Array.isArray(p.command) ? p.command.join(' ') : p.command), p.reason].filter(Boolean).join('\n'), options: [{ id: 'accept', label: 'Allow' }, { id: 'acceptForSession', label: 'Allow for session' }, { id: 'decline', label: 'Deny' }] };
+        ev = { kind: 'command', title: 'Run command?', target: p.command ? (Array.isArray(p.command) ? p.command.join(' ') : p.command) : '', reason: p.reason || '', detail: [p.command && (Array.isArray(p.command) ? p.command.join(' ') : p.command), p.reason].filter(Boolean).join('\n'), options: [{ id: 'accept', label: 'Allow' }, { id: 'acceptForSession', label: 'Allow for session' }, { id: 'decline', label: 'Deny' }] };
         break;
       case 'item/fileChange/requestApproval':
       case 'applyPatchApproval':
-        ev = { kind: 'fileChange', title: 'Apply file changes?', detail: [p.reason, p.grantRoot ? `Grant write access to ${p.grantRoot}` : ''].filter(Boolean).join('\n'), options: [{ id: 'accept', label: 'Allow' }, { id: 'acceptForSession', label: 'Allow for session' }, { id: 'decline', label: 'Deny' }] };
+        ev = { kind: 'fileChange', title: 'Apply file changes?', target: p.grantRoot ? `Grant write access to ${p.grantRoot}` : '', reason: p.reason || '', detail: [p.reason, p.grantRoot ? `Grant write access to ${p.grantRoot}` : ''].filter(Boolean).join('\n'), options: [{ id: 'accept', label: 'Allow' }, { id: 'acceptForSession', label: 'Allow for session' }, { id: 'decline', label: 'Deny' }] };
         break;
       case 'item/permissions/requestApproval':
-        ev = { kind: 'permissions', title: 'Grant additional permissions?', detail: [p.reason, JSON.stringify(p.permissions, null, 2)].filter(Boolean).join('\n'), options: [{ id: 'accept', label: 'Allow' }, { id: 'acceptForSession', label: 'Allow for session' }, { id: 'decline', label: 'Deny' }] };
+        ev = { kind: 'permissions', title: 'Grant additional permissions?', target: JSON.stringify(p.permissions, null, 2) || '', reason: p.reason || '', detail: [p.reason, JSON.stringify(p.permissions, null, 2)].filter(Boolean).join('\n'), options: [{ id: 'accept', label: 'Allow' }, { id: 'acceptForSession', label: 'Allow for session' }, { id: 'decline', label: 'Deny' }] };
         break;
       case 'item/tool/requestUserInput':
         ev = { kind: 'question', title: 'Codex asks', questions: (p.questions || []).map((q) => ({ id: q.id, question: q.question || q.header, header: q.header, options: (q.options || []).map((o) => ({ label: o.label, description: o.description })) })), options: [] };

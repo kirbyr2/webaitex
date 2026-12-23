@@ -2109,4 +2109,12 @@ export default {
   "Open document": "Открытый документ",
   "Automatically focus the Prompt": "Автоматически переводить фокус в поле ввода",
   "On a computer: typing while you read a document or the chat goes to the Prompt, and the Prompt has the focus again when a reply ends, if you had stayed there. Tab accepts a suggestion either way.": "На компьютере: текст, набираемый во время чтения документа или чата, попадает в поле ввода, а по окончании ответа фокус возвращается в него, если вы его не покидали. Tab принимает подсказку в любом случае.",
+  "Waiting for approval": "Ожидает разрешения",
+  "Waiting for your answer": "Ожидает вашего ответа",
+  "1 of {n}": "1 из {n}",
+  "Hide details": "Скрыть подробности",
+  "More choices ({n})": "Другие варианты ({n})",
+  "Not sent: {e}": "Не отправлено: {e}",
+  "Choose again to retry.": "Чтобы повторить, выберите ещё раз.",
+  "This request is no longer waiting.": "Этот запрос больше не ожидает ответа.",
 };

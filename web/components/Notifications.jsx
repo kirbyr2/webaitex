@@ -377,7 +377,7 @@ export async function openNotificationTarget(ev) {
   }
   if (ev.repo && (!s.repo || s.repo.path !== ev.repo)) await openRepo(ev.repo);
   if (!ev.agent) return;
-  setState({ activity: ev.agent, lastAgent: ev.agent });
+  setState({ activity: ev.agent, lastAgent: ev.agent, ...(getState().mobile ? { mobileDrawer: true, mobilePane: 'agent', mobileSheet: null } : {}) });
   if (ev.sessionId) selectConversation(ev.agent, activeTab(), ev.sessionId);
   // Scroll to the request card, or to the last message.
   const deadline = Date.now() + 4000;
@@ -541,7 +541,10 @@ export function PauseLinkDialog() {
 }
 
 export function NotificationPopups() {
-  const popups = useStore((s) => s.popups || []);
+  const all = useStore((s) => s.popups || []);
+  // A phone already shows a request that waits in the open repository (mobile/waiting.jsx, Approval.jsx).
+  const repo = useStore((s) => (s.mobile && s.repo ? s.repo.path : null));
+  const popups = repo ? all.filter((ev) => !(ev.type === 'aiWaiting' && ev.repo === repo)) : all;
   if (!popups.length) return null;
   // The ongoing-task notice stays until dismissed or until its task ends.
   return <div class="notify-stack" aria-live="polite">{popups.map((ev) => (ev.type === 'taskNotice' ? <TaskNoticePopup key={ev.id} ev={ev} /> : <Popup key={ev.id} ev={ev} />))}</div>;

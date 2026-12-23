@@ -129,7 +129,7 @@ class AgentService extends EventEmitter {
   /** Register a live session object (new conversations get a temporary key until their id is known). */
   adopt(agent, repo, session) {
     const id = session.sessionId;
-    const entry = { session, repo, agent, task: null, builds: new Set(), lastActive: Date.now(), tempKey: id ? null : `new-${crypto.randomBytes(4).toString('hex')}` };
+    const entry = { session, repo, agent, task: null, builds: new Set(), approvals: new Map(), lastActive: Date.now(), tempKey: id ? null : `new-${crypto.randomBytes(4).toString('hex')}` };
     const k = id ? this.key(agent, id) : entry.tempKey;
     this.sessions.set(k, entry);
     session.on('event', (ev) => {
@@ -140,6 +140,10 @@ class AgentService extends EventEmitter {
         entry.tempKey = null;
       }
       if (ev.type === 'goal') entry.goal = ev.goal;
+      // The requests that wait, for a page that connects later.
+      if (ev.type === 'approval_request') entry.approvals.set(ev.requestId, ev);
+      if (ev.type === 'approval_resolved') entry.approvals.delete(ev.requestId);
+      if (ev.type === 'turn_completed') entry.approvals.clear();
       // An agent's build command (server/agentbuild.js): it ends with its result or with the turn.
       if (ev.type === 'build_command') {
         const key = `${agent}:${ev.id}`;
@@ -391,7 +395,7 @@ class AgentService extends EventEmitter {
   }
 
   running(repo) {
-    return [...this.sessions.values()].filter((e) => e.session.running && (!repo || e.repo === repo)).map((e) => ({ agent: e.agent, repo: e.repo, sessionId: e.session.sessionId, task: e.task, goal: e.goal || null }));
+    return [...this.sessions.values()].filter((e) => e.session.running && (!repo || e.repo === repo)).map((e) => ({ agent: e.agent, repo: e.repo, sessionId: e.session.sessionId, task: e.task, goal: e.goal || null, approvals: [...e.approvals.values()] }));
   }
 
   async listSessions(agent, repo) {
