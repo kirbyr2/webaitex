@@ -13,7 +13,7 @@ import { IconGpt, IconClaude, IconGemini } from './icons.jsx';
 export function UploadedIcon({ name, size = 18, class: cls = '', ...p }) {
   return (
     <span class={`uploaded-icon ${cls}`} data-uploaded-icon={name} aria-hidden="true" style={{ width: `${size}px`, height: `${size}px` }} {...p}>
-      <img src={iconUrl(name)} alt="" draggable={false} />
+      <img src={iconUrl(name)} alt="" width={size} height={size} draggable={false} />
     </span>
   );
 }

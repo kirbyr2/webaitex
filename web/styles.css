@@ -2393,6 +2393,8 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .avatar-btn.reply { left: 3px; }
 /* The place to press is larger than the mark, as far as the text leaves room. */
 .avatar-btn::after { content: ""; position: absolute; inset: -5px -4px; }
+/* A finger's place, whatever the image. */
+@media (pointer: coarse) { .avatar-btn.user::after { inset: -8px -8px -9px -12px; } }
 .avatar-btn:hover, .avatar-btn:focus-visible { opacity: 1; }
 .avatar-btn .user-mark, .avatar-btn .reply-mark { width: 11px; height: 11px; display: inline-flex; pointer-events: none; }
 .user-mark img { display: block; width: 100%; height: 100%; }
@@ -2406,6 +2408,11 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 /* An uploaded model icon or avatar (AgentIcon.jsx): scaled into its box; in dark mode on a light disc, so a black logo shows. */
 .uploaded-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--c-uploaded-icon-disc); }
 .uploaded-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
+/* In the chat the image's box is given in pixels, never by its own size or a percentage of a flex item (it was seen too
+   large on phones), and nothing shows outside the default avatar's place. */
+.avatar-btn .uploaded-icon { position: relative; clip-path: inset(0); }
+.avatar-btn .uploaded-icon img { position: absolute; left: 0; top: 0; width: 11px; height: 11px; min-width: 0; max-width: none; }
+:root[data-scheme="dark"] .avatar-btn .uploaded-icon img { left: 1.3px; top: 1.3px; width: 8.4px; height: 8.4px; }
 :root[data-scheme="dark"] .uploaded-icon { padding: 12%; }
 /* Settings: Avatar, and a model's Icon: a preview, Upload…, Remove / Delete / Restore default. */
 .image-setting { display: flex; flex-direction: column; gap: 4px; }
