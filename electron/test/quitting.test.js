@@ -25,7 +25,7 @@ function setup({ stopMs = 20, page = null } = {}) {
     app.emit('will-quit', { preventDefault: () => { held = true; } });
     log.push(held ? 'held' : 'gone');
   };
-  const q = setupQuitting({ app, signals, timers: { setTimeout: (fn, ms) => timers.push([fn, ms]) }, stopServers: () => { log.push('stop'); return new Promise((r) => setTimeout(() => { log.push('stopped'); r(); }, stopMs)); } });
+  const q = setupQuitting({ app, signals, timers: { setTimeout: (fn, ms) => timers.push([fn, ms]) }, stopServers: () => { log.push('stop'); return new Promise((r) => { const id = setTimeout(() => { log.push('stopped'); r(); }, stopMs); if (stopMs > 1000) id.unref(); }); } });
   q.watchPower(power);
   q.watchWindow(win);
   return { app, q, log, timers, signals, power, win };
