@@ -567,7 +567,7 @@ In the table, **restart** marks keys that apply after a restart, and **lockout**
 
 `autoBuild`, `reviewMode` and `trimDefault` only apply to repositories opened for the first time. Each repository's own values are changed from the PDF toolbar's **…** menu.
 
-Each repository keeps its local state in `.webaitex-local/`. It holds the build and review modes, open tabs and layout, drafts, comparison PDFs, attachments and the trash (`trash/`). WebAiTeX adds `.webaitex-local` to `.git/info/exclude`, and to `.stignore` when the repository is synced with Syncthing, so this state is never committed or synced.
+Each repository keeps its local state in `.webaitex-local/`. It holds the build and review modes, open tabs and layout, drafts, comparison PDFs, attachments and the trash (`trash/`), and an index of the papers' files, macros and labels (`tex-index.json`, at most 20 MiB per repository and 200 MiB on the server; `texIndexMiB` in `config.json` changes the limits), which can be deleted at any time. WebAiTeX adds `.webaitex-local` to `.git/info/exclude`, and to `.stignore` when the repository is synced with Syncthing, so this state is never committed or synced.
 
 ## Security model
 

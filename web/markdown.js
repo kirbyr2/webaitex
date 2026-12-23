@@ -4,7 +4,8 @@
 // links to files (relative or absolute paths, :line, #L12, #anchor) and bare
 // paths of the repository become workbench links handled by filerefs.js.
 import { replaceMath, displayBlock, displayOpenAt } from './math.js';
-import { replaceProseRefs } from './texdisplay.js';
+import { replaceProseRefs, forNote } from './texdisplay.js';
+import { noteSource } from '../shared/message.js';
 import { tableAt } from './mdrender.js';
 import { t } from './i18n.js';
 
@@ -141,12 +142,29 @@ function renderQuote(buf, opts, state) {
 /**
  * opts.roots: folders whose absolute paths are linked (the repository, the
  * chat's working folder); opts.foldQuotes: fold long quotes (user messages),
- * opts.foldKey: what remembers their expansion (the message).
+ * opts.foldKey: what remembers their expansion (the message); opts.notes: a
+ * message of Notes, each looked up in the paper its first line names.
  */
 export function renderMarkdown(src, opts = {}) {
   roots = opts.roots || [];
   const lines = String(src || '').replace(/\r\n/g, '\n').split('\n');
-  return renderBlocks(lines, opts, { quotes: 0 });
+  const state = { quotes: 0 };
+  if (!opts.notes) return renderBlocks(lines, opts, state);
+  return sections(lines).map((ls) => forNote(noteSource(ls.find((l) => l.trim())), () => renderBlocks(ls, opts, state))).join('<hr>');
+}
+
+/** The parts of a message: a --- between empty lines, outside code blocks, separates them. */
+function sections(lines) {
+  const out = [[]];
+  let fence = null;
+  lines.forEach((l, i) => {
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    if (f && !fence) fence = f[1];
+    else if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = null;
+    if (!fence && l === '---' && i > 0 && !lines[i - 1].trim() && !(lines[i + 1] || '').trim()) out.push([]);
+    else out[out.length - 1].push(l);
+  });
+  return out;
 }
 
 function renderBlocks(src, opts, state) {

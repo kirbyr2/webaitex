@@ -43,6 +43,33 @@ export function formatLocation(note) {
   return page;
 }
 
+const LOCATION = /^(.+\.[A-Za-z][A-Za-z0-9]{0,7}):(\d+)(?:[-\u2013](\d+))?$/;
+/**
+ * What a Note's first line names: { file, start, end, pdf } (a source file
+ * with its lines, a PDF, or both), or null when the line is no location.
+ * Read from its link targets, or from the plain text of earlier messages.
+ */
+export function noteSource(line) {
+  const l = String(line || '').trim();
+  const targets = [...l.matchAll(/\[(?:\\.|[^\]\\])*\]\((?:<([^<>\n]+)>|([^)\s]+))\)/g)];
+  let parts;
+  if (targets.length) {
+    if (l.replace(/\[(?:\\.|[^\]\\])*\]\((?:<[^<>\n]+>|[^)\s]+)\)/g, '').replace(/[\s\u00b7]/g, '')) return null;
+    parts = targets.map((m) => m[1] || m[2]);
+  } else {
+    const frame = /^(.+#page=\d+) \(frame (.+)\)$/.exec(l);
+    parts = frame ? [frame[1], frame[2]] : [l];
+  }
+  const out = { file: null, start: 0, end: 0, pdf: null };
+  for (const p of parts) {
+    const pdf = /^(.+\.pdf)#page=\d+$/i.exec(p);
+    const src = LOCATION.exec(p);
+    if (pdf) out.pdf = pdf[1];
+    else if (src && !out.file) { out.file = src[1]; out.start = Number(src[2]); out.end = Number(src[3] || src[2]); } else return null;
+  }
+  return out.file || out.pdf ? out : null;
+}
+
 /**
  * The quotation of a Note (without the `> ` prefix); empty when its capture
  * replaces it. A Note on a PDF sends what noteQuoteAs gives: Code, the TeX

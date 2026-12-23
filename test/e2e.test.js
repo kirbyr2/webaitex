@@ -4067,6 +4067,48 @@ test('a reply link to a paper\'s built PDF activates that paper\'s tab in Previe
   assert.deepEqual(page.errors, []);
 });
 
+// update37: a Note's formulas and references come from the paper its first line names.
+test('a Note from paper A while B is read shows A\'s macro and number, hover and click find A\'s fourth chapter; a plain message is B\'s (update37)', { skip: paperSkip, timeout: 180000 }, async () => {
+  const book = (v, four) => ({
+    'main.tex': `\\documentclass{book}\n\\newcommand{\\vv}{\\mathrm{${v}}}\n\\begin{document}\n\\include{chapter1}\n\\include{chapter4}\n\\end{document}\n`,
+    'chapter1.tex': `\\chapter{One}\nBy \\eqref{eq:key} we have $\\vv$.\n`,
+    'chapter4.tex': four,
+  });
+  const A = book('AAA', '\\setcounter{chapter}{3}\\chapter{Four}\n\\begin{equation} a=1 \\end{equation}\n\\begin{equation} E=mc^2 \\label{eq:key} \\end{equation}\n');
+  const B = book('BBB', '\\chapter{Two}\n\\begin{equation} F=ma \\label{eq:key} \\end{equation}\n');
+  for (const [d, files] of [['refs-a', A], ['refs-b', B]]) {
+    fs.mkdirSync(path.join(repo, d), { recursive: true });
+    for (const [f, t] of Object.entries(files)) fs.writeFileSync(path.join(repo, d, f), t.replace('\\documentclass{book}', '\\documentclass{book}\n\\usepackage{amsmath}'));
+    execFileSync('latexmk', ['-pdf', '-synctex=1', '-interaction=nonstopmode', 'main.tex'], { cwd: path.join(repo, d), stdio: 'ignore' });
+  }
+  const page = await openNotePaper('normal');
+  const openPaper = async (d) => {
+    await sendToClaude(page, `Open [${d}](<${d}/main.pdf#page=1>).`);
+    await page.waitFor(`!!document.querySelector('.msg.user a.file-ref[data-file-ref="${d}/main.pdf#page=1"]')`);
+    await idle(page);
+    await page.eval(`[...document.querySelectorAll('.msg.user a.file-ref[data-file-ref="${d}/main.pdf#page=1"]')].pop().click()`);
+    await page.waitFor(`document.querySelector('[data-tab-id][aria-selected=true]')?.title.includes('${d}/') || (document.querySelector('[data-tab-id][aria-selected=true]')?.textContent || '').includes('main')`, 20000);
+  };
+  await openPaper('refs-b');
+  await sendToClaude(page, 'refs-a/chapter1.tex:3\n> By \\eqref{eq:key} we have $\\vv$.\n\nnoteofa\n\n---\n\nrefs-b/chapter1.tex:3\n> By \\eqref{eq:key} we have $\\vv$.\n\nnoteofb\n\n---\n\nplain \\eqref{eq:key} $\\vv$');
+  const last = `[...document.querySelectorAll('.msg.user .user-md')].pop()`;
+  const refs = `[...${last}.querySelectorAll('a.tex-ref')].map((a) => a.textContent + ' ' + a.dataset.refPaper)`;
+  await page.waitFor(`${last}?.textContent.includes('noteofa') && ${refs}.length === 3 && !document.querySelector('.msg.assistant .streaming')`, 20000);
+  assert.deepEqual(await page.eval(refs), ['(4.2) refs-a/main.tex', '(2.1) refs-b/main.tex', '(2.1) refs-b/main.tex']);
+  assert.deepEqual(await page.eval(`[...${last}.querySelectorAll('.math .katex-html')].map((x) => x.textContent)`), ['AAA', 'BBB', 'BBB']);
+  await idle(page);
+  const ofA = '.msg.user a.tex-ref[data-ref-paper="refs-a/main.tex"]';
+  await page.eval(`document.querySelector(${q(ofA)}).scrollIntoView({ block: 'center' })`);
+  await new Promise((r) => setTimeout(r, 300));
+  await page.hover(ofA);
+  await page.waitFor('!!document.querySelector(".file-ref-preview .frp-body img")', 20000);
+  const seen = await page.eval(`fetch('/api/paper/ref-preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo: ${q(repo)}, root: 'refs-a/main.tex', kind: 'ref', key: 'eq:key' }) }).then((r) => r.json())`);
+  assert.equal(seen.source.file, 'refs-a/chapter4.tex');
+  await page.click(ofA);
+  await page.waitFor(`!!document.querySelector('.pdf-page[data-page="${seen.pdf.page}"] .pdf-hl-sync')`, 20000);
+  assert.deepEqual(page.errors, []);
+});
+
 // update19 §1: a PDF link's hover preview renders the page.
 test('hovering a reply link to the paper\'s PDF shows the page as an image, never the file\'s bytes', { skip: paperSkip }, async () => {
   const page = await openNotePaper('normal');

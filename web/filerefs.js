@@ -17,7 +17,7 @@ import { isMac, matchesKey, keyBinding } from './prefs.js';
 import { hasReturn } from './returnpos.js';
 import { renderMarkdownDocument } from './mdrender.js';
 import { docVersion } from './doccache.js';
-import { decodeTexRef, texContext } from './texdisplay.js';
+import { decodeTexRef, labelPage } from './texdisplay.js';
 import { selectFromLink } from './gestures.js';
 
 export { parseFileRef, repoRelative };
@@ -179,8 +179,7 @@ export async function openTexRef(ref, { background = false } = {}) {
     updateTab(tab.id, { view, syncHighlight: { boxes: [box], at: Date.now() }, scrollRequest: { page: box.page, y: box.y, x: box.x, at: Date.now(), smooth: false } });
   } else {
     // No SyncTeX region: the page the .aux names.
-    const l = texContext().labels.get(ref.key);
-    const page = ref.kind === 'ref' && l ? Number(l.v[1]) : 0;
+    const page = ref.kind === 'ref' ? labelPage(ref.paper, ref.key) : 0;
     if (page > 0) updateTab(tab.id, { view, scrollRequest: { page, y: 0, x: 0, at: Date.now(), smooth: false } });
     else if (r && r.found && r.source) updateTab(tab.id, { view: 'split', texFile: r.source.file, reveal: { file: r.source.file, line: r.source.line, at: Date.now() } });
     else toast(t('No PDF location for this line'), 'error');

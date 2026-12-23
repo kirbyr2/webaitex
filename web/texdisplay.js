@@ -5,12 +5,15 @@
 // formula or reference keeps its source in data-tex).
 //
 // Each paper of the repository has a table (POST /api/paper/display: its
-// preamble's macros, the packages it loads, its .aux index), fetched once and
-// again only when its version changes (a macro file saved, a build done).
-// The paper open in the document area comes first, then the other open
-// papers, then the repository's others. From the tables the browser builds
-// one context: KaTeX macros (the paper's own, the loaded packages' commands,
-// layout commands, references) and the lookups for reference links. Every
+// macros, the packages it loads, its .aux index), fetched once and again only
+// when its version changes (a source saved, a build done). A Note in a
+// message (update37) is looked up in the paper its own first line names,
+// with the macros in effect at its lines (POST /api/paper/notes); then, and
+// for everything else, come the paper open in the document area, the other
+// open papers in tab order, and the repository's others. From the tables the
+// browser builds one context per order: KaTeX macros (the paper's own, the
+// loaded packages' commands, layout commands, references) and the lookups
+// for reference links, which carry the paper they were found in. Every
 // rewrite is a string rewrite or a table lookup, so a streaming reply and
 // old history render at the same speed; math.js caches each typeset formula
 // under the context's versions.
@@ -22,40 +25,51 @@ import { groupAt } from '../shared/texdisplay.js';
 // ---------------------------------------------------------------------------
 // Tables.
 
+const FIRST = 8; // tables fetched ahead; the papers after them only when a name isn't in these
 const tables = new Map(); // `${repo}\n${root}` → table, or null when it can't be had
-const loading = new Set();
+const loading = new Map(); // the same key → whether to fetch once more afterwards
 const keyOf = (repo, root) => `${repo}\n${root}`;
-let ctxCache = null;
-let override = null; // tests: a fixed context
+const contexts = new Map(); // context key → context, the last used at the end
+const MAX_CONTEXTS = 40;
+let override = null; // tests: fixed tables
 
-const bump = () => { ctxCache = null; setState((st) => ({ texDisplayVersion: (st.texDisplayVersion || 0) + 1 })); };
+const bump = () => setState((st) => ({ texDisplayVersion: (st.texDisplayVersion || 0) + 1 }));
 
 /** Fetch a paper's table (again with force); the chat re-renders when a version changed. */
 export function loadTable(repo, root, force = false) {
   const k = keyOf(repo, root);
-  if (loading.has(k) || (!force && tables.has(k))) return;
-  loading.add(k);
-  api.post('/api/paper/display', { repo, root }).then((t) => {
-    const old = tables.get(k);
-    if (!t || (old && old.macrosVersion === t.macrosVersion && old.auxVersion === t.auxVersion)) return;
+  if (loading.has(k)) { if (force) loading.set(k, true); return; }
+  if (!force && tables.has(k)) return;
+  loading.set(k, false);
+  const old = tables.get(k);
+  api.post('/api/paper/display', { repo, root, have: old ? [old.macrosVersion, old.auxVersion] : undefined }).then((t) => {
+    if (!t || t.same) return;
     tables.set(k, t);
     bump();
-  }).catch(() => { if (!tables.has(k)) tables.set(k, null); }).finally(() => loading.delete(k));
+  }).catch(() => { if (!tables.has(k)) tables.set(k, null); }).finally(() => { const again = loading.get(k); loading.delete(k); if (again) loadTable(repo, root, true); });
 }
 
 /** A build finished: its numbers and links follow the new .aux. */
 export function texPaperBuilt(repo, root) {
+  asked.clear();
   if (repo && root && tables.has(keyOf(repo, root))) loadTable(repo, root, true);
 }
 
-/** Files changed: a table whose macro files are among them is fetched again. */
+/** Files changed: the tables and Notes whose papers they are part of are asked for again. */
 export function texFilesChanged(repo, paths) {
   if (!repo || !Array.isArray(paths)) return;
-  const rel = paths.map((p) => String(p).replace(/^\/+/, ''));
+  const rel = paths.map((p) => String(p).replace(/^\/+/, '')).filter((p) => /\.(?:tex|sty|cls|bib)$/i.test(p));
+  if (!rel.length) return;
+  asked.clear();
+  const known = new Set();
   for (const [k, t] of tables) {
     if (!t || !k.startsWith(`${repo}\n`)) continue;
-    if (t.files.some((f) => rel.includes(f) || paths.includes(f) || rel.some((p) => `${repo}/${p}` === f))) loadTable(repo, t.root, true);
+    for (const f of t.files) known.add(f);
+    if (rel.some((p) => t.files.includes(p) || p.endsWith('.bib'))) loadTable(repo, t.root, true);
   }
+  // A file no known paper loads may be a new paper, or a chapter that was missing.
+  const all = rel.some((p) => !known.has(p) && !p.endsWith('.bib'));
+  for (const n of notes.values()) if (n.repo === repo && n.roots && (all || n.roots.some((r) => rel.some((p) => r.files.includes(p))))) askNote(n);
 }
 
 /** The repository's papers in order: the one in the document area, the other open ones, the rest. */
@@ -69,23 +83,157 @@ function paperOrder(s) {
   if (active && active.type === 'paper') add(active.root);
   for (const x of tabs) if (x.type === 'paper') add(x.root);
   for (const p of s.repo.papers || []) add(typeof p === 'string' ? p : p && p.root);
-  return { repo, roots: roots.slice(0, 8) };
+  return { repo, roots };
 }
 
-/** The current context (memoized on the tables' versions). */
+// Notes (update37): the papers of each Note's file, by its location; never stored with the message.
+const notes = new Map(); // `${repo}\n${file}:${start}-${end}\n${pdf}` → { repo, note, exact, roots: [{ root, macrosVersion, files, defs, packages }] | null }
+const macroSets = new Map(); // macrosVersion → { defs, packages }, so equal ones are held once
+let noteQueue = null;
+
+function askNote(n) {
+  if (!noteQueue) {
+    noteQueue = new Set();
+    setTimeout(() => {
+      const list = [...noteQueue];
+      noteQueue = null;
+      for (const repo of new Set(list.map((x) => x.repo))) {
+        const mine = list.filter((x) => x.repo === repo);
+        for (let i = 0; i < mine.length; i += 100) fetchNotes(repo, mine.slice(i, i + 100));
+      }
+    }, 0);
+  }
+  noteQueue.add(n);
+}
+
+function fetchNotes(repo, list) {
+  const sigOf = (n) => JSON.stringify((n.roots || []).map((r) => [r.root, r.macrosVersion]));
+  api.post('/api/paper/notes', { repo, notes: list.map((n) => n.note) }).then((r) => {
+    let changed = false;
+    (r.notes || []).forEach((got, i) => {
+      for (const x of got.roots) if (x.defs) macroSets.set(x.macrosVersion, { defs: x.defs, packages: x.packages });
+      const n = list[i];
+      const before = n.roots ? sigOf(n) : null;
+      n.exact = got.exact;
+      n.roots = got.roots.map((x) => ({ root: x.root, macrosVersion: x.macrosVersion, files: x.files, ...macroSets.get(x.macrosVersion) }));
+      if (sigOf(n) !== before) changed = true;
+    });
+    if (macroSets.size > 500) macroSets.clear();
+    if (changed) bump();
+  }).catch(() => { for (const n of list) if (!n.roots) { n.roots = []; n.exact = false; } bump(); });
+}
+
+function noteEntry(repo, note) {
+  const k = `${repo}\n${note.file || ''}:${note.start || ''}-${note.end || ''}\n${note.pdf || ''}`;
+  let n = notes.get(k);
+  if (!n) {
+    if (notes.size > 2000) notes.clear();
+    n = { repo, note, exact: false, roots: null };
+    notes.set(k, n);
+    askNote(n);
+  }
+  return n;
+}
+
+// Names that none of the tables fetched so far has: looked for in the repository's other papers, once.
+const asked = new Set();
+const extras = new Map(); // repo → Set of roots found that way
+let findQueue = null;
+function findElsewhere(c, kind, name) {
+  if (!c.repo || !c.more || !name || asked.has(`${c.repo}\n${kind}\n${name}`)) return;
+  asked.add(`${c.repo}\n${kind}\n${name}`);
+  if (!findQueue) {
+    findQueue = { repo: c.repo, labels: [], cites: [], macros: [], skip: c.roots };
+    setTimeout(() => {
+      const q = findQueue;
+      findQueue = null;
+      api.post('/api/paper/find', q).then((r) => {
+        const set = extras.get(q.repo) || new Set();
+        extras.set(q.repo, set);
+        const n = set.size;
+        for (const m of [r.labels, r.cites, r.macros]) for (const root of Object.values(m || {})) set.add(root);
+        if (set.size > n) bump(); // the next render fetches their tables
+      }).catch(() => {});
+    }, 0);
+  }
+  if (findQueue.repo === c.repo && findQueue[kind].length < 500) findQueue[kind].push(name);
+}
+
+let current = null; // the Note being rendered: { file, start, end, pdf }
+/** Render something of a Note (null: of none): what it refers to is looked up in its own paper first. */
+export function forNote(note, fn) {
+  const was = current;
+  current = note || null;
+  try { return fn(); } finally { current = was; }
+}
+
+function contextOf(list, key, make) {
+  let c = contexts.get(key);
+  if (c) contexts.delete(key);
+  else {
+    c = make();
+    if (contexts.size >= MAX_CONTEXTS) contexts.delete(contexts.keys().next().value);
+  }
+  contexts.set(key, c);
+  return c;
+}
+
+/** The current context: the Note's being rendered, or the reader's (memoized on the tables' versions). */
 export function texContext() {
-  if (override) return override;
-  const s = getState();
-  const { repo, roots } = paperOrder(s);
+  if (override) return override(current);
+  const { repo, roots: all } = paperOrder(getState());
+  const found = extras.get(repo);
+  const ahead = all.filter((r, i) => i < FIRST || (found && found.has(r)));
+  const entry = repo && current ? noteEntry(repo, current) : null;
+  let own = (entry && entry.roots) || [];
+  if (own.length > 1) {
+    // Several papers share the file: those come first, in the reader's order.
+    const at = (r) => { const i = all.indexOf(r.root); return i < 0 ? all.length : i; };
+    const head = entry.exact ? [own[0]] : [];
+    own = [...head, ...own.slice(head.length).sort((a, b) => at(a) - at(b))];
+  }
+  const roots = [...own.map((x) => x.root), ...ahead.filter((r) => !own.some((x) => x.root === r))];
   if (repo) for (const r of roots) loadTable(repo, r);
-  const list = repo ? roots.map((r) => tables.get(keyOf(repo, r))).filter(Boolean) : [];
-  const key = list.map((t) => `${t.root}:${t.macrosVersion}:${t.auxVersion}`).join('|');
-  if (!ctxCache || ctxCache.key !== key) ctxCache = buildContext(list, key);
-  return ctxCache;
+  const list = [];
+  for (const r of roots) {
+    const t = tables.get(keyOf(repo, r));
+    if (!t) { if (t === undefined && own.some((x) => x.root === r)) list.push(null); continue; }
+    const mine = own.find((x) => x.root === r);
+    list.push(mine ? { ...t, macrosVersion: mine.macrosVersion, defs: mine.defs || [], packages: mine.packages || {} } : t);
+  }
+  // The Note's own paper isn't known yet: no number of another paper is shown meanwhile.
+  const waiting = !!(entry && !entry.roots) || list.includes(null);
+  const ready = list.filter(Boolean);
+  const more = all.some((r) => !roots.includes(r));
+  const key = `${waiting ? 'waiting|' : ''}${more ? 'more|' : ''}${ready.map((t) => `${t.root}:${t.macrosVersion}:${t.auxVersion}`).join('|')}`;
+  return contextOf(ready, `${repo}\n${key}`, () => Object.assign(buildContext(waiting ? ready.map((t) => ({ ...t, labels: {}, cites: {}, sourceLabels: [], sourceCites: [] })) : ready, `${repo}\n${key}`), { repo, roots, more: more && !waiting }));
 }
 
-/** Tests: use these tables (null: back to the store's). */
-export function setTexTables(list) { override = list ? buildContext(list, `test:${Math.random()}`) : null; }
+/** The page a paper's last build gave a label, or 0. */
+export function labelPage(paper, key) {
+  const s = getState();
+  const t = s.repo && tables.get(keyOf(s.repo.path, paper));
+  return (t && t.labels && Object.hasOwn(t.labels, key) && Number(t.labels[key][1])) || 0;
+}
+
+/** A formula's commands that nothing here defines are looked for in the other papers (math.js). */
+export function missingMacros(c, tex) {
+  if (!c.more) return;
+  for (const m of tex.matchAll(/\\[a-zA-Z@]+/g)) if (!(m[0] in c.macros) && !isBuiltin(m[0]) && !/^\\(?:begin|end|tag|htmlData|htmlClass)$/.test(m[0])) findElsewhere(c, 'macros', m[0]);
+}
+
+/** Tests: use these tables, forNoteTables(note) for a Note (null: back to the store's). */
+export function setTexTables(list, forNoteTables = null) {
+  if (!list) { override = null; return; }
+  const base = buildContext(list, `test:${Math.random()}`);
+  const made = new Map();
+  override = (note) => {
+    if (!note || !forNoteTables) return base;
+    const k = JSON.stringify(note);
+    if (!made.has(k)) made.set(k, buildContext([...forNoteTables(note), ...list], `test:${Math.random()}`));
+    return made.get(k);
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Token helpers for function macros (KaTeX's macro context).
@@ -309,7 +457,7 @@ const REF_CMDS = ['ref', 'eqref', 'pageref', 'autoref', 'cref', 'Cref', 'nameref
  */
 export function refSegments(c, cmd, opts, arg) {
   const keys = String(arg || '').split(',').map((k) => k.trim()).filter(Boolean);
-  const label = (k) => c.labels.get(k);
+  const label = (k) => { const l = c.labels.get(k); if (!l) findElsewhere(c, 'labels', k); return l; };
   const link = (k, text, kind = 'ref', paper) => ({ text, link: { kind, key: k, paper } });
   const out = [];
   const sep = (i, n, last = ' and ') => (i === 0 ? '' : i === n - 1 ? last : ', ');
@@ -323,6 +471,10 @@ export function refSegments(c, cmd, opts, arg) {
     const natOpts = c.packages.natbib || '';
     const [pre, post] = opts.length >= 2 ? [opts[0], opts[1]] : [null, opts[0] ?? null];
     const entries = keys.map((k) => ({ k, e: c.cites.get(k) }));
+    for (const x of entries) {
+      if (!x.e) findElsewhere(c, 'cites', x.k);
+      else if (!x.e.v) x.e = { ...x.e, v: [x.k, x.k, x.k] }; // not in the last build: its key, as the link
+    }
     const authorYear = nat && !/numbers|super/.test(natOpts) && entries.some((x) => x.e && x.e.v.length >= 4);
     if (!authorYear) {
       if (nat && (cmd === 'citet' || cmd === 'citealt' || cmd === 'citeauthor')) {
@@ -360,13 +512,14 @@ export function refSegments(c, cmd, opts, arg) {
     const groups = [];
     for (const k of keys) {
       const l = label(k);
-      const type = l ? (l.v[3] || l.v[2] || '') : null;
+      const type = l ? (l.v ? l.v[3] || l.v[2] || '' : undefined) : null;
       const g = groups[groups.length - 1];
-      if (g && l && g.type === type) g.items.push({ k, l });
+      if (g && l && l.v && g.type === type) g.items.push({ k, l });
       else groups.push({ type, items: [{ k, l }] });
     }
     groups.forEach((g, gi) => {
       out.push({ text: sep(gi, groups.length) });
+      if (g.type === undefined) { out.push(link(g.items[0].k, g.items[0].k, 'ref', g.items[0].l.paper)); return; }
       if (g.type == null) { out.push({ unknown: g.items[0].k }); return; }
       const names = crefNames(g.type);
       const plural = g.items.length > 1;
@@ -383,6 +536,7 @@ export function refSegments(c, cmd, opts, arg) {
     if (i) out.push({ text: ', ' });
     const l = label(k);
     if (!l) { out.push({ unknown: k }); return; }
+    if (!l.v) { out.push(link(k, k, 'ref', l.paper)); return; } // not in the last build: its key, as the link
     const [num, page, counter] = l.v;
     const text = cmd === 'eqref' ? `(${num})` : cmd === 'pageref' ? page : cmd === 'autoref' ? `${AUTOREF[counter] || cap(counter || '')}\u00a0${num}`.trim() : num;
     out.push(link(k, text, 'ref', l.paper));
@@ -483,6 +637,9 @@ export function buildContext(list, key = '') {
     for (const [p, o] of Object.entries(t.packages || {})) if (!(p in c.packages)) c.packages[p] = o;
     for (const [k, v] of Object.entries(t.labels || {})) if (!c.labels.has(k)) c.labels.set(k, { v, paper: t.root });
     for (const [k, v] of Object.entries(t.cites || {})) if (!c.cites.has(k)) c.cites.set(k, { v, paper: t.root });
+    // Written since the last build: still this paper's, not the next one's.
+    for (const k of t.sourceLabels || []) if (!c.labels.has(k)) c.labels.set(k, { v: null, paper: t.root });
+    for (const k of t.sourceCites || []) if (!c.cites.has(k)) c.cites.set(k, { v: null, paper: t.root });
   }
   const uses = (p) => !c.hasPaper || p in c.packages;
   const m = c.macros;
@@ -562,7 +719,7 @@ function numberLabels(s, c, numbered) {
     const row = str.slice(prev < 0 ? 0 : prev, next < 0 ? str.length : next);
     if (tagged.has(prev) || /\\(tag|nonumber|notag)(?![a-zA-Z])/.test(row)) return m;
     const l = c.labels.get(k.trim());
-    if (!l || !l.v[0]) return m;
+    if (!l || !l.v || !l.v[0]) return m;
     tagged.add(prev);
     return `\\tag{${texText(l.v[0])}}`;
   });

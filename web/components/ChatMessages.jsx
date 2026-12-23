@@ -83,7 +83,7 @@ export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, fo
       onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref, a.tex-ref, [data-texref]')) e.preventDefault(); }}
       onPointerDown={chatLinkDown}
       onCopy={copyMathSource}
-      dangerouslySetInnerHTML={{ __html: renderMarkdown(text, { roots: [repo, cwd], foldQuotes: true, foldKey: foldKey || text.length + ':' + text.slice(0, 64) }) }} />
+      dangerouslySetInnerHTML={{ __html: renderMarkdown(text, { roots: [repo, cwd], notes: true, foldQuotes: true, foldKey: foldKey || text.length + ':' + text.slice(0, 64) }) }} />
   );
 }
 

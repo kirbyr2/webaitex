@@ -8,6 +8,7 @@ import { ReviewManager } from './review.js';
 import { LOCAL_DIR, ensureLocalDir, relPath, writeText } from './files.js';
 import { loadConfig, writeJsonAtomic } from './config.js';
 import { indexChanged } from './fileindex.js';
+import { TexIndex } from './texindex.js';
 import { readStateFile } from './localstate.js';
 import { cleanRepoSettings, changeRepoSettings } from './reposettings.js';
 import { REPO_SETTING_KEYS, mergeSettings } from '../shared/reposettings.js';
@@ -46,6 +47,9 @@ export class RepoContext extends EventEmitter {
     this.review = new ReviewManager(this);
     this.review.on('round', (ev) => this.emit('broadcast', { type: 'review', ...ev }));
     this.review.on('deletionRejected', (ev) => this.emit('deletionRejected', ev));
+    // Papers, macros, labels and places of references (texindex.js), built while the user is idle.
+    this.texIndex = new TexIndex(repo, { background: true, building: () => this.agentBuilds.size > 0 || [...this.papers.values()].some((p) => p.state === 'building') });
+    this.texIndex.paperOf = (root) => this.papers.get(root) || null;
     this.startWatcher();
   }
 
@@ -79,6 +83,7 @@ export class RepoContext extends EventEmitter {
       // A new directory needs its own watch.
       try { if (!this.dirWatchers.has(f) && fs.lstatSync(abs).isDirectory()) this.watchTree(f); } catch { /* gone */ }
       pendingFs.add(f.split(path.sep).join('/'));
+      this.texIndex.changed([f.split(path.sep).join('/')]);
       clearTimeout(timer);
       timer = setTimeout(() => {
         const paths = [...pendingFs];
@@ -138,6 +143,7 @@ export class RepoContext extends EventEmitter {
     const init = p.init().catch(() => {});
     this.paperInits.set(root, init);
     p.on('state', () => this.emit('broadcast', { type: 'paper', root, status: p.status() }));
+    p.on('built', () => this.texIndex.built(root));
     p.on('built', (res) => this.emit('broadcast', { type: 'built', root, status: p.status(), ok: res.ok, diagnostics: res.diagnostics }));
     p.on('output', (chunk) => this.emit('broadcast', { type: 'build-output', root, chunk }));
     await init;
@@ -213,6 +219,7 @@ export class RepoContext extends EventEmitter {
     for (const t of this.agentBuilds.values()) clearTimeout(t);
     this.agentBuilds.clear();
     for (const p of this.papers.values()) p.dispose();
+    this.texIndex.close();
   }
 }
 

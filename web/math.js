@@ -5,7 +5,7 @@
 // macros, package and layout commands, numbers and reference links); the
 // source rides along in data-tex, so copying and quoting give it unchanged.
 import katex from 'katex';
-import { texContext, prepareTex, TRUST } from './texdisplay.js';
+import { texContext, prepareTex, missingMacros, TRUST } from './texdisplay.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -20,6 +20,7 @@ export function renderTex(tex, display, source = null) {
   const key = `${display ? 'D' : 'I'}${ctx.key}\u0001${prepared}`;
   let html = cache.get(key);
   if (html === undefined) {
+    missingMacros(ctx, prepared);
     try {
       html = katex.renderToString(prepared, { displayMode: display, throwOnError: false, strict: 'ignore', trust: TRUST, output: 'htmlAndMathml', maxExpand: 500, macros: { ...ctx.macros } });
     } catch {

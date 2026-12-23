@@ -47,7 +47,8 @@ import * as notify from './notify.js';
 import { watchAgents } from './notify-agents.js';
 import { startMarkdownRound, endMarkdownRound, markdownChange, markdownSources, markdownCounts, markMarkdownSeen } from './mdrounds.js';
 import { refPreview, linePreview } from './texrefpreview.js';
-import { displayTable } from './texdisplay.js';
+import { displayTable, noteTables } from './texdisplay.js';
+import { texIndexActivity } from './texindex.js';
 import { lockOwner, releaseLock } from './codexlock.js';
 import * as fsops from './fsops.js';
 import * as shares from './shares.js';
@@ -1406,13 +1407,34 @@ route('POST', '/api/paper/completions', async ({ body }) => {
   return paperCompletions(repo, p);
 });
 route('POST', '/api/paper/ref-preview', async ({ body }) => {
-  const { repo, p } = await paperOf(body);
-  return refPreview(repo, p, { kind: body.kind === 'cite' ? 'cite' : 'ref', key: String(body.key || '') });
+  const { repo, ctx, p } = await paperOf(body);
+  const kind = body.kind === 'cite' ? 'cite' : 'ref';
+  const key = String(body.key || '');
+  return ctx.texIndex.place(p, kind, key, () => refPreview(repo, p, { kind, key }));
 });
 // The tables the chat and the Markdown preview display formulas and references with (update35).
 route('POST', '/api/paper/display', async ({ body }) => {
-  const { repo, p } = await paperOf(body);
-  return displayTable(repo, p);
+  const { ctx, p } = await paperOf(body);
+  return displayTable(ctx.texIndex, p, body.have);
+});
+// For Notes in a message: the papers of each Note's file, with the macros at its lines (update37).
+route('POST', '/api/paper/notes', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  const ctx = getRepoContext(repo);
+  const inside = (f) => { try { return relPath(repo, repoPath(repo, f)); } catch { return null; } };
+  const line = (n) => (Number.isInteger(n) && n > 0 ? n : 0);
+  const notes = (Array.isArray(body.notes) ? body.notes : []).slice(0, 200).map((n) => ({ file: (typeof n?.file === 'string' && inside(n.file)) || '', start: line(n?.start), end: line(n?.end), pdf: typeof n?.pdf === 'string' ? inside(n.pdf) : null }));
+  return {
+    notes: await noteTables(ctx.texIndex, notes, {
+      deps: (rel) => [...ctx.papers].filter(([, p]) => [...(p.deps || [])].includes(path.join(repo, rel))).map(([root]) => root),
+      paperOfPdf: (pdf) => paperOfPdf(repo, pdf, (root) => ctx.getPaper(root)),
+    }),
+  };
+});
+// The first of the repository's other papers that has each name (labels, citation keys, macros).
+route('POST', '/api/paper/find', async ({ body }) => {
+  const names = (v) => (Array.isArray(v) ? v : []).filter((x) => typeof x === 'string' && x && x.length <= 300).slice(0, 500);
+  return getRepoContext(repoOf(body.repo)).texIndex.find({ labels: names(body.labels), cites: names(body.cites), macros: names(body.macros), skip: names(body.skip) });
 });
 // A file link's hover excerpt for a TeX line: its paper, and the PDF region.
 route('POST', '/api/paper/line-preview', async ({ body }) => {
@@ -2025,6 +2047,7 @@ async function handle(req, res) {
     if (m) { logMismatch(m); return send(res, 403, { error: 'Cross-origin request rejected', reason: m.reason, origin: m.origin, host: m.host }); }
   }
   if (session) auth.touch(session, clientIp(req));
+  texIndexActivity();
   // A retried write (web/api.js, update29): the same Idempotency-Key within the session gets the first response.
   let ticket = null;
   const idemKey = session && req.method !== 'GET' && req.method !== 'HEAD' ? idempotency.keyOf(req, session.id) : null;

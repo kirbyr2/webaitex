@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDefinitions, parsePackages, parseAux, preambleOf } from '../shared/texdisplay.js';
 import { paperMacros, paperAux, displayTable } from '../server/texdisplay.js';
+import { TexIndex } from '../server/texindex.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { renderMarkdown } = await import('../web/markdown.js');
@@ -62,7 +63,7 @@ function fixture() {
   fs.writeFileSync(path.join(repo, 'main.aux'), AUX);
   fs.writeFileSync(path.join(repo, 'ch.aux'), '\\newlabel{eq:ch}{{4.1}{9}{}{equation.4.1}{}}\n\\bibcite{lamport}{7}\n');
   const p = { root: 'main.tex', mainAbs: path.join(repo, 'main.tex'), mainDir: repo, auxDir: repo, jobname: 'main' };
-  return { repo, p };
+  return { repo, p, ix: new TexIndex(repo) };
 }
 
 test('the preamble\'s definitions: \\newcommand (optional first argument), \\def, \\let, operators, paired delimiters; packages; the body is not the preamble', () => {
@@ -95,35 +96,36 @@ test('the .aux index: numbers, pages, counters, cleveref types, citations, natbi
 });
 
 test('the server\'s table: the local .sty and \\input file read in order, \\@input followed, versions that follow edits and builds', async () => {
-  const { repo, p } = fixture();
+  const { repo, p, ix } = fixture();
   try {
-    const t = await displayTable(repo, p);
+    const t = await displayTable(ix, p);
     assert.equal(t.root, 'main.tex');
     assert.deepEqual(t.files, ['main.tex', 'macros.sty', 'defs.tex']);
     assert.ok(t.defs.some((d) => d.name === '\\E'), 'from \\input{defs}');
-    assert.ok(!t.defs.some((d) => d.name === '\\late'), 'only the preamble');
+    assert.ok(t.defs.some((d) => d.name === '\\late'), 'the body\'s too, without a place to look from');
+    assert.deepEqual(displayTable(ix, p, [t.macrosVersion, t.auxVersion]), { same: true }, 'the browser has it already');
     assert.ok('mathtools' in t.packages && 'cleveref' in t.packages);
     assert.equal(t.labels['eq:ch'][0], '4.1', '\\@input{ch.aux}');
     assert.deepEqual(t.cites.lamport, ['7']);
-    const before = (await paperMacros(repo, p)).version;
-    assert.equal((await paperMacros(repo, p)).version, before, 'stable');
+    const before = (await paperMacros(ix, 'main.tex')).version;
+    assert.equal((await paperMacros(ix, 'main.tex')).version, before, 'stable');
     fs.writeFileSync(path.join(repo, 'macros.sty'), `${MACROS_STY}\n\\newcommand{\\N}{\\mathbb{N}}\n`);
-    const after = await paperMacros(repo, p);
+    const after = await paperMacros(ix, 'main.tex');
     assert.notEqual(after.version, before, 'a saved macro file changes the version');
     assert.ok(after.defs.some((d) => d.name === '\\N'));
-    const aux1 = (await paperAux(p)).version;
+    const aux1 = (await paperAux(ix, p)).version;
     fs.writeFileSync(path.join(repo, 'main.aux'), AUX.replace('{2.3}{5}', '{2.4}{5}'));
-    const aux2 = await paperAux(p);
+    const aux2 = await paperAux(ix, p);
     assert.notEqual(aux2.version, aux1);
     assert.equal(aux2.labels['eq:e'][0], '2.4', 'a rebuild renumbers');
     // The route.
-    assert.match(fs.readFileSync(path.join(ROOT, 'server/server.js'), 'utf8'), /route\('POST', '\/api\/paper\/display', async \(\{ body \}\) => \{\s+const \{ repo, p \} = await paperOf\(body\);\s+return displayTable\(repo, p\);/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'server/server.js'), 'utf8'), /route\('POST', '\/api\/paper\/display', async \(\{ body \}\) => \{\s+const \{ ctx, p \} = await paperOf\(body\);\s+return displayTable\(ctx\.texIndex, p, body\.have\);/);
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
 
 async function useFixtureTables() {
-  const { repo, p } = fixture();
-  try { setTexTables([await displayTable(repo, p)]); } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+  const { repo, p, ix } = fixture();
+  try { setTexTables([await displayTable(ix, p)]); } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 }
 
 test('the paper\'s macros: nothing red; a definition KaTeX can\'t use is skipped on its own; an unknown command stays red', async () => {
@@ -263,7 +265,7 @@ test('reply Notes and copying take a formula or a reference as its source, whole
   assert.match(fs.readFileSync(path.join(ROOT, 'web/math.js'), 'utf8'), /querySelector\('\.math, \.katex, \.tex-refs'\)/);
   // Clicks and hovers on references (chat and preview), and the refresh after builds and macro edits.
   const refs = fs.readFileSync(path.join(ROOT, 'web/filerefs.js'), 'utf8');
-  assert.match(refs, /export function fileRefClick\(e\) \{\s+const ref = texRefOf\(e\.target\);/);
+  assert.match(refs, /export function fileRefClick\(e\) \{\s+if \(chatLinkIgnored\(e\)\) return false;\s+const ref = texRefOf\(e\.target\);/);
   assert.match(refs, /api\.post\('\/api\/paper\/ref-preview'/);
   const actions = fs.readFileSync(path.join(ROOT, 'web/actions.js'), 'utf8');
   assert.match(actions, /texPaperBuilt\(s\.repo\.path, msg\.root\)/);
