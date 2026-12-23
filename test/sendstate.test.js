@@ -10,6 +10,11 @@ const later = Date.now() + 3600 * 1000;
 test('each state: Send, Queue (a reply running or a queue), Send at (a usage-limit hold)', () => {
   assert.deepEqual(sendButtonState(null), { kind: 'send', label: 'Send', tip: 'send', iconTip: 'Send to ', btw: false });
   assert.equal(sendButtonState({ running: false, queue: [] }, { count: 2 }).label, 'Send (2)');
+  // Images on their way, or one that failed (update38): not to be sent now.
+  const up = sendButtonState({ running: true, queue: [] }, { uploads: 'uploading' });
+  assert.deepEqual([up.label, up.blocked], ['Uploading', true]);
+  const failed = sendButtonState(null, { uploads: 'failed' });
+  assert.deepEqual([failed.label, failed.blocked, /Retry or remove/.test(failed.tip)], ['Send', true, true]);
   const running = sendButtonState({ running: true, queue: [] }, { agent: 'codex' });
   assert.deepEqual([running.kind, running.label, running.iconTip], ['queue', 'Queue', 'Queue for GPT']);
   assert.match(running.tip, /sent when the reply finishes/);

@@ -251,6 +251,11 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
         await call('DOM.setFileInputFiles', { files, backendNodeId });
         await call('Page.setInterceptFileChooserDialog', { enabled: false });
       },
+      /** The page's network: up (bytes a second; null: as it is), offline. */
+      async network({ up = null, offline = false } = {}) {
+        await call('Network.enable');
+        await call('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: up || -1 });
+      },
       /** An editing command of the browser itself ('undo', 'redo'), as its Edit menu or the desktop app's menu runs it: no key reaches the page's shortcuts. */
       async menuCommand(command) {
         await toFront();

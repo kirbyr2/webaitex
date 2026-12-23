@@ -2382,7 +2382,9 @@ test('phone: an image button in the composer and a Note\'s question field: sever
   await page.touchDrag(pane.left + 80, pane.top + 120, pane.left + 240, pane.top + 200);
   await page.waitFor(`!!document.querySelector('.note-popup textarea')`);
   assert.deepEqual(await pick('.note-popup', ['a.png', 'b.png', 'IMG_1.HEIC']), [1, 'image/*', true]);
-  await page.waitFor(`[...document.querySelectorAll('.toast')].some((x) => /converted/.test(x.textContent))`, 20000);
+  // The damaged HEIC says why in its place, and goes with × (test/imageupload.test.js: progress).
+  await page.waitFor(`/converted/.test(document.querySelector('.note-popup [data-phase=failed]')?.textContent || '')`, 20000);
+  await page.eval(`document.querySelector('.note-popup [data-phase=failed] [data-action=cancel-upload]').click()`);
   await chips('.note-popup', 2);
   await paste('.note-popup textarea');
   await chips('.note-popup', 3);
@@ -5934,7 +5936,7 @@ test('images sent to Antigravity stay (update37): a history that leaves them out
   await agyPanel(page);
   const send = async (words, reply) => {
     await pasteImage(page);
-    await page.waitFor(`!!document.querySelector('${AGY} .draft .attach-chip')`);
+    await page.waitFor(`!!document.querySelector('${AGY} .draft .attach-chip:not([data-upload])')`);
     if (words) { await page.eval(`document.querySelector('${AGY} textarea.general-input').focus()`); await page.type(words); }
     await page.click(`${AGY} [data-action=send]`);
     await page.waitFor(`document.querySelectorAll('${AGY} .msg.assistant .reply-tools').length === ${reply}`, 15000);

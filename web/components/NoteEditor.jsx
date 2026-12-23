@@ -7,7 +7,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
 import { useStore, setState, getState } from '../store.js';
-import { updateNote, errorToast, attachmentUrl, addImages, droppedImages, unreadableImageToast, noteRecipient, chatKey, CONV_KEY, copyText, imageMimeOf } from '../actions.js';
+import { updateNote, errorToast, attachmentUrl, activeDraftId, droppedImages, noteRecipient, chatKey, CONV_KEY, copyText } from '../actions.js';
+import { addImages, unreadableImageToast, imageMimeOf, uploadBlock, uploadsIn } from '../imageuploads.js';
 import { sendButtonState } from '../sendstate.js';
 import { noteUsesCapture, noteQuoteChoices, noteQuoteAs, isMarkdownRect } from '../../shared/draftmodel.js';
 import { captureNote, refreshCapture } from '../notes.js';
@@ -256,14 +257,15 @@ export function NoteSendIcon() {
   const sessionId = useStore((s) => (agent ? ((s.conversations || {})[CONV_KEY] || {})[agent] || null : null));
   const chat = useStore((s) => (agent ? (s.chats || {})[chatKey(agent, sessionId)] || null : null));
   useStore((s) => (agent ? agentName(agent, s) : '')); // a new display name shows at once
-  const state = agent ? sendButtonState(chat, { agent, sessionId, draftEmpty: false }) : null;
+  const uploads = useStore((s) => uploadBlock(activeDraftId(s), s));
+  const state = agent ? sendButtonState(chat, { agent, sessionId, draftEmpty: false, uploads }) : null;
   const label = state ? state.iconTip : t('Every agent is hidden in the toolbar');
   return (
     <button type="button" class={`note-send${agent ? ` send-${agent}` : ''}`} data-action="note-send" data-agent={agent || undefined} data-send-state={state ? state.kind : undefined}
-      disabled={!agent} title={label} aria-label={label}
+      disabled={!agent || state.blocked} title={label} aria-label={label}
       // The question field keeps the focus (and its caret).
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
-      onClick={(e) => { e.stopPropagation(); sendFromPromptBox(); }}><IconSend size={mobile ? 20 : 14} /></button>
+      onClick={(e) => { e.stopPropagation(); sendFromPromptBox(); }}>{state && state.kind === 'uploading' ? <span class="spinner" /> : <IconSend size={mobile ? 20 : 14} />}</button>
   );
 }
 
@@ -272,6 +274,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
   // Phones: no source editing.
   const mobile = useStore((s) => !!s.mobile);
   const picked = useSelected(note.id);
+  const imageCount = (note.images || []).length + useStore((s) => uploadsIn(s.uploads, { noteId: note.id }).length);
   const lifted = useStore((s) => !!(s.elementDrag && s.elementDrag.ids.includes(note.id)));
   // The card is a draft element: Cmd/Ctrl-click selects it, right-click opens
   // its menu; it is dragged by its header or number (onto a tab, +, or between cards).
@@ -517,7 +520,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         <span class="note-loc-chip">{noteLocation(note)}</span>
         <span class={`note-summary${sourceQuote ? ' source' : ''}`}>{usingCapture ? t('Screenshot') : sourceQuote || pointCode ? sentText(note).replace(/\s+/g, ' ').slice(0, 80) : (note.kind === 'rect' && !note.quote ? t('Selected region') : `“${(note.quote || '').slice(0, 80)}”`)}</span>
         {note.comment && <span class="note-q-hint">— {note.comment.slice(0, 40)}</span>}
-        {(note.images || []).length > 0 && <span class="note-img-count muted small">· {t('{n} image(s)', { n: note.images.length })}</span>}
+        {imageCount > 0 && <span class="note-img-count muted small">· {t('{n} image(s)', { n: imageCount })}</span>}
         <IconChevronRight size={16} class="chev" />
       </div>
     );
@@ -616,7 +619,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       />
       </InputBox>
       {mode === 'popup' && <NotSent noteId={note.id} />}
-      <AttachmentChips images={note.images} />
+      <AttachmentChips images={note.images} owner={{ noteId: note.id }} />
     </div>
   );
 }

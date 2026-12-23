@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useStore, getState, setState } from '../store.js';
 import { t } from '../i18n.js';
 import { isMac } from '../prefs.js';
-import { getDraft, activeDraftId, setPromptText, addImages, draftMessagePreview, draftBinding, setDraftBinding, attachmentUrl } from '../actions.js';
+import { getDraft, activeDraftId, setPromptText, draftMessagePreview, draftBinding, setDraftBinding, attachmentUrl } from '../actions.js';
 import { currentSelection, clearElementSelection, effectiveSelection } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 import { NoteEditor, sendKeyHandler, imageDropProps, pasteImagesInto } from './NoteEditor.jsx';
@@ -159,7 +159,7 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
         </div>
       )}
       <div class={`general ${target && !target.noteId && drag && drag.types.every((x) => x === 'image') ? 'drop-target' : ''}`} data-drop="general" {...imageDropProps(owner)}>
-        {draft.images.length > 0 && <AttachmentChips images={draft.images} className="general-images" />}
+        <AttachmentChips images={draft.images} owner={{ draftId }} className="general-images" />
         {binding && (
           <div class="file-banner small rewind-banner" data-rewind={binding.rewound ? 'rewound' : 'pending'} role="status">
             <IconEdit size={13} />

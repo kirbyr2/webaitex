@@ -21,8 +21,20 @@ export const btwAvailable = (chat, { agent, sessionId, draftEmpty }) => agent ==
  *   sessionId, draftEmpty: for btw (btwAvailable)
  * A usage-limit hold with messages waiting: Queue (they go first); with an
  * empty queue: Send at {time} (the message waits for the reset).
+ *   uploads: 'uploading' | 'failed' (imageuploads.js uploadBlock): images still on their way, or
+ *     one to retry or remove first: { blocked: true }, labelled Uploading while they are
  */
-export function sendButtonState(chat, { count = 0, agent = null, sessionId = null, draftEmpty = true } = {}) {
+export function sendButtonState(chat, { uploads = null, ...o } = {}) {
+  const st = conversationSendState(chat, o);
+  if (!uploads) return st;
+  const tip = uploadBlockText(uploads);
+  return { ...st, ...(uploads === 'uploading' ? { kind: 'uploading', label: t('Uploading') } : {}), tip, iconTip: tip, blocked: true };
+}
+
+/** Why a draft cannot be sent yet ('uploading' or 'failed'). */
+export const uploadBlockText = (uploads) => (uploads === 'failed' ? t('An image could not be uploaded. Retry or remove it before sending.') : t('Images are still uploading. You can send once they are done.'));
+
+function conversationSendState(chat, { count = 0, agent = null, sessionId = null, draftEmpty = true } = {}) {
   const name = agent ? agentName(agent) : '';
   const btw = btwAvailable(chat, { agent, sessionId, draftEmpty });
   const hold = chat && chat.hold;

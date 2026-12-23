@@ -2140,4 +2140,11 @@ export default {
   "{name} was updated and needs a reload.": "{name} 已更新，需要重新加载。",
   "{name} has an update.": "{name} 有更新。",
   "Go to settings": "前往设置",
+  "Cancel upload": "取消上传",
+  "Processing": "处理中",
+  "The image could not be uploaded.": "图片无法上传。",
+  "Uploading": "上传中",
+  "An image could not be uploaded. Retry or remove it before sending.": "有图片未能上传。请先重试或移除它，再发送。",
+  "Images are still uploading. You can send once they are done.": "图片仍在上传，完成后即可发送。",
+  "The connection was lost.": "连接已断开。",
 };

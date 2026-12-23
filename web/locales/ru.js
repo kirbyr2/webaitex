@@ -2139,4 +2139,11 @@ export default {
   "{name} was updated and needs a reload.": "{name} обновлён, требуется перезагрузка.",
   "{name} has an update.": "Для {name} есть обновление.",
   "Go to settings": "Открыть настройки",
+  "Cancel upload": "Отменить загрузку",
+  "Processing": "Обработка",
+  "The image could not be uploaded.": "Не удалось загрузить изображение.",
+  "Uploading": "Загрузка",
+  "An image could not be uploaded. Retry or remove it before sending.": "Одно изображение не загрузилось. Повторите или удалите его перед отправкой.",
+  "Images are still uploading. You can send once they are done.": "Изображения ещё загружаются. Отправить можно, когда они загрузятся.",
+  "The connection was lost.": "Соединение потеряно.",
 };

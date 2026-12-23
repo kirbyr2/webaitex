@@ -21,7 +21,8 @@ import { newViewPrefs, newTabView, KEY_SET } from './prefs.js';
 import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
-import { sendQueues, sendButtonState, holdLineState, btwAvailable } from './sendstate.js';
+import { sendQueues, sendButtonState, holdLineState, btwAvailable, uploadBlockText } from './sendstate.js';
+import { addImages, draftUploads, uploadBlock, imageMimeOf } from './imageuploads.js';
 import { agentName } from './agentnames.js';
 import { MAX_CONV_TABS } from './convtabs.js';
 import { turnPart, joinTurn, withSnapshot } from '../shared/liveturn.js';
@@ -1576,10 +1577,10 @@ export function elementsView(s, ids) {
 export function getDraft(s = getState()) { return draftView(s, activeDraftId(s)); }
 
 /** Whether a draft holds an image (standalone, a Note's, or a Note's capture). */
-export const draftHasImageIn = (id, s = getState()) => draftHasImage(storeOf(s), id);
+export const draftHasImageIn = (id, s = getState()) => draftHasImage(storeOf(s), id) || draftUploads(id, s).length > 0;
 
-/** Whether a draft is empty (no text, Note or image). */
-export const isDraftEmpty = (id, s = getState()) => draftIsEmptyIn(storeOf(s), id);
+/** Whether a draft is empty (no text, Note or image, also none on its way). */
+export const isDraftEmpty = (id, s = getState()) => draftIsEmptyIn(storeOf(s), id) && !draftUploads(id, s).length;
 
 /** The selected draft's Notes, numbered from 1 in member order; with doc, only that document's. */
 export function numberedNotes(view, doc = null) {
@@ -1703,90 +1704,6 @@ export function attachmentUrl(id, s = getState()) {
   const r = s.repo;
   if (!r || !id) return '';
   return api.url('/api/drafts/attachment', { repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id });
-}
-
-/** The clipboard held no readable image data: ask for a fresh copy. */
-export function unreadableImageToast() {
-  toast(t('The pasted image could not be read. Copy the original image again, then paste it.'), 'error', 9000);
-}
-
-/** Image formats agents read (update29); HEIC/HEIF is converted to JPEG by the server; others are refused. */
-const AGENT_IMAGE = /^image\/(png|jpeg|gif|webp)$/;
-const HEIC_NAME = /\.(heic|heif)$/i;
-const HEIC_MIME = /^image\/hei[cf](-sequence)?$/;
-/** A local image file's MIME type for the upload: 'image/heic' for a .heic without a type; null when it is no image. */
-export const imageMimeOf = (f) => { const m = (f.type || '').toLowerCase(); return m.startsWith('image/') ? m : HEIC_NAME.test(f.name || '') ? 'image/heic' : null; };
-/** Whether an image (MIME type) can be attached: what agents read, or HEIC/HEIF (converted). */
-export const attachableImage = (mime) => AGENT_IMAGE.test(mime) || HEIC_MIME.test(mime);
-/** Repository files the file tree adds as image attachments (update29: .heic and .heif; not .svg, .bmp, .avif). */
-export const REPO_IMAGE = /\.(png|jpe?g|gif|webp|heic|heif)$/i;
-const OTHER_IMAGE = /\.(svg|bmp|avif|tiff?|ico|jxl)$/i;
-const unsupportedImageToast = () => toast(t('Agents don’t support this image format. Convert it to PNG or JPEG first.'), 'error', 9000);
-/** An attachment the server refused: its message in this language. */
-const imageError = (e) => {
-  const code = e && e.data && e.data.code;
-  if (code === 'image-unsupported') unsupportedImageToast();
-  else if (code === 'image-not-converted') toast(t('This image couldn’t be converted. Convert it to PNG or JPEG first.'), 'error', 9000);
-  else errorToast(e);
-};
-
-/**
- * Add images to a draft (owner { draftId }) or to a Note (owner { noteId }),
- * in the given order: local files are uploaded, repository images (paths)
- * copied, so later changes to the original leave the attachment intact.
- * Anything that is not an image is skipped; an image agents can't read (SVG,
- * BMP, AVIF, …) isn't attached and says so; HEIC/HEIF becomes a JPEG.
- */
-export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
-  const r = getState().repo;
-  if (!r) return [];
-  const added = [];
-  let refused = false;
-  for (const f of files) {
-    const mime = imageMimeOf(f);
-    if (!mime) continue;
-    if (!attachableImage(mime)) { refused = true; continue; }
-    const id = uuid();
-    // Read the bytes first: a pasted file can be a reference whose data the
-    // browser cannot read (an image picked from a clipboard history), which
-    // would otherwise fail the upload with "Failed to fetch".
-    let body;
-    try {
-      body = new Blob([await f.arrayBuffer()], { type: mime });
-      if (!body.size) throw new Error('empty');
-    } catch { unreadableImageToast(); continue; }
-    try {
-      const res = await api.attachment({ repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id, mime }, body);
-      // A converted HEIC is a JPEG: its name says so.
-      const name = f.name ? (res.ext === 'jpg' && HEIC_NAME.test(f.name) ? f.name.replace(HEIC_NAME, '.jpg') : f.name) : `pasted-image.${res.ext}`;
-      added.push({ id, el: { type: 'image', name, mime: res.mime || mime, ext: res.ext } });
-    } catch (e) { imageError(e); }
-  }
-  for (const rel of repoPaths) {
-    if (!REPO_IMAGE.test(rel)) { if (OTHER_IMAGE.test(rel)) refused = true; continue; }
-    const id = uuid();
-    try {
-      const res = await api.post('/api/drafts/attachment/copy', { repo: r.path, path: rel, id });
-      added.push({ id, el: { type: 'image', name: res.name, mime: res.mime, ext: res.ext } });
-    } catch (e) { imageError(e); }
-  }
-  if (refused) unsupportedImageToast();
-  if (!added.length) return [];
-  writeStore((st) => {
-    const elements = { ...st.elements };
-    for (const a of added) elements[a.id] = a.el;
-    if (owner.noteId) {
-      const n = elements[owner.noteId];
-      if (!n) return null;
-      elements[owner.noteId] = { ...n, attachments: [...(n.attachments || []), ...added.map((a) => ({ uuid: a.id, type: 'image' }))] };
-      return { ...st, elements };
-    }
-    const draftId = owner.draftId || st.active;
-    const d = st.drafts[draftId];
-    if (!d) return null;
-    return { ...st, elements, drafts: { ...st.drafts, [draftId]: { ...d, members: [...d.members, ...added.map((a) => ({ uuid: a.id, type: 'image' }))] } } };
-  });
-  return added.map((a) => a.id);
 }
 
 /** Image files or repository image paths carried by a drop (a mixed drop adds only the images). */
@@ -2651,6 +2568,13 @@ export function draftMessagePreview(draftId, s = getState()) {
   return { text: m.text, images: m.images.map((img) => ({ id: img.id, name: img.name, mime: img.mime, url: attachmentUrl(img.id, s) })) };
 }
 
+/** Whether images of the draft keep it from being sent now (Enter says why; the Send button shows it). */
+export function uploadsBlockSend(did = activeDraftId()) {
+  const block = uploadBlock(did);
+  if (block) toast(uploadBlockText(block), block === 'failed' ? 'error' : 'info', 5000);
+  return !!block;
+}
+
 /**
  * Send a whole draft (the selected one by default) to an agent. The server
  * resolves the saved draft and its images, so the workspace is saved first.
@@ -2662,6 +2586,7 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   const s = getState();
   const did = draftId || activeDraftId(s);
   if (isDraftEmpty(did, s)) return false;
+  if (uploadsBlockSend(did)) return false;
   // The repository-creation request still names its placeholder folder: ask for the name.
   const token = `\`${PROJECT_NAME_PLACEHOLDER}\``;
   const text0 = draftView(s, did).text;

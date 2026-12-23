@@ -11,6 +11,7 @@ import { t } from './i18n.js';
 import { skipEnterAnimation, cyclicIndex } from './tabstrip.js';
 import { uuid, closeDraftIn, reopenClosedIn } from '../shared/draftmodel.js';
 import { storeOf, writeStore, activeDraftId, draftView, isDraftEmpty, toast, dismissToast, scheduleWorkspaceSave } from './actions.js';
+import { moveUploads } from './imageuploads.js';
 import { keyBinding, keyLabel } from './prefs.js';
 
 /** Drafts per workspace, including the selected one. */
@@ -135,7 +136,7 @@ export function closeDraft(id) {
   if (!storeOf().order.includes(id)) return;
   dropClosedNotice();
   const kept = !isDraftEmpty(id);
-  writeStore((s) => closeDraftIn(s, id));
+  writeStore((s) => closeDraftIn(s, id, { keepEmpty: kept })); // (kept also with only images on their way)
   setState((s) => ({ elementSelection: s.elementSelection && s.elementSelection.draftId === id ? null : s.elementSelection, activeNoteId: null, popupNoteId: null }));
   if (!kept) return;
   const k = keyBinding('reopenPromptTab');
@@ -415,6 +416,7 @@ export function mergeDraft(srcId, destId) {
   if (notes.length) moveElements(notes, { draftId: destId });
   if (images.length) moveElements(images, { draftId: destId });
   if (prompt.length) moveElements(prompt, { draftId: destId });
+  moveUploads(srcId, destId);
   if (storeOf().drafts[srcId]) removeDraft(srcId);
   writeStore((s) => (s.order.includes(destId) ? { ...s, active: destId } : null));
   resetNoteUi();

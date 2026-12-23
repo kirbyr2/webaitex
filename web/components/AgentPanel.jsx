@@ -29,6 +29,7 @@ import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
 import { openCliVersion } from './Updates.jsx';
+import { uploadBlock } from '../imageuploads.js';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack, IconPointer, IconTextCursor, IconRect } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
@@ -949,7 +950,8 @@ export function AgentPanel({ agent }) {
   const numbered = draft.notes;
   const hasImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
   // Send, Queue or Send at: the same decision as sendDraft's (and a Note's Send).
-  const sendState = sendButtonState(chat, { count: numbered.length, agent, sessionId, draftEmpty });
+  const uploads = useStore((s) => uploadBlock(activeDraftId(s), s));
+  const sendState = sendButtonState(chat, { count: numbered.length, agent, sessionId, draftEmpty, uploads });
   // While Claude Code works on a nonempty draft: Queue (Enter) and BTW (Cmd/Ctrl+Enter).
   const btwMode = sendState.btw;
 
@@ -1201,7 +1203,7 @@ export function AgentPanel({ agent }) {
             </span>
           )}
           <div class={`split-btn send-${agent}`} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!sending) setMenu(true); }}>
-            <button class="btn primary main" data-action="send" disabled={sending || foreign} data-send-state={sendState.kind} {...hint(clickTip(sendState.tip, t('open send options')))} onClick={onSend}>{sendState.label}</button>
+            <button class="btn primary main" data-action="send" disabled={sending || foreign || !!sendState.blocked} data-send-state={sendState.kind} {...hint(sendState.blocked ? sendState.tip : clickTip(sendState.tip, t('open send options')))} onClick={onSend}>{sendState.label}</button>
             <button class="btn primary arrow" disabled={sending} {...hint(clickTip(t('open send options'), t('open send options')))} aria-label={t('More send options')} aria-haspopup="menu" onClick={() => setMenu(!menu)}><IconChevronDown size={14} /></button>
             <Popover open={menu} onClose={() => setMenu(false)} className="send-menu">
               {menuItems().map((it) => (it.sub || it.openAt

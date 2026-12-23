@@ -1939,6 +1939,25 @@ body.el-dragging, body.el-dragging * { cursor: grabbing !important; user-select:
 .general-images { margin-bottom: 4px; }
 .attach-chip { touch-action: none; }
 .attach-chip .attachment-thumbnail { pointer-events: none; }
+/* An image on its way: the local file's thumbnail with its share sent, Processing, or why it failed. */
+.attach-chip.uploading { max-width: 100%; box-sizing: border-box; touch-action: auto; }
+.upload-thumb { position: relative; flex: none; display: grid; place-items: center; width: 52px; height: 44px; color: var(--muted); }
+.attach-chip.uploading .attachment-thumbnail { opacity: .55; }
+.upload-thumb .upload-bar { position: absolute; left: 3px; right: 3px; bottom: 3px; height: 6px; box-shadow: 0 0 0 1px var(--bg); }
+.upload-thumb .upload-fill { display: block; }
+.attach-chip.processing .upload-fill { width: 40%; transition: none; animation: upload-processing 1.1s ease-in-out infinite alternate; }
+@keyframes upload-processing { from { margin-left: 0; } to { margin-left: 60%; } }
+.upload-state { min-width: 34px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.attach-chip.uploading.failed { border-color: var(--red); background: color-mix(in srgb, var(--red) 10%, var(--bg)); }
+.failed .upload-thumb { outline: 1.5px solid var(--red); border-radius: 4px; background: color-mix(in srgb, var(--red) 25%, transparent); }
+.upload-failed { min-width: 0; font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.upload-reason { color: var(--red); margin-right: 6px; }
+.note-send .spinner { margin: 0; }
+html.phone .attach-chips { max-height: 190px; }
+html.phone .upload-thumb, html.phone .attach-chip .attachment-thumbnail { width: 64px; height: 54px; }
+html.phone .upload-thumb .upload-bar { height: 9px; }
+html.phone .attach-chip .chip-x { width: 40px; height: 44px; }
+html.phone .upload-failed .linkish { min-height: 40px; padding: 0 10px; margin-left: -10px; display: block; }
 .rewind-banner { display: flex; align-items: flex-start; gap: 6px; position: relative; padding-right: 24px; }
 .rewind-banner .banner-x { position: absolute; top: 3px; right: 3px; border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 2px; border-radius: 4px; }
 .rewind-banner .banner-x:hover { background: var(--bg-soft); color: var(--text); }

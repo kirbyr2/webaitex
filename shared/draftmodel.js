@@ -95,10 +95,10 @@ export function recoverPending(store, queued = []) {
  * at the head of `closed` with its place, the oldest past MAX_CLOSED going
  * for good; an empty one goes at once. The last tab leaves a blank draft.
  */
-export function closeDraftIn(store, id) {
+export function closeDraftIn(store, id, { keepEmpty = false } = {}) {
   const i = store.order.indexOf(id);
   if (i < 0) return store;
-  const keep = !draftIsEmpty(store, id);
+  const keep = keepEmpty || !draftIsEmpty(store, id);
   const drafts = { ...store.drafts };
   let closed = (store.closed || []).filter((c) => c.id !== id);
   if (keep) closed = [{ id, pos: i }, ...closed];

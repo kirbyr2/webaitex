@@ -2140,4 +2140,11 @@ export default {
   "{name} was updated and needs a reload.": "{name} wurde aktualisiert und muss neu geladen werden.",
   "{name} has an update.": "Für {name} gibt es ein Update.",
   "Go to settings": "Zu den Einstellungen",
+  "Cancel upload": "Upload abbrechen",
+  "Processing": "Verarbeitung",
+  "The image could not be uploaded.": "Das Bild konnte nicht hochgeladen werden.",
+  "Uploading": "Lädt hoch",
+  "An image could not be uploaded. Retry or remove it before sending.": "Ein Bild konnte nicht hochgeladen werden. Versuche es erneut oder entferne es vor dem Senden.",
+  "Images are still uploading. You can send once they are done.": "Bilder werden noch hochgeladen. Danach kannst du senden.",
+  "The connection was lost.": "Die Verbindung wurde unterbrochen.",
 };

@@ -2140,4 +2140,11 @@ export default {
   "{name} was updated and needs a reload.": "{name} が更新されました。再読み込みが必要です。",
   "{name} has an update.": "{name} の更新があります。",
   "Go to settings": "設定を開く",
+  "Cancel upload": "アップロードをキャンセル",
+  "Processing": "処理中",
+  "The image could not be uploaded.": "画像をアップロードできませんでした。",
+  "Uploading": "アップロード中",
+  "An image could not be uploaded. Retry or remove it before sending.": "アップロードできなかった画像があります。送信前に再試行するか削除してください。",
+  "Images are still uploading. You can send once they are done.": "画像をアップロード中です。完了すると送信できます。",
+  "The connection was lost.": "接続が切れました。",
 };

@@ -2,7 +2,7 @@
 // the prompt box on the left: it submits the whole draft there (this Note, the
 // other Notes, the general question and the attachments) once, as Send or, while
 // the agent works, Queue. The agent panel registers its own Enter here.
-import { openNoteAgent, sendDraft, activeTab } from './actions.js';
+import { openNoteAgent, sendDraft, activeTab, uploadsBlockSend } from './actions.js';
 import { getState, setState } from './store.js';
 
 const senders = new Map(); // agent → onSend of its mounted prompt box
@@ -37,7 +37,7 @@ export function sendFromPromptBox() {
  */
 function sendFromPhone() {
   const s = getState();
-  if (s.phoneSending) return false;
+  if (s.phoneSending || uploadsBlockSend()) return false;
   const agent = openNoteAgent();
   if (!agent) return false;
   const noteId = s.popupNoteId;
