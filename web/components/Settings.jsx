@@ -29,6 +29,7 @@ import { desktop } from '../desktop.js';
 import { pickAndUploadIcon } from '../iconupload.js';
 import { NATIVE_NAMES, agentListParts } from '../agentnames.js';
 import { AgentIcon, UserMark, userAvatar } from './AgentIcon.jsx';
+import { setDeviceMode } from '../mobile/mode.js';
 import { ipPairValue } from '../../shared/ip.js';
 import { can } from '../../shared/agentfeatures.js';
 
@@ -497,6 +498,24 @@ function DisplaySettings({ settings }) {
   );
 }
 
+/** Phone or desktop layout on this device (mobile/mode.js). */
+function DeviceModeSetting() {
+  const mode = useStore((s) => s.deviceMode || 'auto');
+  const phone = useStore((s) => !!s.mobile);
+  return (
+    <>
+      <label class="field"><span>{t('Screen layout')}</span>
+        <select data-setting="deviceMode" value={mode} onChange={(e) => setDeviceMode(e.currentTarget.value)}>
+          <option value="auto">{t('Automatic')}</option>
+          <option value="phone">{t('Phone mode (touch)')}</option>
+          <option value="desktop">{t('Desktop mode (mouse and keyboard)')}</option>
+        </select>
+      </label>
+      <div class="muted small" data-note="device-mode">{mode === 'auto' ? `${t('Automatic: phone mode on a phone’s screen, desktop mode on any other.')} ` : ''}{t('This device is using {x}.', { x: phone ? t('Phone mode (touch)') : t('Desktop mode (mouse and keyboard)') })}</div>
+    </>
+  );
+}
+
 function UiPage() {
   const scope = useSettingScope('ui');
   const settings = scope.global;
@@ -511,6 +530,7 @@ function UiPage() {
           <section id="this-device">
             <h4>{t('This device')}</h4>
             <p class="muted small">{t('Kept in this browser only.')}</p>
+            <DeviceModeSetting />
             <BrowserNotificationSwitch />
           </section>
         )}

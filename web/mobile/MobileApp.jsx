@@ -1,11 +1,13 @@
-// The signed-in workbench on small screens. Before a repository is open, a
+// The signed-in workbench on phones (mode.js), the same in portrait and
+// landscape. Before a repository is open, a
 // full-screen, read-only repository picker (browse, preview, download, open).
 // Inside a repository, one document fills the screen (TeX → its compiled
 // PDF, Markdown and HTML → their previews, PDF and DjVu → pages) with
 // rectangle Notes that go straight to the current agent; a button on the left
-// opens the initially collapsed drawer with files, agent chat and history.
-// No source views, editor, terminal or Git controls. The browser's
-// "Request desktop site" gives the full desktop workbench (a wider viewport).
+// opens the files, agent chat and history over it, never beside it, and the
+// browser's Back returns to the document (back.js). Opening another document
+// replaces the one shown. No source views, editor, terminal or Git controls:
+// Settings → UI → Desktop mode gives the full desktop workbench.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
@@ -25,22 +27,24 @@ import { ServerVersion } from '../components/Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
 import { mediaKind } from '../../shared/filekind.js';
 import { AgentIcon } from '../components/AgentIcon.jsx';
-import { phoneViewport } from './viewport.js';
+import { HeaderSlot } from './header.js';
+import { setOverlays } from './back.js';
 
 const AGENT_NAME = AGENT_NAMES;
-
-/** Track the small-screen layout (a narrow viewport; "Request desktop site" widens it). */
-export function watchMobile() {
-  if (typeof window === 'undefined' || !window.matchMedia) return;
-  const mq = window.matchMedia('(max-width: 760px)');
-  const apply = () => { phoneViewport(mq.matches); if (getState().mobile !== mq.matches) setState({ mobile: mq.matches }); };
-  apply();
-  mq.addEventListener('change', apply);
-}
 
 export function MobileApp() {
   const repo = useStore((s) => s.repo);
   const sheet = useStore((s) => s.mobileSheet || null);
+  const drawer = useStore((s) => !!s.mobileDrawer);
+  const document = useStore((s) => !!s.activeTabId);
+  // Back closes Settings, then the chat or the files over a document; with no document, it does what it does.
+  useEffect(() => {
+    setOverlays([
+      repo && !repo.directoryOnly && document && drawer && (() => setState({ mobileDrawer: false })),
+      sheet && (() => setState({ mobileSheet: null })),
+    ].filter(Boolean));
+  }, [repo, document, drawer, sheet]);
+  useEffect(() => () => setOverlays([]), []);
   return (
     <div class="mobile-app">
       {repo ? <MobileWorkbench key={repo.path} repo={repo} /> : <MobilePicker />}
@@ -190,13 +194,15 @@ function MobileWorkbench({ repo }) {
   useEffect(() => { const v = tab && readingView(tab); if (v) updateTab(tab.id, { view: v }); }, [tab && tab.id, tab && tab.view]);
   const agent = AGENT_IDS.includes(activity) ? activity : null;
   const open = (pane) => setState({ mobileDrawer: true, mobilePane: pane });
+  const [slot, setSlot] = useState(null);
+  const sending = useStore((s) => s.phoneSending || null);
   const shown = agent || fallbackAgent();
   return (
     <div class="m-workbench" data-repo={repo.path}>
       <div class="m-bar m-topbar">
         <button class="btn icon m-drawer-btn" data-action="open-drawer" aria-label={t('Files, chat and history')} title={t('Files, chat and history')} aria-expanded={!!drawer} onClick={() => open(getState().mobilePane)}><IconMenu size={20} /></button>
         <b class="m-title" title={tab ? tab.path || tab.root : repo.path}>{tab ? tab.title : repo.name}</b>
-        <span class="spacer" />
+        <div class="m-tools" ref={setSlot} />
         {!repo.directoryOnly && (
           <button class="btn icon" data-action="open-agent" data-agent={shown} aria-label={t('Open {a}', { a: AGENT_NAME[shown] })} title={AGENT_NAME[shown]}
             onClick={() => { setState({ activity: shown }); open('agent'); }}>
@@ -205,9 +211,10 @@ function MobileWorkbench({ repo }) {
         )}
       </div>
       {missingFile && <div class="file-banner warn missing-file" role="alert">{missingNote || t('File not found in this repository: {p}', { p: missingFile })}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setState({ missingFile: null })}><IconClose size={12} /></button></div>}
+      {sending && <div class="m-sending" role="status"><span class="spinner" />{t('Sending to {a}…', { a: AGENT_NAME[sending.agent] })}</div>}
       <main class="m-doc">
         {repo.directoryOnly ? <AgentPanel key={shown} agent={shown} />
-          : tab ? (readingView(tab) ? null : <TabContent key={tab.id} tab={tab} />)
+          : tab ? (readingView(tab) ? null : <HeaderSlot.Provider value={slot}><TabContent key={tab.id} tab={tab} /></HeaderSlot.Provider>)
             : (
               <div class="m-empty">
                 <p class="muted">{t('Choose a document to read.')}</p>
@@ -264,7 +271,7 @@ function MobileDrawer({ repo, onClose }) {
   );
 }
 
-/** Open documents, then the repository's folders and files (browse, open, download, links). */
+/** The open document, then the repository's folders and files (browse, open, download, links). */
 function MobileFiles({ repo, onOpened }) {
   const tabs = useStore((s) => s.tabs);
   const activeId = useStore((s) => s.activeTabId);
@@ -293,7 +300,7 @@ function MobileFiles({ repo, onOpened }) {
     <div class="m-files" ref={scroller}>
       {tabs.length > 0 && (
         <section class="m-section m-open-docs">
-          <div class="section-label">{t('Open documents')}</div>
+          <div class="section-label">{t('Open document')}</div>
           {tabs.map((x) => (
             <div key={x.id} class={`m-row ${x.id === activeId ? 'sel' : ''}`} data-tab-id={x.id}>
               <button class="m-main" onClick={() => { activateTab(x.id); onOpened(); }}><IconFile size={16} /><span class="m-name">{x.title}</span></button>

@@ -17,11 +17,15 @@
 //   interface (--vv-pan), in case the reported height is late or wrong; it
 //   goes back with the next report and when typing ends.
 
+import { handoff } from '../pdf/pinch.js';
+
 const PHONE_VIEWPORT = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content';
 const DEFAULT_VIEWPORT = 'width=device-width, initial-scale=1';
+// The desktop layout chosen on a phone: as wide as a small desktop window, zoomed by the browser.
+const DESKTOP_ON_PHONE = 'width=1100';
 
-/** The viewport meta content for a phone layout or not. */
-export const viewportContent = (phone) => (phone ? PHONE_VIEWPORT : DEFAULT_VIEWPORT);
+/** The viewport meta content for a phone layout or not (small: on a phone's screen). */
+export const viewportContent = (phone, small = false) => (phone ? PHONE_VIEWPORT : small ? DESKTOP_ON_PHONE : DEFAULT_VIEWPORT);
 
 /** The interface's box from the visual viewport: { height, top } in layout pixels (a page zoom left out). */
 export function visibleBox({ innerHeight, vvHeight, vvTop = 0, scale = 1 }) {
@@ -63,16 +67,17 @@ const SHORT = 440;
 let installed = null;
 
 /** Turn the phone behavior on or off (watchMobile, when the layout switches). */
-export function phoneViewport(on, win = window) {
+export function phoneViewport(on, win = window, { small = false } = {}) {
   const doc = win.document;
   const meta = doc.querySelector('meta[name=viewport]');
-  if (meta) meta.setAttribute('content', viewportContent(on));
+  if (meta && meta.getAttribute('content') !== viewportContent(on, small)) meta.setAttribute('content', viewportContent(on, small));
   doc.documentElement.classList.toggle('phone', on);
   if (!on) { if (installed) { installed(); installed = null; } return; }
   if (installed) return;
   const cancel = (e) => { if (e.cancelable) e.preventDefault(); };
-  // iOS Safari's own page zoom gestures: never (the PDF zooms through its touch events).
-  const gesture = cancel;
+  // iOS Safari's own page zoom gestures: never (the PDF zooms through its touch events),
+  // except an inward pinch on a page already shown whole: Safari's tab overview (pdf/pinch.js).
+  const gesture = (e) => { if (!(handoff.on && (e.scale == null || e.scale <= 1))) cancel(e); };
   const root = doc.documentElement;
   const vv = win.visualViewport;
   let pan = 0;

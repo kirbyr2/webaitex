@@ -5,7 +5,9 @@
 // build-status controls, and finally the tool groups and page navigation.
 import { openHtmlInBrowser } from './HtmlTab.jsx';
 import { printTab, canPrint, printTip } from '../print.js';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { createPortal } from 'preact/compat';
+import { HeaderSlot, useWideHeader } from '../mobile/header.js';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
@@ -320,6 +322,8 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const ref = useRef();
   const [menu, setMenu] = useState(false);
   const mobile = useStore((s) => !!s.mobile);
+  const slot = useContext(HeaderSlot); // a phone's one-row header takes this toolbar
+  const wideHeader = useWideHeader();
   // HTML tabs have the Markdown layout: Source, Preview and Split with preview tools.
   const md = kind === 'markdown' || kind === 'html';
   const view = tab.view || (md ? 'split' : 'pdf');
@@ -471,18 +475,22 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   if (mobile) {
     const rect = (tab.tool || 'normal') === 'rect';
     const filePath = isPaper ? (tab.texFile || tab.root) : tab.path;
-    return (
-      <div class="toolbar m-toolbar" ref={ref}>
+    const bar = (
+      <div class={`toolbar m-toolbar ${wideHeader ? '' : 'narrow'}`} ref={ref}>
         {hasPager && pager}
         <button class={`tb-btn m-rect ${rect ? 'active' : ''}`} data-tool="rect" aria-pressed={rect} title={t('Rectangle Note: draw a box to ask about it')} aria-label={t('Rectangle Note')}
           onClick={() => selectTool(tab.id, rect ? 'normal' : 'rect')}><IconRect /></button>
-        {zoom}
-        <span class="spacer" />
-        {onFind && <button class="tb-btn m-find" data-action="find" title={t('Find in document')} aria-label={t('Find in document')} onClick={onFind}><IconSearch /></button>}
+        {wideHeader && zoom}
+        {wideHeader && onFind && <button class="tb-btn m-find" data-action="find" title={t('Find in document')} aria-label={t('Find in document')} onClick={onFind}><IconSearch /></button>}
         <div class="menu-wrap">
           <button class="tb-btn menu-toggle" title={t('More options')} aria-label={t('More options')} aria-expanded={menu} onClick={() => setMenu(!menu)}><IconMore /></button>
           <Menu open={menu} onClose={() => setMenu(false)}>
             {/* Phones: rotating is in this menu, which keeps the toolbar within the screen width. */}
+            {!wideHeader && <>
+              {onFind && <MenuItem role="menuitem" data-action="find" onClick={() => { setMenu(false); onFind(); }}><IconSearch size={14} /> {t('Find in document')}</MenuItem>}
+              <div class="menu-row zoom-row m-zoom-row"><span>{t('Zoom')}</span>{zoom}</div>
+              <div class="menu-sep" />
+            </>}
             {rotatable && <><MenuItem role="menuitem" data-action="rotate" onClick={() => { setMenu(false); rotate(1); }}><IconRotate size={14} /> {t('Rotate clockwise')}</MenuItem><div class="menu-sep" /></>}
             {editable && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
             {outlineItem}
@@ -502,6 +510,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
         </div>
       </div>
     );
+    return slot ? createPortal(bar, slot) : null;
   }
   return (
     <div class={`toolbar level-${level}`} ref={ref} data-level={level}>

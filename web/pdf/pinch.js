@@ -15,12 +15,12 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
  * at `scale`: { next (the new zoom, in range), k (next / scale), mid (now),
  * dx, dy (how far the midpoint moved) }.
  */
-export function pinchAt(start, now, scale) {
+export function pinchAt(start, now, scale, min = MIN_ZOOM) {
   const m0 = mid(start[0], start[1]);
   const m = mid(now[0], now[1]);
   const d0 = dist(start[0], start[1]) || 1;
   const raw = scale * (dist(now[0], now[1]) / d0);
-  const next = Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, raw)) * 1000) / 1000;
+  const next = Math.round(Math.min(MAX_ZOOM, Math.max(Math.min(min, scale), raw)) * 1000) / 1000;
   return { next, k: next / scale, mid: m, start: m0, dx: m.x - m0.x, dy: m.y - m0.y };
 }
 
@@ -33,4 +33,15 @@ export function pinchTransform(p, pagesRect) {
     origin: `${p.start.x - pagesRect.left}px ${p.start.y - pagesRect.top}px`,
     transform: `translate(${p.dx}px, ${p.dy}px) scale(${p.k})`,
   };
+}
+
+// A page shown whole does not shrink further (update38 §10): the pinch that got
+// there stops, and a new inward one is the browser's (Safari's tab overview).
+// The PDF then leaves the touches alone, and mobile/viewport.js the gesture events.
+export const handoff = { on: false };
+
+/** Whether the fingers moved together (inward), apart (outward), or not yet either way. */
+export function pinchDirection(start, now, slack = 0.5) {
+  const d = dist(now[0], now[1]) - dist(start[0], start[1]);
+  return d <= -slack ? 'in' : d >= slack ? 'out' : null;
 }

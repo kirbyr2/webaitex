@@ -4286,6 +4286,8 @@ test('compact file links: names only, hover with the full path and range, the so
     await page.waitFor(inSource, 15000);
     await close();
     await page.eval(`document.querySelector(${q(sel('clpaper/paper.pdf#page=2'))}).click()`);
+    // (An earlier test's paper may be on page 2 too: this one's tab.)
+    await page.waitFor(`/paper\\.tex/.test((document.querySelector('[data-tab-id][aria-selected=true]') || {}).textContent || '')`, 15000);
     await page.waitFor(onPage2, 15000);
   }
   await page.eval(`document.querySelector(${q(sel('cl-b/!!!引言 x.js:250'))}).click()`);
@@ -5299,7 +5301,7 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   assert.ok(await page.eval(`!!document.querySelector('${list} [data-history-edge=top]')`));
   await page.waitFor(`(() => { const l = document.querySelector('${list}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
   // Find: a match far above the loaded window; the server searches all of it.
-  const box = await page.eval(`(() => { const l = document.querySelector('${list}').getBoundingClientRect(); const m = [...document.querySelectorAll('${list} .msg[data-seq]')].reverse().find((x) => { const r = x.getBoundingClientRect(); return r.top > l.top && r.bottom < l.bottom; }); const r = m.getBoundingClientRect(); return { x: r.left + 5, y: r.top + 5 }; })()`);
+  const box = await page.eval(`(() => { const l = document.querySelector('${list}').getBoundingClientRect(); const m = [...document.querySelectorAll('${list} .msg[data-seq]')].reverse().find((x) => { const r = x.getBoundingClientRect(); return r.top > l.top && r.bottom < l.bottom; }); const r = m.getBoundingClientRect(); return { x: r.left + 5, y: r.bottom - 5 }; })()`);
   await page.clickAt(box.x, box.y);
   await page.key('f', 'KeyF', 70, process.platform === 'darwin' ? 4 : 2);
   await page.waitFor(`document.activeElement === document.querySelector('.chat-find input')`);

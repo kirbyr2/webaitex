@@ -4,6 +4,7 @@
 // ranges on every block, which notes, navigation in both directions and
 // synchronised scrolling use. Preview tools follow the PDF: Normal selection,
 // Text cursor (quote / insertion point) and Rectangle (region / insertion point).
+import { useMidKept } from '../midpos.js';
 import { openSourceCompare } from './CompareTab.jsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
@@ -270,6 +271,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     const stop = setTimeout(() => { restore.current.user = true; }, 4000);
     return () => { clearTimeout(stop); imgs.forEach((i) => i.removeEventListener('load', again)); };
   }, [html]);
+
+  useMidKept(scrollRef, () => docRef.current, blockTop, zoom, () => { programmatic.current = performance.now() + 250; restore.current.user = true; }, !!html);
 
   const scrollToY = (y, center = true) => {
     const el = scrollRef.current;

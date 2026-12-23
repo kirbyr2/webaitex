@@ -485,7 +485,7 @@ export async function openRepo(repo) {
     setState({ deepLinkError: null, missingFile: null, missingFileNote: null });
     document.title = `${r.name} — WebAiTeX`;
     const ws = r.workspace || {};
-    const tabs = restoredTabs(ws);
+    const tabs = getState().mobile ? phoneTabs(r.repo, restoredTabs(ws)) : restoredTabs(ws);
     setState({
       repo: { path: r.repo, name: r.name, papers: r.papers, settings: r.settings },
       ...tabs,
@@ -558,11 +558,13 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   const s = getState();
   if (!s.repo) return Promise.resolve();
   const folder = !!s.repo.directoryOnly;
-  const keys = folder ? FOLDER_KEYS : WS_KEYS;
+  let keys = folder ? FOLDER_KEYS : WS_KEYS;
   const ws = {};
   for (const k of keys) ws[k] = s[k];
+  // A phone keeps one document, its own (phoneDoc): the computers' tabs stay as they are.
+  if (s.mobile) { keys = keys.filter((k) => !TAB_KEYS.includes(k)); for (const k of TAB_KEYS) delete ws[k]; savePhoneDoc(s); }
   // A source comparison tab is temporary: it is not saved with the workspace.
-  if (!folder) ws.tabs = (s.tabs || []).filter((x) => x.type !== 'compare').map(({ transient, ...rest }) => rest);
+  else if (!folder) ws.tabs = (s.tabs || []).filter((x) => x.type !== 'compare').map(({ transient, ...rest }) => rest);
   const json = JSON.stringify(ws);
   if (json === lastSaved) return pendingSave || Promise.resolve();
   lastSaved = json;
@@ -591,7 +593,7 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   // switch sends activeTabId, not every tab and draft).
   const prev = savedParts;
   const changed = keysToSave(keys.filter((k) => parts[k] !== prev[k]));
-  const full = !Object.keys(prev).length || changed.length === keys.length;
+  const full = !s.mobile && (!Object.keys(prev).length || changed.length === keys.length);
   savedParts = parts;
   // Saves reach the server in order (a patch never overtakes the full save before it).
   const send = () => (full
@@ -619,6 +621,54 @@ function applyRemoteDrafts(msg) {
   setState({ draftStore: store });
 }
 let pendingSave = null;
+
+// A phone shows one document (update38 §10). Which one is remembered in its
+// browser, per repository; the first time it is the workspace's active tab.
+const phoneDocKey = (repo) => `webaitex.phoneDoc:${repo}`;
+function savePhoneDoc(s) {
+  if (!s.repo || s.repo.directoryOnly) return;
+  const tab = (s.tabs || []).find((x) => x.id === s.activeTabId && x.type !== 'compare');
+  try {
+    if (tab) { const { transient, ...rest } = tab; localStorage.setItem(phoneDocKey(s.repo.path), JSON.stringify(rest)); } else localStorage.setItem(phoneDocKey(s.repo.path), 'null');
+  } catch { /* storage blocked: the workspace's document next time */ }
+}
+function phoneTabs(repo, tabs) {
+  let saved;
+  try { const v = localStorage.getItem(phoneDocKey(repo)); saved = v ? JSON.parse(v) : undefined; } catch { /* none */ }
+  if (saved === null) return { tabs: [], activeTabId: null, docSplit: null };
+  const tab = saved && saved.id && saved.type ? saved : tabs.tabs.find((x) => x.id === tabs.activeTabId);
+  return { tabs: tab ? [tab] : [], activeTabId: tab ? tab.id : null, docSplit: null };
+}
+/** On a phone, the tab just opened replaces the one shown. */
+function keepOneTab(id) {
+  const s = getState();
+  if (!s.mobile || s.tabs.length < 2) return;
+  for (const x of s.tabs) if (x.id !== id) { flushPosition(x.id); clearReturn(x.id); if (x.type === 'paper') forgetBuildPanel(x.root); }
+  const before = getState().tabs;
+  setState((st) => ({ tabs: st.tabs.filter((x) => x.id === id), activeTabId: id, docSplit: null }));
+  if (s.repo) releaseClosedTabs(s.repo.path, before, getState().tabs);
+}
+// Phone mode switched on or off in an open page: one document, and the tabs back.
+let deskTabs = null;
+let wasPhone = null;
+subscribe((s = getState()) => {
+  const phone = !!s.mobile;
+  if (wasPhone === phone) return;
+  const first = wasPhone === null;
+  wasPhone = phone;
+  if (first || !s.repo || s.repo.directoryOnly) { deskTabs = null; return; }
+  if (phone) {
+    deskTabs = { repo: s.repo.path, tabs: s.tabs, activeTabId: s.activeTabId, docSplit: s.docSplit };
+    if (s.activeTabId) keepOneTab(s.activeTabId);
+    setState({ mobileDrawer: false });
+  } else {
+    const shown = s.tabs.find((x) => x.id === s.activeTabId);
+    const was = deskTabs && deskTabs.repo === s.repo.path ? deskTabs : null;
+    if (was) setState({ tabs: shown && !was.tabs.some((x) => x.id === shown.id) ? [...was.tabs, shown] : was.tabs.map((x) => (shown && x.id === shown.id ? shown : x)), activeTabId: shown ? shown.id : was.activeTabId, docSplit: shown && shown.id !== was.activeTabId ? null : was.docSplit });
+    deskTabs = null;
+    scheduleWorkspaceSave();
+  }
+});
 
 /** Save the workspace now and wait for the server (before sending a draft it resolves). */
 export async function saveWorkspaceAwait() {
@@ -872,7 +922,8 @@ export function activateTab(id) {
     else if (split.right === id) setState({ docSplit: { ...split, focus: 'right' } });
     else setState({ docSplit: { ...split, [split.focus]: id } });
   }
-  setState({ activeTabId: id });
+  setState(s.mobile ? { activeTabId: id, mobileDrawer: false } : { activeTabId: id });
+  keepOneTab(id);
   scheduleWorkspaceSave();
 }
 
@@ -1095,6 +1146,7 @@ async function openPdfAsPaper(root, { line, page, background }) {
 
 export async function openPath(rel, { line, view, anchor = null, page = null, background = false } = {}) {
   const s = getState();
+  if (s.mobile) background = false; // (a phone shows one document)
   const lower = rel.toLowerCase();
   // DjVu: a desktop reader like the standalone PDF one.
   if (/\.djvu?$/.test(lower)) {
@@ -1194,6 +1246,7 @@ export async function openPath(rel, { line, view, anchor = null, page = null, ba
  */
 export const independentTitle = (rel, { anchor = null, page = null } = {}) => `${basename(rel)}${page ? `:page${page}` : anchor ? `#${anchor}` : ''}`;
 export function openIndependentPreview(rel, { anchor = null, page = null, frac = 0, background = true } = {}) {
+  if (getState().mobile) background = false;
   const lower = rel.toLowerCase();
   const base = { id: newId('tab'), path: rel, tool: 'normal', pinnedTool: 'normal', independent: true };
   let tab;

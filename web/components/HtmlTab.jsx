@@ -8,6 +8,7 @@
 // through signed /r/ links bound to this session and repository; "Open HTML
 // in browser" opens the same link in a new tab, sandboxed away from the
 // workbench.
+import { useMidKept } from '../midpos.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { NoteMarks, sourceNotesOf } from './NoteMarks.jsx';
 import { markerStacks } from '../notemarks.js';
@@ -202,6 +203,7 @@ export function HtmlPreview({ tab, text }) {
     programmaticAt.current = performance.now() + 250;
     scrollRef.current.scrollTop = top;
   };
+  useMidKept(scrollRef, () => { const d = doc(); return d && d.body; }, blockTop, zoom, () => { programmaticAt.current = performance.now() + 250; restore.current.user = true; }, !!srcdoc && !!loaded);
   const toContent = (clientX, clientY) => { const r = frameRect(); return { x: (clientX - r.left) / zoom, y: (clientY - r.top) / zoom }; };
   // Frame client coordinates → content coordinates (the frame is as tall as its content).
   const frameContent = (x, y) => { const d = doc(); const se = d && d.scrollingElement; return { x: x + (se ? se.scrollLeft : 0), y: y + (se ? se.scrollTop : 0) }; };

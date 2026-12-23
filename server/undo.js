@@ -398,7 +398,9 @@ export class UndoHistory extends EventEmitter {
         out = list.reduce(applyHunks, tip);
         expected = rec.mtimeMs;
       } else if (tip != null) out = this.withEndings(tip, text);
-      const r = await writeText(this.repo, abs, out, { ...opts, expectedMtime: expected });
+      // Typed and taken back again: steps, but nothing to write.
+      const same = merged === false && rec && out === tip && (list || []).length > 0 && (!opts.encoding || opts.encoding === rec.enc);
+      const r = same ? { mtimeMs: rec.mtimeMs, encoding: rec.enc } : await writeText(this.repo, abs, out, { ...opts, expectedMtime: expected });
       const written = typeof r.text === 'string' ? r.text : out;
       const src = { who: 'user', client };
       if (!rec || tip == null) await this.sync(rel, { src });

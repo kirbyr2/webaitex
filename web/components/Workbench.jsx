@@ -162,7 +162,7 @@ function ActivityBar({ onMoveStart }) {
     <div class={`activity-bar ${drag ? 'dragging-icon' : ''}`} role="tablist" {...hint(t('Drag to the other side: {a}', { a: t('swap the sidebar and the document') }))}
       onPointerDown={(e) => {
         // Empty background of the icon row (not an icon, the trash or the row's scrollbar) moves the sidebar.
-        if (e.button !== 0 || window.innerWidth <= 760 || e.target.closest('button, .act-trash, .menu')) return;
+        if (e.button !== 0 || e.target.closest('button, .act-trash, .menu')) return;
         const sc = scrollRef.current;
         if (sc && sc.contains(e.target) && e.clientY > sc.getBoundingClientRect().top + sc.clientHeight) return;
         onMoveStart(e);

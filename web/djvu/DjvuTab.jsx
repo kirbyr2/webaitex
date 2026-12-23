@@ -524,7 +524,7 @@ function DjvuFind({ url, focusAt, onBoxes, onClose }) {
   );
 }
 
-const desktopOnly = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse) and (max-width: 820px)').matches;
+const desktopOnly = () => !!getState().mobile || typeof matchMedia === 'function' && matchMedia('(pointer: coarse) and (max-width: 820px)').matches;
 
 export function DjvuTab({ tab }) {
   const repo = useStore((s) => s.repo);

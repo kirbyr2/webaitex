@@ -122,6 +122,15 @@ export async function launchBrowser(exe = findChrome()) {
       async center(selector) {
         return page.eval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       },
+      /** Turn the phone, or another screen: the browser's own new size. */
+      screen: (width, height) => call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true, screenWidth: width, screenHeight: height, screenOrientation: width > height ? { type: 'landscapePrimary', angle: 90 } : { type: 'portraitPrimary', angle: 0 } }),
+      /** Two fingers from the points a to the points b (each [x, y, x, y]). */
+      async pinch(a, b, steps = 8) {
+        const at = (k) => [0, 1].map((i) => ({ x: a[2 * i] + (b[2 * i] - a[2 * i]) * k, y: a[2 * i + 1] + (b[2 * i + 1] - a[2 * i + 1]) * k, id: i }));
+        await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+        for (let i = 1; i <= steps; i += 1) await call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i / steps) });
+        await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      },
       /** The page as painted: a PNG (Buffer) of the whole viewport; scale: of its device pixels (a phone's are 2 per CSS pixel). */
       async screenshot({ scale = null } = {}) {
         await toFront();

@@ -4,7 +4,7 @@
 
 const BLOCKS = 'p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, table, figure, img, hr, dt, dd, .katex-display, section > div, article > div';
 
-function blocks(root) {
+export function blocks(root) {
   return root ? [...root.querySelectorAll(BLOCKS)].filter((el) => !el.closest('[aria-hidden="true"]')) : [];
 }
 

@@ -29,7 +29,8 @@ export function rotationTransform(rot, w, h) {
   return undefined;
 }
 import { NotePopup } from '../components/NotePopup.jsx';
-import { pinchAt, pinchTransform, zoomed, MIN_ZOOM, MAX_ZOOM } from './pinch.js';
+import { pinchAt, pinchTransform, pinchDirection, handoff, zoomed, MIN_ZOOM, MAX_ZOOM } from './pinch.js';
+import { onPhone } from '../midpos.js';
 /** Page point (unrotated, y down) → display point in the rotated box. */
 export function toDisplay(rot, size, x, y) {
   if (rot === 90) return { x: size.h - y, y: x };
@@ -393,6 +394,15 @@ export function PdfViewer({
       const last = sizeRef.current;
       if (el.clientWidth === last.w && el.clientHeight === last.h) return;
       // Restored at the next layout (see below), so the anchor is never left over.
+      const m = midRef.current;
+      if (doc && onPhone() && last.w) {
+        // A phone turned: the middle stays the middle, from the point last scrolled to, also when
+        // the height follows later (the browser's bars, a keyboard closing).
+        if (!m.pos) m.pos = captureMid(laidOut.current.layout || undefined, last);
+        if (Math.abs(el.clientWidth - last.w) > 40) m.turned = true;
+        if (m.turned && m.pos) anchorRef.current = { ...m.pos };
+      }
+      m.until = performance.now() + 250;
       if (!anchorRef.current && doc) anchorRef.current = captureAnchor(laidOut.current.layout || undefined);
       sizeRef.current = { w: el.clientWidth, h: el.clientHeight };
       setWidth(el.clientWidth); setHeight(el.clientHeight);
@@ -497,6 +507,15 @@ export function PdfViewer({
     while (p + 1 < L.pageTops.length && L.pageTops[p + 1] <= top + 1) p += 1;
     return { page: p + 1, frac: ((top - L.pageTops[p]) / L.scale + L.top[p]) / L.full[p] };
   }
+  /** The point in the middle of the view: a page, how far down the whole page, how far from its centre across. */
+  function captureMid(L = layout, size = null) {
+    const el = scrollRef.current;
+    if (!el) return null;
+    const top = L.pageTops === layout.pageTops ? el.scrollTop : (laidOut.current.top ?? el.scrollTop);
+    const a = captureAnchor(L, top + (size ? size.h : el.clientHeight) / 2);
+    return a && { ...a, mid: true, dx: (el.scrollLeft + el.clientWidth / 2 - el.scrollWidth / 2) / L.scale };
+  }
+  const midRef = useRef({ pos: null, turned: false, until: 0 });
   /** The scroll offset of a page and fraction (captureAnchor). */
   const fracTop = (p, frac) => pageTops[p - 1] + (frac * dsize(sizes[p - 1]).h - shown(p).y) * scale;
 
@@ -536,10 +555,12 @@ export function PdfViewer({
     const dp = a.point ? disp(p, a.point.x, a.point.y) : null;
     const target = a.point
       ? pageTops[p - 1] + dp.y * scale - a.point.offsetY
-      : fracTop(p, a.frac);
+      : fracTop(p, a.frac) - (a.mid ? el.clientHeight / 2 : 0);
+    if (a.mid) midRef.current.until = performance.now() + 250;
     setScrollTop(el, target);
     laidOut.current.top = el.scrollTop;
     if (a.point) el.scrollLeft = Math.max(0, pageLeft(p) + dp.x * scale - a.point.offsetX);
+    else if (a.mid) el.scrollLeft = Math.max(0, el.scrollWidth / 2 + a.dx * scale - el.clientWidth / 2);
     anchorRef.current = null;
     updateVisible();
   }, [doc, scale, sizes.length, rot, layoutKey, width, height]);
@@ -641,6 +662,7 @@ export function PdfViewer({
     if (scrollRef.current) laidOut.current.top = scrollRef.current.scrollTop;
     updateVisible();
     lastPos.current = captureAnchor();
+    if (performance.now() > midRef.current.until) Object.assign(midRef.current, { pos: onPhone() ? captureMid() : null, turned: false });
     clearTimeout(posTimer.current);
     posTimer.current = setTimeout(() => { posTimer.current = null; const a = captureAnchor(); if (a && onPosition) onPosition(a.page, Math.round(a.frac * 10000) / 10000); }, 150);
     if (performance.now() <= programmatic.current) return;
@@ -688,17 +710,27 @@ export function PdfViewer({
       window.getSelection()?.removeAllRanges();
       const p0 = pts(e.touches);
       const m0 = { x: (p0[0].x + p0[1].x) / 2, y: (p0[0].y + p0[1].y) / 2 };
-      g = { start: p0, pages, pagesRect: pages.getBoundingClientRect(), rect: el.getBoundingClientRect(), hit: pointFromClient(m0.x, m0.y), sl: el.scrollLeft, st: el.scrollTop, now: null, scale };
+      const whole = wholeScale();
+      handoff.on = scale <= whole * 1.005;
+      g = { start: p0, pages, pagesRect: pages.getBoundingClientRect(), rect: el.getBoundingClientRect(), hit: pointFromClient(m0.x, m0.y), sl: el.scrollLeft, st: el.scrollTop, now: null, scale, whole };
     };
     const move = (e) => {
       if (!g || e.touches.length !== 2) return;
+      if (handoff.on) {
+        // The page is whole already: an inward pinch is the browser's from here on.
+        const dir = pinchDirection(g.start, pts(e.touches));
+        if (dir === 'in') { reset(); return; }
+        if (!dir) return;
+        handoff.on = false;
+      }
       if (e.cancelable) e.preventDefault();
-      g.now = pinchAt(g.start, pts(e.touches), g.scale);
+      g.now = pinchAt(g.start, pts(e.touches), g.scale, g.whole);
       const tf = pinchTransform(g.now, g.pagesRect);
       g.pages.style.transformOrigin = tf.origin;
       g.pages.style.transform = tf.transform;
     };
     const end = (e) => {
+      if (e.touches.length < 2) handoff.on = false;
       if (!g || e.touches.length >= 2) return;
       const { now, hit, rect, sl, st } = g;
       reset();
@@ -725,6 +757,13 @@ export function PdfViewer({
       el.removeEventListener('touchcancel', end);
     };
   }, [scale, onZoom, sizes, layoutKey]);
+
+  /** The zoom at which the whole current page is in view. */
+  function wholeScale() {
+    const el = scrollRef.current;
+    const c = shown(Math.min(pageRef.current, sizes.length) || 1);
+    return Math.floor(Math.min((el.clientWidth - GUTTER * 2) / c.w, (el.clientHeight - PAGE_GAP * 2) / c.h) * 1000) / 1000;
+  }
 
   function pageElAt(clientX, clientY) {
     const pages = scrollRef.current ? scrollRef.current.querySelectorAll('.pdf-page') : [];

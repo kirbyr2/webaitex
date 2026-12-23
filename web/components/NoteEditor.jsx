@@ -251,6 +251,7 @@ function InputBox({ popup, owner, children }) {
 }
 
 export function NoteSendIcon() {
+  const mobile = useStore((s) => !!s.mobile);
   const agent = useStore((s) => noteRecipient(s));
   const sessionId = useStore((s) => (agent ? ((s.conversations || {})[CONV_KEY] || {})[agent] || null : null));
   const chat = useStore((s) => (agent ? (s.chats || {})[chatKey(agent, sessionId)] || null : null));
@@ -262,7 +263,7 @@ export function NoteSendIcon() {
       disabled={!agent} title={label} aria-label={label}
       // The question field keeps the focus (and its caret).
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
-      onClick={(e) => { e.stopPropagation(); sendFromPromptBox(); }}><IconSend size={14} /></button>
+      onClick={(e) => { e.stopPropagation(); sendFromPromptBox(); }}><IconSend size={mobile ? 20 : 14} /></button>
   );
 }
 
@@ -614,7 +615,15 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         onPaste={(e) => pasteImagesInto(e, owner())}
       />
       </InputBox>
+      {mode === 'popup' && <NotSent noteId={note.id} />}
       <AttachmentChips images={note.images} />
     </div>
   );
+}
+
+/** A phone's Note that could not be sent (promptsend.js): open again as it was, with the way to try once more. */
+function NotSent({ noteId }) {
+  const failed = useStore((s) => s.phoneSendFailed === noteId);
+  if (!failed) return null;
+  return <div class="note-warn note-not-sent" role="alert"><span>{t('This Note could not be sent.')}</span><button class="btn small" data-action="send-again" onClick={(e) => { e.stopPropagation(); sendFromPromptBox(); }}>{t('Try again')}</button></div>;
 }
