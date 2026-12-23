@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig, CONFIG_DIR, writeJsonAtomic } from '../config.js';
 import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
-import { FULL_ACCESS, autoDecision } from '../../shared/permission-modes.js';
+import { FULL_ACCESS, autoDecision, nativeValue } from '../../shared/permission-modes.js';
 import { COMPILE_INSTRUCTION } from './instructions.js';
 import { isBuildCommand } from '../agentbuild.js';
 
@@ -537,8 +537,6 @@ export async function readSession(id, cwd = null) {
 // A live conversation.
 
 const LAUNCH = { allowAll: ['--sandbox'], [FULL_ACCESS]: ['--dangerously-skip-permissions'] };
-/** The native mode a stored mode runs in (WebAiTeX's own levels run in the CLI's default mode). */
-export const nativeMode = (mode) => (!mode || mode === 'allowAll' || mode === 'denyAll' || mode === FULL_ACCESS ? (mode ? 'default' : null) : mode);
 const REQUEST_NAMES = { command: 'shell command', fileChange: 'file changes', tool: 'tool' };
 const requestKind = (tc) => {
   const k = tc && tc.kind;
@@ -647,8 +645,8 @@ export class AntigravitySession extends EventEmitter {
     const eff = this.options.effort;
     const effort = pick('effort', this.settings.effort, null);
     if (eff && effort && eff.choices.some((x) => x.value === effort)) await set(eff, effort);
-    const mode = nativeMode(this.settings.permissionMode);
     const m = this.options.mode;
+    const mode = nativeValue('antigravity', this.settings.permissionMode, m ? m.choices.map((x) => x.value) : []);
     if (m && mode && mode !== m.current && m.choices.some((x) => x.value === mode)) {
       if (m.id) await c.request('session/set_config_option', { sessionId: this.sessionId, configId: m.id, value: mode });
       else await c.request('session/set_mode', { sessionId: this.sessionId, modeId: mode });
@@ -817,13 +815,17 @@ export class AntigravitySession extends EventEmitter {
     this.emit('event', { type: 'approval_request', requestId, kind, title, detail, options: options.map(({ id, label }) => ({ id, label })) });
   }
 
-  /** The option of a decision: an option id, or allow / deny (WebAiTeX's own answers). */
+  /**
+   * The option of a decision: an option id, or allow / deny (WebAiTeX's own
+   * answers). Allow is for this request; an "always" option only when nothing
+   * else is offered and its name says it ends with the conversation.
+   */
   pick(entry, decision) {
     const byId = entry.options.find((o) => o.id === decision);
     if (byId) return byId;
-    const want = decision === 'allow' || decision === 'accept' ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
-    for (const k of want) { const o = entry.options.find((x) => x.kindOf === k); if (o) return o; }
-    return null;
+    const of = (k) => entry.options.find((x) => x.kindOf === k);
+    if (decision === 'allow' || decision === 'accept') return of('allow_once') || entry.options.find((x) => x.kindOf === 'allow_always' && /\b(?:this|the) (?:conversation|session)\b/i.test(x.label)) || null;
+    return of('reject_once') || of('reject_always') || null;
   }
 
   respondApproval(requestId, decision) {

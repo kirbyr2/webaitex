@@ -2028,7 +2028,7 @@ export default {
   "Prompt {i} of {n}": "第 {i} 則提示，共 {n} 則",
   "Previous prompt": "上一則提示",
   "Next prompt": "下一則提示",
-  "Antigravity runs in its own sandbox (agy acp --sandbox) and WebAiTeX approves every request without asking.": "Antigravity 在它自己的沙箱中執行（agy acp --sandbox），WebAiTeX 不經詢問核准它的每個請求。",
+  "Antigravity runs in its own sandbox (agy acp --sandbox), in its Auto mode or, where that isn’t offered, in Accept edits, and WebAiTeX approves what it still asks. Where this system can’t provide that sandbox, the flag has no effect.": "Antigravity 在它自己的沙箱中執行（agy acp --sandbox），使用其 Auto 模式；未提供該模式時使用 Accept edits。它仍然提出的請求由 WebAiTeX 核准。如果此系統無法提供該沙箱，這個參數不起作用。",
   "WebAiTeX denies every request of Antigravity without asking; what its own permission rules allow still runs. Open requests are denied.": "WebAiTeX 不經詢問拒絕 Antigravity 的每個請求；它自己的權限規則允許的操作仍會執行。未答覆的請求會被拒絕。",
   "Modes offered by the installed Antigravity CLI. It works in {f} under its own permission rules (~/.gemini/antigravity-cli/settings.json).": "已安裝的 Antigravity CLI 提供的模式。它在 {f} 中依自己的權限規則運作（~/.gemini/antigravity-cli/settings.json）。",
   "Send to Antigravity": "傳送給 Antigravity",

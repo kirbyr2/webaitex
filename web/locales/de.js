@@ -2028,7 +2028,7 @@ export default {
   "Prompt {i} of {n}": "Prompt {i} von {n}",
   "Previous prompt": "Vorheriger Prompt",
   "Next prompt": "Nächster Prompt",
-  "Antigravity runs in its own sandbox (agy acp --sandbox) and WebAiTeX approves every request without asking.": "Antigravity läuft in seiner eigenen Sandbox (agy acp --sandbox), und WebAiTeX genehmigt jede Anfrage ohne Rückfrage.",
+  "Antigravity runs in its own sandbox (agy acp --sandbox), in its Auto mode or, where that isn’t offered, in Accept edits, and WebAiTeX approves what it still asks. Where this system can’t provide that sandbox, the flag has no effect.": "Antigravity läuft in seiner eigenen Sandbox (agy acp --sandbox), im Modus Auto oder, wenn dieser nicht angeboten wird, in Accept edits; was es dann noch anfragt, genehmigt WebAiTeX. Kann dieses System die Sandbox nicht bereitstellen, bleibt die Option wirkungslos.",
   "WebAiTeX denies every request of Antigravity without asking; what its own permission rules allow still runs. Open requests are denied.": "WebAiTeX lehnt jede Anfrage von Antigravity ohne Rückfrage ab; was seine eigenen Berechtigungsregeln erlauben, läuft weiterhin. Offene Anfragen werden abgelehnt.",
   "Modes offered by the installed Antigravity CLI. It works in {f} under its own permission rules (~/.gemini/antigravity-cli/settings.json).": "Die Modi der installierten Antigravity-CLI. Sie arbeitet in {f} nach ihren eigenen Berechtigungsregeln (~/.gemini/antigravity-cli/settings.json).",
   "Send to Antigravity": "An Antigravity senden",

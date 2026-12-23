@@ -494,7 +494,7 @@ export function ModeIcon({ kind, size = 17 }) {
 /** One line explaining how a level works. */
 function levelHelp(agent, level) {
   if (level === 'allow') {
-    if (agent === 'antigravity') return t('Antigravity runs in its own sandbox (agy acp --sandbox) and WebAiTeX approves every request without asking.');
+    if (agent === 'antigravity') return t('Antigravity runs in its own sandbox (agy acp --sandbox), in its Auto mode or, where that isn’t offered, in Accept edits, and WebAiTeX approves what it still asks. Where this system can’t provide that sandbox, the flag has no effect.');
     return agent === 'codex'
       ? t('Codex stays in its workspace-write sandbox and WebAiTeX approves every request without asking. Codex’s requests are mostly sandbox escalations, so an approved command runs outside the sandbox.')
       : t('Claude Code stays in WebAiTeX’s sandbox (it writes only inside this folder) and its tool requests are approved without asking.');

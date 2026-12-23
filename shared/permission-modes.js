@@ -14,8 +14,9 @@
 //   on-request in the workspace-write sandbox, with WebAiTeX approving every
 //   request. `fullAccess` is never with danger-full-access.
 // - Antigravity: its session modes (default, accept-edits, auto, plan, as the
-//   installed CLI offers them). `allowAll` is its default mode launched with
-//   --sandbox, WebAiTeX approving every request; `denyAll` is its default
+//   installed CLI offers them). `allowAll` is launched with --sandbox in the
+//   mode that asks least there (agyAllowAllMode), WebAiTeX approving what is
+//   still asked; `denyAll` is its default
 //   mode, WebAiTeX denying every request; `fullAccess` is launched with
 //   --dangerously-skip-permissions.
 
@@ -58,9 +59,18 @@ export function modeKind(agent, value) {
   return 'ask';
 }
 
-/** The native value a stored mode passes to the CLI (Codex: the approval policy). */
-export function nativeValue(agent, value) {
-  if (agent === 'antigravity') return value === FULL_ACCESS || value === 'allowAll' || value === 'denyAll' ? 'default' : value || null;
+/**
+ * The Antigravity mode "Allow all (in sandbox)" runs in: Auto (offered only
+ * where its sandbox works), else Accept edits, else its default mode.
+ * --dangerously-skip-permissions is not used: it lets the agent read and
+ * write outside the workspace (agy's release notes), sandbox or not.
+ */
+export const agyAllowAllMode = (native = []) => ['auto', 'accept-edits'].find((m) => native.includes(m)) || 'default';
+
+/** The native value a stored mode passes to the CLI (Codex: the approval policy). `native`: the modes the CLI offers. */
+export function nativeValue(agent, value, native = []) {
+  if (agent === 'antigravity' && value === 'allowAll') return agyAllowAllMode(native);
+  if (agent === 'antigravity') return value === FULL_ACCESS || value === 'denyAll' ? 'default' : value || null;
   if (value === FULL_ACCESS) return agent === 'codex' ? 'never' : 'bypassPermissions';
   if (agent === 'codex' && value === 'allowAll') return 'on-request';
   return value || null;
@@ -74,8 +84,8 @@ export function modeLabel(agent, value) {
 }
 
 /** The small gray native name the menu shows next to a label. */
-export function nativeHint(agent, value) {
-  const n = nativeValue(agent, value);
+export function nativeHint(agent, value, native = []) {
+  const n = nativeValue(agent, value, native);
   if (agent === 'antigravity') return value === FULL_ACCESS ? '--dangerously-skip-permissions' : value === 'allowAll' ? `${n} · --sandbox` : n;
   return value === FULL_ACCESS ? `${n} · ${agent === 'codex' ? 'danger-full-access' : 'no sandbox'}` : n;
 }
@@ -88,7 +98,7 @@ export function nativeHint(agent, value) {
 export function menuModes(agent, native = []) {
   const has = (m) => native.includes(m);
   const out = [];
-  const add = (value, level = null) => out.push({ value, label: modeLabel(agent, value), hint: nativeHint(agent, value), kind: modeKind(agent, value), level });
+  const add = (value, level = null) => out.push({ value, label: modeLabel(agent, value), hint: nativeHint(agent, value, native), kind: modeKind(agent, value), level });
   if (agent === 'codex') {
     for (const m of ['untrusted', 'on-request']) if (has(m)) add(m);
     if (has('on-request')) add('allowAll', 'allow');

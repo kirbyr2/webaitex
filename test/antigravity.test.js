@@ -91,10 +91,16 @@ test('approval: the request shows the CLI\'s options; Deny fails the tool; Allow
   assert.equal(s.respondApproval(req.requestId, 'deny'), true);
   const evs = await done;
   assert.ok(evs.some((e) => e.type === 'item' && e.item.kind === 'tool' && e.item.status === 'failed'));
-  // Allow all: answered by WebAiTeX, launched in the CLI's sandbox.
+  // Allow all: launched in the CLI's sandbox, in Auto: routine work asks nothing; what is still asked is answered by WebAiTeX.
   s.applySettings({ permissionMode: 'allowAll' });
+  const quiet = collect(s, (ev) => ev.type === 'turn_completed');
+  await s.send([{ type: 'text', text: 'ask first: tools: run, write quiet.md x' }]);
+  const q = await quiet;
+  assert.equal(s.native.permissionMode, 'auto');
+  assert.ok(!q.some((e) => e.type === 'auto_answer' || e.type === 'approval_request'));
+  assert.equal(q.filter((e) => e.type === 'item' && e.item.kind === 'tool' && e.item.status === 'completed').length, 2);
   const auto = collect(s, (ev) => ev.type === 'turn_completed');
-  await s.send([{ type: 'text', text: 'tools: run' }]);
+  await s.send([{ type: 'text', text: 'outside: run' }]);
   const a = await auto;
   assert.ok(a.some((e) => e.type === 'auto_answer' && e.decision === 'allow'));
   assert.ok(!a.some((e) => e.type === 'approval_request'));
@@ -102,6 +108,23 @@ test('approval: the request shows the CLI\'s options; Deny fails the tool; Allow
   assert.equal(s.autoLog.length, 1);
   const launches = fs.readFileSync(process.env.FAKE_AGY_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.argv);
   assert.ok(launches.some((l) => l.argv.join(' ') === 'acp --sandbox' && l.cwd === repo));
+});
+
+test('Allow all without Auto (update37): Accept edits in the sandbox, so edits ask nothing; an answer never picks a lasting "always"', async () => {
+  process.env.FAKE_AGY_NO_AUTO = '1';
+  try {
+    const s = open({ permissionMode: 'allowAll' });
+    const done = collect(s, (ev) => ev.type === 'turn_completed');
+    await s.send([{ type: 'text', text: 'ask first: write kept.md x' }]);
+    const evs = await done;
+    assert.equal(s.native.permissionMode, 'accept-edits');
+    assert.ok(!evs.some((e) => e.type === 'auto_answer'));
+    assert.equal(fs.readFileSync(path.join(repo, 'kept.md'), 'utf8'), 'x\n');
+    const always = (label) => ({ options: [{ id: 'a', label, kindOf: 'allow_always' }, { id: 'd', label: 'Deny', kindOf: 'reject_once' }] });
+    assert.equal(s.pick(always('Always allow'), 'allow'), null);
+    assert.equal(s.pick(always('Allow for this conversation'), 'allow').id, 'a');
+    assert.equal(s.pick(always('Always allow'), 'a').id, 'a', 'the user\'s own choice');
+  } finally { delete process.env.FAKE_AGY_NO_AUTO; }
 });
 
 test('stop ends the turn as interrupted; a message during a reply joins it (steering)', async () => {
@@ -171,7 +194,8 @@ test('permission modes: the CLI\'s own, then WebAiTeX\'s levels', () => {
   assert.equal(autoDecision('antigravity', 'denyAll'), 'deny');
   assert.equal(autoDecision('antigravity', 'auto'), null);
   assert.equal(modeKind('antigravity', 'denyAll'), 'deny');
-  assert.equal(nativeHint('antigravity', 'allowAll'), 'default · --sandbox');
+  assert.equal(nativeHint('antigravity', 'allowAll', ['default', 'accept-edits', 'auto', 'plan']), 'auto · --sandbox');
+  assert.equal(nativeHint('antigravity', 'allowAll', ['default', 'accept-edits', 'plan']), 'accept-edits · --sandbox');
   assert.equal(nativeHint('antigravity', 'fullAccess'), '--dangerously-skip-permissions');
   assert.deepEqual(menuModes('antigravity', []), []);
 });

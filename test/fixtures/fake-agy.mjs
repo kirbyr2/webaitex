@@ -7,7 +7,9 @@
 // Each prompt answers "Antigravity reply to: <its first line>" in two chunks.
 // A prompt that names "tools: run" asks to run `ls` (session/request_permission)
 // first and reports the tool's outcome; "write <path> <text>" writes the file
-// (relative to the working directory) as the agent's edit; "slow" streams for
+// (relative to the working directory) as the agent's edit, with "ask first"
+// asking before it in the default mode; "outside: run" asks in every mode (a
+// command outside the sandbox); Auto is offered unless $FAKE_AGY_NO_AUTO; "slow" streams for
 // a while (session/cancel ends it with stopReason cancelled); a prompt during
 // a turn joins it (steering): the turn then also answers it, and both prompts
 // end together. Every launch and every line read go to $FAKE_AGY_LOG.
@@ -47,7 +49,7 @@ const update = (s, u, keep = true) => { out({ jsonrpc: '2.0', method: 'session/u
 
 const MODELS = [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' }];
 const EFFORTS = { 'gemini-4-neon': [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] };
-const MODES = [{ id: 'default', name: 'Default' }, { id: 'accept-edits', name: 'Accept edits' }, { id: 'auto', name: 'Auto' }, { id: 'plan', name: 'Plan' }];
+const MODES = [{ id: 'default', name: 'Default' }, { id: 'accept-edits', name: 'Accept edits' }, ...(process.env.FAKE_AGY_NO_AUTO ? [] : [{ id: 'auto', name: 'Auto' }]), { id: 'plan', name: 'Plan' }];
 const live = new Map(); // id -> { s, model, effort, mode, turn }
 const options = (l) => [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: l.model, options: MODELS },
@@ -66,9 +68,9 @@ async function runTurn(l, firstText) {
   const s = l.s;
   const t = l.turn;
   const body = firstText.split('\n').filter((x) => !/^WebAiTeX compiles/.test(x)).join('\n').trim();
-  if (/tools: run/.test(body)) {
+  if (/(?:tools|outside): run/.test(body)) {
     update(s, { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: '$ ls', kind: 'execute', status: 'pending', rawInput: { command: 'ls' } });
-    const r = l.mode === 'auto' ? { outcome: { outcome: 'selected', optionId: 'allow' } } : await ask('session/request_permission', {
+    const r = l.mode === 'auto' && !/outside: run/.test(body) ? { outcome: { outcome: 'selected', optionId: 'allow' } } : await ask('session/request_permission', {
       sessionId: s.id, toolCall: { toolCallId: 'call-1', title: '$ ls', kind: 'execute', rawInput: { command: 'ls' } },
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
     });
@@ -78,6 +80,7 @@ async function runTurn(l, firstText) {
   }
   const w = /write (\S+) ([^\n]+)/.exec(body);
   if (w) {
+    if (/ask first/.test(body) && l.mode === 'default') await ask('session/request_permission', { sessionId: s.id, toolCall: { toolCallId: 'edit-1', title: `Edit ${w[1]}`, kind: 'edit' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
     update(s, { sessionUpdate: 'tool_call', toolCallId: 'edit-1', title: `Edit ${w[1]}`, kind: 'edit', status: 'in_progress', locations: [{ path: w[1] }] });
     fs.writeFileSync(path.resolve(process.cwd(), w[1]), `${w[2]}\n`);
     update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'edit-1', status: 'completed', content: [{ type: 'diff', path: w[1], oldText: '', newText: w[2] }] });
