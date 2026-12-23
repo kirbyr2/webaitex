@@ -37,6 +37,7 @@ export function actionOf(method, url) {
   const p = String(url || '').split('?')[0];
   if (/^\/api\/agents\/(send|goal|rewind-send|queue|steer|btw)/.test(p)) return t('Send');
   if (p === '/api/drafts/attachment' || p === '/api/drafts/attachment/copy') return t('Image upload');
+  if (p === '/api/repo/undo') return t('Undo');
   if (/upload/.test(p)) return t('Upload');
   if (/\/(save|write)$/.test(p) || p === '/api/repo/file') return t('Save');
   if (method === 'GET' || method === 'HEAD') return t('Loading');

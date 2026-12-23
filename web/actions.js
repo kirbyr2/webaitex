@@ -4,7 +4,7 @@ import { texPaperBuilt, texFilesChanged } from './texdisplay.js';
 import { writeClipboard } from './clipboard.js';
 import { newDraftWithText, newBlankDraft, releaseDraft, restoreDraftTab, takeOutDraft, focusInput } from './drafts.js';
 import { filesChanged, everythingChanged, releaseClosedTabs } from './doccache.js';
-import { filesChanged as historyFilesChanged, tabSourceFile } from './edithistory.js';
+import { filesChanged as historyFilesChanged, historyMessage, historyLost, tabSourceFile } from './edithistory.js';
 import { clearDirectoryCache } from './repository-browser/core.js';
 import { cyclicIndex } from './tabstrip.js';
 import { clearReturn } from './returnpos.js';
@@ -1313,6 +1313,12 @@ export function handleLive(msg) {
     case 'trash-changed':
       // An agent's deletions went to the trash (or a rejected one left it): Recently Deleted and the deleted bars ask again.
       setState((st) => ({ trashVersion: (st.trashVersion || 0) + 1 }));
+      break;
+    case 'undo':
+      if (s.repo) historyMessage(s.repo.path, msg);
+      break;
+    case 'undo-lost':
+      if (s.repo) historyLost(s.repo.path, msg);
       break;
     case 'fs':
       if (s.repo) { filesChanged(s.repo.path, msg.paths); historyFilesChanged(s.repo.path, msg.paths); checkDeleted(msg.paths); texFilesChanged(s.repo.path, msg.paths); }

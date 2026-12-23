@@ -257,9 +257,10 @@ export async function readText(abs, { repo = null } = {}) {
  * text are refused (filekind.js). expectedMtime: the version the editor loaded; the file
  * changed since (409) or was deleted (409, deleted) is not overwritten, so a
  * save never recreates a deleted file by itself. recreate: Save Again, which
- * writes a deleted file back (with its folders).
+ * writes a deleted file back (with its folders). exact: the text as it is, a
+ * directive included (an undo).
  */
-export async function writeText(repo, abs, text, { expectedMtime, encoding, recreate = false } = {}) {
+export async function writeText(repo, abs, text, { expectedMtime, encoding, recreate = false, exact = false } = {}) {
   assertWritable(repo, abs);
   await assertTextWritable(repo, abs);
   const st0 = await fsp.stat(abs).catch(() => null);
@@ -273,7 +274,7 @@ export async function writeText(repo, abs, text, { expectedMtime, encoding, recr
   if (encoding && !enc) throw new HttpError(400, `Unsupported encoding: ${encoding}`);
   if (!enc) enc = st0 ? detectEncoding(await fsp.readFile(abs), { repo, rel }) : 'UTF-8';
   let out = text;
-  if (/\.(tex|ltx|sty|cls)$/i.test(abs)) out = setDirectiveEncoding(out, enc);
+  if (!exact && /\.(tex|ltx|sty|cls)$/i.test(abs)) out = setDirectiveEncoding(out, enc);
   const r = encodeText(out, enc);
   if (r.unrepresentable) {
     const list = r.unrepresentable.slice(0, 8).map((x) => `“${x.char}” (line ${x.line}, column ${x.column})`).join(', ');

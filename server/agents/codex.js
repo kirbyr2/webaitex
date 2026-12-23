@@ -783,6 +783,8 @@ export class CodexSession extends EventEmitter {
         const it = convertItem(p.item, m.method === 'item/completed');
         // An agent's own TeX build: WebAiTeX's builds wait for it.
         if (p.item && p.item.type === 'commandExecution' && (m.method === 'item/completed' || isBuildCommand(p.item.command))) this.emit('event', { type: 'build_command', id: p.item.id, running: m.method === 'item/started' });
+        const w = itemWrites(p.item);
+        if (w) this.emit('event', { type: 'writes', id: p.item.id, running: m.method === 'item/started', ...w });
         // The turn did work before any limit: its continuation is queued, not the message again.
         if (it && m.method === 'item/completed' && (it.kind === 'tool' || (it.kind === 'assistant' && it.text))) this.turnWork = true;
         if (p.rateLimits || p.rate_limits) this.rateSnap = p.rateLimits || p.rate_limits;
@@ -925,6 +927,13 @@ export class CodexSession extends EventEmitter {
     const dir = this.tmpDir;
     this.server.stop().finally(() => releaseSessionTempDir(dir));
   }
+}
+
+/** What an item may write: { files } it names, { files: null } anything (a command, an MCP tool, another agent), null nothing. */
+export function itemWrites(item) {
+  if (!item) return null;
+  if (item.type === 'fileChange') return { files: (item.changes || []).flatMap((c) => [c.path, c.kind && c.kind.move_path]).filter((f) => typeof f === 'string' && f) };
+  return ['commandExecution', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall', 'collabToolCall'].includes(item.type) ? { files: null } : null;
 }
 
 export function convertItem(item, completed) {

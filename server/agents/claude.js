@@ -496,6 +496,8 @@ export class ClaudeSession extends EventEmitter {
             this.turnItems.set(block.id, block);
             // An agent's own TeX build: WebAiTeX's builds wait for it.
             if (block.name === 'Bash' && block.input && isBuildCommand(block.input.command)) this.emit('event', { type: 'build_command', id: block.id, running: true });
+            const w = toolWrites(block.name, block.input);
+            if (w) this.emit('event', { type: 'writes', id: block.id, running: true, ...w });
             this.emit('event', { type: 'item', item: { id: block.id, kind: 'tool', title: toolTitle(block.name, block.input), detail: JSON.stringify(block.input, null, 2), status: 'running' } });
           }
         });
@@ -527,6 +529,7 @@ export class ClaudeSession extends EventEmitter {
             if (b.type === 'tool_result') {
               const block = this.turnItems.get(b.tool_use_id);
               if (block && block.name === 'Bash') this.emit('event', { type: 'build_command', id: b.tool_use_id, running: false });
+              if (block && toolWrites(block.name, block.input)) this.emit('event', { type: 'writes', id: b.tool_use_id, running: false });
               const out = Array.isArray(b.content) ? b.content.map((c) => c.text || '').join('\n') : String(b.content || '');
               this.emit('event', { type: 'item', item: { id: b.tool_use_id, kind: 'tool', title: block ? toolTitle(block.name, block.input) : 'Tool', detail: block ? JSON.stringify(block.input, null, 2) : '', output: out.slice(0, 20000), status: b.is_error ? 'failed' : 'completed' } });
               toolResultImages(b.content, block && block.name).forEach((img, k) => this.emit('event', { type: 'item', item: { id: `${b.tool_use_id}:image${k}`, kind: 'image', ...img } }));
@@ -942,6 +945,16 @@ export class ClaudeSession extends EventEmitter {
     releaseSessionTempDir(this.tmpDir);
     this.tmpDir = null;
   }
+}
+
+// Tools that write nothing in the repository.
+const READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'TodoWrite', 'TodoRead', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'TaskOutput', 'TaskStop', 'BashOutput', 'KillShell', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'ToolSearch', 'NotebookRead', 'ListMcpResourcesTool', 'ReadMcpResourceTool']);
+/** What a tool call may write: { files } it names, { files: null } anything (a shell command, a subagent, an MCP tool), null nothing. */
+export function toolWrites(name, input) {
+  const i = input || {};
+  if (['Edit', 'MultiEdit', 'Write', 'NotebookEdit'].includes(name)) { const f = i.file_path || i.notebook_path; return typeof f === 'string' && f ? { files: [f] } : null; }
+  if (READ_ONLY.has(name)) return null;
+  return { files: null, ...(i.run_in_background ? { background: true } : {}) };
 }
 
 function toolTitle(name, input = {}) {

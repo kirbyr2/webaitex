@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { startMarkdownRound, endMarkdownRound } from '../server/mdrounds.js';
+import { UndoHistory } from '../server/undo.js';
 import { ReviewManager } from '../server/review.js';
 import * as trash from '../server/trash.js';
 
@@ -32,7 +33,7 @@ async function countReads(fn) {
 /** A paper context for the review (no builds). */
 function paperCtx(repo) {
   const paper = Object.assign(new EventEmitter(), { outputDirs: () => [], pending: false, synctexFile: () => null, pdfPath: path.join(repo, 'none.pdf'), pdfVersion: () => 0, state: 'idle', lastResult: null, sourceChanged() {}, mainAbs: path.join(repo, 'main.tex'), settings: { reviewMode: 'direct', autoBuild: false }, deps: new Set() });
-  return { repo, settings: paper.settings, getPaper: async () => paper };
+  return { repo, settings: paper.settings, getPaper: async () => paper, undo: new UndoHistory(repo) };
 }
 /** What the server does with the deletions of one task (server.js trashAgentDeletions). */
 async function toTrash(repo, deleted, by = 'claude', title = 'Tidy the notes') {

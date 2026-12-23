@@ -7,7 +7,7 @@ import { errorToast, toast, setDeleted } from '../actions.js';
 import { NoTextNotice } from './FileViews.jsx';
 import { editorDefaults, viewPref } from '../prefs.js';
 import { CodeEditor } from './CodeEditor.jsx';
-import { settled, editorUpdated } from '../edithistory.js';
+import { settled, saveEditor, refreshFile, resolveConflict, lf } from '../edithistory.js';
 import { IconLock } from './icons.jsx';
 
 const AUTOSAVE_MS = 900;
@@ -56,7 +56,7 @@ function markDirty(path, dirty) {
   setState((st) => { const d = { ...(st.dirtyFiles || {}) }; if (dirty) d[path] = true; else delete d[path]; return { dirtyFiles: d }; });
 }
 
-export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKeys, header, onCursor, searchMarks, sourceTools, onSourceNote, sourceAnchor, sourceNotes = null, onFontSize, onUserScroll, onText, assist, onGestureNote }) {
+export function TextFilePane({ path, apiRef, reveal, extraKeys, header, onCursor, searchMarks, sourceTools, onSourceNote, sourceAnchor, sourceNotes = null, onFontSize, onUserScroll, onText, assist, onGestureNote }) {
   const repo = useStore((s) => s.repo);
   const fsChange = useStore((s) => s.fsChange);
   const ed = useStore((s) => editorDefaults(s));
@@ -71,24 +71,25 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
   const [file, setFile] = useState({ loading: true });
   const [cursor, setCursor] = useState({ line: 1, column: 0, total: null });
   const textRef = useRef('');
-  const saved = useRef({ text: '', mtimeMs: 0 });
   const timer = useRef(null);
   const editorApi = useRef(null);
   const dirtyRef = useRef(false);
+  const fileOf = () => (editorApi.current && editorApi.current.file ? editorApi.current.file() : null); // the editor's handle in edithistory.js
+  const waiting = useStore((s) => (s.undoWait && s.undoWait[path]) || null);
   const onTextRef = useRef(onText);
   const encodingRef = useRef('UTF-8');
   onTextRef.current = onText;
 
-  const load = useCallback(async ({ keepCursor = false } = {}) => {
+  const load = useCallback(async () => {
     try {
       await settled(repo.path, path); // an Undo or Redo from the preview being saved
       const r = await readFile(repo.path, path);
-      saved.current = { text: r.text, mtimeMs: r.mtimeMs }; editorUpdated(repo.path, path, { mtimeMs: r.mtimeMs, writable: !!r.writable });
+      r.text = lf(r.text); // (the server keeps the file's own line ends)
       textRef.current = r.text;
       dirtyRef.current = false;
       markDirty(path, false);
       encodingRef.current = r.encoding || 'UTF-8';
-      setFile({ loading: false, path, text: r.text, writable: r.writable, kind: r.kind, realPath: r.realPath, mtimeMs: r.mtimeMs, conflict: false, encoding: r.encoding || 'UTF-8' });
+      setFile({ loading: false, path, text: r.text, writable: r.writable, kind: r.kind, realPath: r.realPath, mtimeMs: r.mtimeMs, conflict: false, encoding: r.encoding || 'UTF-8', rev: r.rev || null, history: r.history || null, at: Date.now() });
       onTextRef.current?.(r.text);
     } catch (e) {
       setFile({ loading: false, error: e.message, noText: (e.status === 415 || e.status === 413) && e.data ? e.data : null });
@@ -104,21 +105,17 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
     clearTimeout(timer.current);
     if (!dirtyRef.current || !file.writable) return;
     if (deletedRef.current && !again) return;
-    const text = textRef.current;
     const encoding = encodingRef.current;
+    const ed = fileOf();
+    if (!ed) return;
     try {
-      const r = await api.put('/api/repo/file', { repo: repo.path, path, text, expectedMtime: saved.current.mtimeMs, encoding, ...(again ? { recreate: true } : {}) });
+      // The edits since the version the server has, step by step (edithistory.js); an answer with
+      // someone else's edits, or an encoding line kept in step, is in the editor already.
+      const r = await saveEditor(repo.path, path, ed, { encoding, recreate: again, always: encoding !== file.encoding });
       if (again) setDeleted({ [path]: false });
-      // A TeX encoding directive kept in step with the new encoding.
-      const written = typeof r.text === 'string' ? r.text : text;
-      saved.current = { text: written, mtimeMs: r.mtimeMs };
-      editorUpdated(repo.path, path, { mtimeMs: r.mtimeMs });
-      if (textRef.current === text) {
-        dirtyRef.current = false;
-        markDirty(path, false);
-        if (written !== text) { textRef.current = written; onTextRef.current?.(written); }
-      }
-      setFile((f) => ({ ...f, mtimeMs: r.mtimeMs, savedAt: Date.now(), dirty: dirtyRef.current, encoding: r.encoding || encoding, pendingEncoding: null, ...(written !== text && textRef.current === written ? { text: written } : {}) }));
+      dirtyRef.current = ed.unsaved.dirty;
+      markDirty(path, dirtyRef.current);
+      setFile((f) => ({ ...f, conflict: false, ...(r ? { mtimeMs: r.mtimeMs, savedAt: Date.now(), encoding: r.encoding || encoding, pendingEncoding: null } : {}) }));
     } catch (e) {
       if (e.status === 409 && e.data && e.data.deleted) setDeleted({ [path]: true }); // the tab's bar says so
       else if (e.status === 409) setFile((f) => ({ ...f, conflict: true }));
@@ -142,24 +139,21 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
     return () => liveSaves.delete(entry);
   }, [path, save]);
 
-  // External changes (agent edits, Replace All, review rejections).
+  // Changes from outside this page (an agent, another device, Replace All, a rejected change): into
+  // the editor. With unsaved edits here, both are put together when those are saved.
   useEffect(() => {
-    if (!fsChange || !fsChange.paths.includes(path)) return;
-    (async () => {
-      try {
-        const r = await api.get('/api/repo/file', { repo: repo.path, path });
-        if (r.text === textRef.current) { saved.current = { text: r.text, mtimeMs: r.mtimeMs }; editorUpdated(repo.path, path, { mtimeMs: r.mtimeMs }); return; }
-        if (r.writable !== file.writable) { load(); return; } // a build started or stopped making it
-        if (r.text === saved.current.text) return;
-        if (!dirtyRef.current) {
-          saved.current = { text: r.text, mtimeMs: r.mtimeMs }; editorUpdated(repo.path, path, { mtimeMs: r.mtimeMs });
-          textRef.current = r.text;
-          setFile((f) => ({ ...f, text: r.text, mtimeMs: r.mtimeMs }));
-          onTextRef.current?.(r.text);
-        } else setFile((f) => ({ ...f, conflict: true }));
-      } catch { /* deleted */ }
-    })();
+    if (!fsChange || !fsChange.paths.includes(path) || file.loading) return;
+    if (file.error) { load(); return; }
+    refreshFile(repo.path, path).then((r) => {
+      if (r && !dirtyRef.current && (!!r.writable !== !!file.writable || r.kind !== file.kind)) load(); // a build started or stopped making it
+    });
   }, [fsChange]);
+  // An undo could not save this pane's edits first: both sides changed the same place.
+  useEffect(() => {
+    const on = (e) => { if (e.detail.path === path) { if (e.detail.deleted) setDeleted({ [path]: true }); else setFile((f) => ({ ...f, conflict: true })); } };
+    window.addEventListener('webaitex:save-conflict', on);
+    return () => window.removeEventListener('webaitex:save-conflict', on);
+  }, [path]);
   // Whether a build makes this file is known once it has run.
   const builds = useStore((s) => Object.values(s.paperStatus || {}).reduce((n, p) => n + (p.buildCount || 0), 0));
   const buildsSeen = useRef(builds);
@@ -170,7 +164,8 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
     api.get('/api/repo/file', { repo: repo.path, path }).then((r) => { if (r.kind !== file.kind && !dirtyRef.current) load(); }).catch(() => {});
   }, [builds]);
 
-  useEffect(() => () => { if (dirtyRef.current) save(); markDirty(path, false); }, [path]);
+  // Unmounting with unsaved edits: edithistory.js saves them as the editor goes.
+  useEffect(() => () => { clearTimeout(timer.current); markDirty(path, false); }, [path]);
 
   // The line to show: in the same task as the render that brings it when the
   // editor is there already (a prepared code pane), else once it is created
@@ -199,20 +194,32 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
     };
   }
 
+  // A conflict: the disk's version into the editor, or this one saved over it (a step like any other).
+  const settle = async (which) => {
+    try {
+      await resolveConflict(repo.path, path, fileOf(), which);
+      setFile((f) => ({ ...f, conflict: false }));
+      dirtyRef.current = fileOf().unsaved.dirty;
+      markDirty(path, dirtyRef.current);
+      if (which === 'mine') await save();
+    } catch (e) { errorToast(e); }
+  };
+
   if (file.loading) return <div class="pane-message">{t('Loading…')}</div>;
   if (file.noText) return <NoTextNotice path={path} size={file.noText.size} large={file.noText.kind === 'large'} />;
   if (file.error) return <div class="pane-message error">{file.error}</div>;
 
   return (
-    <div class="text-pane">
+    <div class={`text-pane ${waiting ? 'undo-waiting' : ''}`}>
+      {waiting && <div class="undo-wait" role="status"><span>{waiting === 'redo' ? t('Redoing, please wait') : t('Undoing, please wait')}</span></div>}
       {header}
       {(!file.writable || file.conflict) && (
         <div class={`file-banner ${file.conflict ? 'warn' : ''}`}>
           {file.conflict ? (
             <>
               <span>{t('This file changed on disk while you were editing.')}</span>
-              <button class="btn small" onClick={() => load()}>{t('Load disk version')}</button>
-              <button class="btn small" onClick={async () => { saved.current.mtimeMs = (await api.get('/api/repo/file', { repo: repo.path, path })).mtimeMs; setFile((f) => ({ ...f, conflict: false })); save(); }}>{t('Keep my version')}</button>
+              <button class="btn small" data-action="load-disk" onClick={() => settle('disk')}>{t('Load disk version')}</button>
+              <button class="btn small" data-action="keep-mine" onClick={() => settle('mine')}>{t('Keep my version')}</button>
             </>
           ) : (
             <><IconLock size={14} /><span>{file.kind === 'build' ? t('Generated by the build; the next build overwrites it.') : file.realPath ? t('Read-only here: this file links to {p}, outside the repository.', { p: file.realPath }) : t('Read-only file')}</span></>
@@ -221,9 +228,10 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
       )}
       <CodeEditor
         path={path}
-        history={editHistory === false ? null : { repo: repo.path, path, meta: { writable: !!file.writable, mtimeMs: file.mtimeMs, encoding: file.encoding } }}
+        key={file.at}
+        history={{ repo: repo.path, path, meta: { writable: !!file.writable, mtimeMs: file.mtimeMs, encoding: file.encoding, rev: file.rev, history: file.history } }}
         value={file.text}
-        readOnly={!file.writable || !!onSourceNote}
+        readOnly={!file.writable || !!onSourceNote || !!waiting}
         apiRef={editorApi}
         fontSize={sourceTools?.texFontSize || defaultFontSize}
         tabWidth={ed.tabWidth}
@@ -242,11 +250,16 @@ export function TextFilePane({ editHistory = true, path, apiRef, reveal, extraKe
           onCursor?.(line, column);
         }}
         onSave={save}
+        onServerText={(text) => {
+          textRef.current = text;
+          onTextRef.current?.(text);
+          setFile((f) => ({ ...f, text }));
+        }}
         onChange={(text) => {
           textRef.current = text;
           onTextRef.current?.(text);
-          dirtyRef.current = text !== saved.current.text;
-          markDirty(path, dirtyRef.current);
+          dirtyRef.current = true;
+          markDirty(path, true);
           clearTimeout(timer.current);
           timer.current = setTimeout(save, AUTOSAVE_MS);
         }}

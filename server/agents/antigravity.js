@@ -232,6 +232,14 @@ export function toolItem(tc) {
   return { id: tc.toolCallId, kind: 'tool', title, output: out.join('\n').slice(0, 20000), detail: !out.length && raw ? JSON.stringify(raw, null, 2).slice(0, 4000) : undefined, status: TOOL_STATUS[tc.status] || 'running' };
 }
 
+/** What a tool call may write: { files } it names, { files: null } anything, null nothing (it reads, searches or thinks). */
+export function callWrites(tc) {
+  if (['read', 'search', 'fetch', 'think', 'switch_mode'].includes(tc.kind)) return null;
+  const files = [...(tc.content || []).filter((c) => c && c.type === 'diff').map((c) => c.path), ...(tc.locations || []).map((l) => l && l.path)].filter((f) => typeof f === 'string' && f);
+  if (['edit', 'delete', 'move'].includes(tc.kind) && files.length) return { files };
+  return { files: null };
+}
+
 const commandOf = (tc) => {
   const raw = tc && tc.rawInput && typeof tc.rawInput === 'object' ? tc.rawInput : null;
   const c = raw && (raw.command || raw.cmd || raw.commandLine);
@@ -806,6 +814,8 @@ export class AntigravitySession extends EventEmitter {
         if (cmd && isBuildCommand(cmd)) {
           if (!prev || prev.item.status !== 'running' || item.status !== 'running') this.emit('event', { type: 'build_command', id: u.toolCallId, running: item.status === 'running' });
         }
+        const w = callWrites(tc);
+        if (w) this.emit('event', { type: 'writes', id: u.toolCallId, running: item.status === 'running', ...w });
         if (item.status !== 'running') { this.turnWork = true; this.tools.delete(u.toolCallId); }
         this.emit('event', { type: 'item', item });
         break;

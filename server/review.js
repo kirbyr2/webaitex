@@ -8,7 +8,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { LOCAL_DIR, relPath } from './files.js';
+import { LOCAL_DIR, relPath, readText, writeText } from './files.js';
 import { repoFiles } from './fileindex.js';
 import { synctexForward } from './papers.js';
 import { readStateFile, isObject } from './localstate.js';
@@ -177,7 +177,8 @@ export class ReviewManager extends EventEmitter {
   publicRound(round) {
     if (!round) return null;
     const { snapshot, ...rest } = round;
-    return rest;
+    // Changes whose step was undone are out of the list until it is redone.
+    return { ...rest, items: (round.items || []).filter((i) => !i.undone) };
   }
 
   get(paperRoot) { return this.publicRound(this.rounds.get(paperRoot)); }
@@ -189,13 +190,13 @@ export class ReviewManager extends EventEmitter {
    * A turn starts: one round for the paper it targets (if any) and one for
    * each other open document, from one snapshot. Their ids, for endRounds.
    */
-  async startRounds({ paper = null, others = [], agent, sessionId }) {
+  async startRounds({ paper = null, others = [], agent, sessionId, task = null }) {
     const roots = [...new Set([paper, ...others.filter((r) => fs.existsSync(path.join(this.repo, r)))].filter(Boolean))];
     if (!roots.length) return null;
     const papers = await Promise.all(roots.map((r) => this.ctx.getPaper(r)));
     const snapshot = await this.snapshot(papers);
     const ids = [];
-    for (const r of roots) ids.push(await this.startRound({ paper: r, agent, sessionId, snapshot, target: r === paper }));
+    for (const r of roots) ids.push(await this.startRound({ paper: r, agent, sessionId, snapshot, target: r === paper, task }));
     return ids;
   }
 
@@ -219,13 +220,13 @@ export class ReviewManager extends EventEmitter {
   snapshot(papers) { return snapshotRepo(this.repo, [path.join(this.repo, LOCAL_DIR), ...papers.flatMap((p) => p.outputDirs())]); }
 
   /** One round; `snapshot`: the repository's sources now, when the caller has them. */
-  async startRound({ paper, agent, sessionId, snapshot = null, target = true }) {
+  async startRound({ paper, agent, sessionId, snapshot = null, target = true, task = null }) {
     const p = await this.ctx.getPaper(paper);
     snapshot = snapshot || await this.snapshot([p]);
     const id = crypto.randomBytes(6).toString('hex');
     const dir = temDir(this.repo, paper);
     const round = {
-      id, paper, agent, sessionId, startedAt: Date.now(), status: 'running', items: [], snapshot,
+      id, paper, agent, sessionId, task, startedAt: Date.now(), status: 'running', items: [], snapshot,
       before: null, after: null, chatOnly: false, reviewMode: p.settings.reviewMode, target, deps: new Set(p.deps),
       baselineStale: p.pending,
     };
@@ -461,9 +462,11 @@ export class ReviewManager extends EventEmitter {
         return 'rejected';
       } catch { return 'conflict'; }
     }
+    if (item.oldLines.some((l) => l.includes('\uFFFD'))) return 'conflict'; // not UTF-8: its old lines aren't known exactly
     let text;
-    try { text = await fsp.readFile(abs, 'utf8'); } catch {
-      if (item.deleted) { await fsp.writeFile(abs, `${item.oldLines.join('\n')}\n`); return 'rejected'; }
+    let encoding;
+    try { ({ text, encoding } = await readText(abs, { repo: this.repo })); } catch (e) {
+      if (item.deleted && e.status === 404) { await fsp.writeFile(abs, `${item.oldLines.join('\n')}\n`); return 'rejected'; }
       return 'conflict';
     }
     const trailingNewline = text.endsWith('\n');
@@ -488,27 +491,38 @@ export class ReviewManager extends EventEmitter {
     } else if (pos < 0 || pos > lines.length) return 'conflict';
     lines.splice(pos, n.length, ...item.oldLines);
     // Keep the file's own line ending at EOF.
-    await fsp.writeFile(abs, lines.join('\n') + (trailingNewline && lines.length ? '\n' : ''));
+    await writeText(this.repo, abs, lines.join('\n') + (trailingNewline && lines.length ? '\n' : ''), { encoding, exact: true });
     return 'rejected';
   }
 
   async decide(paperRoot, itemIds, decision) {
     const round = this.rounds.get(paperRoot);
     if (!round) return null;
-    const targets = round.items.filter((i) => itemIds.includes(i.id) && i.status === 'pending');
+    const targets = round.items.filter((i) => itemIds.includes(i.id) && i.status === 'pending' && !i.undone);
     // Revert from the bottom of each file upwards so positions stay valid.
     targets.sort((x, y) => (x.file === y.file ? y.newStart - x.newStart : x.file.localeCompare(y.file)));
     let changed = false;
-    for (const item of targets) {
-      if (decision === 'accept') { item.status = 'accepted'; continue; }
+    const revert = async (item) => {
       const res = await this.revertItem(round, item);
       item.status = res;
       // The file is back: the trash item of this deletion goes (server.js).
       if (res === 'rejected' && item.deleted) this.emit('deletionRejected', { file: item.file, since: round.startedAt });
       if (res === 'conflict') item.conflict = 'The source changed after this edit; the current source was kept.';
       else changed = true;
+      return res === 'rejected';
+    };
+    if (decision === 'accept') for (const item of targets) item.status = 'accepted';
+    else {
+      // Rejecting puts text back: a step of the file's undo history, one per file.
+      for (const file of new Set(targets.map((i) => i.file))) {
+        await this.ctx.undo.own(file, (ids) => ({ kind: 'reject', review: { paper: paperRoot, round: round.id, items: ids } }), async () => {
+          const ids = [];
+          for (const item of targets) if (item.file === file && await revert(item)) ids.push(item.id);
+          return ids;
+        });
+      }
     }
-    if (round.items.every((i) => i.status !== 'pending')) round.status = 'reviewed';
+    this.settleStatus(round);
     this.persist(round);
     this.emit('round', { paper: paperRoot, round: this.publicRound(round) });
     if (changed) {
@@ -516,6 +530,51 @@ export class ReviewManager extends EventEmitter {
       p.sourceChanged(p.mainAbs);
     }
     return this.publicRound(round);
+  }
+
+  settleStatus(round) {
+    const open = round.items.some((i) => i.status === 'pending' && !i.undone);
+    if (!open) round.status = 'reviewed';
+    else if (round.status === 'reviewed') {
+      round.status = round.after ? 'ready' : 'awaiting-build';
+      if (!round.after) this.awaitBuild(round).catch(() => {});
+    }
+  }
+
+  /**
+   * A step of a file's history was undone or redone (undo.js). A rejection:
+   * its changes are pending again, or rejected again. An agent's edit: its
+   * changes leave the list, and come back as they were.
+   */
+  async stepMoved(rel, step, dir, text) {
+    const hit = new Set();
+    for (const round of this.rounds.values()) {
+      if (step.kind === 'reject') {
+        if (!step.review || step.review.round !== round.id) continue;
+        for (const i of round.items) if (step.review.items.includes(i.id)) { i.status = dir === 'undo' ? 'pending' : 'rejected'; hit.add(round); }
+        continue;
+      }
+      if (step.who !== 'agent' || !round.task || round.task !== step.task) continue;
+      const f = this.ctx.undo.store.files.get(rel);
+      const n = (list) => (f ? f[list].filter((s) => s.task === step.task).length : 0);
+      const all = !n('undone');
+      const none = !n('done');
+      const lines = text == null ? [] : splitLines(text);
+      const has = (block) => block.length > 0 && lines.some((_, k) => block.every((l, j) => lines[k + j] === l));
+      for (const i of round.items) {
+        if (i.file !== rel) continue;
+        // The turn has several steps here (someone else's edit lies between): the changes that are in the text now.
+        const there = all || (!none && (i.newLines.length ? has(i.newLines) : !has(i.oldLines)));
+        if (!!i.undone === !there) continue;
+        if (there) delete i.undone; else i.undone = true;
+        hit.add(round);
+      }
+    }
+    for (const round of hit) {
+      this.settleStatus(round);
+      this.persist(round);
+      this.emit('round', { paper: round.paper, round: this.publicRound(round) });
+    }
   }
 
   /**
@@ -527,7 +586,7 @@ export class ReviewManager extends EventEmitter {
       const items = (round.items || []).filter((i) => i.file === rel && i.deleted && i.status === 'pending');
       if (!items.length) continue;
       for (const i of items) i.status = 'rejected';
-      if (round.items.every((i) => i.status !== 'pending')) round.status = 'reviewed';
+      this.settleStatus(round);
       this.persist(round);
       this.emit('round', { paper: paperRoot, round: this.publicRound(round) });
     }
@@ -545,7 +604,7 @@ export class ReviewManager extends EventEmitter {
   /** Discard review rounds… asks first: how many rounds, and how many of their changes are still pending. */
   summary() {
     const rounds = [...this.rounds.values()];
-    const pending = rounds.reduce((n, r) => n + (r.status === 'ready' && Array.isArray(r.items) ? r.items.filter((i) => i.status === 'pending').length : 0), 0);
+    const pending = rounds.reduce((n, r) => n + (r.status === 'ready' && Array.isArray(r.items) ? r.items.filter((i) => i.status === 'pending' && !i.undone).length : 0), 0);
     return { rounds: rounds.length, pending };
   }
 

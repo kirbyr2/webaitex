@@ -20,7 +20,9 @@
 // block as its own assistant event (one message id), pausing after each;
 // model: the model name recorded with it (default 'fake'). Between them, also
 // { type: 'write', files: { "path": "content" } } (an edit at that moment) and
-// { type: 'sleep', ms }.
+// { type: 'sleep', ms }. { type: 'edit', files } edits as Claude Code's Write
+// tool does (its call names the file, then the write, then its result), and
+// { type: 'bash', files, command } as a shell command does.
 // With $CLAUDE_CONFIG_DIR set (never the real ~/.claude), each user message is
 // also appended to the session's transcript there, as Claude Code does, so the
 // conversation reloads with it. FAKE_CLAUDE_SESSION=unique: each new
@@ -93,6 +95,25 @@ async function reply(blocks, pause, model = 'fake') {
   stream({ type: 'message_start', message: { id, role: 'assistant', model, content: [], usage: { input_tokens: 1, output_tokens: 0 } } });
   for (const [index, b0] of blocks.entries()) {
     if (b0.type === 'write') { for (const [rel, content] of Object.entries(b0.files)) fs.writeFileSync(rel, content); continue; }
+    if (b0.type === 'edit' || b0.type === 'bash') {
+      const calls = b0.type === 'bash' ? [['Bash', { command: b0.command || 'sh edit.sh' }, Object.entries(b0.files)]]
+        : Object.entries(b0.files).map(([rel, content]) => ['Write', { file_path: path.resolve(rel), content: String(content).slice(0, 200) }, [[rel, content]]]);
+      for (const [k, [name, input, files]] of calls.entries()) {
+        const b = { type: 'tool_use', id: `toolu_fake_${turn}_${index}_${k}_${Date.now().toString(36)}`, name, input };
+        const message = { id, type: 'message', role: 'assistant', model, content: [b], usage: { input_tokens: 1, output_tokens: 1 } };
+        out({ type: 'assistant', message, session_id: sessionId, parent_tool_use_id: null });
+        record({ type: 'assistant', message });
+        await sleep(15);
+        for (const [rel, content] of files) {
+          if (content === null) fs.rmSync(rel, { force: true });
+          else { fs.mkdirSync(path.dirname(path.resolve(rel)), { recursive: true }); fs.writeFileSync(rel, typeof content === 'string' ? content : Buffer.from(content.base64, 'base64')); }
+        }
+        const content = [{ type: 'tool_result', tool_use_id: b.id, content: 'ok' }];
+        out({ type: 'user', message: { role: 'user', content }, session_id: sessionId, parent_tool_use_id: null });
+        record({ type: 'user', message: { role: 'user', content } });
+      }
+      continue;
+    }
     if (b0.type === 'sleep') { await sleep(b0.ms); continue; }
     const b = b0.type === 'tool_use' ? { id: `toolu_fake_${turn}_${index}`, input: {}, ...b0 } : b0.type === 'thinking' ? { signature: 'fake', ...b0 } : b0;
     stream({ type: 'content_block_start', index, content_block: b.type === 'text' ? { type: 'text', text: '' } : b.type === 'thinking' ? { type: 'thinking', thinking: '' } : { ...b, input: {} } });

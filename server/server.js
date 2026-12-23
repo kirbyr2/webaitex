@@ -30,6 +30,8 @@ import { HttpError, assertRepo, repoPath, relPath, canWrite, LOCAL_DIR } from '.
 import { findRoot, paperOfPdf, listPapers, synctexForward, synctexReverse, paperSourceFiles, toRepoRelOrAbs, resetTexInstallRoot } from './papers.js';
 import { texStatus } from './texenv.js';
 import { fileKind } from './filekind.js';
+import { ownWrite } from './ownwrites.js';
+import { textHash } from './undo.js';
 import { getRepoContext, openRepoContext, allContexts, dropRepoContext } from './repos.js';
 import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
 import * as git from './git.js';
@@ -855,21 +857,28 @@ route('GET', '/api/fs/download', async ({ url, req, res }) => {
   await fsops.download(req, res, url.searchParams.getAll('path'), streamFile);
   return undefined;
 });
+/** A file or folder moved within an open repository: its undo history goes with it. */
+function movedFile(from, to) {
+  for (const c of allContexts()) {
+    const inside = (p) => typeof p === 'string' && p.startsWith(c.repo + path.sep);
+    if (inside(from) && inside(to)) c.undo.renamed(relPath(c.repo, from), relPath(c.repo, to));
+  }
+}
 route('POST', '/api/fs/move', async ({ body }) => {
   const sources = pathList(body.sources);
   const r = await fsops.moveInto(sources, body.dest, body.resolution || null);
-  for (const m of r.moved) shares.revokeForPath(m.from);
+  for (const m of r.moved) { shares.revokeForPath(m.from); movedFile(m.from, m.to); }
   return r;
 });
 route('POST', '/api/fs/rename', async ({ body }) => {
   const r = await fsops.renameEntry(body.path, body.name);
-  if (!r.unchanged) shares.revokeForPath(r.from);
+  if (!r.unchanged) { shares.revokeForPath(r.from); movedFile(r.from, r.to); }
   return r;
 });
 route('POST', '/api/fs/copy', async ({ body }) => fsops.copyInto(pathList(body.sources), body.dest, body.resolution || null));
 route('POST', '/api/fs/undo-move', async ({ body }) => {
   const r = await fsops.undoMoves(body.moves);
-  for (const m of r.restored) shares.revokeForPath(m.from);
+  for (const m of r.restored) { shares.revokeForPath(m.from); movedFile(m.from, m.to); }
   return r;
 });
 route('GET', '/api/fs/search', async ({ url }) => fsops.searchNames(absPath(q(url, 'path')), q(url, 'q')));
@@ -1102,12 +1111,34 @@ route('GET', '/api/repo/file', async ({ url }) => {
   let real = abs;
   try { real = fs.realpathSync(abs); } catch { /* keep */ }
   const kind = await fileKind(repo, abs);
-  return { ...r, kind, writable: kind !== 'build' && canWrite(repo, abs), realPath: real !== abs ? real : null };
+  const version = kind === 'source' ? { rev: textHash(r.text), history: getRepoContext(repo).undo.state(relPath(repo, abs)) } : {};
+  return { ...r, ...version, kind, writable: kind !== 'build' && canWrite(repo, abs), realPath: real !== abs ? real : null };
 });
 route('PUT', '/api/repo/file', async ({ body }) => {
   const repo = repoOf(body.repo);
   const abs = repoPath(repo, body.path);
-  return files.writeText(repo, abs, body.text, { expectedMtime: body.expectedMtime, encoding: body.encoding || null, recreate: body.recreate === true });
+  if (typeof body.text !== 'string') throw new HttpError(400, 'Missing text');
+  // Into the file's undo history (undo.js): the version the page edited, and its steps from there.
+  return getRepoContext(repo).undo.save(abs, body.text, {
+    expectedMtime: body.expectedMtime, encoding: body.encoding || null, recreate: body.recreate === true,
+    rev: typeof body.rev === 'string' ? body.rev : null, steps: body.steps || null, join: body.join === true,
+    client: typeof body.client === 'string' ? body.client.slice(0, 64) : null,
+  });
+});
+/**
+ * Undo or redo (dir) the newest step of a file, whoever made it. With `task`
+ * and `paths`: that agent turn's edits in other files, all checked first and
+ * done together; files changed again since are left and named (skipped).
+ */
+route('POST', '/api/repo/undo', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  const dir = body.dir === 'redo' ? 'redo' : 'undo';
+  const { undo } = getRepoContext(repo);
+  if (body.task) {
+    const paths = (Array.isArray(body.paths) ? body.paths : []).filter((p) => typeof p === 'string').slice(0, 1000).map((p) => relPath(repo, repoPath(repo, p)));
+    return undo.turn(String(body.task), dir, paths);
+  }
+  return undo.step(relPath(repo, repoPath(repo, body.path)), dir);
 });
 // Whether files still exist (an open tab whose file was deleted): { exists: { path: bool } }.
 route('POST', '/api/repo/exists', async ({ body }) => {
@@ -1150,10 +1181,12 @@ route('POST', '/api/repo/restore-file', async ({ body }) => {
     if (body.resolution === 'keep') abs = trash.restoredName(abs);
     else if (body.resolution !== 'replace') throw new HttpError(409, `${body.path} already exists`, { conflict: body.path });
   }
-  if (data) {
-    await fsp.mkdir(path.dirname(abs), { recursive: true });
-    await fsp.writeFile(abs, data);
-  } else await files.writeText(repo, abs, body.text, { encoding: body.encoding || null, recreate: true });
+  await getRepoContext(repo).undo.own(relPath(repo, abs), { kind: 'file' }, () => ownWrite(abs, async () => {
+    if (data) {
+      await fsp.mkdir(path.dirname(abs), { recursive: true });
+      await fsp.writeFile(abs, data);
+    } else await files.writeText(repo, abs, body.text, { encoding: body.encoding || null, recreate: true });
+  }));
   return { path: path.relative(repo, abs).split(path.sep).join('/') };
 });
 route('POST', '/api/repo/create', async ({ body }) => {
@@ -1178,6 +1211,7 @@ route('POST', '/api/repo/rename', async ({ body }) => {
   const repo = repoOf(body.repo);
   const r = { path: await files.renameEntry(repo, body.from, body.to) };
   shares.revokeForPath(repoPath(repo, body.from));
+  movedFile(repoPath(repo, body.from), repoPath(repo, r.path));
   return r;
 });
 route('POST', '/api/repo/delete-check', async ({ body }) => {
@@ -1314,7 +1348,7 @@ function repoStateSummary(repo) {
   try { temDirs = fs.readdirSync(path.join(dir, 'temfile')); } catch { /* none */ }
   for (const d of temDirs) {
     const r = readJson(path.join(dir, 'temfile', d, 'round.json'));
-    if (r && Array.isArray(r.items) && r.status !== 'reviewed') unreviewed += r.items.filter((i) => i && i.status === 'pending').length;
+    if (r && Array.isArray(r.items) && r.status !== 'reviewed') unreviewed += r.items.filter((i) => i && i.status === 'pending' && !i.undone).length;
   }
   return { exists, drafts, unreviewed, queued: queues.queuedCount(repo) };
 }
@@ -1487,7 +1521,8 @@ route('POST', '/api/paper/replace', async ({ body }) => {
     const re = makeMatcher(body.q, body);
     edits = edits.map((e) => ({ ...e, replacement: e.expected.replace(new RegExp(re.source, re.flags.replace('g', '')), body.replacement) }));
   } else edits = edits.map((e) => ({ ...e, replacement: body.replacement }));
-  return applyReplacements(repo, edits);
+  const { undo } = getRepoContext(repo);
+  return applyReplacements(repo, edits, (abs, text, opts) => undo.own(relPath(repo, abs), { kind: 'replace' }, () => files.writeText(repo, abs, text, opts)));
 });
 route('POST', '/api/paper/snippet', async ({ body }) => {
   const repo = repoOf(body.repo);
@@ -1698,7 +1733,8 @@ function taskRounds({ repo, directoryOnly, paper, agent, sessionId, ctx }) {
     if (!directoryOnly) await startMarkdownRound(repo, task, agent).catch((e) => console.error('markdown round', e));
     if (directoryOnly) return null;
     const c = ctx || getRepoContext(repo);
-    return c.review.startRounds({ paper, others: c.modes.openRoots(), agent, sessionId });
+    await c.undo.scan().catch((e) => console.error('undo history', e)); // what changed before the turn isn't the agent's
+    return c.review.startRounds({ paper, others: c.modes.openRoots(), agent, sessionId, task: task.id });
   };
 }
 
@@ -1882,6 +1918,14 @@ agents.on('event', (ev) => {
 });
 // An agent's own TeX build holds the repository's builds until it ends.
 agents.on('agentBuild', ({ repo, id, running }) => getRepoContext(repo).agentBuild(id, running));
+// Its tools that write files: whose step a change on the disk belongs to (undo.js).
+agents.on('writes', ({ repo, agent, sessionId, task, id, files: named, running, background }) => {
+  if (!task) return;
+  const claim = { task: { id: task.id, agent, session: sessionId, title: task.title || '' }, id, files: named, running, background };
+  openRepoContext(repo)?.undo.claim(claim);
+  // A file it names in another open repository.
+  if (named) for (const c of allContexts()) if (c.repo !== repo && named.some((f) => f.startsWith(c.repo + path.sep))) c.undo.claim(claim);
+});
 agents.on('models', (caps) => broadcastAll({ type: 'models', capabilities: caps }));
 // A task the agent started by itself (a goal it continues): shown as running;
 // its change review starts now (the paper of the request that resumed it).
@@ -1896,6 +1940,7 @@ agents.on('taskStart', ({ repo, agent, sessionId, task }) => {
 });
 agents.on('taskEnd', async ({ repo, agent, sessionId, task, status, stopReason }) => {
   if (task) openRepoContext(repo)?.reports.taskEnded(task.id);
+  if (task) for (const c of allContexts()) if (c.repo === repo || c.undo.claims.some((x) => x.task.id === task.id)) c.undo.taskEnded(task.id).catch((e) => console.error('undo history', e));
   broadcastRepo(repo, { type: 'task-end', agent, sessionId, task, status, stopReason: stopReason || null });
   // One net comparison per task, recorded when it finished or was stopped (not when it failed).
   const record = status !== 'failed';

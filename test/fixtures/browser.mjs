@@ -222,6 +222,12 @@ export async function launchBrowser(exe = findChrome()) {
         await call('DOM.setFileInputFiles', { files, backendNodeId });
         await call('Page.setInterceptFileChooserDialog', { enabled: false });
       },
+      /** An editing command of the browser itself ('undo', 'redo'), as its Edit menu or the desktop app's menu runs it: no key reaches the page's shortcuts. */
+      async menuCommand(command) {
+        await toFront();
+        await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F13', code: 'F13', windowsVirtualKeyCode: 124, commands: [command] });
+        await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F13', code: 'F13', windowsVirtualKeyCode: 124 });
+      },
       async key(key, code = key, keyCode = 0, modifiers = 0) {
         await toFront();
         await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers });

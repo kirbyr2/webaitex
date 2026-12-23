@@ -48,9 +48,10 @@ export async function searchRepo(repo, q, opts) {
 
 /**
  * Apply replacements. Each edit: { file, line, column, length, expected, replacement }.
- * Edits whose text no longer matches are skipped and reported.
+ * Edits whose text no longer matches are skipped and reported. write(abs,
+ * text, { encoding }): how a file is saved (into its undo history).
  */
-export async function applyReplacements(repo, edits) {
+export async function applyReplacements(repo, edits, write = null) {
   const byFile = new Map();
   for (const e of edits) byFile.set(e.file, [...(byFile.get(e.file) || []), e]);
   const changed = [];
@@ -68,7 +69,7 @@ export async function applyReplacements(repo, edits) {
       lines[e.line - 1] = l.slice(0, e.column) + e.replacement + l.slice(e.column + e.length);
       n += 1;
     }
-    if (n) { await writeText(repo, abs, lines.join('\n'), { encoding }); changed.push({ file, count: n }); }
+    if (n) { await (write ? write(abs, lines.join('\n'), { encoding }) : writeText(repo, abs, lines.join('\n'), { encoding })); changed.push({ file, count: n }); }
   }
   return { changed, skipped };
 }

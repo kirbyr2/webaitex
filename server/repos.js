@@ -6,8 +6,9 @@ import { EventEmitter } from 'node:events';
 import { Paper } from './papers.js';
 import { ReviewManager } from './review.js';
 import { DocModes } from './docmodes.js';
+import { UndoHistory } from './undo.js';
 import { BuildReports } from './buildreport.js';
-import { LOCAL_DIR, ensureLocalDir, relPath, writeText } from './files.js';
+import { LOCAL_DIR, ensureLocalDir, relPath, writeText, walkFiles } from './files.js';
 import { loadConfig, writeJsonAtomic } from './config.js';
 import { indexChanged } from './fileindex.js';
 import { TexIndex } from './texindex.js';
@@ -52,13 +53,19 @@ export class RepoContext extends EventEmitter {
       get texmfHome() { return ctx.settings.texmfHome; },
       get bibInputs() { return ctx.settings.bibInputs; },
     };
+    // Undo and redo of every source file (undo.js), the agents' and other programs' changes included.
+    this.undo = new UndoHistory(repo);
+    this.undo.on('changed', (st) => this.emit('broadcast', { type: 'undo', ...st }));
+    this.undo.on('lost', (ev) => this.emit('broadcast', { type: 'undo-lost', ...ev }));
     this.review = new ReviewManager(this);
+    this.undo.onStep = (...args) => this.review.stepMoved(...args);
     this.review.on('round', (ev) => this.emit('broadcast', { type: 'review', ...ev }));
     this.review.on('deletionRejected', (ev) => this.emit('deletionRejected', ev));
     // Papers, macros, labels and places of references (texindex.js), built while the user is idle.
     this.texIndex = new TexIndex(repo, { background: true, building: () => this.agentBuilds.size > 0 || [...this.papers.values()].some((p) => p.state === 'building') });
     this.texIndex.paperOf = (root) => this.papers.get(root) || null;
     this.startWatcher();
+    this.undo.scan().catch((e) => console.warn(`WebAiTeX: undo history: ${e.message}`));
   }
 
   // One non-recursive watch per directory. Directory watches report changes
@@ -89,8 +96,14 @@ export class RepoContext extends EventEmitter {
         }
         if (p.isRelevantChange(abs)) p.sourceChanged(abs);
       }
-      // A new directory needs its own watch.
-      try { if (!this.dirWatchers.has(f) && fs.lstatSync(abs).isDirectory()) this.watchTree(f); } catch { /* gone */ }
+      // A new directory needs its own watch; what was in it by then is told here.
+      try {
+        if (!this.dirWatchers.has(f) && fs.lstatSync(abs).isDirectory()) {
+          this.watchTree(f);
+          walkFiles(abs, { max: 5000 }).then((list) => { for (const p of list) this.undo.touched(relPath(this.repo, p)); }).catch(() => {});
+        }
+      } catch { /* gone */ }
+      this.undo.touched(f.split(path.sep).join('/'));
       pendingFs.add(f.split(path.sep).join('/'));
       this.texIndex.changed([f.split(path.sep).join('/')]);
       clearTimeout(timer);
@@ -160,6 +173,7 @@ export class RepoContext extends EventEmitter {
     this.paperInits.set(root, init);
     p.on('state', () => this.emit('broadcast', { type: 'paper', root, status: p.status() }));
     p.on('built', () => this.texIndex.built(root));
+    p.on('built', () => this.undo.built().catch(() => {}));
     p.on('built', (res) => this.emit('broadcast', { type: 'built', root, status: p.status(), ok: res.ok, diagnostics: res.diagnostics }));
     p.on('output', (chunk) => this.emit('broadcast', { type: 'build-output', root, chunk }));
     await init;
@@ -242,6 +256,7 @@ export class RepoContext extends EventEmitter {
     this.agentBuilds.clear();
     this.modes.dispose();
     this.reports.dispose();
+    this.undo.dispose();
     for (const p of this.papers.values()) p.dispose();
     this.texIndex.close();
   }

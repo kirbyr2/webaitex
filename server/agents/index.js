@@ -3,6 +3,7 @@
 import { plainLinks } from '../../shared/fileref.js';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import * as claude from './claude.js';
 import * as codex from './codex.js';
 import { codexServer } from './codex.js';
@@ -145,6 +146,12 @@ class AgentService extends EventEmitter {
         if (ev.running) entry.builds.add(key);
         else if (!entry.builds.delete(key)) return;
         this.emit('agentBuild', { repo, id: key, running: ev.running });
+        return;
+      }
+      // A tool that writes files (undo.js): files, the ones it names, or null when it may write any.
+      if (ev.type === 'writes') {
+        const files = ev.files && ev.files.map((f) => path.resolve(repo, session.hostPath ? session.hostPath(f) : f));
+        this.emit('writes', { repo, agent, sessionId: session.sessionId, task: entry.task, id: ev.id, files, running: ev.running, background: !!ev.background });
         return;
       }
       if (ev.type === 'turn_completed') {

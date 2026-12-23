@@ -1,9 +1,10 @@
 // CodeMirror 6 editor for TeX and other text files.
 import { useEffect, useRef } from 'preact/hooks';
-import { EditorState, Compartment, StateEffect, StateField, Transaction } from '@codemirror/state';
+import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, Decoration, WidgetType } from '@codemirror/view';
-import { defaultKeymap, historyKeymap, historyField, indentWithTab } from '@codemirror/commands';
-import { historyExtension, attachEditor, detachEditor, editorUpdated, historyChanged, externalChange, undoFile, redoFile, fileEdited } from '../edithistory.js';
+import { defaultKeymap, indentWithTab } from '@codemirror/commands';
+import { attachEditor, detachEditor, editorChanged, undoFile, redoFile } from '../edithistory.js';
+import { nativeUndo } from '../nativeundo.js';
 import { StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { isDark, onSchemeChange } from '../colorscheme.js';
@@ -110,7 +111,9 @@ export function languageFor(path) {
 }
 
 /**
- * Props: path, value, readOnly, onChange(text), onSave(), fontSize, onFontSize,
+ * Props: path, value (the text it starts with; later changes of the file come
+ * through edithistory.js), readOnly, onChange(text) (typed here), onServerText(text)
+ * (a change from the server went in), onSave(), fontSize, onFontSize,
  * apiRef (gotoLine, setMarks, cursorLine, getText), onCursor(line, col), keymaps
  */
 
@@ -170,12 +173,12 @@ const keepOuterScroll = EditorView.scrollHandler.of((view) => {
   return false;
 });
 
-export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onChange, onSave, fontSize = 14, onFontSize, apiRef, onCursor, extraKeys = EMPTY_KEYS, showNumbers = true, wordWrap = true, onSourceNote, sourceAnchor, sourceNotes = null, onUserScroll,
-  tabWidth = 4, indentWithTabs = false, assist = null, onGestureNote = null, history = null }) {
+export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onChange, onServerText, onSave, fontSize = 14, onFontSize, apiRef, onCursor, extraKeys = EMPTY_KEYS, showNumbers = true, wordWrap = true, onSourceNote, sourceAnchor, sourceNotes = null, onUserScroll,
+  tabWidth = 4, indentWithTabs = false, assist = null, onGestureNote = null, history }) {
   const host = useRef();
   const view = useRef(null);
   const cbs = useRef({});
-  cbs.current = { onChange, onSave, onCursor, onFontSize, fontSize, onSourceNote, onUserScroll, assist, onGestureNote };
+  cbs.current = { onChange, onServerText, onSave, onCursor, onFontSize, fontSize, onSourceNote, onUserScroll, assist, onGestureNote };
   const indent = useRef(new Compartment());
   const numbers = useRef(new Compartment());
   const wrap = useRef(new Compartment());
@@ -186,23 +189,29 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
   const theme = useRef(new Compartment());
   const keys = useRef(new Compartment());
   const scheme = useRef(new Compartment());
-  const applying = useRef(false);
-  // The file's shared undo history (edithistory.js): editor keys go through its entry point.
+  // The file's document and its undo history, kept by the server (edithistory.js): { repo, path, meta }.
   const hist = useRef(history);
+  const handle = useRef(null);
   hist.current = history;
   const props = useRef({});
   props.current = { readOnly, path, fontSize, extraKeys, wordWrap, tabWidth, indentWithTabs, showNumbers, firstLine };
 
   useEffect(() => {
-    const historyKeys = history
-      ? [{ key: 'Mod-z', preventDefault: true, run: () => { undoFile(hist.current.repo, hist.current.path); return true; } },
-        { key: 'Mod-y', preventDefault: true, run: () => { redoFile(hist.current.repo, hist.current.path); return true; } },
-        { key: 'Mod-Shift-z', preventDefault: true, run: () => { redoFile(hist.current.repo, hist.current.path); return true; } }]
-      : historyKeymap;
+    const stepBack = () => { undoFile(hist.current.repo, hist.current.path); return true; };
+    const stepOn = () => { redoFile(hist.current.repo, hist.current.path); return true; };
+    const historyKeys = [{ key: 'Mod-z', preventDefault: true, run: stepBack }, { key: 'Mod-y', preventDefault: true, run: stepOn }, { key: 'Mod-Shift-z', preventDefault: true, run: stepOn }];
+    // Undo and Redo of a menu bar: the browser's own, as an input event of the focused editor (nativeundo.js).
+    const nativeKeys = EditorView.domEventHandlers({
+      beforeinput(e) {
+        if (e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo') return false;
+        e.preventDefault();
+        return e.inputType === 'historyUndo' ? stepBack() : stepOn();
+      },
+    });
     const makeExtensions = () => {
       const p = props.current;
       return [
-        numbers.current.of(p.showNumbers ? [lineNumbers(p.firstLine === 1 ? {} : { formatNumber: (n) => String(n + p.firstLine - 1) }), highlightActiveLineGutter()] : []), noteRangeField, highlightActiveLine(), drawSelection(), historyExtension(), indentOnInput(), bracketMatching(),
+        numbers.current.of(p.showNumbers ? [lineNumbers(p.firstLine === 1 ? {} : { formatNumber: (n) => String(n + p.firstLine - 1) }), highlightActiveLineGutter()] : []), noteRangeField, highlightActiveLine(), drawSelection(), nativeKeys, indentOnInput(), bracketMatching(),
         syntaxHighlighting(highlightStyle, { fallback: true }), scheme.current.of(schemeTheme(isDark())), highlightSelectionMatches(), wrap.current.of(p.wordWrap ? EditorView.lineWrapping : []), marksField, flashField, gestureField, keepOuterScroll,
         indent.current.of(indentConfig(p.tabWidth, p.indentWithTabs)),
         ...(assist && assist.kind === 'tex' ? [texCompletion(() => cbs.current.assist), texHover(() => cbs.current.assist)] : []),
@@ -213,12 +222,8 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
         lang.current.of(languageFor(p.path || '')),
         theme.current.of(EditorView.theme({ '&': { fontSize: `${p.fontSize}px` } })),
         EditorView.updateListener.of((u) => {
-          if (u.docChanged && !applying.current && cbs.current.onChange) cbs.current.onChange(u.state.doc.toString());
-          if (u.docChanged && hist.current) {
-            historyChanged(); reportHistory();
-            const ev = u.transactions.map((tr) => tr.annotation(Transaction.userEvent)).find(Boolean) || null;
-            fileEdited(hist.current.repo, hist.current.path, u.changes, u.startState.doc, u.state.doc, ev);
-          }
+          if (u.docChanged && handle.current && editorChanged(hist.current.repo, hist.current.path, handle.current, u) && cbs.current.onChange) cbs.current.onChange(u.state.doc.toString());
+          if (u.docChanged && native) native.refresh();
           if ((u.selectionSet || u.docChanged) && cbs.current.onCursor) {
             const pos = u.state.selection.main.head;
             const line = u.state.doc.lineAt(pos);
@@ -227,35 +232,13 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
         }),
       ];
     };
-    let reportPending = false;
-    function reportHistory() {
-      if (reportPending) return;
-      reportPending = true;
-      requestAnimationFrame(() => { reportPending = false; if (hist.current) editorUpdated(hist.current.repo, hist.current.path); });
-    }
+    let native = null;
     const state = EditorState.create({ doc: value || '', extensions: makeExtensions() });
     view.current = new EditorView({ state, parent: host.current });
     const v = view.current;
-    if (history) {
-      // Undo and redo also work in a read-only (Note mode) view of a writable file.
-      v.webaitexHistory = {
-        run(cmd) {
-          const locked = v.state.readOnly;
-          if (locked) v.dispatch({ effects: ro.current.reconfigure(EditorState.readOnly.of(false)) });
-          const ok = cmd(v);
-          if (locked) v.dispatch({ effects: ro.current.reconfigure(EditorState.readOnly.of(props.current.readOnly)) });
-          return ok;
-        },
-        rebuild(j) {
-          const top = v.scrollDOM.scrollTop;
-          v.setState(EditorState.fromJSON(j, { extensions: makeExtensions() }, { h: historyField }));
-          v.scrollDOM.scrollTop = top;
-        },
-      };
-      // Continue the file's history kept while no editor showed it.
-      const stored = attachEditor(history.repo, history.path, v, history.meta || {});
-      if (stored) v.setState(stored.update({ effects: StateEffect.reconfigure.of(makeExtensions()) }).state);
-    }
+    const { repo: fileRepo, path: filePath } = hist.current;
+    handle.current = attachEditor(fileRepo, filePath, v, { ...(hist.current.meta || {}), onServerText: (text) => cbs.current.onServerText && cbs.current.onServerText(text) });
+    native = nativeUndo(v.contentDOM, (dir) => (dir === 'undo' ? stepBack() : stepOn()));
     const el = host.current;
     let pressed = false;
     let pending = null;
@@ -425,27 +408,17 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
       window.removeEventListener('keyup', gKeyUp, true);
       window.removeEventListener('mousemove', gMouseMove, true);
       window.removeEventListener('pointercancel', gCancel, true);
-      if (hist.current) detachEditor(hist.current.repo, hist.current.path, v);
+      native.dispose();
+      detachEditor(fileRepo, filePath, handle.current);
+      handle.current = null;
       v.destroy();
       view.current = null;
     };
   }, []);
 
-  useEffect(() => {
-    const v = view.current;
-    if (!v) return;
-    if (value != null && value !== v.state.doc.toString()) {
-      applying.current = true;
-      // Text from outside (loading, an agent's edit): one minimal change, undoable on its own.
-      const spec = externalChange(v.state, value);
-      if (spec) v.dispatch(spec);
-      applying.current = false;
-    }
-  }, [value]);
-
   useEffect(() => { if (view.current) view.current.dispatch({ effects: ro.current.reconfigure(EditorState.readOnly.of(readOnly)) }); }, [readOnly]);
   useEffect(() => { if (view.current) view.current.dispatch({ effects: lang.current.reconfigure(languageFor(path || '')) }); }, [path]);
-  // Light or dark follows the device: reconfiguring keeps the cursor, selection and undo history.
+  // Light or dark follows the device: reconfiguring keeps the cursor and selection.
   useEffect(() => onSchemeChange((dark) => { if (view.current) view.current.dispatch({ effects: scheme.current.reconfigure(schemeTheme(dark)) }); }), []);
   useEffect(() => { if (view.current) view.current.dispatch({ effects: theme.current.reconfigure(EditorView.theme({ '&': { fontSize: `${fontSize}px` } })) }); }, [fontSize]);
   useEffect(() => { if (view.current) view.current.dispatch({ effects: keys.current.reconfigure(keymap.of(extraKeys)) }); }, [extraKeys]);
@@ -487,6 +460,8 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
   if (apiRef) {
     apiRef.current = {
       view: () => view.current,
+      /** Its handle in edithistory.js, for saving. */
+      file: () => handle.current,
       focus: () => view.current && view.current.focus(),
       /** Show a line; false while the editor isn't created yet. */
       gotoLine(line, col = 0, { flash = true, length = 0 } = {}) {

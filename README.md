@@ -68,6 +68,12 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
   - Switch to document full screen or Focus mode.
   - Reopened tabs restore their reading positions.
 - **Source editor.** CodeMirror 6 with LaTeX completion, previews of `\ref` and `\cite` targets on hover, find and replace, and selectable file encodings.
+- **Undo and redo.**
+  - ⌘Z / Ctrl+Z (or the toolbar) undoes the newest change to the file, whoever made it: you, an agent, or another program. Everything an agent writes to a file in one turn is one step.
+  - The history is kept on the server, so undo still works after a reload, on another device or after a restart, without a Git commit.
+  - When the undone turn also changed other files, WebAiTeX offers to undo it there too.
+  - A rejected change can be undone as well: it is pending review again.
+  - Only source files have a history, not build output, images or other binary files. It takes at most 100 MB per repository and 1 GB on the server; the oldest steps go first.
 
 ### Notes: asking about a precise place in the paper
 
