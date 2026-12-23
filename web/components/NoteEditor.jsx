@@ -15,7 +15,7 @@ import { SourceQuote } from './SourceQuote.jsx';
 import { sentText, sentLines, sentRange, rangeAdjusted } from '../../shared/texquote.js';
 import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
-import { IconCamera, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconFile, IconEdit, IconLocate, IconWarning, IconSend, IconCopy } from './icons.jsx';
+import { IconCamera, IconImage, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconFile, IconEdit, IconLocate, IconWarning, IconSend, IconCopy } from './icons.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { openLightbox } from './Chrome.jsx';
 import { AGENT_NAMES, agentName } from '../agentnames.js';
@@ -38,6 +38,27 @@ export function pasteImagesInto(e, owner) {
   const text = types.includes('text/plain') ? e.clipboardData.getData('text/plain') : '';
   if (types.includes('Files') && !text) { e.preventDefault(); unreadableImageToast(); return true; }
   return false;
+}
+
+/**
+ * Phones (update37): the system's photo library and camera, several photos
+ * at once; they become attachments like pasted ones (HEIC converted by the
+ * server). Nothing on the desktop, where images are pasted or dropped.
+ */
+export function ImageButton({ owner, className = '' }) {
+  const mobile = useStore((s) => !!s.mobile);
+  const inputRef = useRef();
+  const target = useRef(null); // whose photos these are: known when the picker opens
+  if (!mobile) return null;
+  return (
+    <>
+      <button type="button" class={`image-btn ${className}`} data-action="attach-images" title={t('Attach images')} aria-label={t('Attach images')}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => { e.stopPropagation(); target.current = owner(); inputRef.current.click(); }}><IconImage size={17} /></button>
+      <input ref={inputRef} type="file" accept="image/*" multiple hidden data-image-picker onClick={(e) => e.stopPropagation()}
+        onChange={(e) => { const files = [...e.currentTarget.files]; e.currentTarget.value = ''; if (files.length) addImages(target.current || owner(), { files }); }} />
+    </>
+  );
 }
 
 /** Drop handlers that add dropped images (local files or repository images) to `owner`. */
@@ -223,8 +244,10 @@ const isMarkdownNote = (note) => typeof note.doc === 'string' && note.doc.starts
  * label follow the recipient at once; with every agent hidden it is off.
  */
 /** A popup's question field with its send icon in the corner; a card's field alone. */
-function InputBox({ popup, children }) {
-  return popup ? <div class="note-input-box">{children}<NoteSendIcon /></div> : children;
+function InputBox({ popup, owner, children }) {
+  const mobile = useStore((s) => !!s.mobile);
+  if (!popup && !mobile) return children;
+  return <div class={`note-input-box${mobile ? ' with-image' : ''}${popup ? '' : ' no-send'}`}>{children}<ImageButton owner={owner} className="note-image" />{popup && <NoteSendIcon />}</div>;
 }
 
 export function NoteSendIcon() {
@@ -569,7 +592,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       {handleTip && <QuoteTip rect={handleTip.rect} text={handleTip.text} />}
       {mode !== 'card' && quoteMsg && <div class="note-warn">{quoteMsg}</div>}
       {mode !== 'card' && note.sourceError && !quoteMsg && <div class="note-warn">{note.sourceError}</div>}
-      <InputBox popup={mode === 'popup'}>
+      <InputBox popup={mode === 'popup'} owner={owner}>
       <textarea
         ref={inputRef}
         class="note-input"

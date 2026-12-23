@@ -2350,6 +2350,61 @@ test('phone: the interface is laid out to the visible height (update37): the fie
   assert.deepEqual(page.errors, []);
 });
 
+// update37: photos from the library or the camera; pasting an image alone still attaches it.
+test('phone: an image button in the composer and a Note\'s question field: several photos become attachments, a HEIC goes to the server\'s converter, a pasted image too; none on the desktop (update37)', { skip }, async () => {
+  const page = await openPdf('book.pdf', { phone: true });
+  // (Only a HEIC's header: that the server's converter gets it is what counts here; test/heic.test.js converts.)
+  const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic'), Buffer.alloc(64, 7)]).toString('base64');
+  const pick = (scope, names) => page.eval(`(async () => {
+    const input = document.querySelector(${q(scope)} + ' [data-image-picker]');
+    let opened = 0; input.click = () => { opened += 1; };
+    document.querySelector(${q(scope)} + ' [data-action=attach-images]').click();
+    const c = document.createElement('canvas'); c.width = 8; c.height = 8; c.getContext('2d').fillRect(0, 0, 8, 8);
+    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const heic = Uint8Array.from(atob('${heic}'), (x) => x.charCodeAt(0));
+    const d = new DataTransfer();
+    for (const n of ${JSON.stringify(names)}) d.items.add(/heic$/i.test(n) ? new File([heic], n, { type: 'image/heic' }) : new File([png], n, { type: 'image/png' }));
+    input.files = d.files; input.dispatchEvent(new Event('change', { bubbles: true }));
+    return [opened, input.accept, input.multiple];
+  })()`);
+  const paste = (field) => page.eval(`(async () => {
+    const c = document.createElement('canvas'); c.width = 8; c.height = 8;
+    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const d = new DataTransfer(); d.items.add(new File([png], 'image.png', { type: 'image/png' }));
+    document.querySelector(${q(field)}).dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: d }));
+  })()`);
+  const chips = (scope, n) => page.waitFor(`document.querySelectorAll(${q(`${scope} .attach-chips img`)}).length === ${n} && [...document.querySelectorAll(${q(`${scope} .attach-chips img`)})].every((i) => i.complete && i.naturalWidth > 0)`, 20000);
+  // A Note's question field.
+  await page.eval(`document.querySelector('.m-rect').click()`);
+  await page.waitFor(`document.querySelector('.m-rect').classList.contains('active')`);
+  const pane = await page.eval(`(({ left, top }) => ({ left, top }))(document.querySelector('.pdf-scroll').getBoundingClientRect())`);
+  await page.touchDrag(pane.left + 80, pane.top + 120, pane.left + 240, pane.top + 200);
+  await page.waitFor(`!!document.querySelector('.note-popup textarea')`);
+  assert.deepEqual(await pick('.note-popup', ['a.png', 'b.png', 'IMG_1.HEIC']), [1, 'image/*', true]);
+  await page.waitFor(`[...document.querySelectorAll('.toast')].some((x) => /converted/.test(x.textContent))`, 20000);
+  await chips('.note-popup', 2);
+  await paste('.note-popup textarea');
+  await chips('.note-popup', 3);
+  const box = await page.eval(`(() => { const r = (s) => document.querySelector('.note-popup ' + s).getBoundingClientRect(); const [a, b, c] = [r('.note-image'), r('.note-send'), r('.note-input-box')]; return [a.right <= b.left + 1, b.right <= c.right, a.width >= 30]; })()`);
+  assert.deepEqual(box, [true, true, true]);
+  // The composer.
+  await page.eval(`document.querySelector('.m-drawer-btn').click()`);
+  await page.waitFor(`!!document.querySelector('.m-panes [data-pane=claude]')`);
+  await page.eval(`document.querySelector('.m-panes [data-pane=claude]').click()`);
+  await page.waitFor(`!!document.querySelector('.composer-row [data-action=attach-images]')`);
+  assert.deepEqual(await pick('.composer-row', ['c.png', 'd.png']), [1, 'image/*', true]);
+  await chips('.general', 2);
+  await paste('.general textarea');
+  await chips('.general', 3);
+  const row = await page.eval(`(() => { const b = document.querySelector('.composer-row [data-action=attach-images]').getBoundingClientRect(); const s = document.querySelector('.composer-row [data-action=send]').getBoundingClientRect(); return [b.width > 20, b.right <= innerWidth, s.right <= innerWidth]; })()`);
+  assert.deepEqual(row, [true, true, true]);
+  assert.deepEqual(page.errors, []);
+  const desk = await openPage(['notes.md']);
+  await showClaudePanel(desk);
+  await desk.waitFor(`!!document.querySelector('.composer-row [data-action=send]')`);
+  assert.equal(await desk.eval(`document.querySelectorAll('[data-action=attach-images], [data-image-picker]').length`), 0);
+});
+
 test('phone: a Note\'s question field low on the page stays visible above the keyboard (update37)', { skip }, async () => {
   const page = await openPdf('book.pdf', { phone: true, init: FAKE_VV });
   await page.eval(`document.querySelector('.m-rect').click()`);

@@ -23,6 +23,7 @@ import { DraftStrip } from './DraftStrip.jsx';
 import { closeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
 import { UserMessage, AssistantMessage, RetryDialog, messageImages, FileRefMarkdown } from './ChatMessages.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
+import { ImageButton } from './NoteEditor.jsx';
 import { useReplyGestures, useChatToolClass, ReplyMarkers } from '../replynotes.jsx';
 import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
@@ -1203,6 +1204,7 @@ export function AgentPanel({ agent }) {
           <PermissionsMenu agent={agent} sessionId={sessionId} />
           <ModelSelector agent={agent} sessionId={sessionId} />
           <ChatToolButton agent={agent} sessionId={sessionId} />
+          <ImageButton owner={() => ({ draftId: activeDraftId() })} className="btn ghost icon small" />
           <span class="spacer" />
           {running && <button class="btn danger" data-action="stop" disabled={!!(chat && chat.stopping)} title={chat && chat.goal && chat.goal.status === 'active' ? t('Stop the whole execution, including the goal’s further turns') : t('Stop the running turn')} onClick={() => stopAgent(agent, sessionId)}><IconStop size={14} /> {chat && chat.stopping ? t('Stopping…') : t('Stop')}</button>}
           {btwMode && (

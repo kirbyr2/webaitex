@@ -2551,6 +2551,10 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .note-send.send-antigravity { background: var(--agy-btn) border-box; border: 1px solid transparent; }
 .note-send.send-antigravity:hover:not(:disabled) { background: var(--agy-btn-hover) border-box; }
 .note-send:disabled { background: var(--muted); opacity: .45; cursor: default; }
+.image-btn { color: var(--muted); }
+.agent-panel .composer-row > .image-btn { flex: none; }
+.note-image { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin: 0 2px 2px 0; padding: 0; border: 0; border-radius: 6px; background: none; }
+.note-input-box.with-image:not(.no-send) .note-send { margin-bottom: 5px; }
 /* Preview (update25): a Markdown box's text with a copy button in its corner. */
 .note-quote.with-copy { position: relative; padding-right: 30px; }
 .note-quote .quote-copy { position: absolute; top: 4px; right: 4px; }
