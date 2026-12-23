@@ -1,5 +1,5 @@
 // CodeMirror 6 editor for TeX and other text files.
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { EditorState, Compartment, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, Decoration, WidgetType } from '@codemirror/view';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
@@ -416,7 +416,8 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
     };
   }, []);
 
-  useEffect(() => { if (view.current) view.current.dispatch({ effects: ro.current.reconfigure(EditorState.readOnly.of(readOnly)) }); }, [readOnly]);
+  // (Together with what is shown: a key pressed as "Undoing, please wait" goes is typed.)
+  useLayoutEffect(() => { if (view.current) view.current.dispatch({ effects: ro.current.reconfigure(EditorState.readOnly.of(readOnly)) }); }, [readOnly]);
   useEffect(() => { if (view.current) view.current.dispatch({ effects: lang.current.reconfigure(languageFor(path || '')) }); }, [path]);
   // Light or dark follows the device: reconfiguring keeps the cursor and selection.
   useEffect(() => onSchemeChange((dark) => { if (view.current) view.current.dispatch({ effects: scheme.current.reconfigure(schemeTheme(dark)) }); }), []);

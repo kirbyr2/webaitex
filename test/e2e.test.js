@@ -2413,6 +2413,9 @@ test('phone: a Note\'s question field low on the page stays visible above the ke
   await page.eval(`document.querySelector('.m-rect').click()`);
   await page.waitFor(`document.querySelector('.m-rect').classList.contains('active')`);
   const pane = await page.eval(`(({ left, right, bottom }) => ({ left, right, bottom }))(document.querySelector('.pdf-scroll').getBoundingClientRect())`);
+  // (The drag inside page 2, wherever an earlier test left the book.)
+  await page.eval(`(() => { const s = document.querySelector('.pdf-scroll'); s.scrollTop += document.querySelector('.pdf-page[data-page="2"]').getBoundingClientRect().top - ${pane.bottom - 300}; })()`);
+  await new Promise((r) => setTimeout(r, 500));
   await page.touchDrag(pane.left + 80, pane.bottom - 260, pane.left + 240, pane.bottom - 180);
   await page.waitFor(`!!document.querySelector('.note-popup textarea')`);
   await page.eval(`document.querySelector('.note-popup textarea').focus()`);
