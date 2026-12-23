@@ -2746,6 +2746,9 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .update-notices .update-notice { padding: 10px 0; border-top: 1px solid var(--border); }
 .update-notices .update-notice:first-of-type { border-top: 0; }
 .update-notices p { margin: 4px 0; }
+.home-screen p, .home-screen ol { margin: 0; }
+.home-screen ol { padding-left: 1.4em; display: grid; gap: 6px; }
+html.phone .home-screen .btn { min-height: 44px; padding: 0 16px; }
 .model-list-view .pop-title { flex-wrap: wrap; }
 .model-list-view .pop-title .model-update-result { flex-basis: 100%; font-weight: normal; color: var(--text); border-bottom: 0; padding: 4px 0 2px; }
 

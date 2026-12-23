@@ -32,6 +32,13 @@ function mark(id, detail = 'full') {
   <rect x="62" y="97" width="26" height="9" rx="4.5" fill="#fff" opacity=".8"/>`}`;
 }
 
+/** The Home Screen icon: the background to the edges (the system cuts its own shape), the mark inside the part every shape keeps. */
+function appIcon() {
+  const [defs, , , ...rest] = mark('A', 'small').split(/(?=<rect|<path)/);
+  return `${defs}<rect width="128" height="128" fill="url(#Abg)"/><rect width="128" height="128" fill="url(#Ahl)"/>
+  <g transform="translate(64 64) scale(.72) translate(-68 -64)">${rest.join('')}</g>`;
+}
+
 /** Monoline wordmark: Web Ai TeX (TeX with the lowered E). Returns {svg, width}. */
 function wordmark(id, x0, B) {
   const H = 60, X = 44, w = 10, r = (X - w) / 2, gap = 9;
@@ -88,6 +95,7 @@ const files = {
   'webaitex-logo-large.svg': lockup('L', 1.25, 24),
   'webaitex-logo-medium.svg': lockup('M', 0.95, 12),
   'webaitex-logo-small.svg': { W: 128, H: 128, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="WebAiTeX">${mark('S', 'small')}</svg>\n` },
+  'webaitex-app-icon.svg': { W: 128, H: 128, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="WebAiTeX">${appIcon()}</svg>\n` },
 };
 for (const [name, f] of Object.entries(files)) fs.writeFileSync(path.join(OUT, name), f.svg);
 
@@ -98,6 +106,9 @@ const renders = [
   ['webaitex-logo-small.svg', 'webaitex-logo-small-512.png', 4],
   ['webaitex-logo-small.svg', 'webaitex-logo-small-64.png', 0.5],
   ['webaitex-logo-small.svg', 'webaitex-logo-small-32.png', 0.25],
+  ['webaitex-logo-small.svg', 'webaitex-logo-small-192.png', 1.5],
+  ['webaitex-app-icon.svg', 'webaitex-app-icon-512.png', 4],
+  ['webaitex-app-icon.svg', 'webaitex-app-icon-180.png', 1.40625],
 ];
 (async () => {
   const puppeteer = require('puppeteer-core');

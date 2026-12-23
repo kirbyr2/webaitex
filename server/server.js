@@ -89,7 +89,7 @@ const MIME = {
   '.json': 'application/json', '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
   '.svg': 'image/svg+xml', '.webp': 'image/webp', '.txt': 'text/plain; charset=utf-8', '.tex': 'text/plain; charset=utf-8', '.bib': 'text/plain; charset=utf-8',
   '.map': 'application/json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.bcmap': 'application/octet-stream', '.ico': 'image/x-icon',
-  '.wasm': 'application/wasm', '.djvu': 'image/vnd.djvu', '.djv': 'image/vnd.djvu', '.bmp': 'image/bmp', '.avif': 'image/avif',
+  '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.djvu': 'image/vnd.djvu', '.djv': 'image/vnd.djvu', '.bmp': 'image/bmp', '.avif': 'image/avif',
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.flac': 'audio/flac',
 };

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { desktop } from '../desktop.js';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { setState, useStore, getState, subscribe } from '../store.js';
+import { setState, useStore, getState } from '../store.js';
 import { copyText, errorToast } from '../actions.js';
 import { IconRefresh, IconCopy } from './icons.jsx';
 
@@ -117,26 +117,18 @@ export function ModelListUpdateCheck({ agent }) {
   );
 }
 
-/** After a sign-in: fetch the notices once, after the passkey reminder has closed. */
-export function checkUpdateNotices() {
-  const fetchNow = () => api.get('/api/updates/notices').then(async (r) => {
-    let notices = r.notices || [];
+/** After a sign-in: fetch the notices once (the server gives them once per sign-in); whether any show. */
+export async function checkUpdateNotices() {
+  try {
+    let notices = (await api.get('/api/updates/notices')).notices || [];
     // The desktop app's compatibility dialog already asked to update this server: not again here.
     const d = desktop;
     if (d && d.serverUpdateShown && notices.some((n) => n.type === 'webaitex')) {
       try { if (await d.serverUpdateShown()) notices = notices.filter((n) => n.type !== 'webaitex'); } catch { /* keep it */ }
     }
     if (notices.length) setState({ updateNotices: notices });
-  }).catch(() => {});
-  if (!getState().passkeyReminder) {
-    // The reminder may still be on its way: give it a moment, then wait for it to close.
-    setTimeout(() => {
-      if (!getState().passkeyReminder) { fetchNow(); return; }
-      const off = subscribe(() => { if (!getState().passkeyReminder) { off(); fetchNow(); } });
-    }, 1500);
-    return;
-  }
-  const off = subscribe(() => { if (!getState().passkeyReminder) { off(); fetchNow(); } });
+    return notices.length > 0;
+  } catch { return false; }
 }
 
 /** The notices in one dialog: Reload first, then WebAiTeX, then the CLIs; Remind me later defers to the next sign-in. */

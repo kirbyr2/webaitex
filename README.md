@@ -159,6 +159,7 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
   - One document fills the screen, under a single row with its title and tools. Opening another one replaces it; the tabs on your computer stay as they are.
   - Draw a rectangle with a finger to ask about it. Once the Note is sent, its conversation opens; Back (Android) or a swipe from the left edge (iPhone) returns to the same place in the document.
   - When an agent needs permission, **Waiting for approval** shows over the document; a tap opens the conversation at the request. There the command or file comes first, with the details and further choices to expand, and it can be answered while the messages still load.
+  - After you sign in by hand on a phone, WebAiTeX offers once to be added to the Home Screen, with your browser's steps (Safari and Chrome on iPhone; Chrome, Firefox and Samsung Internet on Android) or its own **Install**. Opened from there it runs like an app, with the whole screen to itself. It needs HTTPS.
   - Turning the phone keeps the middle of the page in the middle, and the keyboard never pushes the layout off screen.
   - A two-finger pinch zooms only the PDF, down to the whole page. The **…** menu has Find (PDFs, compiled LaTeX, DjVu with a text layer, Markdown and HTML), zoom, trimming and rotation; in landscape Find and zoom are in the row.
   - The button on the left holds the files, the chat and the history.

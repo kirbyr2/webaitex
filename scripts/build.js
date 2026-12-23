@@ -48,6 +48,10 @@ fs.writeFileSync(path.join(dist, 'index.html'), html);
 // The logo (branding/): the small mark is the favicon, the medium one the sign-in page logo.
 fs.copyFileSync(path.join(root, 'branding/webaitex-logo-small.svg'), path.join(dist, 'favicon.svg'));
 fs.copyFileSync(path.join(root, 'branding/webaitex-logo-small-64.png'), path.join(dist, 'favicon-64.png'));
+// The web app a phone's browser can add to the Home Screen (web/homescreen.js links the manifest).
+fs.mkdirSync(path.join(dist, 'app-icons'), { recursive: true });
+for (const [from, to] of [['webaitex-logo-small-192.png', 'icon-192.png'], ['webaitex-logo-small-512.png', 'icon-512.png'], ['webaitex-app-icon-512.png', 'maskable-512.png'], ['webaitex-app-icon-180.png', 'apple-touch-180.png']]) fs.copyFileSync(path.join(root, 'branding', from), path.join(dist, 'app-icons', to));
+fs.copyFileSync(path.join(root, 'web/app.webmanifest'), path.join(dist, 'app.webmanifest'));
 fs.copyFileSync(path.join(root, 'branding/webaitex-logo-medium.svg'), path.join(dist, 'logo.svg'));
 // The model marks on agent replies (branding/build-model-icons.cjs).
 fs.cpSync(path.join(root, 'branding/model-icons'), path.join(dist, 'model-icons'), { recursive: true });

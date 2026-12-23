@@ -26,8 +26,11 @@ import { NotificationPopups, PauseLinkDialog, handleNotification, handleNotifyLi
 import { TaskSettingsDialog } from './components/GoalTask.jsx';
 import { DesktopProjects, startDesktopProjects } from './components/Projects.jsx';
 import { TitleBar, hasTitleBar } from './components/TitleBar.jsx';
-import { UpdateNoticesDialog, checkUpdateNotices } from './components/Updates.jsx';
-import { PasskeyHandoffPage, PasskeyReminder, checkPasskeyReminder, openPasskeySettingsFromUrl } from './components/Passkeys.jsx';
+import { UpdateNoticesDialog } from './components/Updates.jsx';
+import { HomeScreenDialog } from './components/HomeScreen.jsx';
+import { afterSignIn } from './aftersignin.js';
+import { watchInstall } from './homescreen.js';
+import { PasskeyHandoffPage, PasskeyReminder, openPasskeySettingsFromUrl } from './components/Passkeys.jsx';
 import { startDesktopMenu } from './desktopmenu.js';
 import { startDraftFieldMemory } from './sendtoagent.js';
 import { startTypeFocus } from './typefocus.js';
@@ -45,7 +48,7 @@ initState({
 });
 initLayoutModes();
 
-async function boot() {
+async function boot({ manual = false } = {}) {
   decideOpenInApp(); // a direct link opened from outside: offered to the desktop app (before its target opens here)
   // Local mode has no sign-in (and no outbound IP lookup). Otherwise one visit
   // per page load restores access (renewing the session and the cookie) or
@@ -70,9 +73,7 @@ async function boot() {
   handleNotifyLink();
   // The desktop app's Add a passkey opens /?settings=passkeys in the browser; then the reminder after a sign-in.
   openPasskeySettingsFromUrl();
-  if (mode.mode !== 'local') checkPasskeyReminder();
-  // The update notices of this sign-in, once the passkey reminder has closed.
-  checkUpdateNotices();
+  afterSignIn({ local: mode.mode === 'local', manual });
   // Desktop apps: folders and project entries opened from the system (pending ones arrive now).
   startDesktopProjects().catch((e) => console.error(e));
 }
@@ -133,7 +134,7 @@ function App() {
   const bar = hasTitleBar() ? <TitleBar /> : null;
   if (refused) return <>{bar}<LocalRefusal refusal={refused} /></>;
   if (!auth) return <>{bar}<div class="boot">WebAiTeX</div></>;
-  if (!auth.authenticated) return <>{bar}<HttpWarning /><Login onDone={() => { setState({ revoked: false }); boot(); }} /><Toasts /><OpenInAppPrompt /></>;
+  if (!auth.authenticated) return <>{bar}<HttpWarning /><Login onDone={() => { setState({ revoked: false }); boot({ manual: true }); }} /><Toasts /><OpenInAppPrompt /></>;
   return (
     <>
       {bar}
@@ -147,6 +148,7 @@ function App() {
       <CodeViewer />
       <PasskeyReminder />
       <UpdateNoticesDialog />
+      <HomeScreenDialog />
       <NotificationPopups />
       <PauseLinkDialog />
       <TaskSettingsDialog />
@@ -169,6 +171,7 @@ if (shareMatch) {
   render(<><PasskeyHandoffPage id={handoffId} /><Toasts /></>, document.getElementById('app'));
 } else {
   watchLanguage();
+  watchInstall();
   render(<App />, document.getElementById('app'));
   boot().catch((e) => { console.error(e); setState({ auth: { authenticated: false } }); });
 }

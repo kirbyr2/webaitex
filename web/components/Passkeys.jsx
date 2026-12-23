@@ -523,13 +523,14 @@ export function openPasskeySettingsFromUrl() {
   openPasskeySettings();
 }
 
-/** After a sign-in: ask the server once whether to show the reminder (it counts as shown when asked). */
+/** After a sign-in: ask the server once whether to show the reminder (it counts as shown when asked); whether it shows. */
 export async function checkPasskeyReminder() {
-  if (!passkeyAddress()) return;
+  if (!passkeyAddress()) return false;
   try {
     const r = await api.get('/api/passkeys/reminder');
     if (r && r.show) setState({ passkeyReminder: true });
-  } catch { /* no reminder */ }
+    return !!(r && r.show);
+  } catch { return false; }
 }
 
 /** “Set up a passkey for easier sign-in next time”: Set up now, Later (this sign-in), Don't ask again (this server). */
