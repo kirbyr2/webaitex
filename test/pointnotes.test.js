@@ -59,12 +59,12 @@ test('a point Note on a paper: Code by default when found, else PDF with Code di
 test('the message of a point Note for each choice', () => {
   const msg = (n) => buildMessage({ notes: [n], prompt: null, images: [] });
   const code = msg(paperPoint(found));
-  assert.equal(code.text, 'main.tex:2\n> Results of \\cite{knuth} show the \\emph{bound} ▏holds everywhere\n\nHere?');
-  assert.equal(formatLocation(paperPoint(found)), 'main.tex:2');
-  assert.equal(msg(paperPoint({ ...found, quoteAs: 'pdf' })).text, 'main.tex:2\n> show the bound ▏ holds everywhere\n\nHere?');
+  assert.equal(code.text, '[main.tex:2](<main.tex:2>) · [main.pdf#page=1](<main.pdf#page=1>)\n> Results of \\cite{knuth} show the \\emph{bound} ▏holds everywhere\n\nHere?');
+  assert.equal(formatLocation(paperPoint(found)), '[main.tex:2](<main.tex:2>) · [main.pdf#page=1](<main.pdf#page=1>)');
+  assert.equal(msg(paperPoint({ ...found, quoteAs: 'pdf' })).text, '[main.tex:2](<main.tex:2>) · [main.pdf#page=1](<main.pdf#page=1>)\n> show the bound ▏ holds everywhere\n\nHere?');
   const capture = { uuid: 'u1', mime: 'image/png', ext: 'png', name: 'page-1-selection.png' };
   const shot = msg(paperPoint({ ...found, quoteAs: 'screenshot', capture }));
-  assert.equal(shot.text, 'main.tex:2\n\nHere?');
+  assert.equal(shot.text, '[main.tex:2](<main.tex:2>) · [main.pdf#page=1](<main.pdf#page=1>)\n\nHere?');
   assert.deepEqual(shot.images.map((i) => i.id), ['u1']);
 });
 

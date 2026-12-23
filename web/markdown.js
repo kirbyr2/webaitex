@@ -6,9 +6,11 @@
 import { replaceMath, displayBlock, displayOpenAt } from './math.js';
 import { replaceProseRefs, forNote } from './texdisplay.js';
 import { noteSource } from '../shared/message.js';
+import { compactLabel } from '../shared/fileref.js';
 import { tableAt } from './mdrender.js';
 import { t } from './i18n.js';
 
+const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // A file path: absolute or relative, with an extension and an optional
@@ -51,8 +53,18 @@ function inline(src) {
   // A file of the repository: [label](path), [label](/abs/path:12), [label](path#L12), [label](doc.md#anchor).
   // The angle-bracket form holds spaces and parentheses: [my file.tex](<papers/my file.tex>). Labels may escape brackets.
   const label = (l) => l.replace(/\\([[\]\\])/g, '$1');
-  out = out.replace(/\[((?:\\[[\]\\]|[^\]\n])+)\]\(&lt;((?!https?:|mailto:|javascript:|data:|#)[^\n]+?)&gt;\)/g, (_, l, target) => fileLink(target, label(l)));
-  out = out.replace(/\[((?:\\[[\]\\]|[^\]\n])+)\]\((?:&lt;)?((?!https?:|mailto:|javascript:|data:|#)[^)\s]+?)(?:&gt;)?\)/g, (_, l, target) => fileLink(target, label(l)));
+  // A label that is the path with its line or page shows the file name only; copying and quoting give the whole link (data-tex).
+  const labeled = (m, l, target) => {
+    const code = /^\u0000(\d+)\u0000$/.exec(l); // `path:12` as the label
+    const inCode = code && /<code>([^<]*)<\/code>/.exec(tokens[Number(code[1])]);
+    const text = unesc(inCode ? inCode[1] : label(l));
+    const short = !code || inCode ? compactLabel(text, unesc(target)) : null;
+    if (!short) return fileLink(target, label(l));
+    const src = inCode ? `[\`${text}\`](<${unesc(target)}>)` : unesc(m);
+    return hold(`<a href="#" class="file-ref" data-file-ref="${target}" data-tex="${esc(src)}" aria-label="${esc(text)}">${inCode ? `<code>${esc(short)}</code>` : esc(short)}</a>`);
+  };
+  out = out.replace(/\[((?:\\[[\]\\]|[^\]\n])+)\]\(&lt;((?!https?:|mailto:|javascript:|data:|#)[^\n]+?)&gt;\)/g, labeled);
+  out = out.replace(/\[((?:\\[[\]\\]|[^\]\n])+)\]\((?:&lt;)?((?!https?:|mailto:|javascript:|data:|#)[^)\s]+?)(?:&gt;)?\)/g, labeled);
   // Bare paths in the text: /abs/repo/file.md:12, dir/file.tex, main.tex:40.
   out = out.replace(BARE_PATH, (m, pre, p) => (linkablePath(p) ? `${pre}${fileLink(p, p)}` : m));
   out = out.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[Number(i)]);

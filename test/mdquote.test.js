@@ -110,7 +110,7 @@ test('three modes, one choice shared by popup and card; what each sends', () => 
   assert.equal(noteQuoteAs(n), 'code', 'Code by default once the source is found');
   // Code: the Markdown source with its markup, and the lines it is on.
   assert.equal(noteQuote(n), 'need **immediate** action');
-  assert.equal(formatLocation(n), `${FILE}:3`);
+  assert.equal(formatLocation(n), `[${FILE}:3](<${FILE}:3>)`);
   assert.deepEqual(sentLines(n), { startLine: 3, endLine: 3 });
   // Preview: the visible text.
   const p = { ...n, quoteAs: 'pdf' };
@@ -121,10 +121,10 @@ test('three modes, one choice shared by popup and card; what each sends', () => 
   assert.equal(noteUsesCapture(shot), true);
   assert.equal(noteQuote(shot), '');
   const m = buildMessage({ notes: [shot], prompt: null, images: [] });
-  assert.equal(m.text, `${FILE}:3\n\nWhy?`);
+  assert.equal(m.text, `[${FILE}:3](<${FILE}:3>)\n\nWhy?`);
   assert.equal(m.images.length, 1);
   // Switching keeps the Note and its question: only quoteAs changes.
-  assert.equal(buildMessage({ notes: [{ ...shot, quoteAs: 'code' }], prompt: null, images: [] }).text, `${FILE}:3\n> need **immediate** action\n\nWhy?`);
+  assert.equal(buildMessage({ notes: [{ ...shot, quoteAs: 'code' }], prompt: null, images: [] }).text, `[${FILE}:3](<${FILE}:3>)\n> need **immediate** action\n\nWhy?`);
   // Not found in the source: Code off; Preview by default. No text: Screenshot.
   const lost = mdNote({ texSource: null, sourceError: 'x' });
   assert.deepEqual(noteQuoteChoices(lost), { code: false, pdf: true, screenshot: true });

@@ -3,7 +3,7 @@
 //
 // Left-click opens and focuses the destination; middle-click or Cmd/Ctrl+click
 // opens it in the background; adding Shift focuses it. TeX files show the
-// paper's PDF at the line (SyncTeX) when not already open; Markdown and HTML
+// line in the source editor (without a line, the paper); Markdown and HTML
 // open their preview at the line or anchor; other files open the editor at
 // the line. An open file reuses its tab and view. Back (mouse button 4) or the
 // reading-position shortcut returns to the chat message and its position.
@@ -105,21 +105,16 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
     if (there && there.exists && there.exists[rel] === false) { toast(t('{p} does not exist', { p: rel }), 'error'); return; }
   }
   let tab = null;
+  const atSourceLine = (x) => updateTab(x.id, { view: x.view === 'pdf' || !x.view ? 'split' : x.view, texFile: rel, reveal: { file: rel, line: ref.line, at: Date.now() } });
   if (kind === 'tex') {
     if (open) {
-      // Reuse its tab and view: the PDF at the line when the PDF is shown, else the source.
+      // Reuse its tab; a line shows in the source editor (beside the PDF when only the PDF is shown).
       tab = open;
-      const shows = open.view === 'tex' ? 'tex' : 'pdf';
-      if (ref.line && shows === 'pdf') { const { forwardSync } = await import('./components/DocumentArea.jsx'); await forwardSync(open, rel, ref.line); }
-      if (ref.line && open.view !== 'pdf') updateTab(open.id, { texFile: rel, reveal: { file: rel, line: ref.line, at: Date.now() } });
+      if (ref.line) atSourceLine(open);
       if (!background) activateTab(open.id);
     } else {
       tab = await openPath(rel, { view: 'pdf', background });
-      if (tab && ref.line) {
-        const st = getState().paperStatus?.[tab.root];
-        if (st && st.pdf) { const { forwardSync } = await import('./components/DocumentArea.jsx'); await forwardSync(getState().tabs.find((x) => x.id === tab.id) || tab, rel, ref.line); }
-        else updateTab(tab.id, { view: 'split', texFile: rel, reveal: { file: rel, line: ref.line, at: Date.now() } });
-      }
+      if (tab && ref.line) atSourceLine(getState().tabs.find((x) => x.id === tab.id) || tab);
     }
   } else if (kind === 'md' || kind === 'html') {
     if (open) {
@@ -352,7 +347,7 @@ function showExcerpt(a) {
   const el = document.createElement('div');
   el.className = 'file-ref-preview';
   el.setAttribute('role', 'tooltip');
-  el.innerHTML = `<div class="frp-head">${escHtml(rel)}${ref.line ? `:${ref.line}` : ref.page ? `#page=${ref.page}` : ref.anchor ? `#${escHtml(ref.anchor)}` : ''}</div><div class="muted small">${escHtml(t('Loading…'))}</div>`;
+  el.innerHTML = `<div class="frp-head">${escHtml(rel)}${ref.line ? `:${ref.line}${ref.endLine ? `-${ref.endLine}` : ''}` : ref.page ? `#page=${ref.page}` : ref.anchor ? `#${escHtml(ref.anchor)}` : ''}</div><div class="muted small">${escHtml(t('Loading…'))}</div>`;
   document.body.appendChild(el);
   const place = () => {
     const r = a.getBoundingClientRect();

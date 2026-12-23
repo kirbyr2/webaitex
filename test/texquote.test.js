@@ -85,20 +85,20 @@ test('noteQuote sends the source for text and rectangle Notes, only the range wh
   const q = buildSourceQuote({ file: 'main.tex', lines: FILE, from: 3, to: 5, quote: 'study the confor- mal maps of [1] and the equation x2 + y which' });
   const n = note(q);
   assert.equal(noteQuote(n), 'study the conformal\nmaps of \\cite{Ahl66} and the\nequation $x^2+y$ which');
-  assert.equal(formatLocation(n), 'main.tex:3–5');
+  assert.equal(formatLocation(n), '[main.tex:3-5](<main.tex:3-5>) · [main.pdf#page=1](<main.pdf#page=1>)');
   assert.equal(noteQuote({ ...n, kind: 'rect' }), noteQuote(n));
   // Narrower: only "maps of \cite{Ahl66}".
   const text = q.texSource.text;
   const narrow = { ...n, texRange: [text.indexOf('maps'), text.indexOf('} and') + 1] };
   assert.equal(noteQuote(narrow), 'maps of \\cite{Ahl66}');
-  assert.equal(formatLocation(narrow), 'main.tex:4');
+  assert.equal(formatLocation(narrow), '[main.tex:4](<main.tex:4>) · [main.pdf#page=1](<main.pdf#page=1>)');
   assert.deepEqual(sentLines(narrow), { startLine: 4, endLine: 4 });
   assert.ok(rangeAdjusted(narrow) && !rangeAdjusted(n));
   // Wider than the initial quotation: into the context.
   const wide = { ...n, texRange: [text.indexOf('Some'), q.texSource.qe] };
   assert.ok(noteQuote(wide).startsWith('Some words before the passage.\nWe study'));
-  assert.equal(formatLocation(wide), 'main.tex:2–5');
-  assert.match(buildMessage({ notes: [narrow] }).text, /^main\.tex:4\n> maps of \\cite\{Ahl66\}$/);
+  assert.equal(formatLocation(wide), '[main.tex:2-5](<main.tex:2-5>) · [main.pdf#page=1](<main.pdf#page=1>)');
+  assert.match(buildMessage({ notes: [narrow] }).text, /^\[main\.tex:4\]\(<main\.tex:4>\) · \[main\.pdf#page=1\]\(<main\.pdf#page=1>\)\n> maps of \\cite\{Ahl66\}$/);
   assert.equal(sentText(narrow), 'maps of \\cite{Ahl66}');
 });
 
@@ -161,15 +161,15 @@ test('what noteQuote and the location line give for Code, PDF and Screenshot', (
   const pdfText = 'study the conformal maps of [1] and the equation x2 + y which';
   const code = note(q, { quote: pdfText });
   assert.equal(noteQuote(code), 'study the conformal\nmaps of \\cite{Ahl66} and the\nequation $x^2+y$ which');
-  assert.equal(formatLocation(code), 'main.tex:3–5');
+  assert.equal(formatLocation(code), '[main.tex:3-5](<main.tex:3-5>) · [main.pdf#page=1](<main.pdf#page=1>)');
   // PDF: the text as typeset, with the location line Code would have.
   const pdf = { ...code, quoteAs: 'pdf' };
   assert.equal(noteQuote(pdf), pdfText);
-  assert.equal(formatLocation(pdf), 'main.tex:3–5');
-  assert.equal(buildMessage({ notes: [pdf] }).text, `main.tex:3–5\n> ${pdfText}`);
+  assert.equal(formatLocation(pdf), '[main.tex:3-5](<main.tex:3-5>) · [main.pdf#page=1](<main.pdf#page=1>)');
+  assert.equal(buildMessage({ notes: [pdf] }).text, `[main.tex:3-5](<main.tex:3-5>) · [main.pdf#page=1](<main.pdf#page=1>)\n> ${pdfText}`);
   // PDF with no source known: the page of the PDF.
   const nosrc = { ...pdf, texSource: null, source: null };
-  assert.equal(formatLocation(nosrc), 'main.pdf#page=1');
+  assert.equal(formatLocation(nosrc), '[main.pdf#page=1](<main.pdf#page=1>)');
   assert.equal(noteQuote(nosrc), pdfText);
   // Screenshot: the capture instead of a quotation.
   const shot = { ...code, quoteAs: 'screenshot', capture: CAP };

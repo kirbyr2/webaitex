@@ -14,6 +14,7 @@
 // capability: Antigravity edits files and runs commands itself, in the
 // repository, and the review workflow sees the edits on disk.
 import { spawn, execFile } from 'node:child_process';
+import { plainLinks } from '../../shared/fileref.js';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
@@ -422,7 +423,7 @@ class AcpShared {
       if (s.cwd) this.cwds.set(s.sessionId, s.cwd);
       if (repo && s.cwd && !cwds.includes(s.cwd)) continue;
       const at = Date.parse(s.updatedAt || '') || 0;
-      sessions.push({ id: s.sessionId, agent: 'antigravity', title: String(s.title || '(untitled)').slice(0, 200), cwd: s.cwd || repo, updatedAt: at });
+      sessions.push({ id: s.sessionId, agent: 'antigravity', title: plainLinks(s.title || '(untitled)').slice(0, 200), cwd: s.cwd || repo, updatedAt: at });
     }
     sessions.sort((a, b) => b.updatedAt - a.updatedAt);
     return { sessions };

@@ -4,6 +4,7 @@
 // credentials. WebAiTeX adds no prompt: it forwards the user's message parts
 // and lets the CLI load CLAUDE.md and settings natively.
 import { spawn, execFile } from 'node:child_process';
+import { plainLinks } from '../../shared/fileref.js';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -1025,7 +1026,7 @@ export async function listSessions(repo) {
         }
       } catch { /* unreadable */ }
       if (!count && !custom) continue;
-      out.push({ id: f.replace(/\.jsonl$/, ''), agent: 'claude', title: (custom || title || '(untitled)').slice(0, 200), cwd, updatedAt: st.mtimeMs });
+      out.push({ id: f.replace(/\.jsonl$/, ''), agent: 'claude', title: (custom || plainLinks(title) || '(untitled)').slice(0, 200), cwd, updatedAt: st.mtimeMs });
     }
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);

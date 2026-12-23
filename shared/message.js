@@ -21,53 +21,46 @@
 
 import { noteUsesCapture, noteQuoteAs } from './draftmodel.js';
 import { sentText, sentLines } from './texquote.js';
+import { fileLinkSource, parseFileRef } from './fileref.js';
 
 export const EN_DASH = '–';
 export const SECTION_BREAK = '\n\n---\n\n';
 
-/** The location line of a Note: file:line(s), a PDF page, or its agent reply. */
+/**
+ * The first line of a Note: a Markdown link to its source lines, one to its
+ * PDF page, or both, source first (the full path in the label and in the
+ * target); or its agent reply.
+ */
 export function formatLocation(note) {
   if (note.reply && note.reply.ref) return note.reply.ref;
+  const at = (s) => `${s.file}:${s.startLine}${s.endLine && s.endLine !== s.startLine ? `-${s.endLine}` : ''}`;
   // A PDF Note quoting the TeX source: the lines of the part that is sent.
   const sent = note.texSource && note.source && note.source.file ? sentLines(note) : null;
-  const s = sent ? { file: note.source.file, ...sent } : note.source;
-  if (s && s.file && s.startLine) {
-    const end = s.endLine && s.endLine !== s.startLine ? `${EN_DASH}${s.endLine}` : '';
-    return `${s.file}:${s.startLine}${end}`;
-  }
-  const pdf = note.pdfPath || 'document.pdf';
-  const page = `${pdf}#page=${note.page || 1}`;
-  // A Note on a Beamer slide (update29): the page, and the lines of the slide's frame in the source.
-  const f = note.beamer && note.frame;
-  if (f && f.file && f.startLine) return `${page} (frame ${f.file}:${f.startLine}${f.endLine && f.endLine !== f.startLine ? `${EN_DASH}${f.endLine}` : ''})`;
-  return page;
+  // A Note on a Beamer slide (update29): the lines of the slide's frame.
+  const src = [sent ? { file: note.source.file, ...sent } : note.source, note.beamer && note.frame].find((s) => s && s.file && s.startLine);
+  const links = [];
+  if (src) links.push(fileLinkSource(at(src)));
+  if (note.pdfPath && note.page) links.push(fileLinkSource(`${note.pdfPath}#page=${note.page}`));
+  return links.length ? links.join(' · ') : `document.pdf#page=${note.page || 1}`;
 }
 
-const LOCATION = /^(.+\.[A-Za-z][A-Za-z0-9]{0,7}):(\d+)(?:[-\u2013](\d+))?$/;
 /**
- * What a Note's first line names: { file, start, end, pdf } (a source file
- * with its lines, a PDF, or both), or null when the line is no location.
- * Read from its link targets, or from the plain text of earlier messages.
+ * What a Note's first line links to: { file, start, end, pdf } (a source
+ * file with its lines, a PDF, or both), or null when the line is no location.
  */
 export function noteSource(line) {
+  const link = /\[(?:\\.|[^\]\\])*\]\((?:<([^<>\n]+)>|([^)\s]+))\)/g;
   const l = String(line || '').trim();
-  const targets = [...l.matchAll(/\[(?:\\.|[^\]\\])*\]\((?:<([^<>\n]+)>|([^)\s]+))\)/g)];
-  let parts;
-  if (targets.length) {
-    if (l.replace(/\[(?:\\.|[^\]\\])*\]\((?:<[^<>\n]+>|[^)\s]+)\)/g, '').replace(/[\s\u00b7]/g, '')) return null;
-    parts = targets.map((m) => m[1] || m[2]);
-  } else {
-    const frame = /^(.+#page=\d+) \(frame (.+)\)$/.exec(l);
-    parts = frame ? [frame[1], frame[2]] : [l];
-  }
+  const targets = [...l.matchAll(link)].map((m) => m[1] || m[2]);
+  if (!targets.length || l.replace(link, '').replace(/[\s·]/g, '')) return null;
   const out = { file: null, start: 0, end: 0, pdf: null };
-  for (const p of parts) {
-    const pdf = /^(.+\.pdf)#page=\d+$/i.exec(p);
-    const src = LOCATION.exec(p);
-    if (pdf) out.pdf = pdf[1];
-    else if (src && !out.file) { out.file = src[1]; out.start = Number(src[2]); out.end = Number(src[3] || src[2]); } else return null;
+  for (const x of targets) {
+    const r = parseFileRef(x);
+    if (r && r.page && !out.pdf) out.pdf = r.path;
+    else if (r && r.line && !out.file) Object.assign(out, { file: r.path, start: r.line, end: r.endLine || r.line });
+    else return null;
   }
-  return out.file || out.pdf ? out : null;
+  return out;
 }
 
 /**

@@ -117,6 +117,8 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
 - **Suggestions.** A suggested next message after each reply; press **Tab** to accept it. This can be turned off per agent.
 - **Editing, retrying and branching.** Edit and resend an earlier message, retry a reply with another model or effort (both rewind the conversation natively), branch a conversation from a reply, or recall your last prompt with ↑.
 - **Images.** Images an agent returns as image content (for example a generated image, or a picture a tool showed it) are previewed inline and can be downloaded. File paths in a reply are links that open the file (a paper's built PDF opens as the paper).
+- **File links.** A Note's first line, as the agent gets it, links to the source lines and to the PDF page (`[main.tex:214-218](<main.tex:214-218>) · [paper.pdf#page=12](<paper.pdf#page=12>)`). In the chat such a link, also one in a reply or typed by you, shows only the file name; hovering shows the full path and lines with a preview, clicking opens the source editor at the line or the PDF at its page, and copying gives the whole link.
+- **Formulas and references** in a message show as the paper has them: its macros, equation numbers and citations, as links with a preview. Each Note uses the paper its first line names; anything else uses the paper you are reading, then the other open ones and the rest of the repository.
 
 ### Reviewing changes
 

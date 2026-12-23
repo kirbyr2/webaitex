@@ -161,7 +161,11 @@ export function copyMathSource(e) {
   const frag = sel.getRangeAt(0).cloneContents();
   // A folded quote copies its full original text (the hidden lines too).
   const folded = [...frag.querySelectorAll('.quote-fold:not(.expanded)')];
-  if (!frag.querySelector('.math, .katex, .tex-refs') && !folded.length) return;
+  const at = sel.getRangeAt(0).commonAncestorContainer;
+  const link = (at.nodeType === 1 ? at : at.parentElement)?.closest('a.file-ref[data-tex]');
+  // A file link shown by its name (update37): all of it selected copies the link.
+  if (link && sel.toString().trim() === link.textContent) { e.clipboardData.setData('text/plain', link.dataset.tex); e.preventDefault(); return; }
+  if (!frag.querySelector('.math, .katex, .tex-refs, .file-ref[data-tex]') && !folded.length) return;
   if (folded.length) {
     for (const q of folded) q.replaceWith(document.createTextNode(`${q.getAttribute('data-quote-src') || q.textContent}\n`));
     for (const m of frag.querySelectorAll('[data-tex]')) m.replaceWith(document.createTextNode(m.getAttribute('data-tex')));

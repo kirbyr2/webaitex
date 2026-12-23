@@ -1,7 +1,10 @@
 // The targets of file links in the chat (shared/fileref.js, update37).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseFileRef, repoRelative } from '../shared/fileref.js';
+import { parseFileRef, repoRelative, compactLabel, shortName, plainLinks } from '../shared/fileref.js';
+import { formatLocation, noteSource } from '../shared/message.js';
+
+const { renderMarkdown } = await import('../web/markdown.js');
 
 const ref = (s) => { const r = parseFileRef(s); return r && Object.fromEntries(Object.entries(r).filter(([, v]) => v != null)); };
 
@@ -29,4 +32,35 @@ test('only files of the repository', () => {
   assert.equal(repoRelative('../b.js', '/repo', '/repo/sub'), 'b.js');
   assert.equal(repoRelative(parseFileRef('file:///repo/%2e%2e/etc/passwd').path, '/repo'), null);
   assert.equal(repoRelative('/repository/a.js', '/repo'), null);
+});
+
+test('a link whose label is the path with its line or page shows the file name; the whole link is copied and quoted (update37)', () => {
+  assert.equal(compactLabel('update38.zh.md:214-218', 'update38.zh.md:214-218'), 'update38.zh.md');
+  assert.equal(compactLabel('!!!new-block.tex:658', '!!!new-block.tex:658'), '!!!new-block.tex');
+  assert.equal(compactLabel('a/b/引言 二.tex:3', 'a/b/引言 二.tex:3'), '引言 二.tex');
+  assert.equal(compactLabel('out/paper.pdf#page=12', 'out/paper.pdf#page=12'), 'paper.pdf');
+  assert.equal(compactLabel('main.tex:12', '/abs/repo/main.tex#L12'), 'main.tex');
+  assert.equal(compactLabel('frequency-localized-energy-estimate.tex:4', 'x/frequency-localized-energy-estimate.tex:4'), shortName('frequency-localized-energy-estimate.tex'));
+  for (const [label, target] of [['the proof', 'main.tex:3'], ['main.tex', 'main.tex:3'], ['docs/guide.md', 'docs/guide.md'], ['other.tex:3', 'main.tex:3'], ['main.tex:3', 'https://x.org/main.tex:3']]) assert.equal(compactLabel(label, target), null, label);
+  const s = shortName('frequency-localized-energy-estimate.tex');
+  assert.match(s, /^frequency.*….*estimate\.tex$/);
+  assert.ok(s.length <= 28);
+  assert.equal(shortName('short.tex'), 'short.tex');
+  assert.match(shortName('这是一个非常非常长的中文文件名字用于测试.tex'), /^这是.*….*测试\.tex$/);
+
+  const html = renderMarkdown('[main.tex:214-218](<a/main.tex:214-218>) · [paper.pdf#page=12](<a/paper.pdf#page=12>) and [`b/x y.tex:7`](<b/x y.tex:7>) and [see here](a/main.tex:3) and [!!!n.tex:658](<!!!n.tex:658>)');
+  assert.equal(html.replace(/<[^>]+>/g, ''), 'main.tex · paper.pdf and x y.tex and see here and !!!n.tex');
+  assert.match(html, /data-file-ref="a\/main\.tex:214-218" data-tex="\[main\.tex:214-218\]\(&lt;a\/main\.tex:214-218&gt;\)" aria-label="main\.tex:214-218"/);
+  assert.match(html, /data-tex="\[`b\/x y\.tex:7`\]\(&lt;b\/x y\.tex:7&gt;\)"[^>]*><code>x y\.tex<\/code>/);
+
+  // The first line as sent, read back; one plain line of it for titles and notifications.
+  const both = formatLocation({ source: { file: 'd/!!!引 言.tex', startLine: 2, endLine: 9 }, pdfPath: 'd/out.pdf', page: 12 });
+  assert.equal(both, '[d/!!!引 言.tex:2-9](<d/!!!引 言.tex:2-9>) · [d/out.pdf#page=12](<d/out.pdf#page=12>)');
+  assert.deepEqual(noteSource(both), { file: 'd/!!!引 言.tex', start: 2, end: 9, pdf: 'd/out.pdf' });
+  assert.equal(formatLocation({ pdfPath: 'paper.pdf', page: 12 }), '[paper.pdf#page=12](<paper.pdf#page=12>)');
+  assert.equal(formatLocation({ source: { file: 'a[1].md', startLine: 3 } }), '[a\\[1\\].md:3](<a[1].md:3>)');
+  assert.equal(noteSource('see [main.tex:3](<main.tex:3>)'), null);
+  assert.equal(noteSource('[the site](https://x.org)'), null);
+  assert.equal(plainLinks(`${both} > Why`), '!!!引 言.tex · out.pdf > Why');
+  assert.equal(plainLinks('[d/main.tex:2-9](<d/mai'), 'main.tex');
 });

@@ -90,7 +90,7 @@ test('a Note from A while B is read: A\'s macro and number, one paper for the nu
   const ix = open(repo);
   try {
     const say = await chat(ix, ['b/main.tex', 'a/main.tex', 'c/main.tex']);
-    for (const line of ['a/chapter1.tex:10', '[chapter1.tex:10](<a/chapter1.tex:10>)', '[chapter1.tex:10](<a/chapter1.tex:10>) · [main.pdf#page=3](<a/main.pdf#page=3>)', 'a/main.pdf#page=3']) {
+    for (const line of ['[a/chapter1.tex:10](<a/chapter1.tex:10>)', '[chapter1.tex:10](<a/chapter1.tex:10>)', '[chapter1.tex:10](<a/chapter1.tex:10>) · [main.pdf#page=3](<a/main.pdf#page=3>)', '[a/main.pdf#page=3](<a/main.pdf#page=3>)']) {
       const html = await say(`${line}\n> By \\eqref{eq:key} and $\\v$ and \\cite{knuth}`);
       assert.match(plain(html), /By \(4\.7\) and AAA and \[3\]/, line);
       assert.match(html, /data-ref-key="eq:key" data-ref-paper="a\/main\.tex"/);
@@ -98,10 +98,10 @@ test('a Note from A while B is read: A\'s macro and number, one paper for the nu
     const reply = await say('By \\eqref{eq:key} and $\\v$');
     assert.match(plain(reply), /By \(1\.1\) and BBB/);
     // Notes of different papers in one message, each on its own; then the general prompt, the reader's.
-    const both = plain(await say('a/chapter1.tex:10\n> $\\v$ \\eqref{eq:key}\n\n---\n\nb/ch.tex:2\n> $\\v$ \\eqref{eq:key}\n\n---\n\nc/main.tex:3\n> $\\v$ \\eqref{eq:key}\n\n---\n\n$\\v$ \\eqref{eq:key}'));
+    const both = plain(await say('[x](<a/chapter1.tex:10>)\n> $\\v$ \\eqref{eq:key}\n\n---\n\n[x](<b/ch.tex:2>)\n> $\\v$ \\eqref{eq:key}\n\n---\n\n[x](<c/main.tex:3>)\n> $\\v$ \\eqref{eq:key}\n\n---\n\n$\\v$ \\eqref{eq:key}'));
     assert.match(both, /AAA \(4\.7\)[\s\S]*BBB \(1\.1\)[\s\S]*CCC \(77\)[\s\S]*BBB \(1\.1\)/);
     // What A doesn't have: the next papers, first match.
-    const fall = await say('a/chapter1.tex:10\n> \\eqref{eq:b} $\\onlyb$ \\eqref{eq:none}');
+    const fall = await say('[x](<a/chapter1.tex:10>)\n> \\eqref{eq:b} $\\onlyb$ \\eqref{eq:none}');
     assert.match(plain(fall), /\(1\.9\) ONLYB eq:none/);
     assert.match(fall, /data-ref-key="eq:b" data-ref-paper="b\/main\.tex"/);
     assert.match(fall, /tex-ref-unknown">eq:none/);
@@ -135,7 +135,7 @@ test('which papers a file belongs to: the magic root alone, nested includes, sev
     assert.deepEqual((await ix.rootsOf('shared/s.tex')).roots, ['b/main.tex', 'c/main.tex']);
     assert.deepEqual((await ix.rootsOf('shared/s.tex', { deps: () => ['a/main.tex'] })).roots, ['b/main.tex', 'c/main.tex', 'a/main.tex']);
     assert.deepEqual((await ix.rootsOf('nowhere.tex')).roots, []);
-    const note = 'shared/s.tex:1\n> $\\v$ \\eqref{eq:key}';
+    const note = '[x](<shared/s.tex:1>)\n> $\\v$ \\eqref{eq:key}';
     assert.match(plain(await (await chat(ix, ['c/main.tex', 'a/main.tex', 'b/main.tex']))(note)), /CCC \(77\)/);
     assert.match(plain(await (await chat(ix, ['a/main.tex', 'b/main.tex', 'c/main.tex']))(note)), /BBB \(1\.1\)/, 'not A, though it is read');
     // The remaining papers, by name.
@@ -148,7 +148,7 @@ test('a label written since the last build stays this paper\'s: its key as the l
   const repo = make({ ...FILES, 'a/main.aux': '' });
   const ix = open(repo);
   try {
-    const html = await (await chat(ix, ['b/main.tex', 'a/main.tex']))('a/chapter1.tex:10\n> \\eqref{eq:key}');
+    const html = await (await chat(ix, ['b/main.tex', 'a/main.tex']))('[x](<a/chapter1.tex:10>)\n> \\eqref{eq:key}');
     assert.match(html, /data-ref-paper="a\/main\.tex">eq:key</);
   } finally { ix.close(); clean(repo); }
 });

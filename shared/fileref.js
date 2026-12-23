@@ -57,3 +57,43 @@ export function repoRelative(p, repoPath, cwd = repoPath) {
   if (full === root) return '.';
   return full.startsWith(`${root}/`) ? full.slice(root.length + 1) : null;
 }
+
+const wide = (s) => [...s].reduce((n, c) => n + (/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60\u{20000}-\u{3ffff}]/u.test(c) ? 2 : 1), 0);
+/** A long file name shortened in the middle: its beginning, its ending and the extension stay ("frequency…estimate.tex"). */
+export function shortName(name, max = 28) {
+  if (wide(name) <= max) return name;
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 && name.length - dot <= 9 ? name.slice(dot) : '';
+  const chars = [...name.slice(0, name.length - ext.length)];
+  const room = max - 1 - wide(ext);
+  const take = (list, n) => { const out = []; let w = 0; for (const c of list) { w += wide(c); if (w > n) break; out.push(c); } return out; };
+  const head = take(chars, Math.ceil(room / 2)).join('').replace(/[-_ .]+$/, '');
+  const tail = take(chars.slice().reverse(), Math.floor(room / 2)).reverse().join('').replace(/^[-_ .]+/, '');
+  return `${head}…${tail}${ext}`;
+}
+
+/**
+ * How a link's label shows (update37): a label that is the target's path
+ * with a line, a range or a PDF page (or the bare file name) shows only the
+ * file name, shortened when long. null: a label in words, shown as it is.
+ */
+export function compactLabel(label, target) {
+  const to = parseFileRef(target);
+  const l = parseFileRef(String(label).trim());
+  if (!to || !l || l.anchor || /\/$/.test(l.path)) return null;
+  const base = (p) => p.split('/').pop();
+  if (base(l.path) !== base(to.path)) return null;
+  if (!l.line && !l.page && (l.path.includes('/') || shortName(l.path) === l.path)) return null;
+  return shortName(base(l.path));
+}
+
+/** A Markdown link to a file: its label the target itself, the target in angle brackets. */
+export const fileLinkSource = (target) => `[${target.replace(/[[\]\\]/g, '\\$&')}](<${target}>)`;
+
+/** Text for one plain line (a conversation's title, a notification): links as their labels, those to file lines compact. */
+export function plainLinks(text) {
+  return String(text || '')
+    .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:<([^<>\n]+)>|([^)\s]+))\)/g, (_, l, a, b) => { const label = l.replace(/\\([[\]\\])/g, '$1'); return compactLabel(label, a || b) || label; })
+    // Cut off in the middle of its target.
+    .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:<[^<>\n]*)?$/, (_, l) => { const label = l.replace(/\\([[\]\\])/g, '$1'); return compactLabel(label, label) || label; });
+}

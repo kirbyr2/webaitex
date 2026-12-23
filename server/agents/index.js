@@ -1,5 +1,6 @@
 // Agent service: live sessions for Codex, Claude Code and Antigravity, model lists,
 // native history and rounds of edits for the review workflow.
+import { plainLinks } from '../../shared/fileref.js';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import * as claude from './claude.js';
@@ -185,7 +186,7 @@ class AgentService extends EventEmitter {
     const entry = pending || this.getSession(agent, repo, sessionId, settings);
     if (pending && settings) pending.session.applySettings(settings);
     if (entry.session.running) throw new Error('A task is already running in this conversation');
-    const firstLine = (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join(' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const firstLine = plainLinks((parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join(' ')).replace(/\s+/g, ' ').trim().slice(0, 80);
     const task = { id: (typeof clientTaskId === 'string' && /^[\w-]{1,64}$/.test(clientTaskId)) ? clientTaskId : crypto.randomBytes(6).toString('hex'), paper: paper || null, startedAt: Date.now(), roundId: null, title: firstLine };
     // The message itself, for sending it again after a usage limit refused it (never broadcast).
     Object.defineProperty(task, 'input', { value: parts, enumerable: false });

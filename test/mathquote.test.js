@@ -40,10 +40,10 @@ test('Beamer: the frame around a line, for the message\'s location (\\begin{fram
   assert.equal(frameAt(BEAMER, 1, 12, 12), null, 'after the frame');
 });
 
-test('Beamer: a Note\'s location is the page and its frame\'s lines; no "only located the slide" search is made', () => {
+test('Beamer: a Note\'s location is its frame\'s lines and the page; no "only located the slide" search is made', () => {
   const note = { kind: 'text', beamer: true, page: 4, pdfPath: 'talk.pdf', quote: 'pears', frame: { file: 'talk.tex', startLine: 3, endLine: 11 }, source: null, texSource: null };
-  assert.equal(formatLocation(note), 'talk.pdf#page=4 (frame talk.tex:3–11)');
-  assert.equal(formatLocation({ ...note, frame: null }), 'talk.pdf#page=4', 'a [fragile] frame (SyncTeX names the .vrb): the page only');
+  assert.equal(formatLocation(note), '[talk.tex:3-11](<talk.tex:3-11>) · [talk.pdf#page=4](<talk.pdf#page=4>)');
+  assert.equal(formatLocation({ ...note, frame: null }), '[talk.pdf#page=4](<talk.pdf#page=4>)', 'a [fragile] frame (SyncTeX names the .vrb): the page only');
   // No Code: PDF by default, Screenshot for a box without text.
   const n = { ...note, doc: 'paper:talk.tex', pdfUrl: '/x.pdf', quoteDefault: 'pdf' };
   assert.deepEqual(noteQuoteChoices(n), { code: false, pdf: true, screenshot: true });

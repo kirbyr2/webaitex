@@ -21,6 +21,7 @@
 // (the agent is still limited) until its time, then it ends quietly; a paused
 // hold emptied is unpaused first.
 import { AGENT_IDS } from '../shared/activity.js';
+import { plainLinks } from '../shared/fileref.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -35,7 +36,7 @@ const NO_RESET_NOTICE_MS = 3600 * 1000;
 const SAME_RESET_MS = 2 * 60_000;
 
 /** The first line of a message, for notices and titles. */
-export const firstLine = (text) => String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+export const firstLine = (text) => plainLinks(text).split('\n').map((l) => l.trim()).find(Boolean) || '';
 
 /** The text of message parts (images are named). */
 const partsText = (parts) => (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n');

@@ -5,6 +5,7 @@
 // with Codex's native workspace-write sandbox whose only writable root is the
 // repository, unless the conversation chose Full access (danger-full-access).
 import { spawn } from 'node:child_process';
+import { plainLinks } from '../../shared/fileref.js';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
@@ -982,7 +983,7 @@ export function dedupeThreads(list) {
       updatedAt: Math.max(cur.updatedAt || cur.createdAt || 0, t.updatedAt || t.createdAt || 0),
     });
   }
-  return [...byId.values()].map((t) => ({ id: t.id, agent: 'codex', title: (t.name || t.preview || '(untitled)').slice(0, 200), cwd: t.cwd, updatedAt: (t.updatedAt || t.createdAt) * 1000 }));
+  return [...byId.values()].map((t) => ({ id: t.id, agent: 'codex', title: (t.name || plainLinks(t.preview) || '(untitled)').slice(0, 200), cwd: t.cwd, updatedAt: (t.updatedAt || t.createdAt) * 1000 }));
 }
 
 function userInputToParts(content) {
