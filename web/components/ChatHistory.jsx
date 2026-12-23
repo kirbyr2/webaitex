@@ -270,6 +270,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const railGo = async (i, { flash = true } = {}) => {
     const e = rail[i];
     if (!e || !listRef.current || !paging) return;
+    intent.current = 0; // a wheel turned just before must not load the batch above from here
     let m = promptEl(i);
     if (!m && e.seq != null) m = await paging.goTo({ seq: e.seq });
     if (!m) return;

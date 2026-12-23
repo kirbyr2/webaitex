@@ -9,7 +9,8 @@
 // (↑ ↓ step, Enter jumps). Pressing lists every prompt's first line beside
 // the rail (update33); releasing without moving jumps to the pressed prompt,
 // dragging scrubs the chat (a turn not loaded yet loads once the pointer
-// rests on it, or on release). A line marks the reading position.
+// rests on it, or on release). Pressing the Expand button and dragging onto
+// the rail does all that in one press (update38). A line marks the reading position.
 // Dense rails get step arrows.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
@@ -71,6 +72,7 @@ export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading,
   const [column, setColumn] = useState(null); // pressing (update33): 'on', then 'leaving' while it fades
   const columnT = useRef(0);
   const drag = useRef(null);
+  const opening = useRef(false); // a press that opened the rail: 'held', then 'released' until its click
   const hold = useRef(null);
   const leaveT = useRef(0);
   const trackRef = useRef(null);
@@ -140,18 +142,21 @@ export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading,
     setColumn('leaving'); clearTimeout(columnT.current); columnT.current = setTimeout(() => setColumn(null), 160);
     onDrag(false);
   };
+  const press = (e) => {
+    const y = yIn(e);
+    const i = turnAt(y, layout);
+    drag.current = { startY: e.clientY, moved: false, target: i, shown: -1, rest: 0 };
+    clearTimeout(columnT.current);
+    setColumn('on');
+    onDrag(true);
+    show(i, y);
+  };
   const track = {
     onPointerDown: (e) => {
       if (e.button !== 0) return;
       e.preventDefault(); // no text selection while dragging
       e.currentTarget.setPointerCapture?.(e.pointerId);
-      const y = yIn(e);
-      const i = turnAt(y, layout);
-      drag.current = { startY: e.clientY, moved: false, target: i, shown: -1, rest: 0 };
-      clearTimeout(columnT.current);
-      setColumn('on');
-      onDrag(true);
-      show(i, y);
+      press(e);
     },
     onPointerMove: (e) => {
       if (!trackRef.current) return;
@@ -169,6 +174,34 @@ export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading,
     onLostPointerCapture: (e) => end(e, false),
     // A moment to reach the preview (a click there jumps too).
     onPointerLeave: () => { if (!drag.current) { clearTimeout(leaveT.current); leaveT.current = setTimeout(() => setPreview(null), 250); } },
+  };
+  // The collapsed rail's button opens it as the press begins (update38);
+  // dragged onto the track, that press goes on as one begun there. The click
+  // that ends it doesn't toggle again.
+  const toggle = {
+    onPointerDown: (e) => {
+      opening.current = false;
+      if (e.button !== 0 || expanded) return;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      opening.current = 'held';
+      setPreview(null);
+      onToggle(true);
+    },
+    onPointerMove: (e) => {
+      if (opening.current !== 'held') return;
+      if (drag.current) { track.onPointerMove(e); return; }
+      const r = trackRef.current && trackRef.current.getBoundingClientRect();
+      if (r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) press(e);
+    },
+    onPointerUp: (e) => { if (opening.current) { opening.current = 'released'; end(e, false); } },
+    onPointerCancel: (e) => { if (opening.current) { opening.current = 'released'; end(e, true); } },
+    onLostPointerCapture: (e) => { if (opening.current === 'held') { opening.current = 'released'; end(e, false); } },
+    onClick: (e) => {
+      const opened = opening.current && e.detail !== 0; // (0: the keyboard)
+      opening.current = false;
+      if (opened) return;
+      setPreview(null); stopHold(); onToggle(!expanded);
+    },
   };
   // The step arrows: from the turn being read to the prompt above (its own, when past it) or the next; held, they keep stepping.
   const atPrompt = !!(pos && reading && turns[cur] && reading.seq === turns[cur].seq && reading.frac < 0.05);
@@ -216,7 +249,7 @@ export function ChatRail({ turns, expanded, onToggle, leaving, listRef, reading,
       <button type="button" class={`chat-rail-toggle${expanded ? ' on' : ''}`} data-action="chat-rail-toggle" aria-expanded={expanded ? 'true' : 'false'}
         title={expanded ? t('Collapse the message navigation') : t('Expand the message navigation')}
         aria-label={expanded ? t('Collapse the message navigation') : t('Expand the message navigation')}
-        onClick={() => { setPreview(null); stopHold(); onToggle(!expanded); }}>
+        {...toggle}>
         <IconOutline size={14} />
       </button>
       {expanded && dense && arrow(-1)}
