@@ -2700,7 +2700,20 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
    16px text so iOS doesn't zoom into them, and the interface takes the visible area above the keyboard. */
 html.phone, html.phone body { touch-action: manipulation; overscroll-behavior: none; }
 html.phone input:not([type=checkbox]):not([type=radio]):not([type=range]), html.phone textarea, html.phone select, html.phone [contenteditable=true], html.phone .cm-content { font-size: 16px !important; }
-html.phone .mobile-app { top: var(--vv-top, 0px); bottom: auto; height: var(--vv-h, 100%); }
+/* The interface and everything over it that fills the screen: the visible area (mobile/viewport.js, update37). */
+html.phone .mobile-app, html.phone .m-drawer-back, html.phone .m-sheet, html.phone .modal-back, html.phone .file-preview, html.phone .lightbox, html.phone .login { top: calc(var(--vv-top, 0px) + var(--vv-pan, 0px)); bottom: auto; height: var(--vv-h, 100%); }
+html.phone .modal-back { grid-template-rows: minmax(0, 100%); }
+html.phone .modal { max-height: 100%; }
+html.phone .login { position: fixed; left: 0; right: 0; box-sizing: border-box; }
+/* Little height: the composer's field shrinks (it scrolls inside), its Send row never leaves the visible area. */
+html.phone .agent-panel > .draft:not(.manual-height) > .draft-body { flex: 0 1 auto; }
+html.phone .agent-panel > .draft:not(.manual-height) .general, html.phone .agent-panel > .draft:not(.manual-height) .general-wrap { flex: 0 1 auto; min-height: 44px; }
+html.phone .agent-panel > .draft .general-input { flex: 0 1 auto; }
+html.phone.vv-short .agent-panel > .draft .general-input { min-height: 44px !important; } /* over the hint's own height */
+html.phone .agent-panel > .draft.manual-height .general-input { flex: 1 1 auto; }
+html.phone.vv-short .m-drawer:has(textarea:focus) .m-drawer-foot { display: none; }
+html.phone.vv-short .agent-panel .messages { min-height: 32px; }
+html.phone.vv-short .agent-panel > .draft { max-height: calc(100% - 80px); }
 /* The chat's messages not loaded keep their space (update29): light placeholder rows; a loading or
    error line at the edge next to the loaded messages. */
 .history-space { flex: none; display: flex; flex-direction: column; justify-content: flex-end; padding: 0; box-sizing: border-box;

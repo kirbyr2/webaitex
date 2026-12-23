@@ -27,8 +27,11 @@ test('the page never zooms on phones; the interface takes the area above the key
   assert.match(viewportContent(true), /user-scalable=no/);
   assert.match(viewportContent(true), /interactive-widget=resizes-content/);
   assert.equal(viewportContent(false), 'width=device-width, initial-scale=1');
-  assert.deepEqual(visibleBox({ innerHeight: 800, vvHeight: 800, vvTop: 0 }), { height: 800, top: 0, keyboard: false });
-  assert.deepEqual(visibleBox({ innerHeight: 800, vvHeight: 420.4, vvTop: 130 }), { height: 420, top: 130, keyboard: true });
+  // The reported height, whatever it is: no threshold, no guess about a keyboard.
+  assert.deepEqual(visibleBox({ innerHeight: 800, vvHeight: 800, vvTop: 0 }), { height: 800, top: 0 });
+  assert.deepEqual(visibleBox({ innerHeight: 800, vvHeight: 760.4, vvTop: 0 }), { height: 760, top: 0 });
+  assert.deepEqual(visibleBox({ innerHeight: 800, vvHeight: 420.4, vvTop: 130 }), { height: 420, top: 130 });
+  assert.deepEqual(visibleBox({ innerHeight: 800 }), { height: 800, top: 0 });
   const at = (pdf) => ({ closest: (sel) => (sel === '.pdf-scroll' && pdf ? {} : null) });
   assert.equal(pinchAllowedAt(at(true)), true);
   assert.equal(pinchAllowedAt(at(false)), false);

@@ -2293,6 +2293,79 @@ test('phone layout: a space in the empty input accepts the suggestion, with no s
   assert.deepEqual(page.errors, []);
 });
 
+// iOS Safari's keyboard: the window keeps its size and only the visual viewport is smaller (and may be moved down).
+const FAKE_VV = `(() => {
+  const vv = new EventTarget(); const st = { height: null, top: 0 };
+  Object.defineProperties(vv, { height: { get: () => st.height ?? innerHeight }, offsetTop: { get: () => st.top }, width: { get: () => innerWidth }, offsetLeft: { get: () => 0 }, scale: { get: () => 1 } });
+  Object.defineProperty(window, 'visualViewport', { get: () => vv });
+  window.__vv = (height, top = 0, tell = true) => { st.height = height; st.top = top; if (tell) vv.dispatchEvent(new Event('resize')); };
+})()`;
+
+test('phone: the interface is laid out to the visible height (update37): the field and its Send row stay above a keyboard and its candidate bar, a finger moves the interface while typing, and closing puts everything back', { skip }, async () => {
+  const page = await newPage(workbench(), { phone: true, init: FAKE_VV });
+  await page.waitFor('!!document.querySelector("[data-action=open-agent]")');
+  await page.click('[data-action=open-agent]');
+  await page.waitFor('!!document.querySelector(".m-drawer .agent-panel")');
+  if (!(await page.eval('!!document.querySelector(".agent-panel[data-agent=claude]")'))) await page.click('[data-pane=claude]');
+  await page.waitFor(`!!document.querySelector(${q(SUGGEST_TA)})`);
+  const boxesOf = () => page.eval(`(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom) }; }; return { drawer: r('.m-drawer'), field: r(${q(SUGGEST_TA)}), row: r('.agent-panel[data-agent=claude] .composer-row') }; })()`);
+  const settled = () => page.eval('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  const before = await boxesOf();
+  await page.eval(`document.querySelector(${q(SUGGEST_TA)}).focus()`);
+  // The keyboard, its candidate bar, another input method, the page moved by Safari; landscape.
+  const fits = async (height, top, what) => {
+    const b = await boxesOf();
+    assert.equal(b.drawer.top, top, what); assert.equal(b.drawer.bottom, top + height, what);
+    assert.ok(b.field.top >= top && b.field.bottom - b.field.top >= 40, `${what}: ${JSON.stringify(b)}`);
+    assert.ok(b.field.bottom <= b.row.top + 1 && b.row.bottom <= top + height, `${what}: ${JSON.stringify(b)}`);
+  };
+  for (const [h, top] of [[720, 0], [508, 0], [464, 0], [420, 60], [300, 0], [250, 0]]) {
+    await page.eval(`window.__vv(${h}, ${top})`); await settled();
+    await fits(h, top, `${h} at ${top}`);
+  }
+  // A long draft.
+  await page.type(Array.from({ length: 12 }, (_, i) => `line ${i}`).join(' and more words '));
+  await page.eval('window.__vv(400, 0)'); await settled();
+  await fits(400, 0, 'a long draft');
+  // A report that comes without an event is noticed too.
+  await page.eval(`(() => { const f = document.querySelector(${q(SUGGEST_TA)}); f.blur(); window.__vv(844, 0); window.__vv(430, 0, false); f.focus(); })()`);
+  await page.waitFor(`Math.round(document.querySelector('.m-drawer').getBoundingClientRect().bottom) === 430`, 3000);
+  // The report is late: a drag on the composer's row moves the whole interface, up and down.
+  await page.eval('window.__vv(844, 0)'); await settled();
+  const full = await boxesOf();
+  await page.touchDrag(150, full.row.top - 3, 150, full.row.top - 253);
+  const up = await boxesOf();
+  assert.ok(up.row.bottom < full.row.bottom - 200 && up.drawer.top < -200, JSON.stringify(up));
+  await page.touchDrag(150, up.row.bottom + 5, 150, up.row.bottom + 105); // below the row: the long draft itself scrolls
+  assert.ok((await boxesOf()).row.top > up.row.top + 60);
+  // Typing ends: back in its place, and a drag moves nothing.
+  await page.eval('document.activeElement.blur()');
+  await page.waitFor(`document.querySelector('.m-drawer').getBoundingClientRect().top === 0`, 2000);
+  await page.touchDrag(150, full.row.top - 3, 150, full.row.top - 253);
+  const end = await boxesOf();
+  assert.deepEqual(end.drawer, before.drawer);
+  assert.equal(end.row.bottom, before.row.bottom);
+  assert.equal(await page.eval(`[document.scrollingElement, document.body, ...document.querySelectorAll('#app, .mobile-app, .m-drawer, .m-drawer-body')].every((e) => e.scrollTop === 0)`), true);
+  assert.deepEqual(page.errors, []);
+});
+
+test('phone: a Note\'s question field low on the page stays visible above the keyboard (update37)', { skip }, async () => {
+  const page = await openPdf('book.pdf', { phone: true, init: FAKE_VV });
+  await page.eval(`document.querySelector('.m-rect').click()`);
+  await page.waitFor(`document.querySelector('.m-rect').classList.contains('active')`);
+  const pane = await page.eval(`(({ left, right, bottom }) => ({ left, right, bottom }))(document.querySelector('.pdf-scroll').getBoundingClientRect())`);
+  await page.touchDrag(pane.left + 80, pane.bottom - 260, pane.left + 240, pane.bottom - 180);
+  await page.waitFor(`!!document.querySelector('.note-popup textarea')`);
+  await page.eval(`document.querySelector('.note-popup textarea').focus()`);
+  for (const h of [508, 420, 330]) {
+    await page.eval(`window.__vv(${h}, 0)`);
+    await page.waitFor(`(() => { const b = document.querySelector('.note-popup textarea').getBoundingClientRect(); const s = document.querySelector('.note-popup .note-send').getBoundingClientRect(); return b.top >= 0 && b.bottom <= ${h} && s.bottom <= ${h} && b.height > 20; })()`, 3000).catch(async (e) => { throw new Error(`${h}: ${await page.eval(`JSON.stringify([document.querySelector('.note-popup textarea').getBoundingClientRect(), document.querySelector('.pdf-scroll').getBoundingClientRect()])`)} ${e.message}`); });
+  }
+  await page.eval('document.activeElement.blur(); window.__vv(844, 0)');
+  await page.waitFor(`Math.round(document.querySelector('.mobile-app').getBoundingClientRect().height) === 844`, 2000);
+  assert.deepEqual(page.errors, []);
+});
+
 test('phone layout: a space while composing does not accept', { skip }, async () => {
   const page = await suggestionPage({ phone: true });
   await page.eval(`document.querySelector(${q(SUGGEST_TA)}).dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))`);
