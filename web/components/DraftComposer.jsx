@@ -12,7 +12,7 @@ import { pressElement } from '../draftdrag.js';
 import { NoteEditor, sendKeyHandler, imageDropProps, pasteImagesInto } from './NoteEditor.jsx';
 import { AttachmentChips, selectionClick, elementContextMenu, confirmDeleteElements } from './DraftElements.jsx';
 import { openLightbox } from './Chrome.jsx';
-import { FileRefMarkdown } from './ChatMessages.jsx';
+import { FileRefMarkdown, SuggestionText } from './ChatMessages.jsx';
 import { restoreNoteSelection, locateNote, screenshotNote } from '../notes.js';
 import { openReplyAnnotation } from '../replynotes.jsx';
 import { IconClose, IconEdit } from './icons.jsx';
@@ -169,9 +169,8 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
         )}
         {suggestion && suggestion.strip && !big && (
           <div class="suggestion-preview suggestion-hover" data-suggestion-preview>
-            <span class="suggestion-preview-text" role="button" tabIndex={0} {...quickHint(t('Click: {a}', { a: t('open in a new draft') }))}
-              onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.preventDefault(); suggestion.accept(); }}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); suggestion.accept(); } }}>{suggestion.strip}</span>
+            <SuggestionText text={suggestion.strip} cwd={suggestion.cwd} onAccept={() => suggestion.accept()} role="button" tabIndex={0} aria-label={suggestion.strip} {...quickHint(t('Click: {a}', { a: t('open in a new draft') }))}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); suggestion.accept(); } }} />
             <button class="suggestion-dismiss" title={t('Dismiss suggestion')} aria-label={t('Dismiss suggestion')}
               onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); suggestion.dismiss(); }}><IconClose size={11} /></button>
           </div>
@@ -189,7 +188,7 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
           )}
           {suggestion && suggestion.inline && !big && (
             <div class="suggestion">
-              <span class="suggestion-text" aria-hidden="true">{suggestion.inline}</span>
+              <SuggestionText text={suggestion.inline} cwd={suggestion.cwd} />
               <button type="button" class="suggestion-key" tabIndex={-1} aria-label={t('Accept the suggestion')} {...quickHint(phone ? t('Type a space or tap to accept') : t('Tab or click: {a}', { a: t('accept the suggestion') }))}
                 onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.preventDefault(); e.stopPropagation(); suggestion.accept(); }}>{phone ? t('Space') : t('Tab')}</button>
             </div>

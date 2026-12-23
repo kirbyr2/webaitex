@@ -179,8 +179,8 @@ export async function openTexRef(ref, { background = false } = {}) {
     else if (r && r.found && r.source) updateTab(tab.id, { view: 'split', texFile: r.source.file, reveal: { file: r.source.file, line: r.source.line, at: Date.now() } });
     else toast(t('No PDF location for this line'), 'error');
   }
-  // Back returns to the message (a link in the chat).
-  if (!background && ref.el.closest('.msg')) {
+  // Back returns to the message (a link in the chat or in the suggested next message).
+  if (!background && ref.el.closest('.msg, .suggestion')) {
     rememberChat(spot, tab.id, fromTabId);
     if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.agent-panel')) document.activeElement.blur();
   }

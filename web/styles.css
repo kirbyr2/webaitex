@@ -1618,6 +1618,17 @@ code, pre { font-family: var(--mono); }
    input underneath. Its Tab hint is clickable (it accepts, like Tab). */
 .suggestion { position: absolute; left: 1px; right: 1px; top: 1px; bottom: 1px; overflow: hidden; z-index: 1; display: flex; align-items: flex-start; gap: 8px; text-align: left; border: 0; background: transparent; padding: 10px 12px; font-size: 15px; color: var(--c-speed-mark-off-text); border-radius: 10px; pointer-events: none; user-select: none; }
 .suggestion-text { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* Rendered as in a reply, in running text: paragraphs, list items and display formulas follow each other on the line. */
+.suggestion-text.md { font-size: inherit; line-height: inherit; color: inherit; }
+.suggestion .suggestion-text :is(a, [data-texref]) { pointer-events: auto; cursor: pointer; }
+.suggestion-text.md :is(p, ul, ol, li, blockquote, pre, h1, h2, h3, h4, h5, h6, .math-display, .katex-display, .katex-display > .katex, .katex-display > .katex > .katex-html), .suggestion-text.md > div { display: inline; margin: 0; padding: 0; border: 0; font-size: inherit; white-space: inherit; text-align: inherit; }
+.suggestion-text.md > * + *::before, .suggestion-text.md li + li::before { content: " "; }
+.suggestion-text.md ul > li::before { content: " • "; }
+.suggestion-text.md ol { counter-reset: s; }
+.suggestion-text.md ol > li { counter-increment: s; }
+.suggestion-text.md ol > li::before { content: " " counter(s) ". "; }
+.suggestion-text.md :is(pre, code) { background: none; color: inherit; }
+.suggestion-text.md :is(.code-corner, .code-lang) { display: none; }
 .suggestion-key { flex: none; font-size: 11px; line-height: 16px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--bg-soft); color: var(--muted); white-space: nowrap; pointer-events: auto; cursor: pointer; transform-origin: center; transition: transform .14s ease-out; }
 .suggestion-key:hover { transform: scale(1.14); color: var(--text); }
 /* Follow-ups queued while a reply runs. */
@@ -1763,7 +1774,7 @@ code, pre { font-family: var(--mono); }
 .suggestion-preview-label { flex: none; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
 /* One compact line above the input; it never takes the height given to the input. */
 .suggestion-hover { flex: none; min-width: 0; display: flex; align-items: baseline; gap: 4px; }
-.suggestion-preview-text { flex: 1; min-width: 0; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; outline: none; }
+.suggestion-preview-text, .suggestion-preview-text.md { display: block; flex: 1; min-width: 0; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; outline: none; }
 /* The expanded text and its × are one hover area. */
 .suggestion-hover:hover .suggestion-preview-text, .suggestion-hover:focus-within .suggestion-preview-text { white-space: normal; overflow-wrap: anywhere; max-height: 5.4em; overflow-y: auto; }
 .suggestion-dismiss { flex: none; visibility: hidden; border: 0; background: transparent; color: var(--muted); padding: 1px; border-radius: 4px; display: inline-flex; cursor: pointer; align-self: center; }

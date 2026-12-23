@@ -910,6 +910,7 @@ export function AgentPanel({ agent }) {
   const suggestion = convSuggestion ? {
     inline: hasText ? null : convSuggestion,
     strip: hasText ? convSuggestion : null,
+    cwd: (chat && chat.cwd) || null,
     accept: acceptSuggestion,
     dismiss: () => dismissSuggestion(agent, sessionId),
   } : null;

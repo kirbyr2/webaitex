@@ -2,7 +2,7 @@
 // history, images, hover actions: Edit message, Copy message, Message
 // details) and replies (Markdown with annotation targets, copy buttons on
 // tables and formulas, wrap toggles on code, Copy, Retry and Branch).
-import { useState, useEffect, useRef } from 'preact/hooks';
+import { useState, useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { h, render as renderInto } from 'preact';
 import { writeClipboard } from '../clipboard.js';
 import { CopyHelp } from './CopyHelp.jsx';
@@ -114,6 +114,35 @@ export function UserMessageBody({ text, images, cwd = null, foldKey = null }) {
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * The suggested next message as a reply shows it: formulas, references,
+ * citations and file links with their previews (update38 §13). onAccept (the
+ * strip above the input): a click anywhere, links included, accepts it.
+ * Without it (inside the input): the links open, everything else lets the
+ * press through to the input.
+ */
+export function SuggestionText({ text, cwd = null, onAccept = null, ...rest }) {
+  const repo = getState().repo && getState().repo.path;
+  useStore((s) => s.texDisplayVersion);
+  const html = renderMarkdown(text, { roots: [repo, cwd] });
+  const ref = useRef();
+  // On the strip the links are no stops of their own: the strip is one button.
+  useLayoutEffect(() => { if (onAccept) for (const a of ref.current.querySelectorAll('a')) a.tabIndex = -1; });
+  const link = (e) => e.target.closest && e.target.closest('a, [data-texref]');
+  return (
+    <div {...rest} ref={ref} class={`suggestion-text md ${onAccept ? 'suggestion-preview-text' : ''}`} data-chat-cwd={cwd || repo || undefined}
+      aria-hidden={!onAccept && !/<a /.test(html) ? 'true' : undefined}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (onAccept) { e.preventDefault(); onAccept(); return; }
+        if (link(e)) fileRefClick(e);
+      }}
+      onAuxClick={(e) => { if (e.button !== 1 || !link(e)) return; if (onAccept) e.preventDefault(); else fileRefClick(e); }}
+      dangerouslySetInnerHTML={{ __html: html }} />
   );
 }
 

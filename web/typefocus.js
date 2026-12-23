@@ -59,6 +59,8 @@ export function focusPromptAfterReply(agent) {
 // ---------------------------------------------------------------------------
 // Keys.
 
+let byKey = false; // the last thing pressed was a key …
+let reached = false; // … and what has the focus was reached with one: Tab goes on from there
 let buttons = 0; // a mouse button is down: a click, a selection or a drag
 const down = new Set(); // keys held
 const isText = (e) => e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && (!e.altKey || (e.getModifierState && e.getModifierState('AltGraph')));
@@ -75,7 +77,7 @@ function onKey(e) {
   if (el && el !== to.field && el.closest(EDITABLE)) return;
   if (selecting() && el !== to.field) return;
   if (tab) {
-    if (!to.api.accept) return;
+    if (!to.api.accept || (reached && el && el.closest(CONTROL))) return;
     e.preventDefault();
     to.api.accept();
     return;
@@ -200,11 +202,12 @@ function onCaught(e) {
 /** Once, at start; the listeners come first and last. */
 export function startTypeFocus() {
   window.addEventListener('keydown', (e) => { onCaught(e); }, true);
-  window.addEventListener('keydown', (e) => { if (!isInputMethod(e)) down.add(e.code); }, true);
+  window.addEventListener('keydown', (e) => { byKey = true; if (!isInputMethod(e)) down.add(e.code); }, true);
+  window.addEventListener('focusin', (e) => { if (!isCatcher(e.target)) reached = byKey; }, true);
   window.addEventListener('keyup', (e) => { down.delete(e.code); if (e.key === 'Meta') down.clear(); arm(); }, true);
   window.addEventListener('blur', () => { down.clear(); });
   window.addEventListener('focus', arm);
-  window.addEventListener('pointerdown', (e) => { buttons = e.buttons || 1; if (e.target instanceof Element) pressed = e.target; }, true);
+  window.addEventListener('pointerdown', (e) => { byKey = false; buttons = e.buttons || 1; if (e.target instanceof Element) pressed = e.target; }, true);
   for (const n of ['pointerup', 'pointercancel', 'dragend']) window.addEventListener(n, (e) => { buttons = n === 'pointerup' ? e.buttons : 0; arm(); }, true);
   document.addEventListener('focusout', arm);
   document.addEventListener('compositionstart', () => { usesInputMethod = true; try { localStorage.setItem(USES_IM, '1'); } catch { /* storage blocked */ } }, true);
