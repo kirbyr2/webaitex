@@ -24,6 +24,7 @@ import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { FULL_ACCESS, autoDecision, nativeValue } from '../../shared/permission-modes.js';
 import { COMPILE_INSTRUCTION } from './instructions.js';
 import { recordSent, noteSent, mergeSent, REPLY_CHARS } from './agysent.js';
+import { agyLimitError, agyLimitText } from './ratelimit.js';
 import { isBuildCommand } from '../agentbuild.js';
 
 export function cli() { return loadConfig().antigravityPath || 'agy'; }
@@ -683,6 +684,9 @@ export class AntigravitySession extends EventEmitter {
     if (this.running) throw new Error('A task is already running in this conversation');
     this.running = true;
     this.turnWork = false;
+    this.turnLimit = null;
+    this.textLimit = null;
+    this.asked = (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n');
     let c;
     try {
       c = await this.ensureSession();
@@ -717,6 +721,8 @@ export class AntigravitySession extends EventEmitter {
     }, (e) => {
       this.prompts -= 1;
       if (e.notFound) this.loaded = false;
+      // Out of quota: the first error's time counts (each request in flight reports it).
+      if (!this.turnLimit) this.turnLimit = agyLimitError(e);
       if (this.prompts > 0) return;
       this.finish({ status: this.stopRequested ? 'interrupted' : 'failed', error: this.stopRequested ? null : e.message });
     });
@@ -732,11 +738,14 @@ export class AntigravitySession extends EventEmitter {
     this.running = false;
     this.prompts = 0;
     this.stopRequested = false;
+    // The quota ran out: the queue holds until the reset (agentqueue.js), as for Claude Code.
+    const limit = status === 'interrupted' ? null : this.turnLimit || this.textLimit;
+    if (limit && status === 'completed') { status = 'failed'; error = 'Usage limit reached'; }
     // Refused before any reply: Antigravity doesn't keep the message.
     if (this.sent && !this.replyAt && status === 'failed' && !this.turnWork) noteSent(this.sessionId, this.sent, { dropped: true });
     this.sent = null;
     changed(this.sessionId);
-    this.emit('event', { type: 'turn_completed', status, error, didWork: !!this.turnWork });
+    this.emit('event', { type: 'turn_completed', status, error, limit: limit || null, didWork: !!this.turnWork });
     this.emitPermState();
     if (this.stopWait) { this.stopWait(); this.stopWait = null; }
   }
@@ -749,7 +758,12 @@ export class AntigravitySession extends EventEmitter {
     if (s.kind === 'assistant' && s.text.trim()) this.replyStarts({ mid: s.mid, text: s.text.replace(/\s+/g, ' ').trim().slice(0, REPLY_CHARS) });
     if (s.kind === 'assistant') this.emit('event', { type: 'item', item: { id: s.id, kind: 'assistant', text: s.text } });
     else if (s.text.trim()) this.emit('event', { type: 'item', item: { id: s.id, kind: 'reasoning', text: s.text } });
-    if (s.kind === 'assistant' && s.text.trim()) this.turnWork = true;
+    if (s.kind === 'assistant' && s.text.trim()) {
+      // A quota warning that ends the reply is no work of the turn's.
+      const w = agyLimitText(s.text, { at: s.at, asked: this.asked });
+      this.textLimit = w ? this.textLimit || w.limit : null;
+      if (!w || w.rest.trim()) this.turnWork = true;
+    }
   }
 
   /** Where the reply to the recorded message starts, to find its place in a history that leaves the message out. */
@@ -773,12 +787,14 @@ export class AntigravitySession extends EventEmitter {
         const text = textOf(c);
         if (!this.stream || this.stream.kind !== kind) { this.flush(); this.stream = { id: `agy-${kind[0]}${crypto.randomBytes(4).toString('hex')}`, kind, text: '', mid: u.messageId }; }
         this.stream.text += text;
+        this.stream.at = Date.now();
         if (kind === 'assistant' && text) this.emit('event', { type: 'text_delta', itemId: this.stream.id, text });
         break;
       }
       case 'tool_call':
       case 'tool_call_update': {
         this.flush();
+        this.textLimit = null; // the turn went on
         this.replyStarts({ tool: u.toolCallId });
         const prev = this.tools.get(u.toolCallId);
         const tc = { ...(prev ? prev.tc : {}), ...u };
@@ -902,6 +918,7 @@ export class AntigravitySession extends EventEmitter {
     const prompt = this.input(parts, false);
     if (!prompt.some((b) => b.type === 'image' || b.text)) throw new Error('The message is empty');
     this.flush();
+    this.asked += `\n${(parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n')}`;
     this.sent = recordSent(this.sessionId, parts);
     this.replyAt = null;
     this.prompt(this.conn, prompt);

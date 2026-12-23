@@ -22,6 +22,12 @@
 // $FAKE_AGY_IMAGES: how the history keeps a prompt's images: as sent (default),
 // 'drop' (left out: an image-only prompt leaves nothing), or 'uri' (a file://
 // address without data).
+// $FAKE_AGY_LIMITS: a JSON file with a list; each turn takes its first entry
+// (null: a normal turn). { limit: 'before' } refuses the prompt with the quota
+// error, 'after' does so after a reply and a command; 'text' ends the reply with the
+// warning, 'pieces' sends it in several chunks, 'only' sends nothing else.
+// `in` is the duration it names ("163h53m53s"; none: no reset time), `at` an
+// ISO time in the error's data.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,7 +53,7 @@ const memory = new Map(); // id -> the conversation as this process first read i
 const recall = (id) => { if (!memory.has(id)) { const s = readS(id); if (!s) return null; memory.set(id, s); } return memory.get(id); };
 const out = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 const result = (id, r) => out({ jsonrpc: '2.0', id, result: r });
-const error = (id, code, message) => out({ jsonrpc: '2.0', id, error: { code, message } });
+const error = (id, code, message, data) => out({ jsonrpc: '2.0', id, error: { code, message, ...(data ? { data } : {}) } });
 const update = (s, u, keep = true) => { out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: s.id, update: u } }); if (keep) { s.updates.push(u); s.updatedAt = new Date().toISOString(); saveS(s); } };
 
 const MODELS = [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' }];
@@ -67,7 +73,33 @@ const ask = (method, params) => new Promise((resolve) => { const id = next++; as
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const textOf = (prompt) => (prompt || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
 
+const nextLimit = () => {
+  const f = process.env.FAKE_AGY_LIMITS;
+  let list = [];
+  try { list = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; }
+  const one = list.shift();
+  if (one !== undefined) fs.writeFileSync(f, JSON.stringify(list));
+  return one || null;
+};
+const say = (s, text) => update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+async function runLimited(s, q) {
+  const warning = `Individual quota reached. Please upgrade your subscription to increase your limits.${q.in ? ` Resets in ${q.in}.` : ''}`;
+  if (q.limit !== 'before' && q.limit !== 'only') {
+    say(s, 'I read the paper and started.');
+    if (q.limit === 'after') {
+      update(s, { sessionUpdate: 'tool_call', toolCallId: 'lim-1', title: '$ ls', kind: 'execute', status: 'pending', rawInput: { command: 'ls' } });
+      update(s, { sessionUpdate: 'tool_call_update', toolCallId: 'lim-1', status: 'completed' });
+    }
+  }
+  if (q.limit === 'before' || q.limit === 'after') throw Object.assign(new Error(`RESOURCE_EXHAUSTED (code 429): ${warning}`), { code: -32603, data: q.at ? { details: [{ metadata: { quotaResetTimeStamp: q.at } }] } : undefined });
+  if (q.limit === 'pieces') for (const part of ['\n\n⚠ Indiv', 'idual quota rea', ...(warning.slice(20).match(/.{1,17}/g))]) { say(s, part); await wait(5); }
+  else say(s, `${q.limit === 'only' ? '' : '\n\n'}⚠ ${warning}`);
+  return 'end_turn';
+}
+
 async function runTurn(l, firstText) {
+  const limited = nextLimit();
+  if (limited) return runLimited(l.s, limited);
   const s = l.s;
   const t = l.turn;
   const body = firstText.split('\n').filter((x) => !/^WebAiTeX compiles/.test(x)).join('\n').trim();
@@ -169,7 +201,7 @@ const handlers = {
     if (l.turn) { l.turn.steers.push(text); return l.turn.done; }
     const t = { cancelled: false, steers: [] };
     l.turn = t;
-    t.done = runTurn(l, text).then((stopReason) => { l.turn = null; return { stopReason, usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 0 } }; });
+    t.done = runTurn(l, text).then((stopReason) => { l.turn = null; return { stopReason, usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 0 } }; }, (e) => { l.turn = null; throw e; });
     return t.done;
   },
 };
@@ -188,6 +220,6 @@ rl.on('line', async (line) => {
   }
   const h = handlers[m.method];
   if (!h) { if (m.id != null) error(m.id, -32601, `Method not found: ${m.method}`); return; }
-  try { const r = await h(m.params || {}); if (m.id != null) result(m.id, r); } catch (e) { if (m.id != null) error(m.id, e.code || -32603, e.message); }
+  try { const r = await h(m.params || {}); if (m.id != null) result(m.id, r); } catch (e) { if (m.id != null) error(m.id, e.code || -32603, e.message, e.data); }
 });
 rl.on('close', () => process.exit(0));

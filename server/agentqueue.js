@@ -31,6 +31,8 @@ const FILE = () => path.join(CONFIG_DIR, 'queues.json');
 const newId = () => `q-${crypto.randomBytes(6).toString('hex')}`;
 const SENT_KEEP = 500;
 const NO_RESET_NOTICE_MS = 3600 * 1000;
+// Resets this close are one limit: Antigravity reports a duration, so its reset moves by a moment.
+const SAME_RESET_MS = 2 * 60_000;
 
 /** The first line of a message, for notices and titles. */
 export const firstLine = (text) => String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
@@ -71,11 +73,12 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       convs.set(key, { ...c, key, items: c.items.map((i) => (i.status === 'steering' ? { ...i, status: 'queued' } : i)) });
     }
     sent = Array.isArray(data.sent) ? data.sent.slice(-SENT_KEEP) : [];
+    for (const [agent, l] of Object.entries(data.limits || {})) if (AGENT_IDS.includes(agent) && l && l.resetAt > now()) lastLimitHit.set(agent, { resetAt: l.resetAt, limitType: l.limitType || null });
   }
   function save() {
     const conversations = {};
     for (const [k, c] of convs) if (c.items.length || c.hold) conversations[k] = c;
-    try { writeJsonAtomic(where(), { conversations, sent }); } catch (e) { console.error('queues', e.message); }
+    try { writeJsonAtomic(where(), { conversations, sent, limits: Object.fromEntries(lastLimitHit) }); } catch (e) { console.error('queues', e.message); }
   }
 
   // ---- views
@@ -275,7 +278,7 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
     // One notice per agent and reset (holds are per conversation, the limit is the account's).
     if (fresh) {
       const last = lastLimitHit.get(c.agent);
-      const same = last && last.resetAt === limit.resetAt && last.limitType === (limit.type || null);
+      const same = last && Math.abs(last.resetAt - limit.resetAt) <= SAME_RESET_MS && last.limitType === (limit.type || null);
       if (!same) {
         lastLimitHit.set(c.agent, { resetAt: limit.resetAt, limitType: limit.type || null });
         notify('limitHit', noticeOf(c, { first: firstLine(c.items[0].text), title: task && task.title }));
