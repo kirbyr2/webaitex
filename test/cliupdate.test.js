@@ -80,6 +80,7 @@ const count = (s, x) => s.replace(/\n/g, '').split(x).length - 1;
 async function openSection(page) {
   await page.click('.act.settings');
   await page.waitFor(`!!document.querySelector('.settings-cat, ${SECTION}')`);
+  if (await page.eval(`!!document.querySelector('.settings-cat[data-page=agents]')`)) { await page.click('.settings-cat[data-page=agents]'); await page.waitFor(`!!document.querySelector('.settings-cat[data-agent=claude]')`); }
   if (!(await page.eval(`!!document.querySelector('${SECTION}')`))) await page.eval(`document.querySelector('.settings-cat[data-agent=claude]').click()`);
   await page.waitFor(`!!document.querySelector('${SECTION} .cli-version')`);
 }
@@ -176,4 +177,62 @@ test('a phone: no notice about the CLIs, no command and no update button; the ve
   await page.click(`${SECTION} [data-action=reload-cli]`);
   await page.waitFor(`document.querySelector('${SECTION} .cli-version')?.dataset.cliState === 'current'`);
   assert.equal(await page.eval(`document.querySelector('${SECTION}').textContent`), 'CLI versionInstalled 2.1.0');
+});
+
+/** Copies go to window.__copied; the clicks are real. */
+const watchCopies = (page) => page.eval(`(() => { window.__copied = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (x) => { window.__copied.push(x); } } }); })()`);
+
+test('Copy beside the update command: the whole command, "Copied" for a moment, nothing typed into the Terminal', { skip }, async () => {
+  const page = await wb.open('a.md');
+  await watchCopies(page);
+  // Each CLI's own command, long and with sudo too, as it is shown.
+  for (const command of [CMD, 'sudo npm install -g @openai/codex@latest', 'brew upgrade --cask antigravity-cli']) {
+    await page.eval(`(() => { const real = window.__fetch || (window.__fetch = window.fetch); window.fetch = async (u, o) => { const r = await real(u, o); if (!String(u).includes('/api/updates/cli')) return r; const v = await r.json(); v.status = { ...v.status, installed: '2.0.0', running: '2.0.0', latest: '2.1.0', update: true, reload: false, how: { method: 'npm', command: ${q(command)} } }; return new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } }); }; window.dispatchEvent(new Event('focus')); })()`);
+    await openSection(page);
+    await page.eval(`window.dispatchEvent(new Event('focus'))`);
+    await page.waitFor(`document.querySelector('${SECTION} [data-update-command]')?.textContent === ${q(command)}`);
+    const box = await page.eval(`(() => { const c = document.querySelector('${SECTION} .copy-command').getBoundingClientRect(); const b = document.querySelector('${SECTION} [data-action=copy-command]').getBoundingClientRect(); return { right: c.right - b.right, inside: b.top >= c.top && b.bottom <= c.bottom }; })()`);
+    assert.ok(box.right < 20 && box.inside, `at the right end of the command: ${JSON.stringify(box)}`);
+    await page.eval(`window.__copied = []`);
+    await page.click(`${SECTION} [data-action=copy-command]`);
+    await page.waitFor(`document.querySelector('${SECTION} [data-action=copy-command]').textContent === 'Copied'`);
+    assert.deepEqual(await page.eval('window.__copied'), [command]);
+    await page.waitFor(`document.querySelector('${SECTION} [data-action=copy-command]').getAttribute('aria-label') === 'Copy the update command'`, 4000);
+  }
+  if (process.env.SHOTS) fs.writeFileSync(`${process.env.SHOTS}/cli-copy.png`, await page.screenshot());
+  assert.match(await page.eval(`document.querySelector('${SECTION} .row-actions .primary').textContent`), /Update in Terminal/);
+  await page.click('[data-activity=terminal]');
+  await page.waitFor(`!!document.querySelector('.terminal-host .xterm-rows')`);
+  await sleep(1000);
+  assert.doesNotMatch(await screenText(page), /install|upgrade/);
+  assert.deepEqual(page.errors, []);
+});
+
+test('the recovery commands of a setting that can lock you out: each with its Copy, the dialog stays and nothing is saved', { skip }, async () => {
+  const configured = async () => { const { settings } = await wb.get('/api/settings'); return [settings.host, settings.port]; };
+  const before = await configured();
+  assert.ok(before[1], JSON.stringify(before));
+  for (const phone of [false, true]) {
+    const page = await wb.open('a.md', { phone });
+    await watchCopies(page);
+    if (phone) { await page.click('[data-action=open-drawer]'); await page.waitFor(`!!document.querySelector('.m-drawer [aria-label=Settings]')`); await page.eval(`document.querySelector('.m-drawer [aria-label=Settings]').click()`); } else await page.click('.act.settings');
+    await page.waitFor(`!!document.querySelector('.settings-cat[data-page=login]')`);
+    await page.eval(`document.querySelector('.settings-cat[data-page=login]').click()`);
+    await page.waitFor(`!!document.querySelector('.listen-address input')`);
+    // (The panel slides in on a phone, and the settings may still be loading: until both values are taken.)
+    await page.waitFor(`(() => { const [h, p] = document.querySelectorAll('.listen-address input'); const save = [...document.querySelectorAll('.listen-address button')].find((b) => /Save/.test(b.textContent)); if (h.value === '::1' && p.value === '9555' && !save.disabled) { save.click(); return true; } const set = (el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }; set(h, '::1'); set(p, '9555'); return false; })()`);
+    await page.waitFor(`document.querySelectorAll('.modal [data-undo-command]').length === 2`);
+    const shown = await page.eval(`[...document.querySelectorAll('.modal [data-undo-command] code')].map((e) => e.textContent)`);
+    assert.match(shown[0], /^webaitex config set host \S+$/);
+    assert.match(shown[1], /^webaitex config set port \d+$/);
+    for (const i of [1, 2]) await page.eval(`document.querySelectorAll('.modal [data-undo-command] [data-action=copy-command]')[${i - 1}].click()`);
+    await sleep(150);
+    assert.deepEqual(await page.eval('window.__copied'), shown);
+    if (process.env.SHOTS) fs.writeFileSync(`${process.env.SHOTS}/recovery-copy${phone ? '-phone' : ''}.png`, await page.screenshot());
+    assert.equal(await page.eval(`document.querySelectorAll('.modal [data-undo-command]').length`), 2, 'the dialog stays');
+    assert.deepEqual(await configured(), before, 'nothing saved');
+    await page.key('Escape', 'Escape', 27);
+    await page.waitFor(`!document.querySelector('.modal')`);
+    assert.deepEqual(await configured(), before);
+  }
 });

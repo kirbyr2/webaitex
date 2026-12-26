@@ -8,6 +8,7 @@ import { t } from '../i18n.js';
 import { setState, useStore, getState } from '../store.js';
 import { errorToast } from '../actions.js';
 import { openSettingsAt } from '../opensettings.js';
+import { CopyCommand } from './CopyHelp.jsx';
 import { IconRefresh, IconTerminal } from './icons.jsx';
 
 const lang = () => (getState().settings && getState().settings.language) || 'en';
@@ -103,7 +104,7 @@ export function CliVersion({ agent }) {
       )}
       {update && (
         <div class="cli-update">
-          <code class="cli-command" data-update-command>{st.how.command}</code>
+          <CopyCommand command={st.how.command} label={t('Copy the update command')} code={{ 'data-update-command': '' }} />
           {!st.how.method && <p class="muted small" data-update-unrecognized>{t('Installation method not recognized; adjust the command to how you installed it.')}</p>}
           <p class="muted small">{t('The button types this command into the Terminal panel; it runs when you press Enter there.')}</p>
         </div>

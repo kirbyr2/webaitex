@@ -7,8 +7,7 @@ import { t } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
 import { PasskeyChoice } from './Passkeys.jsx';
 import { compareHost } from '../../shared/hostcheck.js';
-import { writeClipboard } from '../clipboard.js';
-import { CopyHelp } from './CopyHelp.jsx';
+import { CopyCommand, CopyHelp } from './CopyHelp.jsx';
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 /** A plausible IPv4 or IPv6 address (the server validates it again). */
@@ -47,16 +46,11 @@ function SshApproval({ onDone, compact = false, blocked = false }) {
   const [request, setRequest] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
-  const timer = useRef();
   async function begin() {
     setBusy(true);
     setError(null);
     setCode('');
     setRequest(null);
-    setCopied(false);
-    setCopyFailed(false);
     try {
       // One Cloudflare lookup per new sign-in request; the server keeps it for the approval and the session.
       const browserIp = await pageOutboundIp();
@@ -65,7 +59,7 @@ function SshApproval({ onDone, compact = false, blocked = false }) {
     catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
-  useEffect(() => { if (!blocked) begin(); return () => clearTimeout(timer.current); }, [blocked]);
+  useEffect(() => { if (!blocked) begin(); }, [blocked]);
   // Follow the request: approved / denied in the terminal, or expired.
   const [state, setLoginState] = useState('pending');
   useEffect(() => {
@@ -84,15 +78,6 @@ function SshApproval({ onDone, compact = false, blocked = false }) {
     return () => { stop = true; clearTimeout(timer2); };
   }, [request && request.requestId]);
   const command = request ? `webaitex login ${request.requestId}` : '';
-  // The shared copy helper; a failure shows the inline help beside the command (the code typed so far stays).
-  async function copy() {
-    const r = await writeClipboard(command);
-    if (!r.ok) { setCopied(false); setCopyFailed(true); return; }
-    setCopyFailed(false);
-    setCopied(true);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), 1500);
-  }
   const submit = async (e) => {
     e.preventDefault();
     if (!request || busy) return;
@@ -105,11 +90,7 @@ function SshApproval({ onDone, compact = false, blocked = false }) {
   return (
     <form class={`ssh-approval ${compact ? 'compact' : ''}`} onSubmit={submit}>
       <p>{t('To sign in, connect to the VPS over SSH and run:')}</p>
-      {request && <div class="cmd login-command">
-        <code>{command}</code>
-        <button type="button" class="btn small copy-btn" onClick={copy}>{t(copied ? 'Copied' : 'Copy')}</button>
-      </div>}
-      {request && copyFailed && <CopyHelp compact />}
+      {request && <CopyCommand command={command} />}
       <p class="muted small">{t('Check the browser details in the terminal. After approval, paste the response code here within 60 seconds.')}</p>
       {state === 'approved' && <div class="login-state ok" role="status">{t('Approved in the terminal. Enter the response code it printed.')}</div>}
       {state === 'denied' && <div class="login-state bad" role="alert">{t('This sign-in request was denied in the terminal.')} <button type="button" class="linkish" onClick={begin}>{t('New sign-in request')}</button></div>}

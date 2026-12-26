@@ -2147,4 +2147,6 @@ export default {
   "An image could not be uploaded. Retry or remove it before sending.": "有圖片未能上傳。請先重試或移除它，再傳送。",
   "Images are still uploading. You can send once they are done.": "圖片仍在上傳，完成後即可傳送。",
   "The connection was lost.": "連線已中斷。",
+  "Copy the command": "複製指令",
+  "Copy the update command": "複製更新指令",
 };

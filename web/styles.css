@@ -189,8 +189,6 @@
   --c-btn-copy-btn-line: #fff;
   --c-activity-scroll-overflowing-bg: #9aa1ac;
   --c-sidebar-drop-outline-bg: rgba(26,95,240,.07);
-  --c-signin-command-btn-bg: #fff;
-  --c-signin-command-btn-text: #000;
   --c-gesture-tip-btn-bg: #fff;
   --c-gesture-tip-btn-text: #1c2129;
   --c-guest-denied-bg: #b3261e;
@@ -435,8 +433,6 @@
   --c-btn-copy-btn-line: #fff;
   --c-activity-scroll-overflowing-bg: #696e75;
   --c-sidebar-drop-outline-bg: rgba(40, 105, 241, 0.088);
-  --c-signin-command-btn-bg: #fff;
-  --c-signin-command-btn-text: #000;
   --c-gesture-tip-btn-bg: #fff;
   --c-gesture-tip-btn-text: #1c2129;
   --c-guest-denied-bg: #922620;
@@ -560,7 +556,11 @@ code, pre { font-family: var(--mono); }
 
 /* Login */
 .login { display: grid; place-items: center; height: 100%; background: var(--bg-soft); }
-.login-command { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.copy-command { display: flex; align-items: center; gap: 8px; align-self: stretch; background: var(--c-cmd-bg); color: var(--c-cmd-text); padding: 8px 10px; border-radius: 8px; }
+.copy-command code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.copy-command .btn { flex: none; background: var(--c-btn-copy-btn-bg); color: var(--c-btn-copy-btn-text); border-color: var(--c-btn-copy-btn-line); }
+.copy-command .btn.copied { width: auto; padding: 0 6px; font-size: 12px; }
+html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-content: center; }
 .login-card { width: min(420px, 92vw); background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 28px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
 .login-card h1 { margin: 0 0 6px; font-size: 22px; }
 .login { overflow: auto; padding: 16px 0; }
@@ -1410,8 +1410,6 @@ code, pre { font-family: var(--mono); }
 .warn-text { color: var(--c-shield-btn-plan-on-text); margin: 6px 0 0; }
 .agent-defaults { display: grid; grid-template-columns: 1fr; gap: 2px; margin: 6px 0 10px; }
 
-/* Sign-in: the Copy button stays readable on the dark command block. */
-.login-command .btn.copy-btn { background: var(--c-btn-copy-btn-bg); color: var(--c-btn-copy-btn-text); border-color: var(--c-btn-copy-btn-line); }
 /* The composer controls stay on one row and the model label truncates first
    (its basis is 0, so it never forces a line break); only when the buttons
    themselves do not fit does Send move to a second row, aligned right. */
@@ -1531,9 +1529,6 @@ code, pre { font-family: var(--mono); }
 /* Settings → Agents → Defaults: the list belongs to the picker (the sidebar clips anything placed against it). */
 .agent-defaults .model-picker { position: relative; }
 .model-picker-list.up { top: auto; bottom: calc(100% + 4px); }
-.signin-command { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: var(--c-cmd-bg); color: var(--c-cmd-text); padding: 8px 10px; border-radius: 8px; }
-.signin-command code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.signin-command .btn { background: var(--c-signin-command-btn-bg); color: var(--c-signin-command-btn-text); }
 
 /* ===== Context menus, tips ===== */
 .context-menu { z-index: 200; min-width: 200px; }
@@ -2757,7 +2752,6 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .cli-version p { margin: 0; }
 .cli-versions { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .cli-update, .cli-reload { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.cli-command { align-self: stretch; padding: 6px 10px; border-radius: 6px; background: var(--bg-sunken); border: 1px solid var(--border-strong); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; user-select: text; }
 .cli-version-link { margin-left: auto; font-weight: normal; font-size: 12px; }
 html.phone .cli-reload .btn { min-height: 44px; padding: 0 16px; }
 .model-list-stale { padding: 6px 10px; }

@@ -7,9 +7,10 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { startAuthentication, startRegistration, browserSupportsWebAuthn } from '@simplewebauthn/browser';
 import { api } from '../api.js';
 import { t, uiLocale } from '../i18n.js';
-import { errorToast, toast, confirmDialog, promptText, copyText } from '../actions.js';
+import { errorToast, toast, confirmDialog, promptText } from '../actions.js';
 import { pageOutboundIp } from './Chrome.jsx';
 import { confirmRisky, cliValue } from './risky.jsx';
+import { CopyCommand } from './CopyHelp.jsx';
 import { desktop } from '../desktop.js';
 import { setState, useStore } from '../store.js';
 
@@ -332,7 +333,7 @@ function Authorize({ view, onAuthorized }) {
       {req && (
         <form class="ssh-approval compact" onSubmit={submit}>
           <p class="small">{t('On the server, run:')}</p>
-          <div class="cmd login-command"><code>{command}</code><button type="button" class="btn small copy-btn" onClick={() => copyText(command)}>{t('Copy')}</button></div>
+          <CopyCommand command={command} />
           {state === 'approved' && <div class="login-state ok" role="status">{t('Approved in the terminal. Enter the response code it printed.')}</div>}
           {state === 'denied' && <div class="login-state bad" role="alert">{t('The request was denied in the terminal.')}</div>}
           {(state === 'expired' || state === 'unknown') && <div class="login-state bad" role="alert">{t('This request expired.')}</div>}

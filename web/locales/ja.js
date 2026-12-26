@@ -2147,4 +2147,6 @@ export default {
   "An image could not be uploaded. Retry or remove it before sending.": "アップロードできなかった画像があります。送信前に再試行するか削除してください。",
   "Images are still uploading. You can send once they are done.": "画像をアップロード中です。完了すると送信できます。",
   "The connection was lost.": "接続が切れました。",
+  "Copy the command": "コマンドをコピー",
+  "Copy the update command": "更新コマンドをコピー",
 };

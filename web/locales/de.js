@@ -2147,4 +2147,6 @@ export default {
   "An image could not be uploaded. Retry or remove it before sending.": "Ein Bild konnte nicht hochgeladen werden. Versuche es erneut oder entferne es vor dem Senden.",
   "Images are still uploading. You can send once they are done.": "Bilder werden noch hochgeladen. Danach kannst du senden.",
   "The connection was lost.": "Die Verbindung wurde unterbrochen.",
+  "Copy the command": "Befehl kopieren",
+  "Copy the update command": "Update-Befehl kopieren",
 };

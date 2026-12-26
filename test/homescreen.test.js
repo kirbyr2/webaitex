@@ -78,8 +78,8 @@ async function device({ ua = UA.safari, phone = true, init = '' } = {}) {
   return page;
 }
 async function signIn(page) {
-  await page.waitFor(`!!document.querySelector('.login-command code')`);
-  const id = (await page.eval(`document.querySelector('.login-command code').textContent`)).split(' ').pop();
+  await page.waitFor(`!!document.querySelector('.copy-command code')`);
+  const id = (await page.eval(`document.querySelector('.copy-command code').textContent`)).split(' ').pop();
   const r = spawnSync(process.execPath, [CLI, 'login', id], { input: 'y\n', env: { ...process.env, WEBAITEX_CONFIG_DIR: tmp }, encoding: 'utf8' });
   const code = r.stdout.trim();
   assert.match(code, /^[A-Za-z0-9]{10}$/, r.stderr);

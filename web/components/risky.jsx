@@ -3,6 +3,7 @@
 // over SSH with `webaitex config set`.
 import { t } from '../i18n.js';
 import { confirmDialog } from '../actions.js';
+import { CopyCommand } from './CopyHelp.jsx';
 
 /**
  * Before saving a setting that can make WebAiTeX unreachable or sign you out:
@@ -13,7 +14,7 @@ export function confirmRisky({ title, what, undo, restart = false }) {
     <div class="listen-confirm risky-confirm">
       <p>{what}</p>
       <p class="warn-text">{restart ? t('If you cannot reach WebAiTeX afterwards, run this over SSH, then restart WebAiTeX:') : t('If you cannot reach WebAiTeX afterwards, run this over SSH:')}</p>
-      {undo.map((c) => <code key={c} class="cmd undo-command">{c}</code>)}
+      {undo.map((c) => <CopyCommand key={c} command={c} label={t('Copy the command')} data-undo-command />)}
     </div>
   ), { okLabel: t('Save') });
 }

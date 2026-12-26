@@ -2146,4 +2146,6 @@ export default {
   "An image could not be uploaded. Retry or remove it before sending.": "Одно изображение не загрузилось. Повторите или удалите его перед отправкой.",
   "Images are still uploading. You can send once they are done.": "Изображения ещё загружаются. Отправить можно, когда они загрузятся.",
   "The connection was lost.": "Соединение потеряно.",
+  "Copy the command": "Копировать команду",
+  "Copy the update command": "Копировать команду обновления",
 };

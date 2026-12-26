@@ -4,10 +4,11 @@
 // them again); in Chrome on an HTTP page they end with how to enable one-click
 // copying for this origin. No dialog opens and the page stays where it is.
 // `text`: shown as a selectable copy when the full text is not visible.
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { isMac } from '../prefs.js';
-import { chromeHttpHelp } from '../clipboard.js';
+import { chromeHttpHelp, writeClipboard } from '../clipboard.js';
+import { IconCopy } from './icons.jsx';
 
 const IconCircleAlert = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -52,5 +53,35 @@ export function CopyHelp({ text = null, compact = false }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A shell command in its box with a Copy button at the right end: the whole
+ * command is copied, nothing is run, and "Copied" shows for a moment. label:
+ * an icon button of that name (Settings and its dialogs), else "Copy" (the
+ * sign-in page). code: more attributes of the <code>.
+ */
+export function CopyCommand({ command, label = null, code = {}, ...rest }) {
+  const [state, setState] = useState(null); // 'copied' | 'failed'
+  const timer = useRef(null);
+  useEffect(() => { setState(null); return () => clearTimeout(timer.current); }, [command]);
+  const copy = async () => {
+    const r = await writeClipboard(command);
+    clearTimeout(timer.current);
+    setState(r.ok ? 'copied' : 'failed');
+    if (r.ok) timer.current = setTimeout(() => setState(null), 1500);
+  };
+  const copied = state === 'copied';
+  return (
+    <>
+      <div class="copy-command" {...rest}>
+        <code {...code}>{command}</code>
+        {label && !copied
+          ? <button type="button" class="btn icon tiny" data-action="copy-command" title={label} aria-label={label} onClick={copy}><IconCopy size={13} /></button>
+          : <button type="button" class={`btn ${label ? 'tiny copied' : 'small'}`} data-action="copy-command" aria-live="polite" onClick={copy}>{t(copied ? 'Copied' : 'Copy')}</button>}
+      </div>
+      {state === 'failed' && <CopyHelp compact />}
+    </>
   );
 }

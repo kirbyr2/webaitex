@@ -12,7 +12,8 @@ import { deviceDark, onDeviceSchemeChange } from '../colorscheme.js';
 import { BrowserNotificationSwitch } from './Notifications.jsx';
 import { shareUrl } from './ShareDialog.jsx';
 import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode, resetRepoState } from '../actions.js';
-import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconAntigravity, IconClaudeCode, IconTerminal, IconCopy } from './icons.jsx';
+import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconAntigravity, IconClaudeCode, IconTerminal } from './icons.jsx';
+import { CopyCommand } from './CopyHelp.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
 import { useSettingScope, ScopeProvider, ScopeBar, Mark, GlobalOnly, useScope, leaveRepoMode } from './SettingScope.jsx';
 import { READER_DEFAULTS, EDITOR_DEFAULTS } from '../prefs.js';
@@ -614,9 +615,7 @@ function SignIn({ agent }) {
         <h4>{t('Installation')}</h4>
         <div class="agent-status"><span class="status-pill rejected">{t('Not installed')}</span></div>
         <p class="muted small">{t('The {a} CLI is not installed on this server. Install it with the official installer in the Terminal panel, then sign in.', { a: AGENT_NAME[agent] })}</p>
-        <div class="signin-command"><code>{st.installCommand}</code>
-          <button class="btn icon tiny" title={t('Copy the install command')} aria-label={t('Copy the install command')} onClick={() => copyText(st.installCommand)}><IconCopy size={13} /></button>
-        </div>
+        <CopyCommand command={st.installCommand} label={t('Copy the install command')} />
         <p class="muted small">{t('The button types this command into the Terminal panel; it runs when you press Enter there.')}</p>
         <div class="row-actions">
           <button class="btn small primary" data-action="install-cli" onClick={() => setState({ activity: 'terminal', terminalCommand: { text: st.installCommand, run: false, at: Date.now() } })}><IconTerminal size={13} /> {t('Type in the Terminal')}</button>
@@ -633,9 +632,7 @@ function SignIn({ agent }) {
         {st.detail && <span class="muted small">{st.detail}</span>}
       </div>
       {!st.signedIn && <p class="muted small">{t('Sign in on the VPS with the command below. It opens in the Terminal panel; follow its instructions, then check again.')}</p>}
-      <div class="signin-command"><code>{st.signInCommand}</code>
-        <button class="btn icon tiny" title={t('Copy the sign-in command')} aria-label={t('Copy the sign-in command')} onClick={() => copyText(st.signInCommand)}><IconCopy size={13} /></button>
-      </div>
+      <CopyCommand command={st.signInCommand} label={t('Copy the sign-in command')} />
       <div class="row-actions">
         <button class={`btn small ${st.signedIn ? '' : 'primary'}`} onClick={() => setState({ activity: 'terminal', terminalCommand: { text: st.signInCommand, at: Date.now() } })}>
           <IconTerminal size={13} /> {st.signedIn ? t('Sign in again in the Terminal') : t('Sign in in the Terminal')}
