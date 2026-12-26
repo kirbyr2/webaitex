@@ -10,7 +10,7 @@ const later = Date.now() + 3600 * 1000;
 test('each state: Send, Queue (a reply running or a queue), Send at (a usage-limit hold)', () => {
   assert.deepEqual(sendButtonState(null), { kind: 'send', label: 'Send', tip: 'send', iconTip: 'Send to ', btw: false });
   assert.equal(sendButtonState({ running: false, queue: [] }, { count: 2 }).label, 'Send (2)');
-  // Images on their way, or one that failed (update38): not to be sent now.
+  // An image that failed, or a rewritten message's on their way: not to be sent now (others are waited for in the queue, update39).
   const up = sendButtonState({ running: true, queue: [] }, { uploads: 'uploading' });
   assert.deepEqual([up.label, up.blocked], ['Uploading', true]);
   const failed = sendButtonState(null, { uploads: 'failed' });
@@ -39,12 +39,12 @@ test('each state: Send, Queue (a reply running or a queue), Send at (a usage-lim
 });
 
 test('the label agrees with sendDraft\'s queue decision, which uses the same function', () => {
-  for (const chat of [null, {}, { running: true }, { queue: [{}] }, { hold: { phase: 'waiting', until: later } }, { hold: { phase: 'waiting', paused: true, until: later } }, { running: false, queue: [] }]) {
+  for (const chat of [null, {}, { running: true }, { rewriting: true }, { queue: [{}] }, { hold: { phase: 'waiting', until: later } }, { hold: { phase: 'waiting', paused: true, until: later } }, { running: false, queue: [] }]) {
     assert.equal(sendButtonState(chat).kind !== 'send', sendQueues(chat), JSON.stringify(chat));
   }
   const actions = fs.readFileSync(new URL('../web/actions.js', import.meta.url), 'utf8');
   const send = actions.slice(actions.indexOf('export async function sendDraft'));
-  assert.match(send.slice(0, send.indexOf('\n}\n')), /if \(sendQueues\(cur\)\) \{/, 'sendDraft queues exactly when sendQueues says so');
+  assert.match(send.slice(0, send.indexOf('\n}\n')), /const queues = needs\.length > 0 \|\| sendQueues\(getState\(\)\.chats\[key\]\);/, 'sendDraft queues exactly when sendQueues says so, or images are on their way');
   for (const f of ['web/components/AgentPanel.jsx']) { // a Note has no Send of its own (0.4.0 §8)
     assert.match(fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /sendButtonState\(/, f);
   }

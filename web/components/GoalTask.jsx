@@ -15,7 +15,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { useStore, getState, setState } from '../store.js';
 import { t, uiLocale } from '../i18n.js';
 import {
-  chatKey, currentConversation, goalAction, setGoalMessage, refreshGoal, promptText, confirmDialog, taskOf, taskActiveMs, updateTask, dismissTaskNotice, openTaskSettings,
+  chatKey, shownConversation, goalAction, setGoalMessage, refreshGoal, promptText, confirmDialog, taskOf, taskActiveMs, updateTask, dismissTaskNotice, openTaskSettings,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { openNotificationSettings } from './Notifications.jsx';
@@ -112,7 +112,7 @@ function goalItems(agent, sessionId) {
   } else {
     // Claude Code: /goal <condition>, /goal and /goal clear, on an idle conversation.
     items.push({ label: goal && !finished ? t('Replace goal…') : t('Set goal…'), action: 'goal-set', disabled: off || running, title: none || busy, onClick: async () => { const c = await ask(t('Goal: completion condition'), goal && !finished ? goal.condition : ''); if (c) setGoalMessage(agent, c); } });
-    items.push({ label: t('Show status (/goal)'), action: 'goal-status', disabled: off || running || !sessionId, title: none || busy, onClick: () => goalAction(agent, 'get') });
+    items.push({ label: t('Show status (/goal)'), action: 'goal-status', disabled: off || running || !startedId(sessionId), title: none || busy, onClick: () => goalAction(agent, 'get') });
     if (!finished) items.push({ label: t('Clear goal'), action: 'goal-clear', danger: true, disabled: off || running, title: none || busy, onClick: () => goalAction(agent, 'clear') });
   }
   return items;
@@ -120,11 +120,12 @@ function goalItems(agent, sessionId) {
 
 /** Open the Goal menu at a point (the Send dropdown's Goal entry, the floating indicator). */
 export function openGoalMenu(at, agent) {
-  const sessionId = currentConversation(agent);
+  const conversation = shownConversation(agent);
+  const sessionId = startedId(conversation);
   // Read the native record afresh (not for Claude Code while it runs: its stream keeps the state).
-  const chat = getState().chats[chatKey(agent, sessionId)] || {};
+  const chat = getState().chats[chatKey(agent, conversation)] || {};
   if (sessionId && (agent === 'codex' || !chat.running)) refreshGoal(agent, sessionId);
-  openContextMenu(at, () => goalItems(agent, currentConversation(agent)), { label: t('Goal'), className: 'goal-menu' });
+  openContextMenu(at, () => goalItems(agent, shownConversation(agent)), { label: t('Goal'), className: 'goal-menu' });
 }
 
 /**

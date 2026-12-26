@@ -2,7 +2,7 @@
 // live server events, drafts and agent conversations.
 import { texPaperBuilt, texFilesChanged } from './texdisplay.js';
 import { writeClipboard } from './clipboard.js';
-import { newDraftWithText, newBlankDraft, releaseDraft, restoreDraftTab, takeOutDraft, focusInput } from './drafts.js';
+import { newDraftWithText, newBlankDraft, releaseDraft, restoreDraftTab, takeOutDraft, discardDraft, focusInput } from './drafts.js';
 import { filesChanged, everythingChanged, releaseClosedTabs } from './doccache.js';
 import { filesChanged as historyFilesChanged, historyMessage, historyLost, tabSourceFile } from './edithistory.js';
 import { clearDirectoryCache } from './repository-browser/core.js';
@@ -16,6 +16,7 @@ import { buildFailed, buildSucceeded, forgetBuildPanel } from './buildpanel.js';
 import { resetStateText } from './repostate.js';
 import { t, withLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
+import { newConversationId, isNewConversation, startedId } from '../shared/convid.js';
 import { replyLabel } from './replylabel.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { readerDefaults, newViewPrefs, newTabView, KEY_SET } from './prefs.js';
@@ -23,7 +24,7 @@ import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
 import { sendQueues, sendButtonState, holdLineState, btwAvailable, uploadBlockText } from './sendstate.js';
-import { addImages, draftUploads, uploadBlock, imageMimeOf } from './imageuploads.js';
+import { addImages, draftUploads, uploadBlock, imageMimeOf, joinUploads, cancelUpload, leaveUploads, imagesIn } from './imageuploads.js';
 import { pictureSrc, namesFromHistory } from './pictures.jsx';
 import { agentName } from './agentnames.js';
 import { MAX_CONV_TABS } from './convtabs.js';
@@ -32,7 +33,7 @@ import { turnPart, joinTurn, withSnapshot } from '../shared/liveturn.js';
 export { sendQueues, sendButtonState, holdLineState, btwAvailable };
 
 let uid = 0;
-export const newId = (p = 'id') => `${p}${Date.now().toString(36)}${(uid++).toString(36)}`;
+export const newId = (p = 'id') => `${p}${Date.now().toString(36)}${(uid++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 // ---------------------------------------------------------------------------
 // Toasts and dialogs.
@@ -143,7 +144,7 @@ export async function retryInUse(key, tab = activeTab()) {
   if (!v || v.busy) return;
   const agent = key.slice(0, key.indexOf(':'));
   if (v.queued) await retryQueued(agent, key, v.queued);
-  for (const draftId of v.drafts) if (chatKey(agent, currentConversation(agent, tab)) !== key || !(await sendDraft({ agent, tab, draftId }))) return;
+  for (const draftId of v.drafts) if (chatKey(agent, shownConversation(agent)) !== key || !(await sendDraft({ agent, tab, draftId }))) return;
   if (!v.queued && !v.drafts.length && v.again) { updateIn('chats', key, (c) => ({ ...(c || {}), inUse: null })); v.again(); }
 }
 /**
@@ -527,6 +528,7 @@ export function restoredTabs(ws) {
 export async function openRepo(repo) {
   const previous = getState().repo;
   if (previous && previous.path !== repo) dismissPopupsOf(previous.path);
+  if (previous) leaveUploads(previous);
   flushWorkspaceSave();
   try {
     const r = await api.post('/api/repo/open', { repo });
@@ -572,6 +574,7 @@ export async function openRepo(repo) {
 
 export function closeRepo() {
   dismissPopupsOf(getState().repo && getState().repo.path);
+  if (getState().repo) leaveUploads(getState().repo);
   flushWorkspaceSave();
   setState({ missingFile: null, missingFileNote: null, docHidden: false });
   setUrlRepo(null);
@@ -598,7 +601,7 @@ const FOLDER_KEYS = ['draftStore'];
 // with another page's tabs (no tab shown after a reload).
 const TAB_KEYS = ['tabs', 'activeTabId', 'docSplit'];
 // This page, in its saves: the server's 'drafts' event names the page that saved.
-const PAGE_ID = uuid();
+export const PAGE_ID = uuid();
 /** The changed keys, with all of TAB_KEYS when one of them changed. */
 export function keysToSave(changed) {
   return changed.some((k) => TAB_KEYS.includes(k)) ? [...new Set([...changed, ...TAB_KEYS])] : changed;
@@ -839,7 +842,7 @@ export function toolActionDone(id) {
 // (conversations.tools[agent][sessionId | 'new'], saved with the workspace).
 // Independent of the document tabs' tools; the gesture bindings stay one set.
 const CHAT_TOOLS = ['normal', 'text', 'rect'];
-const chatToolSlot = (sessionId) => sessionId || 'new';
+const chatToolSlot = (sessionId) => startedId(sessionId) || 'new';
 /** The chat tool of a conversation tab: { tool, pinnedTool } (Pointer, pinned, by default). */
 export function chatTool(s, agent, sessionId) {
   const x = ((((s.conversations || {}).tools || {})[agent]) || {})[chatToolSlot(sessionId)] || {};
@@ -1465,13 +1468,13 @@ export function handleLive(msg) {
       break;
     case 'task-start':
       // Also a task the agent started by itself (a goal it continues).
-      if (msg.sessionId && !(msg.task && taskChats.has(msg.task.id))) markRunning(msg, { started: true });
+      if (msg.sessionId && !placeOf(msg.agent, msg.task)) markRunning(msg, { started: true });
       break;
     case 'task-state':
       onTaskState(msg.task, msg);
       break;
     case 'queue':
-      if (msg.conv) applyQueue(msg.conv);
+      if (msg.conv) applyQueue(msg.conv, msg);
       break;
     case 'queue-sent':
       applyQueueSent(msg);
@@ -1495,6 +1498,7 @@ export function handleLive(msg) {
       setState({ settings: withLanguage(msg.settings), ...(msg.root ? { serverRoot: msg.root } : {}) });
       break;
     case 'subscribed':
+      settleNames(msg);
       syncTasks(msg.running || [], msg.ended || []);
       // The requests that wait now: this page may have missed one, or its answer.
       setState((st) => ({ chats: withApprovals(st.chats, msg.running || []) }));
@@ -1784,20 +1788,21 @@ export function clearDraft(draftId = activeDraftId()) {
 // ---------------------------------------------------------------------------
 // Agent conversations.
 
+// A conversation on this page is its id with the agent; new-… for a new one
+// from its first message until it has an id (shared/convid.js); null for the
+// blank new one, which only a first message turns into a conversation.
+
 export const chatKey = (agent, sessionId) => `${agent}:${sessionId || 'new'}`;
 
 // The selected conversation of each agent belongs to the repository: switching
 // document tabs keeps it shown, and the next message goes to it.
 export const CONV_KEY = 'repo';
 /** The conversation state a Send to agent goes to (sendDraft's), or null. */
-export function sendChat(s, agent) {
-  const c = (s.conversations || {})[CONV_KEY] || {};
-  return (s.chats || {})[chatKey(agent, c[agent] || null)] || null;
-}
-export function currentConversation(agent, _tab) {
-  const c = (getState().conversations || {})[CONV_KEY] || {};
-  return c[agent] || null;
-}
+export const sendChat = (s, agent) => (s.chats || {})[chatKey(agent, shownConversation(agent, s))] || null;
+/** The conversation an agent's panel shows: its id, new-… or null. */
+export const shownConversation = (agent, s = getState()) => ((s.conversations || {})[CONV_KEY] || {})[agent] || null;
+/** Its id with the agent, or null while it has none. */
+export const currentConversation = (agent) => startedId(shownConversation(agent));
 
 /**
  * The saved selection of each agent's conversation ({ repo: { agent:
@@ -1820,6 +1825,12 @@ function savedConversations(c) {
 export { MAX_CONV_TABS };
 /** The open conversation tabs of an agent. */
 export const convTabs = (s, agent) => (((s.conversations || {}).tabs || {})[agent]) || [];
+/** A new conversation something is still to come of: it runs, starts, or messages wait in it. (Else its first message came to nothing.) */
+export const underWay = (c) => !!(c && (c.running || c.starting || c.hold || (c.queue || []).length));
+/** New conversations that wait for their images or start right now and have no tab of their own here (sent from another page). */
+const startingHere = (s, agent) => Object.entries(s.chats || {})
+  .filter(([k, c]) => k.startsWith(`${agent}:new-`) && underWay(c))
+  .map(([k]) => k.slice(agent.length + 1)).filter((id) => !convTabs(s, agent).includes(id));
 /** conversations with `id` selected for `agent` and its tab open (added at the end). */
 function withConversation(conversations, agent, id) {
   const c = conversations || {};
@@ -1832,14 +1843,19 @@ export function closeConversationTab(agent, id) {
   const s = getState();
   const list = convTabs(s, agent);
   const i = list.indexOf(id);
-  if (i < 0) return;
+  if (i < 0 || (isNewConversation(id) && underWay(s.chats[chatKey(agent, id)]))) return; // (a new one stays until it has an id: nothing else leads to it)
   const rest = list.filter((x) => x !== id);
-  const shown = ((s.conversations || {})[CONV_KEY] || {})[agent] || null;
+  const shown = shownConversation(agent, s);
   // The tab and, when it was shown, the selection change together (the store keeps the shown one's tab open).
   const next = shown === id ? rest[Math.min(i, rest.length - 1)] || null : shown;
   setState((st) => {
     const c = st.conversations || {};
-    return { conversations: { ...c, [CONV_KEY]: { ...(c[CONV_KEY] || {}), [agent]: next }, tabs: { ...(c.tabs || {}), [agent]: rest } } };
+    const conversations = { ...c, [CONV_KEY]: { ...(c[CONV_KEY] || {}), [agent]: next }, tabs: { ...(c.tabs || {}), [agent]: rest } };
+    if (!isNewConversation(id)) return { conversations };
+    // One that never got an id is gone with its tab.
+    const { [chatKey(agent, id)]: _chat, ...chats } = st.chats;
+    const { [chatKey(agent, id)]: _own, ...agentSettings } = st.agentSettings;
+    return { conversations, chats, agentSettings };
   });
   if (shown === id) {
     if (next) openHistory(agent, next); else newConversation(agent, null);
@@ -1853,9 +1869,8 @@ export function closeConversationTab(agent, id) {
  * when no tab is open, so the row is never empty). 'new' stands for it.
  */
 export function convTabRow(s, agent) {
-  const ids = convTabs(s, agent);
-  const shown = ((s.conversations || {})[CONV_KEY] || {})[agent] || null;
-  return shown ? ids : [...ids, 'new'];
+  const ids = [...convTabs(s, agent), ...startingHere(s, agent)];
+  return shownConversation(agent, s) ? ids : [...ids, 'new'];
 }
 
 /** The agent whose panel is shown (the conversation tab shortcuts act on it), or null. */
@@ -1866,7 +1881,7 @@ export function stepConversationTab(dir, agent = shownAgent()) {
   if (!agent) return;
   const s = getState();
   const row = convTabRow(s, agent);
-  const shown = ((s.conversations || {})[CONV_KEY] || {})[agent] || null;
+  const shown = shownConversation(agent, s);
   const next = row[cyclicIndex(row.indexOf(shown || 'new'), row.length, dir)];
   if (!next || next === (shown || 'new')) return;
   if (next === 'new') newConversation(agent, null);
@@ -1925,11 +1940,81 @@ export function appendToDraft(agent, tab, text) {
 }
 
 export function selectConversation(agent, _tab, sessionId) {
-  const k = CONV_KEY;
-  void k;
   setState((s) => ({ conversations: withConversation(s.conversations, agent, sessionId) }));
   scheduleWorkspaceSave();
-  if (sessionId) openHistory(agent, sessionId);
+  if (startedId(sessionId)) openHistory(agent, sessionId);
+  // (its notice that a message was not sent has led here)
+  for (const x of getState().toasts || []) if (sessionId && x.unsent === sessionId) dismissToast(x.id);
+}
+
+/**
+ * A conversation gets another name on this page, with its messages, queue,
+ * settings and tab: from null (the blank new one) to new-… when its first
+ * message goes out, then to its id (null: nothing came of it, a blank new one
+ * again). Its tab keeps its place, and it stays shown if it was.
+ */
+function renameConversation(agent, from, to) {
+  const a = chatKey(agent, from);
+  const b = chatKey(agent, to);
+  if (a === b) return;
+  renamed.set(a, b);
+  renamed.delete(b);
+  if (turns.has(a)) { turns.set(b, turns.get(a)); turns.delete(a); }
+  setState((s) => {
+    const { [a]: had, ...chats } = s.chats;
+    const was = had || {};
+    const { [a]: own, ...agentSettings } = s.agentSettings;
+    const there = chats[b];
+    // (Another blank new conversation, a branch for example, stays as it is.)
+    if (to || !there || !(there.messages || []).length) chats[b] = { ...was, ...(there || {}), messages: was.messages || [], ...(startedId(to) ? { loaded: true } : {}) }; // all of it is here: nothing to load
+    if (own && !agentSettings[b]) agentSettings[b] = own;
+    const c = s.conversations || {};
+    const tabs = convTabs(s, agent);
+    const list = to && !tabs.includes(to) ? tabs.map((x) => (x === from ? to : x)) : tabs.filter((x) => x !== from);
+    const next = { ...c, tabs: { ...(c.tabs || {}), [agent]: list } };
+    return { chats, agentSettings, conversations: shownConversation(agent, s) === from ? withConversation(next, agent, to) : next };
+  });
+  scheduleWorkspaceSave();
+}
+const shownIdOf = (key) => key.slice(key.indexOf(':') + 1);
+const renamed = new Map(); // a chat's key → its next one, for what was started under the first
+/** What this page asks of the server for one conversation goes there one after the other, in the order it was done here. */
+const turns = new Map(); // chat key → the last of them
+function inTurn(key, fn) {
+  const run = (turns.get(keyNow(key)) || Promise.resolve()).then(fn);
+  const done = run.catch(() => {});
+  turns.set(keyNow(key), done);
+  done.then(() => { for (const [k, v] of turns) if (v === done) turns.delete(k); });
+  return run;
+}
+export const keyNow = (key) => { let k = key; while (renamed.has(k) && !getState().chats[k]) k = renamed.get(k); return k; };
+/** The blank new conversation's first message goes out (its task's id): what the conversation is called until it has an id. Returns its chat's key. */
+function beginConversation(agent, taskId) {
+  renameConversation(agent, null, newConversationId(taskId));
+  return chatKey(agent, newConversationId(taskId));
+}
+/** Nothing is left of a new conversation (its message was taken back, or never went out): blank again. */
+function endIfBlank(key) {
+  const at = key.indexOf(':');
+  const id = key.slice(at + 1);
+  const c = getState().chats[key] || {};
+  if (!isNewConversation(id) || underWay(c) || (c.messages || []).some((m) => !m.branchedFrom)) return;
+  renameConversation(key.slice(0, at), id, null);
+}
+/** The server's names (its answer to a subscription): new conversations this page still calls by their first name, or that are gone. */
+function settleNames({ named = {}, queues = [], running = [] }) {
+  const s = getState();
+  for (const [from, id] of Object.entries(named)) if (!renamed.has(from)) renamed.set(from, chatKey(from.slice(0, from.indexOf(':')), id));
+  for (const agent of AGENT_IDS) {
+    for (const id of new Set([...convTabs(s, agent), shownConversation(agent, s)].filter(isNewConversation))) {
+      const key = chatKey(agent, id);
+      if (named[key]) {
+        renameConversation(agent, id, named[key]);
+        updateIn('chats', chatKey(agent, named[key]), (c) => ({ ...c, stale: true }));
+      } else if (running.some((x) => x.agent === agent && x.task && x.task.fresh === id)) updateIn('chats', key, (c) => c || {}); // (its turn shows here: placeOf)
+      else if (!queues.some((x) => x.agent === agent && x.fresh === id && (x.items.length || x.hold || x.starting))) endIfBlank(key);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2232,14 +2317,16 @@ async function readHistory(agent, sessionId, key, load, current) {
   }
 }
 
-const taskChats = new Map(); // clientTaskId -> { key, agent, tabKey }
+const taskChats = new Map(); // clientTaskId -> { key, agent }
+/** Where a task's turn shows: the chat it was sent from, or the new conversation it is the first message of; null: not here, or known by its id. */
+const placeOf = (agent, task) => (task && taskChats.get(task.id)) || (task && task.fresh && getState().chats[chatKey(agent, task.fresh)] ? { key: chatKey(agent, task.fresh), agent } : null);
 // Tasks the live connection has reported (update29): a send whose task started needs no retry.
 const startedTasks = new Set();
 const sendOpts = (clientTaskId) => ({ idempotencyKey: clientTaskId, accepted: () => startedTasks.has(clientTaskId) });
 
 /** The chats with exactly these pending requests (running: the server's list for this repository). */
 function withApprovals(chats, running) {
-  const now = new Map(running.map((r) => [chatKey(r.agent, r.sessionId), r.approvals || []]));
+  const now = new Map(running.map((r) => [resolveChatKey(r), r.approvals || []]).filter(([k]) => k));
   const out = { ...chats };
   for (const [k, c] of Object.entries(out)) if (c && (c.approvals || []).length && !now.has(k)) out[k] = { ...c, approvals: [] };
   for (const [k, list] of now) if (list.length || ((out[k] || {}).approvals || []).length) out[k] = { ...(out[k] || {}), approvals: list };
@@ -2248,8 +2335,8 @@ function withApprovals(chats, running) {
 
 /** The server says a conversation's turn runs. turn: what it has shown so far; started: it begins now. */
 function markRunning({ agent, sessionId, task, goal, turn }, { started = false } = {}) {
-  if (!sessionId) return;
-  const key = chatKey(agent, sessionId);
+  const key = resolveChatKey({ agent, sessionId, task });
+  if (!key) return;
   updateIn('chats', key, (c) => {
     const messages = (c && c.messages) || [];
     return {
@@ -2263,19 +2350,9 @@ function markRunning({ agent, sessionId, task, goal, turn }, { started = false }
 function nameConversation(info, agent, sessionId) {
   const real = chatKey(agent, sessionId);
   if (info.key === real) return;
-  setState((s) => {
-    const chats = { ...s.chats };
-    // All of it is here: nothing to load.
-    chats[real] = { ...(chats[info.key] || {}), ...(chats[real] || {}), messages: (chats[info.key] || {}).messages || [], loaded: true };
-    delete chats[info.key];
-    const conv = { ...s.conversations };
-    conv[info.tabKey] = { ...(conv[info.tabKey] || {}), [agent]: sessionId };
-    const agentSettings = { ...s.agentSettings };
-    if (agentSettings[info.key]) { agentSettings[real] = agentSettings[info.key]; delete agentSettings[info.key]; }
-    return { chats, conversations: conv, agentSettings };
-  });
-  info.key = real;
-  scheduleWorkspaceSave();
+  const from = info.key;
+  renameConversation(agent, from.slice(agent.length + 1), sessionId);
+  for (const x of [info, ...taskChats.values()]) if (x.key === from) x.key = real;
 }
 
 /**
@@ -2285,15 +2362,15 @@ function nameConversation(info, agent, sessionId) {
  */
 function syncTasks(running, ended) {
   for (const r of running) {
-    const info = r.task && taskChats.get(r.task.id);
+    const info = placeOf(r.agent, r.task);
     if (info && r.sessionId) nameConversation(info, r.agent, r.sessionId);
     markRunning(r);
   }
-  for (const e of ended) if (e.task && taskChats.has(e.task.id)) onTaskEnd(e);
+  for (const e of ended) if (placeOf(e.agent, e.task)) onTaskEnd(e);
   const now = new Set(running.map((r) => chatKey(r.agent, r.sessionId)));
   for (const [key, c] of Object.entries(getState().chats)) {
     if (!c || !c.running || now.has(key) || (c.messages || []).some((m) => m.pending)) continue;
-    if (running.some((r) => r.task && (taskChats.get(r.task.id) || {}).key === key)) continue; // a new conversation without an id yet
+    if (running.some((r) => (placeOf(r.agent, r.task) || {}).key === key)) continue; // a new conversation without an id yet
     updateIn('chats', key, (cur) => ({ ...cur, running: false, approvals: [], stale: true, messages: (cur.messages || []).map((m) => (m.live ? settled(m) : m)) }));
   }
 }
@@ -2364,9 +2441,10 @@ function liveAssistant(cur) {
   return { msgs, last };
 }
 
+/** The chat an event is about; null: a new conversation of another page, which shows here once it has an id. */
 function resolveChatKey(msg) {
-  if (msg.task && taskChats.has(msg.task.id)) return taskChats.get(msg.task.id).key;
-  return chatKey(msg.agent, msg.sessionId);
+  const place = placeOf(msg.agent, msg.task);
+  return place ? place.key : msg.sessionId ? chatKey(msg.agent, msg.sessionId) : null;
 }
 
 /** An "agent is waiting for you" popup goes away once its request is answered or its turn ends. */
@@ -2377,12 +2455,13 @@ function withdrawWaitPopups(match) {
 
 function onAgentEvent(msg) {
   if (msg.task && msg.task.id) { startedTasks.add(msg.task.id); if (startedTasks.size > 500) startedTasks.delete(startedTasks.values().next().value); }
-  let key = resolveChatKey(msg);
+  const key = resolveChatKey(msg);
   if (msg.type === 'session' && msg.sessionId) {
-    const info = msg.task && taskChats.get(msg.task.id);
+    const info = placeOf(msg.agent, msg.task);
     if (info) nameConversation(info, msg.agent, msg.sessionId);
     return;
   }
+  if (!key) return;
   switch (msg.type) {
     case 'text_delta':
       updateIn('chats', key, (cur) => {
@@ -2525,10 +2604,10 @@ function refreshFolderListing() {
 }
 
 function onTaskEnd(msg) {
-  const info = msg.task && taskChats.get(msg.task.id);
+  const info = placeOf(msg.agent, msg.task);
   if (info && msg.sessionId) nameConversation(info, msg.agent, msg.sessionId);
-  const key = info ? info.key : chatKey(msg.agent, msg.sessionId);
-  updateIn('chats', key, { running: false, approvals: [] });
+  const key = resolveChatKey(msg);
+  if (key) updateIn('chats', key, { running: false, approvals: [] });
   if (msg.sessionId) setTimeout(() => loadChat(msg.agent, msg.sessionId, { silent: true }), 400);
   if (msg.task) taskChats.delete(msg.task.id);
   refreshFolderListing();
@@ -2549,7 +2628,7 @@ export function globalAgentDefaults(agent) {
  * WebAiTeX overrides keeps its own settings.
  */
 export function agentSettingsFor(agent, sessionId) {
-  return conversationSettings(getState().agentSettings, chatKey(agent, sessionId), !sessionId, ((getState().settings || {}).agentDefaults || {})[agent] || {});
+  return conversationSettings(getState().agentSettings, chatKey(agent, sessionId), !startedId(sessionId), ((getState().settings || {}).agentDefaults || {})[agent] || {});
 }
 
 /**
@@ -2563,8 +2642,8 @@ export function setAgentSettings(agent, sessionId, patch) {
   scheduleWorkspaceSave();
   const chat = getState().chats[k] || {};
   const taskId = chat.task && chat.task.id;
-  if (sessionId || taskId) {
-    api.post('/api/agents/settings', { agent, sessionId, taskId, settings: getState().agentSettings[k] })
+  if (startedId(sessionId) || taskId) {
+    api.post('/api/agents/settings', { agent, sessionId: startedId(sessionId), taskId, settings: getState().agentSettings[k] })
       .then((r) => { if (r && r.state) updateIn('chats', k, (c) => ({ ...(c || {}), permState: r.state })); })
       .catch((e) => errorToast(e));
   }
@@ -2647,7 +2726,12 @@ function labelReplies(draftId, to) {
   });
 }
 
-/** Whether images of the draft keep it from being sent now (Enter says why; the Send button shows it). */
+/**
+ * Whether images of the draft keep it from being sent now (Enter says why;
+ * the Send button shows it): one that failed, to be retried or removed first,
+ * or, when the draft rewrites an earlier message, one on its way (that doesn't
+ * go through the queue, where a message waits for its images).
+ */
 export function uploadsBlockSend(did = activeDraftId()) {
   const block = uploadBlock(did);
   if (block) toast(uploadBlockText(block), block === 'failed' ? 'error' : 'info', 5000);
@@ -2658,7 +2742,8 @@ export function uploadsBlockSend(did = activeDraftId()) {
  * Send a whole draft (the selected one by default) to an agent. The server
  * resolves the saved draft and its images, so the workspace is saved first.
  * The draft leaves the strip at once; while a reply is running in the
- * conversation it is queued and delivered when the reply finishes. It is
+ * conversation, or images of it are still uploading, it is queued, and the
+ * server delivers it when the reply finishes and the images are in. It is
  * released once the agent has taken it; a failure puts it back for retry.
  */
 export async function sendDraft({ agent, tab, draftId = null }) {
@@ -2683,74 +2768,88 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   }
   // /btw <question> in the Claude panel: a side question, not a message.
   const v0 = draftView(getState(), did);
-  if (agent === 'claude' && /^\/btw\s+\S/.test(v0.text.trim()) && !v0.notes.length && !v0.images.length) {
+  if (agent === 'claude' && /^\/btw\s+\S/.test(v0.text.trim()) && !v0.notes.length && !v0.images.length && !draftUploads(did).length) {
     const sid = currentConversation(agent, tab);
     if (!sid) { toast(t('/btw asks about a started conversation.'), 'error'); return false; }
     askSideQuestion(agent, sid, v0.text.trim().replace(/^\/btw\s+/, ''), { draftId: did });
     return true;
   }
   // The conversation active at send time.
-  const convKey = CONV_KEY;
-  const sessionId = currentConversation(agent, tab);
-  labelReplies(did, { agent, sessionId });
+  const conversation = shownConversation(agent);
+  let key = chatKey(agent, conversation);
+  labelReplies(did, { agent, sessionId: startedId(conversation) });
+  // The images still on their way take their places in the message.
+  const id = newId('q');
+  const needs = joinUploads(did, { agent, conversation: conversation || newConversationId(id) });
   const preview = draftMessagePreview(did);
-  const key = chatKey(agent, sessionId);
-  const cur = getState().chats[key];
-  const notes = draftView(getState(), did).notes;
+  const { notes } = draftView(getState(), did);
   const item = {
-    id: newId('q'), draftId: did, text: preview.text, images: preview.images, convKey, status: 'queued', at: new Date().toISOString(),
+    id, draftId: did, text: preview.text, images: preview.images, needs, status: needs.length ? 'images' : 'queued', at: new Date().toISOString(),
     paper: tab && tab.type === 'paper' ? tab.root : null,
     locations: notes.map((n) => formatNoteLocation(n)),
   };
+  const here = () => getState().repo?.path === s.repo.path && !!getState().repo?.directoryOnly === !!s.repo.directoryOnly;
+  // A reply running, a queue, a usage-limit hold, or images to wait for: the server's queue takes it (at the end).
+  const queues = needs.length > 0 || sendQueues(getState().chats[key]);
   const pos = takeOutDraft(did);
   setState({ popupNoteId: null, activeNoteId: null, elementSelection: null });
-  // A reply running, a queue, or a usage-limit hold: the server's queue takes it (at the end).
-  if (sendQueues(cur)) {
-    updateIn('chats', key, (c) => ({ ...(c || {}), queue: [...((c && c.queue) || []), item] }));
-    try {
-      await saveWorkspaceAwait();
-      await api.post('/api/agents/queue', {
-        action: 'add', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, taskId: sessionId ? null : runningTaskOf(key),
-        draftId: did, item: { id: item.id, text: item.text, images: item.images, paper: item.paper, locations: item.locations },
-      });
-      setDraftInUse(did, null);
-      // A queued message is one the user sent in this conversation (the context reminder counts it).
-      updateIn('chats', key, (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1 }));
-    } catch (e) {
-      updateIn('chats', key, (c) => ({ ...(c || {}), queue: ((c && c.queue) || []).filter((q) => q.id !== item.id) }));
-      if (getState().repo?.path === s.repo.path) restoreDraftTab(did, pos);
-      errorToast(e);
-      return false;
-    }
-    return true;
+  if (!queues) {
+    const ok = await deliver(agent, key, item);
+    if (!ok && here()) restoreDraftTab(did, pos);
+    return ok;
   }
-  const ok = await deliver(agent, key, item);
-  if (!ok && getState().repo?.path === s.repo.path) restoreDraftTab(did, pos);
-  return ok;
+  if (!conversation) key = beginConversation(agent, item.id);
+  updateIn('chats', key, (c) => ({ ...(c || {}), queue: [...((c && c.queue) || []), { ...item, adding: true }], suggestion: null, typedSince: true }));
+  try {
+    await inTurn(key, async () => {
+      await saveWorkspaceAwait();
+      const now = keyNow(key);
+      await api.post('/api/agents/queue', {
+        action: 'add', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId: currentSessionOfKey(now, agent), fresh: freshOfKey(now, agent) || freshOfKey(key, agent), taskId: runningTaskOf(now), page: PAGE_ID,
+        pendingKey: (getState().chats[now] || {}).pendingKey || null, draftId: did, item: { id: item.id, text: item.text, images: item.images, paper: item.paper, locations: item.locations, needs },
+      });
+    });
+    if (!here()) return true;
+    setDraftInUse(did, null);
+    // A queued message is one the user sent in this conversation (the context reminder counts it).
+    updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1, queue: ((c && c.queue) || []).map((q) => (q.id === item.id ? { ...q, adding: false } : q)) }));
+  } catch (e) {
+    if (here()) {
+      updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), queue: ((c && c.queue) || []).filter((q) => q.id !== item.id) }));
+      restoreDraftTab(did, pos);
+      endIfBlank(keyNow(key));
+    }
+    errorToast(e);
+    return false;
+  }
+  return true;
 }
-
 const formatNoteLocation = (n) => (n.reply ? n.reply.ref : n.source ? `${n.source.file}:${n.source.startLine}` : `${n.pdfPath}#page=${n.page}`);
 
 /** Start a turn with a saved draft (from the composer or the queue). */
 async function deliver(agent, key, item) {
   const s = getState();
-  const sessionId = key.slice(agent.length + 1) === 'new' ? null : key.slice(agent.length + 1);
   const clientTaskId = newId('task');
-  const settings = agentSettingsFor(agent, sessionId);
+  if (key === chatKey(agent, null)) key = beginConversation(agent, clientTaskId);
+  const sessionId = currentSessionOfKey(key, agent);
+  const fresh = freshOfKey(key, agent);
+  const settings = agentSettingsFor(agent, sessionId || fresh);
   const userMsg = { id: newId('u'), role: 'user', text: item.text || '', images: item.images || [], pending: true, at: new Date().toISOString() };
   updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), userMsg], running: true, suggestion: null, typedSince: true }));
   if ((getState().suggestions || {})[key] && !getState().suggestions[key].handled) { setState((st) => ({ suggestions: { ...st.suggestions, [key]: { ...st.suggestions[key], handled: true } } })); scheduleWorkspaceSave(); }
   // Kept here too: a quick turn can end (and drop it from taskChats) before the request returns.
-  const info = { key, agent, tabKey: item.convKey };
+  const info = { key, agent };
   taskChats.set(clientTaskId, info);
   try {
-    await saveWorkspaceAwait();
-    const pendingKey = !sessionId ? ((getState().chats[key] || {}).pendingKey || null) : null;
-    const r = item.goalObjective
-      ? await api.post('/api/agents/goal', { agent, action: 'set', objective: item.goalObjective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, paper: item.paper, settings, clientTaskId }, sendOpts(clientTaskId))
-      : await api.post('/api/agents/send', {
-        agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, pendingKey, paper: item.paper, draftId: item.draftId, settings, clientTaskId,
-      }, sendOpts(clientTaskId));
+    const r = await inTurn(key, async () => {
+      await saveWorkspaceAwait();
+      const pendingKey = !sessionId ? ((getState().chats[key] || {}).pendingKey || null) : null;
+      return item.goalObjective
+        ? api.post('/api/agents/goal', { agent, action: 'set', objective: item.goalObjective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, fresh, paper: item.paper, settings, clientTaskId }, sendOpts(clientTaskId))
+        : api.post('/api/agents/send', {
+          agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, fresh, pendingKey, paper: item.paper, draftId: item.draftId, settings, clientTaskId,
+        }, sendOpts(clientTaskId));
+    });
     // The agent took the message: the draft and its attachments are released.
     if (item.draftId) releaseDraft(item.draftId);
     closeInUse(key); // (free again)
@@ -2772,7 +2871,8 @@ async function deliver(agent, key, item) {
   } catch (e) {
     taskChats.delete(clientTaskId);
     if (getState().repo?.path !== s.repo.path || getState().repo?.directoryOnly !== s.repo.directoryOnly) return false;
-    updateIn('chats', key, (c) => ({ ...(c || {}), running: false, messages: ((c && c.messages) || []).filter((m) => m.id !== userMsg.id) }));
+    updateIn('chats', info.key, (c) => ({ ...(c || {}), running: false, messages: ((c && c.messages) || []).filter((m) => m.id !== userMsg.id) }));
+    endIfBlank(info.key);
     if (!refusedInUse(agent, sessionId, e, { draftId: item.draftId, again: () => deliver(agent, key, item) })) { if (item.draftId) setDraftInUse(item.draftId, null); errorToast(e); }
     return false;
   }
@@ -2789,20 +2889,81 @@ function patchQueued(key, id, patch) {
  * already taking (Steer in progress).
  */
 export async function unqueueToDraft(key, id) {
-  const c = getState().chats[key];
-  const item = c && (c.queue || []).find((q) => q.id === id);
-  if (!item || item.status === 'steering') return false;
-  const agent = key.slice(0, key.indexOf(':'));
-  const s = getState();
-  try {
-    await api.post('/api/agents/queue', { action: 'remove', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, key: c.queueKey || key, id });
-  } catch (e) { errorToast(e); return false; }
-  updateIn('chats', key, (cc) => (cc ? { ...cc, queue: (cc.queue || []).filter((q) => q.id !== id) } : cc));
+  const item = await takeFromQueue(key, id);
+  if (!item) return false;
   // A saved draft comes back as it was; the server's own messages (a continuation, a refused message) as text.
   if (item.draftId && storeOf().drafts[item.draftId]) restoreDraftTab(item.draftId, null, { replaceEmpty: true });
   else newDraftWithText(item.text || '');
   focusInput();
   return true;
+}
+/** Remove a queued message: like a closed draft, Reopen closed tab brings it back. */
+export async function removeQueued(key, id) {
+  const item = await takeFromQueue(key, id);
+  if (!item) return false;
+  if (item.draftId && storeOf().drafts[item.draftId]) discardDraft(item.draftId);
+  return true;
+}
+/** Out of the server's queue: the message, or null (it goes to the agent right now, or the server can't be reached). */
+async function takeFromQueue(key, id) {
+  const c = getState().chats[key];
+  const item = c && (c.queue || []).find((q) => q.id === id);
+  if (!item || item.status === 'steering') return null;
+  const agent = key.slice(0, key.indexOf(':'));
+  const s = getState();
+  try {
+    const r = await inTurn(key, () => api.post('/api/agents/queue', { action: 'remove', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, key: queueKeyOf(key), id }));
+    if (!r.item) return null;
+  } catch (e) { errorToast(e); return null; }
+  updateIn('chats', keyNow(key), (cc) => (cc ? { ...cc, queue: (cc.queue || []).filter((q) => q.id !== id) } : cc));
+  endIfBlank(keyNow(key));
+  return item;
+}
+/** What the server calls the queue of a chat. */
+const queueKeyOf = (key) => (getState().chats[keyNow(key)] || {}).queueKey || keyNow(key);
+
+/**
+ * A queued message whose images `ids` could not be uploaded goes out without
+ * them (update39): they leave its draft, and it is sent as soon as its others are in.
+ */
+export async function sendWithoutImages(key, id, ids) {
+  const c = getState().chats[key];
+  const item = c && (c.queue || []).find((q) => q.id === id);
+  if (!item || !storeOf().drafts[item.draftId]) return;
+  for (const x of ids) cancelUpload(x);
+  deleteElements(ids);
+  // Nothing else in it: nothing to send.
+  if (isDraftEmpty(item.draftId)) { await removeQueued(key, id); return; }
+  const preview = draftMessagePreview(item.draftId);
+  await saveWorkspaceAwait().catch(() => {});
+  await queueAction(key.slice(0, key.indexOf(':')), key, 'without', { id, without: ids, text: preview.text, images: preview.images });
+}
+/** A queued message's images that failed or whose page is gone, for its conversation when another one, or something else, is shown. */
+function noticeLostImages(conv, key, before) {
+  for (const i of conv.items) {
+    if (!Object.keys(i.lost || {}).length || before.some((q) => q.id === i.id && Object.keys(q.lost || {}).length)) continue;
+    noticeUnsent({ agent: conv.agent, conversation: conv.sessionId || conv.fresh, repo: getState().repo });
+  }
+}
+/** "A message was not sent": unless its conversation is what the user looks at; Show leads to it, also in another repository. */
+export function noticeUnsent({ agent, conversation, repo }) {
+  const s = getState();
+  const same = s.repo && s.repo.path === repo.path;
+  if (same && s.activity === agent && shownConversation(agent, s) === conversation && (!s.mobile || s.mobileDrawer)) return;
+  if ((s.toasts || []).some((x) => x.unsent === conversation)) return;
+  const id = toast(t('A message to {a} was not sent: an image is missing.', { a: agentName(agent) }), 'error', 30_000, {
+    unsent: conversation,
+    action: {
+      name: 'show-unsent', label: t('Show'), onClick: async () => {
+        dismissToast(id);
+        if (!getState().repo || getState().repo.path !== repo.path) await (repo.directoryOnly ? openDirectoryWorkspace(repo.path, agent) : openRepo(repo.path));
+        const now = getState();
+        setState({ activity: agent, lastAgent: agent, ...(now.mobile ? { mobilePane: 'agent', mobileDrawer: true } : {}) });
+        const called = keyNow(chatKey(agent, conversation)).slice(agent.length + 1); // (it may have got its id meanwhile)
+        if (shownConversation(agent) !== called) selectConversation(agent, null, called);
+      },
+    },
+  });
 }
 
 /** The task id of a new conversation's running first turn (its queue waits for it). */
@@ -2811,14 +2972,16 @@ function runningTaskOf(key) {
   const c = getState().chats[key];
   return (c && c.task && c.task.id) || null;
 }
-const currentSessionOfKey = (key, agent) => { const id = key.slice(agent.length + 1); return id === 'new' ? null : id; };
+/** The conversation a chat's key names: its id, or null while it has none. */
+const currentSessionOfKey = (key, agent) => { const id = key.slice(agent.length + 1); return id === 'new' ? null : startedId(id); };
+/** new-… for a new conversation without an id. */
+const freshOfKey = (key, agent) => { const id = key.slice(agent.length + 1); return isNewConversation(id) ? id : null; };
 
 /** Queue operations on the server's queue of a chat: retry, force (Force send now), options (hold notices). */
 async function queueAction(agent, key, action, extra = {}) {
   const s = getState();
-  const c = s.chats[key] || {};
   try {
-    return await api.post('/api/agents/queue', { action, agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, key: c.queueKey || key, ...extra });
+    return await inTurn(key, () => api.post('/api/agents/queue', { action, agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, key: queueKeyOf(key), ...extra }));
   } catch (e) { errorToast(e); return null; }
 }
 
@@ -2834,17 +2997,17 @@ export function setHoldNotices(agent, key, patch) {
   return queueAction(agent, key, 'options', patch);
 }
 
-/** The chat a server queue belongs to: its conversation, or the new conversation whose first turn it waits for. */
-function queueChatKey(conv) {
-  if (conv.sessionId) return chatKey(conv.agent, conv.sessionId);
-  if (conv.taskId && taskChats.has(conv.taskId)) return taskChats.get(conv.taskId).key;
-  return chatKey(conv.agent, null);
-}
-
-/** The server's queue of a conversation changed (or was sent from): this page shows the same. */
-function applyQueue(conv) {
-  const key = queueChatKey(conv);
-  updateIn('chats', key, (c) => ({ ...(c || {}), queueKey: conv.key, hold: conv.hold || null, queue: conv.items.map((i) => ({ ...i, convKey: CONV_KEY })) }));
+/** The server's queue of a conversation changed (or was sent from): this page shows the same. renamedFrom: its key before it had an id. */
+function applyQueue(conv, { renamedFrom = null } = {}) {
+  if (renamedFrom && getState().chats[renamedFrom]) nameConversation({ key: renamedFrom }, conv.agent, conv.sessionId);
+  const key = chatKey(conv.agent, conv.sessionId || conv.fresh);
+  const before = getState().chats[key];
+  if (!conv.sessionId && !before && !conv.items.length && !conv.hold) return; // (nothing left of it)
+  updateIn('chats', key, (c) => ({ ...(c || {}), queueKey: conv.key, hold: conv.hold || null, starting: !!conv.starting,
+    // (One this page is adding right now stays until the server has it.)
+    queue: [...conv.items, ...((c && c.queue) || []).filter((q) => q.adding && !conv.items.some((i) => i.id === q.id))] }));
+  endIfBlank(key);
+  noticeLostImages(conv, key, (before && before.queue) || []);
 }
 
 const withSent = (messages, sent) => {
@@ -2854,16 +3017,19 @@ const withSent = (messages, sent) => {
 
 /** The server sent a queued message: it shows as the conversation's next message. */
 function applyQueueSent(msg) {
-  const key = msg.sessionId ? chatKey(msg.agent, msg.sessionId) : queueChatKey({ agent: msg.agent, taskId: msg.taskId });
-  if (msg.taskId) taskChats.set(msg.taskId, { key, agent: msg.agent, tabKey: CONV_KEY });
+  const from = msg.fresh ? chatKey(msg.agent, msg.fresh) : null;
+  if (from && msg.sessionId && getState().chats[from]) nameConversation({ key: from }, msg.agent, msg.sessionId);
+  const key = msg.sessionId ? chatKey(msg.agent, msg.sessionId) : from;
+  if (msg.taskId) taskChats.set(msg.taskId, { key, agent: msg.agent });
   const it = msg.item || {};
   updateIn('chats', key, (c) => ({
     ...(c || {}),
     queue: ((c && c.queue) || []).filter((q) => q.id !== it.id),
     // (The turn may have started, with its message, before this.)
     messages: withSent((c && c.messages) || [], { id: newId('u'), role: 'user', text: it.text || '', images: it.images || [], at: new Date().toISOString(), task: msg.taskId || null }),
-    running: true, suggestion: null, typedSince: true,
+    running: true, starting: false, suggestion: null, typedSince: true,
   }));
+  imagesIn((it.images || []).map((x) => x.id));
   if (it.draftId) setTimeout(() => releaseDraft(it.draftId), 0);
 }
 
@@ -2988,7 +3154,8 @@ async function sendRewrite({ agent, tab, did, binding }) {
   const preview = draftMessagePreview(did);
   const clientTaskId = newId('task');
   const pos = takeOutDraft(did);
-  taskChats.set(clientTaskId, { key, agent, tabKey: CONV_KEY });
+  taskChats.set(clientTaskId, { key, agent });
+  updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: true })); // (what is sent meanwhile waits behind it)
   let res;
   try {
     await saveWorkspaceAwait();
@@ -3000,6 +3167,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
     }, sendOpts(clientTaskId));
   } catch (e) {
     taskChats.delete(clientTaskId);
+    updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: false }));
     const stage = (e.data && e.data.stage) || (e.status ? 'rewind' : 'unknown');
     restoreDraftTab(did, pos);
     if (stage === 'send') {
@@ -3017,7 +3185,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
   releaseDraft(did);
   const userMsg = { id: newId('u'), role: 'user', text: preview.text || '', images: preview.images, pending: false, at: new Date().toISOString(), details: res.details };
   truncateChat(key, binding.target.turnId || binding.msgId);
-  updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), userMsg], running: true, suggestion: null }));
+  updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), userMsg], running: true, rewriting: false, suggestion: null }));
   if (res.task) { taskChats.set(res.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
   setState((st) => ({ conversations: withConversation(st.conversations, agent, binding.sessionId) }));
   return true;
@@ -3054,7 +3222,7 @@ export async function retryReply({ agent, sessionId, msgId, settings }) {
   if (!target) { toast(t('This reply cannot be retried: its turn has no native id.'), 'error', 6000); return; }
   const merged = { ...agentSettingsFor(agent, sessionId), ...Object.fromEntries(Object.entries(settings).filter(([, v]) => v)) };
   const clientTaskId = newId('task');
-  taskChats.set(clientTaskId, { key, agent, tabKey: CONV_KEY });
+  taskChats.set(clientTaskId, { key, agent });
   try {
     const r = await api.post('/api/agents/rewind-send', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, target, settings: merged, clientTaskId }, sendOpts(clientTaskId));
     truncateChat(key, userLive.id);
@@ -3135,7 +3303,7 @@ export async function respondApproval(agent, sessionId, requestId, decision, ans
     // Answered elsewhere, or its turn ended.
     if (r && r.ok === false) toast(t('This request is no longer waiting.'));
   } catch (e) { return e.message; }
-  updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), approvals: ((c && c.approvals) || []).filter((a) => a.requestId !== requestId) }));
+  updateIn('chats', keyNow(chatKey(agent, sessionId)), (c) => ({ ...(c || {}), approvals: ((c && c.approvals) || []).filter((a) => a.requestId !== requestId) }));
   return null;
 }
 
@@ -3150,7 +3318,8 @@ export async function stopAgent(agent, sessionId) {
   if ((getState().chats[key] || {}).stopping) return;
   updateIn('chats', key, (c) => ({ ...(c || {}), stopping: true }));
   try {
-    const r = await api.post('/api/agents/stop', { agent, sessionId });
+    // (After the message that is just being sent: before it, there is nothing to stop yet.)
+    const r = await inTurn(key, () => api.post('/api/agents/stop', { agent, sessionId: shownIdOf(keyNow(key)) }));
     const g = r.goal;
     toast(g && g.status === 'paused' && agent === 'codex' ? t('Stopped. The goal is paused; resume it from the Goal menu.')
       : g && g.status === 'active' && agent === 'claude' ? t('Stopped. The goal stays set; your next message continues it.')
@@ -3158,7 +3327,7 @@ export async function stopAgent(agent, sessionId) {
   } catch (e) {
     toast(t('Could not stop {a}: {e}', { a: agentName(agent), e: e.message }), 'error', 10000);
   } finally {
-    updateIn('chats', key, (c) => ({ ...(c || {}), stopping: false }));
+    updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), stopping: false }));
   }
 }
 
@@ -3179,15 +3348,17 @@ export async function refreshGoal(agent, sessionId) {
  */
 export async function goalAction(agent, action, objective = '') {
   const s = getState();
-  const sessionId = currentConversation(agent);
+  const shown = shownConversation(agent);
+  const sessionId = startedId(shown);
   const tab = activeTab();
   try {
     const r = await api.post('/api/agents/goal', {
-      agent, action, objective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, settings: agentSettingsFor(agent, sessionId),
+      agent, action, objective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, fresh: sessionId ? null : shown, settings: agentSettingsFor(agent, shown),
       paper: tab && tab.type === 'paper' ? tab.root : null,
     });
     const sid = r.sessionId || sessionId;
-    if (sid && !sessionId) selectConversation(agent, tab, sid);
+    if (sid && !sessionId && shown) nameConversation({ key: chatKey(agent, shown) }, agent, sid);
+    else if (sid && !sessionId) selectConversation(agent, tab, sid);
     if (sid) updateIn('chats', chatKey(agent, sid), (c) => ({ ...(c || {}), goal: r.goal || null }));
     if (action === 'clear') toast(t('Goal cleared'), 'info');
     return r.goal;
@@ -3196,7 +3367,5 @@ export async function goalAction(agent, action, objective = '') {
 
 /** Claude Code: set or replace the goal with its /goal message (it starts working at once). */
 export async function setGoalMessage(agent, objective) {
-  const sessionId = currentConversation(agent);
-  const key = chatKey(agent, sessionId);
-  return deliver(agent, key, { text: `/goal ${objective}`, goalObjective: objective, convKey: CONV_KEY, paper: (activeTab() || {}).type === 'paper' ? activeTab().root : null });
+  return deliver(agent, chatKey(agent, shownConversation(agent)), { text: `/goal ${objective}`, goalObjective: objective, paper: (activeTab() || {}).type === 'paper' ? activeTab().root : null });
 }

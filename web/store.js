@@ -1,5 +1,5 @@
 // A tiny global store with selector subscriptions for Preact.
-import { useEffect, useReducer, useRef } from 'preact/hooks';
+import { useLayoutEffect, useReducer, useRef } from 'preact/hooks';
 import { conversationsInStep } from './convtabs.js';
 
 let state = {};
@@ -46,7 +46,9 @@ export function useStore(selector = (s) => s) {
   selRef.current = selector;
   const valRef = useRef();
   valRef.current = selector(state);
-  useEffect(() => {
+  // With the component on the page, not a frame later: a change right after it
+  // appears (a message typed and sent at once in a new conversation) shows.
+  useLayoutEffect(() => {
     const check = () => {
       const v = selRef.current(state);
       if (!shallowEqual(v, valRef.current)) { valRef.current = v; force(); }

@@ -3,12 +3,11 @@
 // Note card's editor, at the cursor), else appended to the Prompt. The draft
 // text changes only; nothing is sent. See agentlinks.js for the link format.
 import { getState, setState } from './store.js';
-import { activeDraftId, getDraft, setPromptText, updateNote, scheduleWorkspaceSave, chatKey, CONV_KEY } from './actions.js';
+import { activeDraftId, getDraft, setPromptText, updateNote, scheduleWorkspaceSave, chatKey, shownConversation as conversationOf } from './actions.js';
 import { agentLinks, insertAt, appendText, insertionTarget } from './agentlinks.js';
 
 // The last focused draft field and its selection (memory only: the text itself is saved with the draft).
 let remembered = null;
-const conversationOf = (agent, s = getState()) => ((s.conversations || {})[CONV_KEY] || {})[agent] || null;
 
 function remember(el) {
   if (!(el instanceof HTMLTextAreaElement)) return;

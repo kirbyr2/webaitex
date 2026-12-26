@@ -70,12 +70,15 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
   async function newPage(url, { platform = null, phone = false, init = null, intercept = null, context = null, languages = null, height = 900, width = 1400 } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', ...(context ? { browserContextId: context } : {}) });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    current = null; // (the new one is in front)
     const call = (method, params) => send(method, params, sessionId);
     // Input goes to the front page: a background page gets it only at its (throttled) next frame.
     const toFront = async () => { if (current !== sessionId) { await call('Page.bringToFront'); current = sessionId; } };
     const errors = [];
+    const asked = []; // the kinds of dialogs the page has shown; each is accepted (beforeunload: leave)
     listeners.add((m) => {
       if (m.sessionId !== sessionId) return;
+      if (m.method === 'Page.javascriptDialogOpening') { asked.push(m.params.type); call('Page.handleJavaScriptDialog', { accept: true }).catch(() => {}); }
       if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     });
     await call('Runtime.enable');
@@ -100,6 +103,9 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
     else if (languages) await call('Emulation.setUserAgentOverride', { userAgent: (await send('Browser.getVersion')).userAgent, acceptLanguage: languages.join(',') });
     const page = {
       errors,
+      asked,
+      /** This page in front of the others (behind them it draws no frames). */
+      front: toFront,
       async close() { await send('Target.closeTarget', { targetId }).catch(() => {}); },
       async goto(u) {
         await call('Page.navigate', { url: u });

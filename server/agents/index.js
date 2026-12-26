@@ -1,6 +1,7 @@
 // Agent service: live sessions for Codex, Claude Code and Antigravity, model lists,
 // native history and rounds of edits for the review workflow.
 import { plainLinks } from '../../shared/fileref.js';
+import { isNewConversation, newConversationId } from '../../shared/convid.js';
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -194,9 +195,10 @@ class AgentService extends EventEmitter {
 
   /**
    * Send a turn. `paper` is the paper the task targets: it keeps targeting it
-   * even if the user switches papers while it runs.
+   * even if the user switches papers while it runs. `fresh`: what a new
+   * conversation is called until its agent names it.
    */
-  async send({ agent, repo, sessionId, pendingKey = null, paper, parts, settings, onStart, clientTaskId, inner = false }) {
+  async send({ agent, repo, sessionId, fresh = null, pendingKey = null, paper, parts, settings, onStart, clientTaskId, inner = false }) {
     // A rewind of this conversation in progress: deliveries wait until it settles.
     if (sessionId && !inner && this.locks && this.locks.get(this.key(agent, sessionId))) await this.locks.get(this.key(agent, sessionId));
     // A Claude Code branch that starts with this message.
@@ -207,6 +209,8 @@ class AgentService extends EventEmitter {
     if (entry.session.running) throw new Error('A task is already running in this conversation');
     const firstLine = plainLinks((parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join(' ')).replace(/\s+/g, ' ').trim().slice(0, 80);
     const task = { id: (typeof clientTaskId === 'string' && /^[\w-]{1,64}$/.test(clientTaskId)) ? clientTaskId : crypto.randomBytes(6).toString('hex'), paper: paper || null, startedAt: Date.now(), rounds: null, title: firstLine };
+    // A new conversation's name until it has its id: the page's, else this task's (shared/convid.js).
+    if (!sessionId) task.fresh = isNewConversation(fresh) ? fresh : newConversationId(task.id);
     // The message itself, for sending it again after a usage limit refused it (never broadcast).
     Object.defineProperty(task, 'input', { value: parts, enumerable: false });
     if (onStart) task.rounds = await onStart(task);
@@ -365,7 +369,9 @@ class AgentService extends EventEmitter {
     return e && e.session.hostPath ? e.session.hostPath(p) : p;
   }
 
+  /** A conversation by its id, or a new one without an id by the name its page gave it (new-…, shared/convid.js). */
   find(agent, sessionId) {
+    if (isNewConversation(sessionId)) return [...this.sessions.values()].find((e) => e.agent === agent && e.task && e.task.fresh === sessionId) || null;
     return this.sessions.get(this.key(agent, sessionId)) || [...this.sessions.values()].find((e) => e.agent === agent && e.session.sessionId === sessionId) || null;
   }
 

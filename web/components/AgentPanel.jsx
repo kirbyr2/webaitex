@@ -7,10 +7,10 @@ import { api } from '../api.js';
 import { ContextReminder } from './ContextReminder.jsx';
 import { t, uiLocale } from '../i18n.js';
 import {
-  CONV_KEY, convTabs, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, ensureHistory, chatKey, sendDraft,
+  shownConversation, keyNow, underWay, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, selectConversation, loadChat, ensureHistory, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
-  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, confirmDialog, sendButtonState, holdLineState, openContextPanel,
+  forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, confirmDialog, sendButtonState, holdLineState, openContextPanel,
   chatTool, selectChatTool, pinChatTool, togglePinChatTool, chatToolActionDone,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
@@ -21,7 +21,7 @@ import { renderMarkdown } from '../markdown.js';
 import { ChatHistory } from './ChatHistory.jsx';
 import { DraftStrip } from './DraftStrip.jsx';
 import { closeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
-import { UserMessage, AssistantMessage, RetryDialog, messageImages, FileRefMarkdown } from './ChatMessages.jsx';
+import { UserMessage, AssistantMessage, RetryDialog } from './ChatMessages.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
 import { ImageButton } from './NoteEditor.jsx';
 import { useNoTouchPan } from '../touchpan.js';
@@ -31,10 +31,12 @@ import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
 import { openCliVersion } from './Updates.jsx';
-import { InUseNotice, queuedError } from './InUseNotice.jsx';
+import { InUseNotice } from './InUseNotice.jsx';
+import { QueuedMessages } from './QueuedMessages.jsx';
+import { isNewConversation, startedId } from '../../shared/convid.js';
 import { uploadBlock } from '../imageuploads.js';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
-  IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack, IconPointer, IconTextCursor, IconRect } from './icons.jsx';
+  IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconPointer, IconTextCursor, IconRect } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
 import { can } from '../../shared/agentfeatures.js';
 import { ApprovalCard, ApprovalDock } from './Approval.jsx';
@@ -754,7 +756,7 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
   const row = useStore((s) => convTabRow(s, agent));
   const info = useStore((s) => JSON.stringify(row.map((id) => (id === 'new'
     ? { title: t('New conversation') }
-    : { ...infoOf(id, s), running: !!((s.chats || {})[chatKey(agent, id)] || {}).running || !!(s.runningSessions || {})[`${agent}:${id}`] }))));
+    : { ...infoOf(id, s), underWay: isNewConversation(id) && underWay((s.chats || {})[chatKey(agent, id)]), running: !!((s.chats || {})[chatKey(agent, id)] || {}).running || !!(s.runningSessions || {})[`${agent}:${id}`] }))));
   const list = JSON.parse(info);
   const strip = useRef();
   const items = row.map((id, i) => ({ id, ...list[i] }));
@@ -774,7 +776,7 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); step(e.key === 'ArrowLeft' ? -1 : 1); }
-          if (e.key === 'F2' && sessionId) { e.preventDefault(); onEdit(sessionId); }
+          if (e.key === 'F2' && startedId(sessionId)) { e.preventDefault(); onEdit(sessionId); }
         }}>
         {anim.map((entry) => {
           const { item } = entry;
@@ -783,20 +785,22 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
           const a = animProps(entry, `conv-tab ${sel ? 'active' : ''} ${id === 'new' ? 'new' : ''} ${item.pinned ? 'pinned' : ''}`);
           if (entry.closing) return <div key={`x${entry.key}`} {...a} role="presentation"><span class="conv-tab-title">{item.title}</span></div>;
           const renaming = editing === id;
-          const only = row.length === 1;
+          // The blank new one alone, or a new one on its way (nothing else leads to it until it has an id).
+          const fixed = item.underWay || (id === 'new' && row.length === 1);
+          const named = id !== 'new' && !isNewConversation(id);
           return (
             <div key={entry.key} {...a} role="tab" aria-selected={sel} data-conv-tab={id} data-title={item.title} title={item.title}
               onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
-              onAuxClick={(e) => { if (e.button === 1 && !(id === 'new' && only)) { e.preventDefault(); close(id); } }}
+              onAuxClick={(e) => { if (e.button === 1 && !fixed) { e.preventDefault(); close(id); } }}
               onClick={(e) => { if (renaming || e.detail > 1) return; if (id !== selected) { if (id === 'new') onNew(); else selectConversation(agent, null, id); } }}
-              onDblClick={(e) => { if (id === 'new') return; e.preventDefault(); if (id !== selected) selectConversation(agent, null, id); onEdit(id); }}
-              onContextMenu={id === 'new' ? (e) => e.preventDefault() : (e) => onMenu(e, id)}>
+              onDblClick={(e) => { if (!named) return; e.preventDefault(); if (id !== selected) selectConversation(agent, null, id); onEdit(id); }}
+              onContextMenu={!named ? (e) => e.preventDefault() : (e) => onMenu(e, id)}>
               {item.running && <span class={`run-dot agent-${agent}`} data-running aria-label={t('Running')} />}
               {renaming
                 ? <InlineRename value={item.title} onDone={(v) => onRename(id, v)} />
                 : <span class="conv-tab-title">{item.title}</span>}
               {item.pinned && !renaming && <span class="conv-tab-pin" aria-label={t('Pinned')} title={t('Pinned')}><IconPin size={10} filled /></span>}
-              {!(id === 'new' && only) && (
+              {!fixed && (
                 <button type="button" class="conv-tab-close" tabIndex={-1} aria-label={t('Close this conversation tab')} title={t('Close this conversation tab')}
                   onClick={(e) => { e.stopPropagation(); close(id); }}><IconClose size={11} /></button>
               )}
@@ -812,8 +816,11 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
 export function AgentPanel({ agent }) {
   const repo = useStore((s) => s.repo);
   const tab = useStore((s) => (s.tabs || []).find((x) => x.id === s.activeTabId) || null);
-  const sessionId = useStore((s) => ((s.conversations || {})[CONV_KEY] || {})[agent] || null);
-  const chat = useStore((s) => (s.chats || {})[chatKey(agent, sessionId)] || null);
+  // The conversation shown (new-… while a new one has no id yet, null: the blank new one), and its id with the agent.
+  const conversation = useStore((s) => shownConversation(agent, s));
+  const sessionId = startedId(conversation);
+  const cKey = chatKey(agent, conversation);
+  const chat = useStore((s) => (s.chats || {})[cKey] || null);
   const draftId = useStore((s) => activeDraftId(s));
   const draft = useStore((s) => getDraft(s));
   const draftCount = useStore((s) => storeOf(s).order.length);
@@ -824,7 +831,6 @@ export function AgentPanel({ agent }) {
   const [editing, setEditing] = useState(null); // `tab:${id}` | `list:${id}`
   const [menu, setMenu] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [sending, setSending] = useState(false);
   const panelRef = useRef();
   const draftRef = useRef();
   const [draftHeight, setDraftHeight] = useState(null);
@@ -867,29 +873,29 @@ export function AgentPanel({ agent }) {
 
   // The conversation's suggestion: inline in an empty Prompt input (even with
   // Notes or images), in the strip above the input while it holds text.
-  const convSuggestion = useStore((s) => currentSuggestion(s, chatKey(agent, sessionId)));
+  const convSuggestion = useStore((s) => currentSuggestion(s, cKey));
   const draftEmpty = useStore((s) => isDraftEmpty(activeDraftId(s), s));
   const hasText = !!(draft.text || '').length;
   const focusInput = () => setTimeout(() => { const el = draftRef.current && draftRef.current.querySelector('.general-input'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 0);
   /** Accept: an empty draft takes it; a draft with text, a Note or an image stays and a new draft holds the suggestion. */
   const acceptSuggestion = () => {
     if (!convSuggestion) return;
-    if (draftEmpty) { dismissSuggestion(agent, sessionId); setPromptText(convSuggestion); focusInput(); return; }
+    if (draftEmpty) { dismissSuggestion(agent, conversation); setPromptText(convSuggestion); focusInput(); return; }
     const id = newDraftWithText(convSuggestion, { foreground: true, focus: true });
-    if (id) dismissSuggestion(agent, sessionId);
+    if (id) dismissSuggestion(agent, conversation);
   };
   const suggestion = convSuggestion ? {
     inline: hasText ? null : convSuggestion,
     strip: hasText ? convSuggestion : null,
     cwd: (chat && chat.cwd) || null,
     accept: acceptSuggestion,
-    dismiss: () => dismissSuggestion(agent, sessionId),
+    dismiss: () => dismissSuggestion(agent, conversation),
   } : null;
   /** ↑ in the empty composer: the last prompt the user sent in this conversation, as an editable draft. */
   const recallLastPrompt = () => {
     const users = ((chat && chat.messages) || []).filter((m) => m.role === 'user' && (m.text || '').trim());
     if (!users.length) return false;
-    dismissSuggestion(agent, sessionId);
+    dismissSuggestion(agent, conversation);
     setPromptText(users[users.length - 1].text);
     focusInput();
     return true;
@@ -940,20 +946,19 @@ export function AgentPanel({ agent }) {
   };
   const listed = sortConversations((sessions || []).filter((x) => (showHidden ? x.hidden : !x.hidden)));
   // The new conversation's page lists the conversation history (update29): loaded when it shows.
-  useEffect(() => { if (!sessionId) loadSessions(); }, [sessionId, scope, agent, repo && repo.path]);
+  useEffect(() => { if (!conversation) loadSessions(); }, [conversation, scope, agent, repo && repo.path]);
 
   const historyVersion = `${(chat && chat.autoNotes && chat.autoNotes.length) || 0}:${(chat && chat.messages && chat.messages.length) || 0}:${chat && chat.messages && chat.messages.length ? JSON.stringify(chat.messages[chat.messages.length - 1]).length : 0}:${((chat && chat.approvals) || []).length}:${chat && chat.running ? 1 : 0}`;
 
   const running = !!(chat && chat.running);
   const phone = useStore((s) => !!s.mobile);
   const approvals = (chat && chat.approvals) || [];
-  const permissions = <PermissionsMenu agent={agent} sessionId={sessionId} variant="card" />;
+  const permissions = <PermissionsMenu agent={agent} sessionId={conversation} variant="card" />;
   const queue = (chat && chat.queue) || [];
   // A usage limit holds the queue until its start time (the server sends it then).
   const hold = (chat && chat.hold) || null;
   const held = holdWaiting(hold);
   useMinuteTick(held);
-  const cKey = chatKey(agent, sessionId);
   const numbered = draft.notes;
   useReplyTitles(numbered);
   const hasImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
@@ -964,15 +969,12 @@ export function AgentPanel({ agent }) {
   const btwMode = sendState.btw;
 
   const doSend = async (id = null, here = true) => {
-    if (sending) return;
-    setSending(true);
     if (here) stayed.current = cKey;
     await sendDraft({ agent, tab, draftId: id });
-    setSending(false);
   };
   const onSend = (from) => {
     // With nothing written, Send accepts the visible suggestion and submits it once.
-    if (draftEmpty && convSuggestion) { dismissSuggestion(agent, sessionId); setPromptText(convSuggestion); }
+    if (draftEmpty && convSuggestion) { dismissSuggestion(agent, conversation); setPromptText(convSuggestion); }
     doSend(null, from !== 'note');
   };
   // Enter in a Note popup's question field submits this prompt box's draft (update24).
@@ -997,8 +999,8 @@ export function AgentPanel({ agent }) {
   useEffect(() => {
     const was = ran.current;
     ran.current = { key: cKey, running };
-    // (A new conversation gets its id during its first reply.)
-    if (was.key !== cKey && !(was.key === chatKey(agent, null) && was.running && stayed.current === was.key)) { stayed.current = null; return; }
+    // (A new conversation gets its name when it is sent, and its id during its first reply.)
+    if (was.key !== cKey && !(was.key && stayed.current === was.key && keyNow(was.key) === cKey)) { stayed.current = null; return; }
     if (was.key !== cKey) stayed.current = cKey;
     if (was.running && !running && stayed.current === cKey) focusPromptAfterReply(agent);
   }, [cKey, running]);
@@ -1034,7 +1036,7 @@ export function AgentPanel({ agent }) {
         label: chat && chat.context ? t('Compact conversation… ({p}% used)', { p: Math.round(chat.context.percent) }) : t('Compact conversation…'),
         action: 'compact-conversation', disabled: !!(chat && chat.compacting), onClick: () => openContextPanel(agent, sessionId),
       }] : []),
-      { label: t('Task notification settings…'), action: 'task-settings', disabled: !running, title: running ? undefined : t('Available while a task runs in this conversation'), onClick: () => openTaskSettings(agent, sessionId) },
+      { label: t('Task notification settings…'), action: 'task-settings', disabled: !running, title: running ? undefined : t('Available while a task runs in this conversation'), onClick: () => openTaskSettings(agent, sessionId, !sessionId && chat.task ? chat.task.id : null) },
       // Closes at once, without asking (update30): Reopen in its notice, or Reopen closed tab, brings it back.
       { label: t('Delete current draft'), action: 'delete-draft', onClick: () => closeDraft(activeDraftId()) },
     ];
@@ -1091,12 +1093,14 @@ export function AgentPanel({ agent }) {
 
   return (
     <div class={`agent-panel${phone && approvals.length ? ' waiting' : ''}`} data-agent={agent} data-session-id={sessionId || undefined} ref={panelRef}>
-      <ConvTabs agent={agent} sessionId={sessionId} editing={editing && editing.startsWith('tab:') ? editing.slice(4) : null}
+      <ConvTabs agent={agent} sessionId={conversation} editing={editing && editing.startsWith('tab:') ? editing.slice(4) : null}
         infoOf={(id, s) => {
           const k = (sessions || []).find((x) => x.id === id) || (recent || []).find((x) => x.id === id);
           const c = (s.chats || {})[chatKey(agent, id)];
           const first = c && c.messages && c.messages.find((m) => m.role === 'user');
-          const title = String((id === sessionId && titleMeta && titleMeta.title) || (k && k.title) || (c && c.title) || (first && first.text) || (id === sessionId && sessionTitle) || id).replace(/\s+/g, ' ').slice(0, 200);
+          // A new conversation is called after its first message, also while that one waits for its images.
+          const waits = isNewConversation(id) && (((c && c.queue) || [])[0] || {}).text;
+          const title = String((id === sessionId && titleMeta && titleMeta.title) || (k && k.title) || (c && c.title) || (first && first.text) || (id === sessionId && sessionTitle) || waits || (isNewConversation(id) ? t('New conversation') : id)).replace(/\s+/g, ' ').slice(0, 200);
           const pinned = id === sessionId && titleMeta && titleMeta.pinned != null ? !!titleMeta.pinned : !!(k && k.pinned);
           return { title, pinned };
         }}
@@ -1110,9 +1114,9 @@ export function AgentPanel({ agent }) {
           <button class="btn small" onClick={async () => { const r = await api.get('/api/agents/capabilities'); setState({ caps: r.capabilities, agentAuth: r.auth }); }}>{t('Check again')}</button>
         </div>
       )}
-      <ChatHistory agent={agent} chatId={chatKey(agent, sessionId)} listRef={listRef} toolClass={toolClass} version={historyVersion} onCopy={copyMathSource} paging={paging}>
+      <ChatHistory agent={agent} chatId={cKey} listRef={listRef} toolClass={toolClass} version={historyVersion} onCopy={copyMathSource} paging={paging}>
         {chat && !chat.loaded && historyState}
-        {!sessionId && !(chat && chat.messages && chat.messages.length) && (
+        {!conversation && !(chat && chat.messages && chat.messages.length) && (
           <div class="empty-chat">
             <div class="recent-convs" data-recent-conversations>
               <h3 class="recent-heading">{t('Recent chat history')}</h3>
@@ -1153,13 +1157,13 @@ export function AgentPanel({ agent }) {
             : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />;
         })}
         {chat && chat.loaded && historyState}
-        {!phone && approvals.map((a) => <ApprovalCard key={`${sessionId}:${a.requestId}`} agent={agent} sessionId={sessionId} req={a} menu={permissions} />)}
+        {!phone && approvals.map((a) => <ApprovalCard key={a.requestId} agent={agent} sessionId={conversation} req={a} menu={permissions} />)}
         {chat && chat.hold && chat.hold.phase === 'waiting' && <LimitNotice agent={agent} hold={chat.hold} queued={(chat.queue || []).length} />}
         {running && <div class="running-line"><span class="spinner" /> {approvals.length ? (approvals[0].kind === 'question' ? t('Waiting for your answer') : t('Waiting for approval')) : t('{a} is working…', { a: AGENT_NAMES[agent] })} {chat.task && chat.task.paper ? <span class="muted small">({chat.task.paper})</span> : ''}</div>}
         {sessionId && <ReplyMarkers listRef={listRef} agent={agent} sessionId={sessionId} version={historyVersion} />}
       </ChatHistory>
-      {phone && approvals.length > 0 && <ApprovalDock agent={agent} sessionId={sessionId} requests={approvals} menu={permissions} />}
-      {can(agent, 'goal') && <GoalIndicator agent={agent} sessionId={sessionId} />}
+      {phone && approvals.length > 0 && <ApprovalDock agent={agent} sessionId={conversation} requests={approvals} menu={permissions} />}
+      {can(agent, 'goal') && <GoalIndicator agent={agent} sessionId={conversation} />}
       {sessionId && can(agent, 'compact') && <ContextReminder agent={agent} sessionId={sessionId} />}
       {foreign && <div class="file-banner warn">{t('This conversation belongs to {p}. Open that repository to continue it.', { p: chat.cwd })}</div>}
       {chat && chat.btw && (
@@ -1178,42 +1182,24 @@ export function AgentPanel({ agent }) {
       <div class={`draft ${draftHeight != null ? 'manual-height' : ''} ${numbered.length ? 'with-notes' : ''} ${draftCount > 1 ? 'multi-drafts' : 'single-draft'}`} ref={draftRef} style={draftHeight == null ? undefined : { height: draftHeight }}>
         <DraftStrip onTabMenu={(e) => openMenuAt(e)} />
         {hold && hold.phase === 'waiting' && <HoldLine agent={agent} cKey={cKey} hold={hold} queued={queue.length} />}
-        {queue.length > 0 && (
-          <div class="queued-list" aria-label={t('Queued messages')}>
-            {queue.map((q) => (
-              <div key={q.id} class={`queued-msg ${q.status}`} data-queue-id={q.id}>
-                <span class="queued-label">{q.status === 'steering' ? t('Steering…') : q.status === 'failed' ? t('Not sent') : t('Queued')}</span>
-                {/* The queued text as the chat shows it (quotes typeset and folded), clamped to a few lines. */}
-                <span class="queued-text" title={q.text || ''}>
-                  {(q.text || '').trim() ? <FileRefMarkdown className="md user-md queued-md" text={q.text} foldKey={`queue:${q.id}`} /> : t('(image)')}
-                  {(q.images || []).length ? <span class="muted small">{t('{n} image(s)', { n: q.images.length })}</span> : null}
-                </span>
-                {running && q.status !== 'steering' && q.status !== 'failed' && <button class="btn small steer-btn" title={t('Deliver this message to the running reply now; the agent takes it into account while it keeps working')} onClick={() => steerQueued(agent, cKey, q.id)}>{t('Steer')}</button>}
-                {!running && q.status === 'failed' && <button class="btn small" onClick={() => retryQueued(agent, cKey, q.id)}>{t('Send')}</button>}
-                {q.status !== 'steering' && <button class="btn icon tiny" data-action="unqueue" title={t('Back to the composer for editing')} aria-label={t('Back to the composer for editing')} onClick={() => unqueueToDraft(cKey, q.id)}><IconBack size={12} /></button>}
-                {q.status === 'steering' && <span class="queued-note muted small">{t('Waiting for {a} to take it into the current reply', { a: AGENT_NAMES[agent] })}</span>}
-                {queuedError(q, chat.inUseClosed !== q.id) && <span class="queued-error small" role="status">{queuedError(q)}{q.status === 'steerFailed' ? ` ${t('It stays queued.')}` : ''}</span>}
-              </div>
-            ))}
-          </div>
-        )}
-        <DraftComposer agent={agent} onSend={onSend} sending={sending} suggestion={suggestion} onUpArrow={recallLastPrompt}
-          hint={settingsNoticeVisible(chat) ? <SettingsHint agent={agent} sessionId={sessionId} chat={chat} /> : null} />
+        <QueuedMessages queue={queue} agent={agent} conversation={conversation} chat={chat} running={running} />
+        <DraftComposer agent={agent} onSend={onSend} suggestion={suggestion} onUpArrow={recallLastPrompt}
+          hint={settingsNoticeVisible(chat) ? <SettingsHint agent={agent} sessionId={conversation} chat={chat} /> : null} />
         <div class="composer-row">
-          <PermissionsMenu agent={agent} sessionId={sessionId} />
-          <ModelSelector agent={agent} sessionId={sessionId} />
+          <PermissionsMenu agent={agent} sessionId={conversation} />
+          <ModelSelector agent={agent} sessionId={conversation} />
           <ChatToolButton agent={agent} sessionId={sessionId} />
           <ImageButton owner={() => ({ draftId: activeDraftId() })} className="btn ghost icon small" />
           <span class="spacer" />
-          {running && <button class="btn danger" data-action="stop" disabled={!!(chat && chat.stopping)} title={chat && chat.goal && chat.goal.status === 'active' ? t('Stop the whole execution, including the goal’s further turns') : t('Stop the running turn')} onClick={() => stopAgent(agent, sessionId)}><IconStop size={14} /> {chat && chat.stopping ? t('Stopping…') : t('Stop')}</button>}
+          {running && <button class="btn danger" data-action="stop" disabled={!!(chat && chat.stopping)} title={chat && chat.goal && chat.goal.status === 'active' ? t('Stop the whole execution, including the goal’s further turns') : t('Stop the running turn')} onClick={() => stopAgent(agent, conversation)}><IconStop size={14} /> {chat && chat.stopping ? t('Stopping…') : t('Stop')}</button>}
           {btwMode && (
             <span class="tip-wrap" data-tip={hasImage ? t('Text only') : undefined}>
-              <button class="btn btw-btn" data-action="btw" disabled={hasImage || sending} aria-disabled={hasImage} title={hasImage ? undefined : t('Ask a side question about this conversation ({k}+Enter)', { k: isMac ? 'Cmd' : 'Ctrl' })} onClick={onBtw}>BTW</button>
+              <button class="btn btw-btn" data-action="btw" disabled={hasImage} aria-disabled={hasImage} title={hasImage ? undefined : t('Ask a side question about this conversation ({k}+Enter)', { k: isMac ? 'Cmd' : 'Ctrl' })} onClick={onBtw}>BTW</button>
             </span>
           )}
-          <div class={`split-btn send-${agent}`} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (!sending) setMenu(true); }}>
-            <button class="btn primary main" data-action="send" disabled={sending || foreign || !!sendState.blocked} data-send-state={sendState.kind} {...hint(sendState.blocked ? sendState.tip : clickTip(sendState.tip, t('open send options')))} onClick={onSend}>{sendState.label}</button>
-            <button class="btn primary arrow" disabled={sending} {...hint(clickTip(t('open send options'), t('open send options')))} aria-label={t('More send options')} aria-haspopup="menu" onClick={() => setMenu(!menu)}><IconChevronDown size={14} /></button>
+          <div class={`split-btn send-${agent}`} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu(true); }}>
+            <button class="btn primary main" data-action="send" disabled={foreign || !!sendState.blocked} data-send-state={sendState.kind} {...hint(sendState.blocked ? sendState.tip : clickTip(sendState.tip, t('open send options')))} onClick={onSend}>{sendState.label}</button>
+            <button class="btn primary arrow" {...hint(clickTip(t('open send options'), t('open send options')))} aria-label={t('More send options')} aria-haspopup="menu" onClick={() => setMenu(!menu)}><IconChevronDown size={14} /></button>
             <Popover open={menu} onClose={() => setMenu(false)} className="send-menu">
               {menuItems().map((it) => (it.sub || it.openAt
                 ? <button key={it.label} class="pop-item" data-action={it.action} disabled={it.disabled} title={it.title} aria-haspopup="menu" onClick={(e) => { setMenu(false); const r = e.currentTarget.getBoundingClientRect(); const at = { x: r.left, y: r.top }; setTimeout(() => (it.openAt ? it.openAt(at) : openContextMenu(at, [{ heading: t('Merge into another draft') }, ...it.sub()], { label: t('Merge into another draft') })), 0); }}>{it.label} ›</button>

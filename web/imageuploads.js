@@ -4,12 +4,21 @@
 // with its reason until it is retried or removed. They are state of this page
 // (uploads: { id: { owner, name, preview, phase, share, error } }), not of the
 // saved draft: an image joins it once the server has it, in the order added.
-import { getState, setState } from './store.js';
-import { api } from './api.js';
+//
+// Sending doesn't wait for them (update39): the images still on their way join
+// the draft as they are ({ type, name, pending }), and the message waits for
+// them in the server's queue, which this page tells what it still uploads and
+// what failed. An upload the connection cut goes on by itself, from its
+// beginning, once the connection is back ("lost"); only one that keeps failing,
+// or that the server refuses, has failed.
+import { getState, setState, subscribe } from './store.js';
+import { api, live } from './api.js';
+import { retryable } from './retry.js';
 import { t } from './i18n.js';
-import { storeOf, writeStore, activeDraftId, toast } from './actions.js';
+import { storeOf, writeStore, activeDraftId, draftBinding, deleteElements, noticeUnsent, toast, PAGE_ID } from './actions.js';
+import { locate } from './drafts.js';
 import { keepLocal, knownAs, dropLocal } from './pictures.jsx';
-import { uuid } from '../shared/draftmodel.js';
+import { uuid, imageElement } from '../shared/draftmodel.js';
 
 /** Image formats agents read (update29); HEIC/HEIF is converted to JPEG by the server; others are refused. */
 const AGENT_IMAGE = /^image\/(png|jpeg|gif|webp)$/;
@@ -23,13 +32,16 @@ const attachableImage = (mime) => AGENT_IMAGE.test(mime) || HEIC_MIME.test(mime)
 const REPO_IMAGE = /\.(png|jpe?g|gif|webp|heic|heif)$/i;
 const OTHER_IMAGE = /\.(svg|bmp|avif|tiff?|ico|jxl)$/i;
 const unsupported = () => t('Agents don’t support this image format. Convert it to PNG or JPEG first.');
-/** Why an image was not taken, in this language. */
-const reasonOf = (e) => {
-  const code = e && e.data && e.data.code;
-  if (code === 'image-unsupported') return unsupported();
-  if (code === 'image-not-converted') return t('This image couldn’t be converted. Convert it to PNG or JPEG first.');
-  return (e && e.message) || t('The image could not be uploaded.');
-};
+/** Why an image is not on the server, as pages and the server name it: a code of the server's, 'connection', 'gone' (its page is), or a message. */
+const reasonOf = (e) => (e && e.data && e.data.code) || (e && e.message) || 'failed';
+/** The same in this language. */
+export function reasonText(why) {
+  if (why === 'image-unsupported') return unsupported();
+  if (why === 'image-not-converted') return t('This image couldn’t be converted. Convert it to PNG or JPEG first.');
+  if (why === 'connection') return t('The connection was lost.');
+  if (why === 'gone') return t('The page it was added on was closed before it was uploaded.');
+  return !why || why === 'failed' ? t('The image could not be uploaded.') : why;
+}
 /** The clipboard held no readable image data: ask for a fresh copy. */
 export function unreadableImageToast() {
   toast(t('The pasted image could not be read. Copy the original image again, then paste it.'), 'error', 9000);
@@ -37,7 +49,9 @@ export function unreadableImageToast() {
 
 const STALL_MS = 30_000; // nothing more sent for this long: the connection is gone (the browser may wait for minutes)
 const AT_ONCE = 3; // uploads at a time (the browser keeps few connections to a server)
-const jobs = new Map(); // id → { repo, file | rel, mime, body, abort, settle }
+const LOST_MAX = 5; // tries that ended with a lost connection, before the image counts as failed
+const AGAIN_MS = 4000; // a lost upload is tried again this much later while the connection works
+const jobs = new Map(); // id → { repo, file | rel, mime, body, abort, settle, tries }
 const waiting = []; // ids to start
 let active = 0;
 const order = new Map(); // id → its place among all images added in this page
@@ -54,13 +68,24 @@ export function draftUploads(draftId, s = getState()) {
   const members = new Set(d ? d.members.map((m) => m.uuid) : []);
   return all.filter((u) => (u.owner.noteId ? members.has(u.owner.noteId) : u.owner.draftId === draftId));
 }
-/** What keeps a draft from being sent: 'uploading', 'failed' (an image to retry or remove) or null. */
+/**
+ * What keeps a draft from being sent: 'failed' (an image to retry, add again
+ * or remove), 'uploading' (only where the message can't wait in the queue: it
+ * rewrites an earlier one) or null.
+ */
 export function uploadBlock(draftId, s = getState()) {
   const ups = draftUploads(draftId, s);
-  return !ups.length ? null : ups.some((u) => u.phase !== 'failed') ? 'uploading' : 'failed';
+  if (ups.some((u) => u.phase === 'failed') || pendingIn(storeOf(s), draftId).some((id) => !(s.uploads || {})[id])) return 'failed';
+  const binding = draftBinding(draftId, s);
+  return binding && !binding.rewound && (ups.length || pendingIn(storeOf(s), draftId).length) ? 'uploading' : null;
 }
 /** The uploads of one draft (outside its Notes) or of one Note. */
 export const uploadsIn = (uploads, owner) => Object.values(uploads || {}).filter((u) => (owner.noteId ? u.owner.noteId === owner.noteId : !u.owner.noteId && u.owner.draftId === owner.draftId));
+/** The images of a draft, its Notes' included, that were sent while uploading and aren't on the server yet. */
+function pendingIn(store, draftId) {
+  const waits = (id) => !!(store.elements[id] && store.elements[id].pending);
+  return ((store.drafts[draftId] || {}).members || []).flatMap((m) => (m.type === 'image' ? [m.uuid] : m.type === 'note' ? ((store.elements[m.uuid] || {}).attachments || []).map((a) => a.uuid) : [])).filter(waits);
+}
 /** list (items with an id) with x at its place: before the first image added after it. */
 export function placeByOrder(list, x, idOf = (y) => y.id) {
   const n = order.get(idOf(x)) ?? Infinity;
@@ -79,33 +104,89 @@ export function cancelUpload(id) {
   forget(id);
   dropLocal(id);
   if (job) { job.abort.abort(); job.settle(null); }
+  if ((storeOf().elements[id] || {}).pending) deleteElements([id]);
 }
 
-export function retryUpload(id) {
+export function retryUpload(id, { counted = false } = {}) {
   const job = jobs.get(id);
-  if (!job || !uploadOf(id) || uploadOf(id).phase !== 'failed') return;
+  if (!job || !uploadOf(id) || !['failed', 'lost'].includes(uploadOf(id).phase)) return;
   job.abort = new AbortController();
+  if (!counted) job.tries = 0;
   patch(id, { phase: 'uploading', share: 0, error: null });
   waiting.push(id);
   next();
 }
+/** Whether this page has the file of an image that could not be uploaded (else it can only be added again). */
+export const canRetryUpload = (id) => jobs.has(id);
 
-/** Into its draft or Note; false when that is gone. */
-function attach(id, owner, el) {
+/** The uploads the connection cut go on: it is back, or the page is in front again. */
+function resumeLost() {
+  for (const u of Object.values(getState().uploads || {})) if (u.phase === 'lost') retryUpload(u.id);
+}
+
+/** These images are on the server, though this page never got the answer that said so: nothing is left to upload. */
+export function imagesIn(ids) {
+  for (const id of ids) {
+    const job = jobs.get(id);
+    if (!job) continue;
+    forget(id);
+    job.abort.abort();
+    job.settle(id);
+  }
+}
+
+/** An image that never reached the server (its page was closed) is chosen again: it takes its old place. */
+export function addAgain(id, file) {
+  const s = getState();
+  const mime = imageMimeOf(file);
+  const at = locate(storeOf(s), id);
+  if (!s.repo || !at || !mime) return;
+  if (!attachableImage(mime)) { toast(unsupported(), 'error', 9000); return; }
+  order.set(id, order.size);
+  jobs.set(id, { file, mime, joined: true, repo: s.repo, abort: new AbortController(), settle: () => {} });
+  const up = { id, owner: at.noteId ? { noteId: at.noteId } : { draftId: at.draftId }, name: file.name || '', preview: keepLocal(id, file), phase: 'uploading', share: 0, error: null };
+  setState((st) => ({ uploads: { ...(st.uploads || {}), [id]: up } }));
+  waiting.push(id);
+  next();
+}
+
+/** Into its draft or Note, at its place among the images added; false when that is gone. */
+function attach(job, id, owner, el) {
   let ok = false;
   writeStore((st) => {
-    const elements = { ...st.elements, [id]: el };
-    const x = { uuid: id, type: 'image' };
-    const n = owner.noteId && st.elements[owner.noteId];
-    const d = !owner.noteId && st.drafts[owner.draftId];
-    if (!n && !d) return null;
-    ok = true;
-    if (n) { elements[owner.noteId] = { ...n, attachments: placeByOrder(n.attachments || [], x, (a) => a.uuid) }; return { ...st, elements }; }
-    return { ...st, elements, drafts: { ...st.drafts, [owner.draftId]: { ...d, members: placeByOrder(d.members, x, (a) => a.uuid) } } };
+    if (job.joined && !st.elements[id]) return null; // (removed meanwhile, or its message is with the agent)
+    if (st.elements[id]) { ok = true; return { ...st, elements: { ...st.elements, [id]: el } }; } // it has its place
+    const next = placed(st, id, owner, el);
+    ok = !!next;
+    return next;
   });
   return ok;
 }
-
+function placed(st, id, owner, el) {
+  const elements = { ...st.elements, [id]: el };
+  const x = { uuid: id, type: 'image' };
+  const n = owner.noteId && st.elements[owner.noteId];
+  const d = !owner.noteId && st.drafts[owner.draftId];
+  if (n) { elements[owner.noteId] = { ...n, attachments: placeByOrder(n.attachments || [], x, (a) => a.uuid) }; return { ...st, elements }; }
+  return d ? { ...st, elements, drafts: { ...st.drafts, [owner.draftId]: { ...d, members: placeByOrder(d.members, x, (a) => a.uuid) } } } : null;
+}
+/** Images still on their way join their drafts as they are: the server has the rest once they are in, whatever this page shows then. */
+function join(ups) {
+  const waits = ups.filter((u) => !storeOf().elements[u.id]);
+  for (const u of ups) if (jobs.has(u.id)) jobs.get(u.id).joined = true;
+  if (waits.length) writeStore((st) => waits.reduce((all, u) => placed(all, u.id, u.owner, { type: 'image', name: u.name, pending: true }) || all, st));
+}
+/** A draft is sent with images still on their way. The images its message (to { agent, conversation }) waits for, or []. */
+export function joinUploads(draftId, message) {
+  const ups = draftUploads(draftId);
+  join(ups);
+  for (const u of ups) if (jobs.has(u.id)) jobs.get(u.id).message = message;
+  return pendingIn(storeOf(), draftId);
+}
+/** The repository is left: its images go on uploading, into their drafts. */
+export function leaveUploads(repo) {
+  join(Object.values(getState().uploads || {}).filter((u) => (jobs.get(u.id) || {}).repo?.path === repo.path));
+}
 /** A signal that aborts with `outer`, when the browser goes offline, and when nothing more is sent for STALL_MS: { signal, alive(allSent), lost(), end() }. */
 function cutOff(outer) {
   const c = new AbortController();
@@ -151,21 +232,29 @@ async function run(id) {
           // All of it sent: the server still works on it.
           onProgress: (n) => { if (gone()) return; cut.alive(n >= size); patch(id, n >= size ? { phase: 'processing', share: 1 } : { phase: 'uploading', share: n / size }); },
         });
-      } catch (e) { throw cut.lost() ? new Error(t('The connection was lost.')) : e; } finally { cut.end(); }
+      } catch (e) { throw cut.lost() ? Object.assign(new Error('connection'), { status: 0 }) : e; } finally { cut.end(); }
     }
     if (gone()) return;
     const { owner, name } = uploadOf(id);
-    // A converted HEIC is a JPEG: its name says so.
-    const el = { type: 'image', name: job.rel ? res.name : name ? (res.ext === 'jpg' ? name.replace(HEIC_NAME, '.jpg') : name) : `pasted-image.${res.ext}`, mime: res.mime || mime, ext: res.ext, sha: res.sha };
+    const el = imageElement(name, { ext: res.ext, mime: res.mime || mime, sha: res.sha });
     const same = getState().repo && getState().repo.path === r.path;
     knownAs(id, res.sha);
-    const ok = same && attach(id, owner, el);
+    const ok = same && attach(job, id, owner, el);
     forget(id);
-    if (!ok) dropLocal(id);
+    if (!ok && !job.joined) dropLocal(id); // (its message may be with the agent already, or in another repository's queue)
     job.settle(ok ? id : null);
   } catch (e) {
     if (gone()) return;
-    patch(id, { phase: 'failed', error: reasonOf(e) });
+    job.tries = (job.tries || 0) + 1;
+    if (retryable(e.status) && job.tries < LOST_MAX) {
+      patch(id, { phase: 'lost', share: 0, error: 'connection' });
+      // The connection may work again without having told: another try, unless the page knows it is offline.
+      setTimeout(() => { if (jobs.get(id) === job && (uploadOf(id) || {}).phase === 'lost' && navigator.onLine !== false && live.state === 'connected') retryUpload(id, { counted: true }); }, AGAIN_MS);
+      return;
+    }
+    patch(id, { phase: 'failed', error: retryable(e.status) ? 'connection' : reasonOf(e) });
+    // Its message can't go: said here when another repository is shown (else the queue says it, actions.js).
+    if (job.message && (getState().repo || {}).path !== r.path) noticeUnsent({ ...job.message, repo: r });
     job.settle(null);
   }
 }
@@ -216,4 +305,28 @@ export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
   setState((s) => ({ uploads: { ...(s.uploads || {}), ...uploads } }));
   next();
   return (await Promise.all(all)).filter(Boolean);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', resumeLost);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeLost(); });
+  live.on((msg) => { if (msg.type === 'connected') resumeLost(); });
+  // The files are only here until they are uploaded: leaving the page meanwhile asks first (where the browser does).
+  window.addEventListener('beforeunload', (e) => {
+    if (!Object.values(getState().uploads || {}).some((u) => u.phase !== 'failed' && (jobs.get(u.id) || {}).file)) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+  // The server hears what this page uploads and what failed: the messages that wait for these images show it on every device.
+  let told = '[]';
+  let seen = null;
+  subscribe(() => {
+    const { uploads, draftStore } = getState();
+    if (seen && seen[0] === uploads && seen[1] === draftStore) return;
+    seen = [uploads, draftStore];
+    imagesIn(Object.values(uploads || {}).filter((u) => u.phase === 'lost' && draftStore && draftStore.elements[u.id] && !draftStore.elements[u.id].pending).map((u) => u.id));
+    const images = Object.values(getState().uploads || {}).map((u) => ({ id: u.id, error: u.phase === 'failed' ? u.error : null }));
+    const now = JSON.stringify(images);
+    if (now !== told) { told = now; live.setUploads(PAGE_ID, images); }
+  });
 }

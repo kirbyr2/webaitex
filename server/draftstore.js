@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { CONFIG_DIR, writeJsonAtomic } from './config.js';
 import { readStateFile } from './localstate.js';
 import { HttpError, LOCAL_DIR, ensureLocalDir, repoPath, agentDirectory } from './files.js';
-import { isUuid, extForMime, normalizeStore, recoverPending, pruneElements, referencedFiles, resolveDraft } from '../shared/draftmodel.js';
+import { isUuid, extForMime, imageElement, normalizeStore, recoverPending, pruneElements, referencedFiles, resolveDraft } from '../shared/draftmodel.js';
 import { buildMessage } from '../shared/message.js';
 import { contentName } from './convpage.js';
 import { imageClass, heicToJpeg, unsupportedImage, HEIC_EXTS, AGENT_IMAGE_EXT } from './heic.js';
@@ -61,11 +61,34 @@ export function writeWorkspace(local, ws) {
  */
 export function openWorkspace(local, { queued = [], sent = [] } = {}) {
   const cur = readWorkspace(local) || {};
-  const store = pruneElements(recoverPending(withoutDrafts(normalizeStore(cur.draftStore), sent), queued));
+  const store = withArrived(local, pruneElements(recoverPending(withoutDrafts(normalizeStore(cur.draftStore), sent), queued)));
   const next = { ...cur, draftStore: store };
   if (JSON.stringify(next) !== JSON.stringify(cur)) writeWorkspace(local, next);
   gcAttachments(local, store);
   return { workspace: next, cleaned: true };
+}
+
+/** Which images of a draft store are not on the server, of those sent while they were uploading (`pending`, update39). */
+export const missingImages = (local, ids) => { const have = new Set(attachmentNames(local).map((n) => n.replace(/\.[^.]+$/, ''))); return ids.filter((id) => !have.has(id)); };
+/** The store with the images that were on their way and are here now as any other (the page that uploads one may be gone, or show another repository). */
+export function withArrived(local, store) {
+  const ids = Object.keys((store && store.elements) || {}).filter((id) => store.elements[id] && store.elements[id].type === 'image' && store.elements[id].pending && isUuid(id));
+  if (!ids.length) return store;
+  const elements = { ...store.elements };
+  for (const name of attachmentNames(local)) {
+    const [id, ext] = name.split('.');
+    if (ids.includes(id) && MIME_BY_EXT[ext]) elements[id] = imageElement(elements[id].name, { ext, mime: MIME_BY_EXT[ext], sha: contentName(fs.readFileSync(path.join(attachDir(local), name))) });
+  }
+  return ids.some((id) => !elements[id].pending) ? { ...store, elements } : store;
+}
+/** An image that was on its way is saved: the saved drafts have it (the new draft store), or null when none waits for it. */
+export function imageArrived(local, id) {
+  const ws = readWorkspace(local);
+  const el = ws && ws.draftStore && ws.draftStore.elements && ws.draftStore.elements[id];
+  if (!el || !el.pending) return null;
+  const store = withArrived(local, normalizeStore(ws.draftStore));
+  writeWorkspace(local, { ...ws, draftStore: store });
+  return store;
 }
 
 /** A draft store without these drafts (sent by the server's queue). */
@@ -211,12 +234,14 @@ export async function copyRepoImage(local, repo, rel, id, { convert = null } = {
   return { id, ext, mime, name: path.basename(abs), size: st.size, sha: contentName(await fsp.readFile(file)) };
 }
 
+/** The files of the attachments that are saved in full. */
+function attachmentNames(local) {
+  try { return fs.readdirSync(attachDir(local)).filter((n) => !n.endsWith('.tmp')); } catch { return []; }
+}
 /** The file of an attachment, for thumbnails and previews. */
 export function attachmentPath(local, id) {
   if (!isUuid(id)) throw new HttpError(400, 'Invalid attachment id');
-  let names = [];
-  try { names = fs.readdirSync(attachDir(local)); } catch { /* none */ }
-  const name = names.find((n) => n.startsWith(`${id}.`) && !n.endsWith('.tmp'));
+  const name = attachmentNames(local).find((n) => n.startsWith(`${id}.`));
   if (!name) throw new HttpError(404, 'The attachment is no longer available');
   return path.join(attachDir(local), name);
 }

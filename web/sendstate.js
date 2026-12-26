@@ -5,8 +5,8 @@ import { t } from './i18n.js';
 import { holdWaiting, holdClock } from './holdui.js';
 import { agentName } from './agentnames.js';
 
-/** Whether a Send to this conversation queues: sendDraft's own condition (a reply running, a queue, a usage-limit hold). */
-export const sendQueues = (chat) => !!(chat && (chat.running || (chat.queue || []).length || holdWaiting(chat.hold)));
+/** Whether a Send to this conversation queues: sendDraft's own condition (a reply running or being rewritten, a queue, a usage-limit hold). */
+export const sendQueues = (chat) => !!(chat && (chat.running || chat.rewriting || (chat.queue || []).length || holdWaiting(chat.hold)));
 
 /**
  * BTW (a side question, Claude Code only): the conversation is running and has
@@ -21,8 +21,8 @@ export const btwAvailable = (chat, { agent, sessionId, draftEmpty }) => agent ==
  *   sessionId, draftEmpty: for btw (btwAvailable)
  * A usage-limit hold with messages waiting: Queue (they go first); with an
  * empty queue: Send at {time} (the message waits for the reset).
- *   uploads: 'uploading' | 'failed' (imageuploads.js uploadBlock): images still on their way, or
- *     one to retry or remove first: { blocked: true }, labelled Uploading while they are
+ *   uploads: 'failed' | 'uploading' (imageuploads.js uploadBlock): an image to retry or remove first,
+ *     or a rewritten message's images still on their way: { blocked: true }, labelled Uploading while they are
  */
 export function sendButtonState(chat, { uploads = null, ...o } = {}) {
   const st = conversationSendState(chat, o);

@@ -130,6 +130,7 @@ export class Live {
     ws.onopen = mine(() => {
       this.retry = 500;
       this.setConnState('connected');
+      this.sendUploads(); // (first: the queues in the answer to subscribe know them)
       if (this.repo) this.subscribe(this.repo, this.directoryOnly);
       this.emit({ type: 'connected' });
     });
@@ -151,7 +152,7 @@ export class Live {
     if (this.watching || typeof document === 'undefined') return;
     this.watching = true;
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.wake(); });
-    window.addEventListener('pageshow', (e) => { if (e.persisted) this.wake(); });
+    window.addEventListener('pageshow', (e) => { if (e.persisted) { this.sendUploads(); this.wake(); } });
     window.addEventListener('online', () => this.wake());
   }
 
@@ -183,6 +184,17 @@ export class Live {
   setDocs(repo, page, roots) {
     this.docs = { repo, page, roots };
     this.sendDocs();
+  }
+
+  /** The images this page still uploads ([{ id, error }], error: why one failed), sent now and again on every new connection (imageuploads.js). */
+  setUploads(page, images) {
+    this.uploads = { page, images };
+    this.sendUploads();
+  }
+
+  sendUploads() {
+    const { uploads } = this;
+    if (uploads && this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ type: 'uploads', ...uploads }));
   }
 
   /** The page is being left or reloaded (pagehide). */

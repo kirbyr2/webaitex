@@ -7,7 +7,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
 import { useStore, setState, getState } from '../store.js';
-import { updateNote, errorToast, attachmentUrl, activeDraftId, droppedImages, noteRecipient, chatKey, CONV_KEY, copyText } from '../actions.js';
+import { updateNote, errorToast, attachmentUrl, activeDraftId, droppedImages, noteRecipient, chatKey, shownConversation, copyText } from '../actions.js';
+import { startedId } from '../../shared/convid.js';
 import { addImages, unreadableImageToast, imageMimeOf, uploadBlock, uploadsIn } from '../imageuploads.js';
 import { sendButtonState } from '../sendstate.js';
 import { noteUsesCapture, noteQuoteChoices, noteQuoteAs, isMarkdownRect, isMarkdownText } from '../../shared/draftmodel.js';
@@ -259,11 +260,11 @@ function InputBox({ popup, owner, children }) {
 export function NoteSendIcon() {
   const mobile = useStore((s) => !!s.mobile);
   const agent = useStore((s) => noteRecipient(s));
-  const sessionId = useStore((s) => (agent ? ((s.conversations || {})[CONV_KEY] || {})[agent] || null : null));
-  const chat = useStore((s) => (agent ? (s.chats || {})[chatKey(agent, sessionId)] || null : null));
+  const conversation = useStore((s) => (agent ? shownConversation(agent, s) : null));
+  const chat = useStore((s) => (agent ? (s.chats || {})[chatKey(agent, conversation)] || null : null));
   useStore((s) => (agent ? agentName(agent, s) : '')); // a new display name shows at once
   const uploads = useStore((s) => uploadBlock(activeDraftId(s), s));
-  const state = agent ? sendButtonState(chat, { agent, sessionId, draftEmpty: false, uploads }) : null;
+  const state = agent ? sendButtonState(chat, { agent, sessionId: startedId(conversation), draftEmpty: false, uploads }) : null;
   const label = state ? state.iconTip : t('Every agent is hidden in the toolbar');
   return (
     <button type="button" class={`note-send${agent ? ` send-${agent}` : ''}`} data-action="note-send" data-agent={agent || undefined} data-send-state={state ? state.kind : undefined}
@@ -279,7 +280,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
   // Phones: no source editing.
   const mobile = useStore((s) => !!s.mobile);
   const picked = useSelected(note.id);
-  const imageCount = (note.images || []).length + useStore((s) => uploadsIn(s.uploads, { noteId: note.id }).length);
+  const imageCount = (note.images || []).length + useStore((s) => uploadsIn(s.uploads, { noteId: note.id }).filter((u) => !(note.images || []).some((x) => x.id === u.id)).length);
   const lifted = useStore((s) => !!(s.elementDrag && s.elementDrag.ids.includes(note.id)));
   // The card is a draft element: Cmd/Ctrl-click selects it, right-click opens
   // its menu; it is dragged by its header or number (onto a tab, +, or between cards).

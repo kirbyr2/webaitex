@@ -138,7 +138,10 @@ export function closeDraft(id) {
   const kept = !isDraftEmpty(id);
   writeStore((s) => closeDraftIn(s, id, { keepEmpty: kept })); // (kept also with only images on their way)
   setState((s) => ({ elementSelection: s.elementSelection && s.elementSelection.draftId === id ? null : s.elementSelection, activeNoteId: null, popupNoteId: null }));
-  if (!kept) return;
+  if (kept) noticeClosed();
+}
+function noticeClosed() {
+  dropClosedNotice();
   const k = keyBinding('reopenPromptTab');
   closedNotice = toast(k ? t('Draft closed ({k} reopens it)', { k: keyLabel(k) }) : t('Draft closed'), 'info', 5000,
     { action: { name: 'reopen-draft', label: t('Reopen'), onClick: () => reopenClosedDraft() } });
@@ -243,6 +246,17 @@ export function restoreDraftTab(id, pos = null, { replaceEmpty = true } = {}) {
     order.splice(i, 0, id);
     return { ...s, drafts, order, active: id };
   });
+}
+
+/** A draft that was sent or queued is removed instead: closed, as from its tab (Reopen closed tab brings it back). */
+export function discardDraft(id) {
+  writeStore((s) => {
+    if (!s.drafts[id]) return null;
+    const { sending, ...rec } = s.drafts[id];
+    const closed = closeDraftIn({ ...s, drafts: { ...s.drafts, [id]: rec }, order: [...s.order.filter((x) => x !== id), id] }, id, { keepEmpty: true });
+    return { ...closed, active: s.active };
+  });
+  noticeClosed();
 }
 
 /** The agent took a sent draft: its record, elements and attachments go away. */

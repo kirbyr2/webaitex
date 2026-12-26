@@ -61,8 +61,9 @@ import * as entries from './entries.js';
 import { holdIndex, releaseIndex } from './fileindex.js';
 import { readMargins, writeMargins, validMargins } from './pdfmargins.js';
 import { codexServer } from './agents/codex.js';
-import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, workspaceDir, withoutDrafts, releaseSavedDraft } from './draftstore.js';
+import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, workspaceDir, withoutDrafts, releaseSavedDraft, imageArrived, missingImages, withArrived } from './draftstore.js';
 import { createQueues } from './agentqueue.js';
+import { isNewConversation } from '../shared/convid.js';
 import { conversationSettings } from '../web/agentsettings.js';
 import { isUuid } from '../shared/draftmodel.js';
 import { publicIp, peerAddress } from '../shared/ip.js';
@@ -1284,7 +1285,7 @@ route('PUT', '/api/repo/workspace', async ({ body }) => {
   const { dir, directoryOnly } = workspaceDir(body);
   const local = localDir(dir, directoryOnly);
   // A page that has not heard yet that the queue sent a draft must not bring it back.
-  if (ws.draftStore) ws.draftStore = withoutDrafts(ws.draftStore, queues.sentDrafts(dir));
+  if (ws.draftStore) ws.draftStore = withArrived(local, withoutDrafts(ws.draftStore, queues.sentDrafts(dir)));
   if (directoryOnly) writeWorkspace(local, { draftStore: ws.draftStore || null });
   else getRepoContext(dir).saveWorkspace(ws);
   afterSave(local, ws);
@@ -1310,7 +1311,7 @@ route('POST', '/api/repo/workspace/patch', async ({ body }) => {
   const cur = readWorkspace(local);
   const ws = cur && cur !== 'unreadable' ? cur : {};
   for (const k of keys) ws[k] = patch[k];
-  if (ws.draftStore) ws.draftStore = withoutDrafts(ws.draftStore, queues.sentDrafts(dir));
+  if (ws.draftStore) ws.draftStore = withArrived(local, withoutDrafts(ws.draftStore, queues.sentDrafts(dir)));
   if (directoryOnly) writeWorkspace(local, ws); else getRepoContext(dir).saveWorkspace(ws);
   afterSave(local, ws);
   if (keys.includes('draftStore')) broadcastDrafts(dir, ws.draftStore, body.page);
@@ -1321,12 +1322,22 @@ route('POST', '/api/repo/workspace/patch', async ({ body }) => {
 // device), copies of repository images, and their files for thumbnails.
 route('PUT', '/api/drafts/attachment', async ({ url, req }) => {
   const { dir, directoryOnly } = workspaceDir({ repo: q(url, 'repo'), directoryOnly: q(url, 'directoryOnly') });
-  return saveAttachment(localDir(dir, directoryOnly), q(url, 'id'), q(url, 'mime'), req);
+  const r = await saveAttachment(localDir(dir, directoryOnly), q(url, 'id'), q(url, 'mime'), req);
+  attachmentIn(dir, directoryOnly, r.id);
+  return r;
 }, { rawBody: true });
 route('POST', '/api/drafts/attachment/copy', async ({ body }) => {
   const repo = repoOf(body.repo);
-  return copyRepoImage(localDir(repo, false), repo, String(body.path || ''), body.id);
+  const r = await copyRepoImage(localDir(repo, false), repo, String(body.path || ''), body.id);
+  attachmentIn(repo, false, r.id);
+  return r;
 });
+/** An image is saved: the drafts and the queued messages that were sent without waiting for it have it (update39). */
+function attachmentIn(dir, directoryOnly, id) {
+  const store = imageArrived(localDir(dir, directoryOnly), id);
+  if (store) broadcastDrafts(dir, store, null);
+  queues.imageIn(id);
+}
 route('GET', '/api/drafts/message', async ({ url }) => {
   const { dir, directoryOnly } = workspaceDir({ repo: q(url, 'repo'), directoryOnly: q(url, 'directoryOnly') });
   const m = await draftMessage(dir, directoryOnly, q(url, 'draftId'));
@@ -1763,14 +1774,16 @@ route('POST', '/api/agents/send', async ({ body, session, req }) => {
   const { dir: repo, directoryOnly } = workspaceDir(body);
   if (directoryOnly && body.paper) throw new HttpError(400, 'Paper review requires an open repository');
   if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
-  const msg = await draftMessage(repo, directoryOnly, body.draftId);
+  // Nothing came of a new conversation's first message: what the page queued behind it doesn't wait for it.
+  const failed = (e) => { if (!body.sessionId && typeof body.clientTaskId === 'string') queues.notStarted(body.clientTaskId); throw e; };
+  const msg = await draftMessage(repo, directoryOnly, body.draftId).catch(failed);
   const ctx = body.paper ? getRepoContext(repo) : null;
   auth.touch(session, clientIp(req), `Sent a message to ${NATIVE_NAMES[body.agent]}`);
   try {
     const r = await agents.send({
-      agent: body.agent, repo, sessionId: body.sessionId || null, pendingKey: typeof body.pendingKey === 'string' ? body.pendingKey : null, paper: body.paper || null, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId,
+      agent: body.agent, repo, sessionId: body.sessionId || null, fresh: body.fresh, pendingKey: typeof body.pendingKey === 'string' ? body.pendingKey : null, paper: body.paper || null, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId,
       onStart: taskRounds({ repo, directoryOnly, paper: body.paper, agent: body.agent, sessionId: body.sessionId, ctx }),
-    });
+    }).catch(failed);
     // The agent took it: the draft leaves the saved drafts here, as a queued one does, so leaving the
     // project before the page releases it can't bring its Notes back (update36).
     releaseSent(repo, directoryOnly, body.draftId);
@@ -1820,14 +1833,19 @@ route('POST', '/api/agents/goal', async ({ body, session, req }) => {
     // Claude Code sets (or replaces) a goal with its /goal message, which starts working at once.
     if (body.agent === 'claude' && action === 'set') {
       const r = await agents.send({
-        agent: 'claude', repo, sessionId: body.sessionId || null, paper, parts: [{ type: 'text', text: `/goal ${objective}` }], settings: body.settings || {}, clientTaskId: body.clientTaskId,
+        agent: 'claude', repo, sessionId: body.sessionId || null, fresh: body.fresh, paper, parts: [{ type: 'text', text: `/goal ${objective}` }], settings: body.settings || {}, clientTaskId: body.clientTaskId,
         onStart: taskRounds({ repo, directoryOnly, paper, agent: 'claude', sessionId: body.sessionId }),
       });
       return { sessionId: r.sessionId, tempKey: r.tempKey, task: r.task, goal: null };
     }
     if (body.agent === 'codex') agents.nextAutoTask = { agent: 'codex', sessionId: body.sessionId || null, paper, directoryOnly };
-    return await agents.goalAction({ agent: body.agent, repo, sessionId: body.sessionId || null, action, objective, settings: body.settings || {} });
-  } catch (e) { throw new HttpError(409, e.message); }
+    const r = await agents.goalAction({ agent: body.agent, repo, sessionId: body.sessionId || null, action, objective, settings: body.settings || {} });
+    if (!body.sessionId) queues.gotId(body.agent, body.fresh, r.sessionId);
+    return r;
+  } catch (e) {
+    if (!body.sessionId && typeof body.clientTaskId === 'string') queues.notStarted(body.clientTaskId);
+    throw new HttpError(409, e.message);
+  }
 });
 route('POST', '/api/agents/steer', async ({ body, session, req }) => {
   if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
@@ -1949,6 +1967,18 @@ function pageGone(entry, code) {
   ctx.modes.pageGone(page, { closed: code === 1001 || code === 1000 });
 }
 
+/** The images a page is uploading (update39): the queued messages that wait for them know whether they are still coming. */
+function pageUploads(entry, page, images) {
+  if (typeof page !== 'string' || !/^[\w-]{1,64}$/.test(page) || !Array.isArray(images)) return;
+  entry.uploads = page;
+  queues.uploads(page, images.filter((x) => x && isUuid(x.id)).slice(0, 500).map((x) => ({ id: x.id, error: typeof x.error === 'string' && x.error ? x.error.slice(0, 300) : null })));
+}
+function uploadsGone(entry, code) {
+  const page = entry.uploads;
+  entry.uploads = null;
+  if (page && ![...sockets].some((s) => s.uploads === page)) queues.pageGone(page, { closed: code === 1001 || code === 1000 });
+}
+
 const wiredContexts = new WeakSet();
 function wireContext(ctx) {
   if (wiredContexts.has(ctx)) return;
@@ -2037,7 +2067,7 @@ const taskMonitor = watchAgents(agents);
 function queueSettings(conv) {
   const ws = readWorkspace(localDir(conv.repo, conv.directoryOnly)) || {};
   const defaults = (loadConfig().agentDefaults || {})[conv.agent] || {};
-  return conversationSettings(ws.agentSettings, `${conv.agent}:${conv.sessionId || 'new'}`, !conv.sessionId, defaults);
+  return conversationSettings(ws.agentSettings, `${conv.agent}:${conv.sessionId || conv.fresh}`, !conv.sessionId, defaults);
 }
 /** A draft handed to the agent outside the queue: out of the saved drafts, and on the sent list (update36). */
 function releaseSent(dir, directoryOnly, draftId) {
@@ -2054,7 +2084,7 @@ async function sendQueued(conv, item) {
   const paper = directoryOnly ? null : item.paper || null;
   try {
     const r = await agents.send({
-      agent, repo, sessionId: conv.sessionId || null, paper, parts, settings: queueSettings(conv), clientTaskId: item.id,
+      agent, repo, sessionId: conv.sessionId || null, fresh: conv.fresh, pendingKey: conv.pendingKey || null, paper, parts, settings: queueSettings(conv), clientTaskId: item.id,
       onStart: taskRounds({ repo, directoryOnly, paper, agent, sessionId: conv.sessionId }),
     });
     if (item.draftId) releaseSavedDraft(localDir(repo, directoryOnly), item.draftId);
@@ -2077,8 +2107,10 @@ route('GET', '/api/agents/queues', async ({ url }) => {
 });
 /**
  * The queue of a conversation: add (a saved draft, at the end), remove (×),
- * retry (a message that failed to send), force (Force send now), options
- * (a hold's notification switches).
+ * retry (a message that failed to send), without (send it without the images
+ * that couldn't be uploaded), force (Force send now), options (a hold's
+ * notification switches). A message can join while its images are uploading
+ * (item.needs, by body.page).
  */
 route('POST', '/api/agents/queue', async ({ body }) => {
   if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
@@ -2089,12 +2121,18 @@ route('POST', '/api/agents/queue', async ({ body }) => {
     case 'add': {
       if (!isUuid(body.draftId)) throw new HttpError(400, 'Unknown draft');
       const sessionId = typeof body.sessionId === 'string' && body.sessionId ? body.sessionId : null;
-      const taskId = typeof body.taskId === 'string' && /^[\w-]{1,64}$/.test(body.taskId) ? body.taskId : null;
+      const named = (v) => (typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : null);
+      if (!sessionId && !isNewConversation(body.fresh)) throw new HttpError(400, 'Missing conversation');
       const it = body.item && typeof body.item === 'object' ? body.item : {};
-      return queues.add({ agent: body.agent, sessionId, taskId, repo: dir, directoryOnly, item: { id: it.id, draftId: body.draftId, text: it.text, images: it.images, paper: directoryOnly ? null : it.paper, locations: it.locations } });
+      const needs = missingImages(localDir(dir, directoryOnly), (Array.isArray(it.needs) ? it.needs : []).filter(isUuid).slice(0, 50));
+      return queues.add({
+        agent: body.agent, sessionId, fresh: sessionId ? null : body.fresh, taskId: named(body.taskId), pendingKey: named(body.pendingKey), repo: dir, directoryOnly, page: named(body.page),
+        item: { id: it.id, draftId: body.draftId, text: it.text, images: it.images, paper: directoryOnly ? null : it.paper, locations: it.locations, needs },
+      });
     }
     case 'remove': own(); return { item: queues.remove(key, String(body.id || '')) };
     case 'retry': own(); return { conv: queues.retry(key, String(body.id || '')) };
+    case 'without': own(); return { conv: queues.without(key, String(body.id || ''), (Array.isArray(body.without) ? body.without : []).filter(isUuid), { text: body.text, images: body.images }) };
     case 'force': own(); return { ok: await queues.force(key), conv: queues.get(key) };
     case 'options': own(); return { conv: queues.setHoldOptions(key, { notifyStart: body.notifyStart, notifyFinish: body.notifyFinish }) };
     default: throw new HttpError(400, 'Unknown queue operation');
@@ -2412,7 +2450,8 @@ export async function startServer({ host, port, local = false } = {}) {
         let m; try { m = JSON.parse(String(data)); } catch { return; }
         if (m.type === 'unsubscribe') { entry.repo = null; hold(null); openDocs(entry, null, null, []); }
         if (m.type === 'docs') openDocs(entry, m.repo, m.page, m.roots);
-        if (m.type === 'leaving') pageGone(entry, 1001); // its connection may stay for a while (kept for the Back button)
+        if (m.type === 'uploads') pageUploads(entry, m.page, m.images);
+        if (m.type === 'leaving') { pageGone(entry, 1001); uploadsGone(entry, 1001); } // its connection may stay for a while (kept for the Back button)
         // The time zone of the browser last used: notices show times in it (usage-limit holds).
         if (typeof m.timeZone === 'string' && m.timeZone.length < 64 && m.timeZone !== loadConfig().lastTimeZone) {
           try { new Intl.DateTimeFormat('en-US', { timeZone: m.timeZone }); saveConfig({ lastTimeZone: m.timeZone }); } catch { /* unknown zone */ }
@@ -2422,12 +2461,12 @@ export async function startServer({ host, port, local = false } = {}) {
             const repo = files.agentDirectory(m.repo, m.directoryOnly === true);
             entry.repo = repo;
             if (m.directoryOnly !== true) { wireContext(getRepoContext(repo)); hold(repo); } else hold(null);
-            ws.send(JSON.stringify({ type: 'subscribed', repo, running: agents.running(repo), ended: agents.recentlyEnded(repo), tasks: taskMonitor.list(repo), queues: queues.list(repo) }));
+            ws.send(JSON.stringify({ type: 'subscribed', repo, running: agents.running(repo), ended: agents.recentlyEnded(repo), tasks: taskMonitor.list(repo), queues: queues.list(repo), named: queues.named() }));
           } catch (e) { ws.send(JSON.stringify({ type: 'error', message: e.message })); }
         }
         if (m.type === 'ping') ws.send('{"type":"pong"}');
       });
-      ws.on('close', (code) => { sockets.delete(entry); hold(null); pageGone(entry, code); });
+      ws.on('close', (code) => { sockets.delete(entry); hold(null); pageGone(entry, code); uploadsGone(entry, code); });
     });
   });
 

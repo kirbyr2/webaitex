@@ -456,7 +456,7 @@ test('the client: Send at, the status line, Force send now, the popover and no C
   assert.match(panel, /t\('Delivered through the channels enabled in Settings → Notifications\.'\)/);
   assert.match(panel, /Allow all \(in sandbox\)/);
   const actions = read('web/actions.js');
-  assert.match(actions, /if \(sendQueues\(cur\)\)/);
+  assert.match(actions, /sendQueues\(getState\(\)\.chats\[key\]\)/);
   assert.match(read('web/sendstate.js'), /holdWaiting\(chat\.hold\)/);
   assert.doesNotMatch(actions, /drainQueue/, 'the server sends the queue');
   assert.match(read('web/components/Notifications.jsx'), /usageLimit: 'Usage limit'/);

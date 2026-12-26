@@ -75,7 +75,7 @@ function useSelectionExit() {
  *   suggestion: { inline, strip, accept(), dismiss() } or null
  *   onUpArrow(): ↑ in the empty input (recall the last prompt)
  */
-export function DraftComposer({ agent, big = false, onSend, sending = false, suggestion = null, onUpArrow = null, hint = null }) {
+export function DraftComposer({ agent, big = false, onSend, suggestion = null, onUpArrow = null, hint = null }) {
   const agentName = useAgentName(agent);
   const draft = useStore((s) => getDraft(s));
   const draftId = useStore((s) => activeDraftId(s));
@@ -157,7 +157,7 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
                 setCollapsed((c) => ({ ...c, [n.id]: !!collapse }));
                 if (collapse) { if (getState().activeNoteId === n.id) setState({ activeNoteId: null }); } else setState({ activeNoteId: n.id });
               }}
-              onSend={onSend} sending={sending}
+              onSend={onSend}
               onDelete={() => restoreNoteSelection(n)}
               onLocate={onLocate}
               screenshotFn={screenshotNote} />

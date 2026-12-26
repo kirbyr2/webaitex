@@ -45,6 +45,14 @@ export function uuid() {
 export const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 export const extForMime = (mime) => IMAGE_EXT[String(mime || '').toLowerCase()] || null;
 
+/**
+ * An image element once its upload is on the server (res: what the server
+ * answered or its file says); a converted HEIC is a JPEG: its name says so.
+ * One sent while it was still uploading is { type, name, pending } until then
+ * (update39): it keeps its place among the message's images.
+ */
+export const imageElement = (name, { ext, mime, sha }) => ({ type: 'image', name: !name ? `pasted-image.${ext}` : ext === 'jpg' ? name.replace(/\.(heic|heif)$/i, '.jpg') : name, mime, ext, sha });
+
 /** Recently closed drafts kept for reopening (update30). */
 export const MAX_CLOSED = 10;
 

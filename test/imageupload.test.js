@@ -1,6 +1,7 @@
 // Images on their way into a draft or a Note (update38 §20): thumbnails at
-// once, each with its progress, Processing, cancel, failure and Retry, and
-// Send waiting for them; a throttled network, desktop and phone.
+// once, each with its progress, Processing, cancel, a cut connection, failure
+// and Retry; a throttled network, desktop and phone. Sending meanwhile:
+// sendwhileuploading.test.js.
 import './fixtures/pageaddress.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,10 +14,10 @@ import { paste, pick, chips } from './fixtures/images.mjs';
 let wb = null; let dir = null;
 before(async () => {
   if (skip) return;
-  // The HEIC converter replaced by one that takes 1.5 s and returns a real JPEG's bytes.
+  // The HEIC converter replaced by one that takes 1.5 s and returns a real JPEG's bytes; a file under 10 kB can't be converted.
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-heic-'));
   const jpeg = '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
-  fs.writeFileSync(path.join(dir, 'converter.mjs'), `export default async () => { await new Promise((r) => setTimeout(r, 1500)); return Buffer.from('${jpeg}', 'base64'); };\n`);
+  fs.writeFileSync(path.join(dir, 'converter.mjs'), `export default async ({ buffer }) => { if (buffer.byteLength < 10000) throw new Error('not a HEIC'); await new Promise((r) => setTimeout(r, 1500)); return Buffer.from('${jpeg}', 'base64'); };\n`);
   fs.writeFileSync(path.join(dir, 'hook.mjs'), `import { registerHooks } from 'node:module';\nregisterHooks({ resolve: (s, c, next) => (s === 'heic-convert' ? { url: new URL('./converter.mjs', import.meta.url).href, shortCircuit: true } : next(s, c)) });\n`);
   wb = await startWorkbench({ files: { 'a.md': '# A\n\nSome words to select here.\n' }, env: { NODE_OPTIONS: `--import=${path.join(dir, 'hook.mjs')}` } });
 });
@@ -29,8 +30,9 @@ const all = (page, scope, n) => page.waitFor(`(() => { const c = [...document.qu
 const watch = (page) => page.eval(`(() => { window.__seen = {}; const look = () => { for (const c of document.querySelectorAll('[data-upload]')) { const s = (window.__seen[c.dataset.upload] ||= []); const v = c.dataset.phase + ' ' + (c.querySelector('.upload-state')?.textContent || ''); if (s[s.length - 1] !== v) s.push(v); } requestAnimationFrame(look); }; look(); })()`);
 const shot = async (page, name) => { if (process.env.SHOTS) fs.writeFileSync(`${process.env.SHOTS}/${name}.png`, await page.screenshot()); };
 
-test('desktop: two pasted images show at once with their own progress, Send waits; × cancels one, the others go on; a cut connection says why and Retry succeeds; a Note\'s images too', { skip, timeout: 150000 }, async () => {
-  const page = await wb.open('a.md');
+test('desktop: two pasted images show at once with their own progress, Send stays; × cancels one, the others go on; a cut connection says why and goes on by itself; one the server refuses has its reason, Retry and ×, and Send waits for that', { skip, timeout: 150000 }, async () => {
+  const line = await wb.tunnel();
+  const page = await wb.open('a.md', { base: line.base });
   await wb.claude(page);
   const G = `${P} .general`;
   await watch(page);
@@ -39,14 +41,9 @@ test('desktop: two pasted images show at once with their own progress, Send wait
   let c = await chips(page, G);
   assert.deepEqual(c.map((x) => x.slice(0, 2)), [['one.png', 'uploading'], ['two.png', 'uploading']], 'at once');
   assert.ok(await page.eval(`[...document.querySelectorAll('${G} .upload-thumb img')].every((i) => i.complete && i.naturalWidth > 0 && i.src.startsWith('blob:'))`), 'the local files');
-  assert.deepEqual(await send(page), ['Uploading', true]);
+  assert.deepEqual(await send(page), ['Send', false]);
   await page.waitFor(`[...document.querySelectorAll('${G} .upload-state')].some((e) => { const n = parseInt(e.textContent, 10); return n > 5 && n < 100; })`);
   await shot(page, 'upload-desktop');
-  // Enter does not send either.
-  await page.eval(`document.querySelector('${G} textarea').focus()`);
-  await page.type('Look at these'); await page.key('Enter', 'Enter', 13);
-  await page.waitFor(`[...document.querySelectorAll('.toast')].some((e) => e.textContent.includes('Images are still uploading'))`);
-  assert.equal(await page.eval(`document.querySelectorAll('${P} .msg.user').length`), 0);
   await all(page, G, 2);
   assert.deepEqual((await chips(page, G)).map((x) => x[0]), ['one.png', 'two.png'], 'in the order added, though the second was smaller');
   assert.deepEqual(await send(page), ['Send', false]);
@@ -58,20 +55,33 @@ test('desktop: two pasted images show at once with their own progress, Send wait
   await sleep(100);
   assert.deepEqual((await chips(page, G)).map((x) => x[0]), ['one.png', 'two.png', 'four.png']);
   await all(page, G, 3);
-  // The connection cut: red, with the reason, Retry and Remove; nothing is sent until then.
+  // The connection cut: the reason, and it goes on by itself, the image from its beginning.
   await paste(page, `${G} textarea`, [['five.png', 300]]);
   await sleep(300);
-  await page.network({ offline: true });
-  await page.waitFor(`!!document.querySelector('${G} [data-phase=failed]')`, 20000);
+  line.cut();
+  await page.waitFor(`!!document.querySelector('${G} [data-phase=lost]')`, 20000);
   c = (await chips(page, G))[3];
-  assert.match(c[2], /The connection was lost/);
-  assert.match(c[2], /Retry$/);
-  assert.deepEqual((await send(page))[1], true);
-  await shot(page, 'upload-failed');
+  assert.match(c[2], /The connection was lost\. The upload goes on when it is back\./);
+  assert.deepEqual(await send(page), ['Send', false]);
+  await shot(page, 'upload-lost');
   await page.network({});
-  await page.click(`${G} [data-phase=failed] [data-action=retry-upload]`);
+  line.mend();
   await all(page, G, 4);
   assert.deepEqual((await chips(page, G)).map((x) => x[0]), ['one.png', 'two.png', 'four.png', 'five.png']);
+  // One the server refuses: red, with the reason, Retry and Remove; Send and Enter wait for that.
+  await page.eval(`(async () => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array(5000)], 'bad.heic', { type: 'image/heic' })); document.querySelector('${G} textarea').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt })); })()`);
+  await page.waitFor(`!!document.querySelector('${G} [data-phase=failed]')`, 20000);
+  assert.match((await chips(page, G))[4][2], /^This image couldn’t be converted\.[^]*Retry$/);
+  assert.deepEqual(await send(page), ['Send', true]);
+  await shot(page, 'upload-failed');
+  await page.eval(`document.querySelector('${G} textarea').focus()`);
+  await page.type('Look at these'); await page.key('Enter', 'Enter', 13);
+  await page.waitFor(`[...document.querySelectorAll('.toast')].some((e) => e.textContent.includes('An image could not be uploaded'))`);
+  assert.equal(await page.eval(`document.querySelectorAll('${P} .msg.user').length`), 0);
+  await page.click(`${G} [data-phase=failed] [data-action=retry-upload]`);
+  await page.waitFor(`!!document.querySelector('${G} [data-phase=failed]')`, 20000);
+  await page.click(`${G} [data-phase=failed] .chip-x`);
+  await all(page, G, 4);
   // Sent with exactly these.
   assert.deepEqual(await send(page), ['Send', false]);
   await page.click(`${P} [data-action=send]`);
@@ -102,7 +112,7 @@ test('phone: three photos picked, one HEIC: thumbnails and progress at once, the
   const G = `${P} .general`;
   await pick(page, '.composer-row', [['a.png', 200], ['IMG_1.HEIC', 150], ['b.png', 200]]);
   assert.deepEqual((await chips(page, G)).map((x) => x[1]), ['uploading', 'uploading', 'uploading']);
-  assert.deepEqual(await send(page), ['Uploading', true]);
+  assert.deepEqual(await send(page), ['Send', false]);
   await page.waitFor(`!!document.querySelector('${G} [data-phase=processing]')`);
   await shot(page, 'upload-phone');
   const box = await page.eval(`(() => { const x = document.querySelector('${G} .chip-x').getBoundingClientRect(); const c = [...document.querySelectorAll('${G} .attach-chip')].map((e) => e.getBoundingClientRect()); return [x.width, x.height, c.every((r) => r.left >= 0 && r.right <= innerWidth)]; })()`);
@@ -118,7 +128,7 @@ test('phone: three photos picked, one HEIC: thumbnails and progress at once, the
   assert.deepEqual(page.errors, []);
 });
 
-test('a Note\'s question box: its images show their progress in the Note, and its Send waits for them', { skip, timeout: 100000 }, async () => {
+test('a Note\'s question box: its images show their progress in the Note, and its Send stays', { skip, timeout: 100000 }, async () => {
   for (const phone of [false, true]) {
     const page = await wb.open('a.md', { phone });
     const N = '.note-popup';
@@ -132,7 +142,7 @@ test('a Note\'s question box: its images show their progress in the Note, and it
     await page.network({ up: 120000 });
     await paste(page, `${N} textarea`, [['shot.png', 250], ['IMG_2.HEIC', 80]]);
     assert.deepEqual((await chips(page, N)).map((x) => x[1]), ['uploading', 'uploading'], `phone: ${phone}`);
-    assert.deepEqual(await page.eval(`(() => { const b = document.querySelector('${N} [data-action=note-send]'); return [b.disabled, b.dataset.sendState]; })()`), [true, 'uploading']);
+    assert.deepEqual(await page.eval(`(() => { const b = document.querySelector('${N} [data-action=note-send]'); return [b.disabled, b.dataset.sendState]; })()`), [false, 'send']);
     await page.waitFor(`!!document.querySelector('${N} [data-phase=processing]')`);
     await shot(page, `upload-note-${phone ? 'phone' : 'desktop'}`);
     await all(page, N, 2);

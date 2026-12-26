@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +54,7 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
   await start();
   const browser = await launchBrowser(CHROME);
   const pages = [];
+  const tunnels = [];
 
   const send = (method) => async (url, body) => {
     const r = await fetch(`${base}${url}`, { method, headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
@@ -67,15 +69,30 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
     return JSON.parse(text);
   };
   const wb = {
-    tmp, repo, cfg, browser, write, read, get, post: send('POST'), put: send('PUT'),
+    tmp, repo, cfg, browser, pages, write, read, get, post: send('POST'), put: send('PUT'),
     get base() { return base; },
-    url: (file = null) => `${base}/?repo=${encodeURIComponent(repo)}${file ? `&file=${encodeURIComponent(file)}` : ''}`,
+    url: (file = null, from = base) => `${from}/?repo=${encodeURIComponent(repo)}${file ? `&file=${encodeURIComponent(file)}` : ''}`,
     /** The fake Claude Code's next turns (see fake-claude.mjs). */
     script: (...turns) => fs.writeFileSync(scripts, JSON.stringify(turns)),
+    /**
+     * Another way to the server, which a test can cut: { base (for open's
+     * base), cut(): every connection breaks and none is made, mend() }.
+     */
+    async tunnel() {
+      const open = new Set(); let whole = true;
+      const s = net.createServer((a) => {
+        if (!whole) { a.destroy(); return; }
+        const b = net.connect(Number(new URL(base).port), '127.0.0.1');
+        for (const [x, y] of [[a, b], [b, a]]) { open.add(x); x.pipe(y); x.on('error', () => {}); x.on('close', () => { open.delete(x); y.destroy(); }); }
+      });
+      await new Promise((r) => s.listen(0, '127.0.0.1', r));
+      tunnels.push(() => { for (const x of open) x.destroy(); s.close(); });
+      return { base: `http://127.0.0.1:${s.address().port}`, cut() { whole = false; for (const x of open) x.resetAndDestroy(); }, mend() { whole = true; } };
+    },
     async restart() { const { port } = new URL(base); await stop(); await start(Number(port)); },
     /** A page on the repository, a file open in it. */
     async open(file = null, opts = {}) {
-      const page = await browser.newPage(wb.url(file), opts);
+      const page = await browser.newPage(wb.url(file, opts.base), opts);
       pages.push(page);
       page.testid = pages.length;
       if (opts.phone) await page.waitFor('!!document.querySelector(".m-workbench")');
@@ -132,6 +149,7 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
       await wb.post('/api/repo/workspace/patch', { repo, patch: { draftStore: null, tabs: [], activeTabId: null, docSplit: null, conversations: null, activity: 'files' } });
     },
     async close() {
+      for (const f of tunnels) f();
       await browser.close();
       await stop();
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // (a program just stopped may still write)

@@ -1,7 +1,7 @@
 // Pieces shared by every draft element (Note cards, image thumbnails, the
 // general Prompt input): pointer gestures (drag, Cmd/Ctrl-click selection),
 // the element context menu and image thumbnails.
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { useStore, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { isMac } from '../prefs.js';
@@ -11,7 +11,7 @@ import { IconClose, IconImage } from './icons.jsx';
 import { storeOf, activeDraftId, attachmentUrl, deleteElements, deleteElementsSaved, confirmDialog, draftView } from '../actions.js';
 import { toggleElementSelection, currentSelection, effectiveSelection, moveElements, tabTitle, MAX_DRAFTS, locate } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
-import { uploadsIn, placeByOrder, cancelUpload, retryUpload } from '../imageuploads.js';
+import { uploadsIn, placeByOrder, cancelUpload, retryUpload, reasonText, addAgain } from '../imageuploads.js';
 import { Picture, dropLocal } from '../pictures.jsx';
 
 const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey);
@@ -114,23 +114,28 @@ function moveMenu(at, ids) {
   openContextMenu(at, items, { label: t('Move to draft') });
 }
 
-/** An image on its way (imageuploads.js): its share sent, Processing, or why it failed with Retry; × cancels or removes it. */
+/** The local picture of an image on its way, or an icon where this browser can't show the format (HEIC). */
+export function UploadThumb({ up }) {
+  const [broken, setBroken] = useState(false);
+  return broken ? <IconImage size={22} /> : <img class="attachment-thumbnail" src={up.preview} alt={up.name} draggable={false} onError={() => { dropLocal(up.id); setBroken(true); }} />;
+}
+
+/** An image on its way (imageuploads.js): its share sent, Processing, or why it stopped with Retry; × cancels or removes it. */
 function UploadChip({ up }) {
-  const [broken, setBroken] = useState(false); // this browser can't show the format (HEIC)
-  const failed = up.phase === 'failed';
+  const failed = up.phase === 'failed' || up.phase === 'lost';
   const processing = up.phase === 'processing';
   const percent = Math.round(up.share * 100);
   const x = failed ? t('Remove') : t('Cancel upload');
   return (
-    <span class={`attach-chip uploading ${up.phase}`} data-upload={up.id} data-phase={up.phase} title={failed ? up.error : up.name}
+    <span class={`attach-chip uploading ${up.phase}`} data-upload={up.id} data-phase={up.phase} title={failed ? reasonText(up.error) : up.name}
       onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       <span class="upload-thumb">
-        {broken ? <IconImage size={22} /> : <img class="attachment-thumbnail" src={up.preview} alt={up.name} draggable={false} onError={() => { dropLocal(up.id); setBroken(true); }} />}
+        <UploadThumb up={up} />
         {!failed && <span class="upload-bar" role="progressbar" aria-label={up.name || t('Image')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={processing ? undefined : percent}><span class="upload-fill" style={processing ? undefined : { width: `${percent}%` }} /></span>}
       </span>
       {failed ? (
         <span class="upload-failed" role="alert">
-          <span class="upload-reason">{up.error}</span>
+          <span class="upload-reason">{reasonText(up.error)}{up.phase === 'lost' ? ` ${t('The upload goes on when it is back.')}` : ''}</span>
           <button class="linkish" data-action="retry-upload" onClick={() => retryUpload(up.id)}>{t('Retry')}</button>
         </span>
       ) : <span class="upload-state">{processing ? t('Processing') : `${percent}%`}</span>}
@@ -139,21 +144,41 @@ function UploadChip({ up }) {
   );
 }
 
+/** An image that was sent while uploading and isn't on the server (its page was closed, or another device uploads it): it can be chosen again. */
+function MissingChip({ img }) {
+  const pick = useRef();
+  return (
+    <span class="attach-chip uploading failed" data-missing={img.id} title={t('This image is not on the server: the page it was added on was closed, or another device is still uploading it.')}
+      onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+      <span class="upload-thumb"><IconImage size={22} /></span>
+      <span class="upload-failed" role="alert">
+        <span class="upload-reason">{t('Image missing')}{img.name ? `: ${img.name}` : ''}</span>
+        <button class="linkish" data-action="add-image-again" onClick={() => pick.current.click()}>{t('Add it again')}</button>
+        <input ref={pick} type="file" accept="image/*,.heic,.heif" hidden onChange={(e) => { const f = e.currentTarget.files[0]; e.currentTarget.value = ''; if (f) addAgain(img.id, f); }} />
+      </span>
+      <button class="chip-x" data-action="remove-missing" title={t('Remove')} aria-label={t('Remove')} onClick={() => deleteElements([img.id])}><IconClose size={12} /></button>
+    </span>
+  );
+}
+
 /** Image thumbnails of a draft or a Note (owner { draftId } or { noteId }): drag, select, open, remove; those on their way among them, in the order added. */
 export function AttachmentChips({ images, owner, className = '' }) {
   const repo = useStore((s) => s.repo);
   const sel = useStore((s) => currentSelection(s));
-  const ups = uploadsIn(useStore((s) => s.uploads), owner);
+  const all = uploadsIn(useStore((s) => s.uploads), owner);
   const list = images || [];
-  if (!list.length && !ups.length) return null;
+  if (!list.length && !all.length) return null;
+  // (One that was sent while uploading and came back has its place in the list already.)
+  const ups = all.filter((up) => !list.some((x) => x.id === up.id));
   const pic = (x) => ({ id: x.id, sha: x.sha, url: attachmentUrl(x.id) });
-  const gallery = () => list.map((x) => ({ pic: pic(x), name: x.name }));
-  const rows = ups.reduce((all, up) => placeByOrder(all, { id: up.id, up }), list.map((img, i) => ({ id: img.id, img, i })));
+  const shown = list.filter((x) => !x.pending);
+  const gallery = () => shown.map((x) => ({ pic: pic(x), name: x.name }));
+  const rows = ups.reduce((all, up) => placeByOrder(all, { id: up.id, up }), list.map((img) => ({ id: img.id, img, up: img.pending && all.find((x) => x.id === img.id) })));
   return (
     <div class={`attach-chips ${className}`}>
-      {rows.map(({ up, img, i }) => (up ? <UploadChip key={up.id} up={up} /> : (
+      {rows.map(({ up, img }) => (up ? <UploadChip key={up.id} up={up} /> : img.pending ? <MissingChip key={img.id} img={img} /> : (
         <span class={`attach-chip ${sel && sel.ids.includes(img.id) ? 'el-selected' : ''} ${sel ? 'el-selectable' : ''}`} key={img.id} {...elementProps(img.id, 'image')} title={img.name}>
-          <button class="chip-open" data-drag-ok title={t('View image')} onClick={(e) => { e.stopPropagation(); openLightbox(gallery(), i); }}>
+          <button class="chip-open" data-drag-ok title={t('View image')} onClick={(e) => { e.stopPropagation(); openLightbox(gallery(), shown.indexOf(img)); }}>
             {repo && <Picture class="attachment-thumbnail" pic={pic(img)} alt={img.name} draggable={false} />}
           </button>
           <button class="chip-x" title={t('Remove')} aria-label={t('Remove')} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); deleteElements([img.id]); }}><IconClose size={12} /></button>
