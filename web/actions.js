@@ -17,7 +17,7 @@ import { resetStateText } from './repostate.js';
 import { t, withLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
-import { newViewPrefs, newTabView, KEY_SET } from './prefs.js';
+import { readerDefaults, newViewPrefs, newTabView, KEY_SET } from './prefs.js';
 import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
@@ -881,7 +881,9 @@ export function updateTab(id, patch) {
 // closing its tab and opening the file again restores it. The record outlives
 // the tab and its released rendering cache; a workspace reset forgets it.
 
-const POSITION_FIELDS = { pdf: ['page', 'pageFrac'], paper: ['page', 'pageFrac'], markdown: ['readPos'], html: ['readPos'] };
+// A Markdown or HTML document also keeps its page zoom and its text size (update39), when they are not the usual ones.
+const POSITION_FIELDS = { pdf: ['page', 'pageFrac'], paper: ['page', 'pageFrac'], markdown: ['readPos', 'pageZoom', 'mdZoom'], html: ['readPos', 'pageZoom', 'mdZoom'] };
+const SIZE_FIELDS = ['pageZoom', 'mdZoom'];
 const MAX_POSITIONS = 300;
 
 /** The readingPositions key of a tab's document, or null for other tabs. */
@@ -896,10 +898,11 @@ function rememberPosition(id) {
   const key = readingKey(tab);
   if (!key || tab.readOnly) return;
   const rec = {};
-  for (const f of POSITION_FIELDS[tab.type]) if (tab[f] != null) rec[f] = tab[f];
-  if (!Object.keys(rec).length) return;
+  const usual = { pageZoom: 1, mdZoom: readerDefaults(s).mdZoom };
+  for (const f of POSITION_FIELDS[tab.type]) if (tab[f] != null && tab[f] !== usual[f]) rec[f] = tab[f];
   const all = s.readingPositions || {};
   const old = all[key];
+  if (!old && !Object.keys(rec).length) return;
   if (old && POSITION_FIELDS[tab.type].every((f) => JSON.stringify(old[f]) === JSON.stringify(rec[f]))) return;
   let next = { ...all, [key]: { ...rec, at: Date.now() } };
   const keys = Object.keys(next);
@@ -910,12 +913,15 @@ function rememberPosition(id) {
   setState({ readingPositions: next });
 }
 
-/** The saved position for a new tab of this document (the reader restores it and may offer Back to top). */
-function savedPosition(type, file) {
+/**
+ * The saved position for a new tab of this document (the reader restores it and may offer Back to top).
+ * place: false for a document opened at a line or an anchor: its sizes only.
+ */
+function savedPosition(type, file, place = true) {
   const rec = (getState().readingPositions || {})[`${type}:${file}`];
   if (!rec) return {};
   const out = {};
-  for (const f of POSITION_FIELDS[type]) if (rec[f] != null) out[f] = rec[f];
+  for (const f of POSITION_FIELDS[type]) if (rec[f] != null && (place || SIZE_FIELDS.includes(f))) out[f] = rec[f];
   return out;
 }
 
@@ -1219,7 +1225,7 @@ export async function openPath(rel, { line, view, anchor = null, page = null, ba
       if (!background) activateTab(found.id);
       return found;
     }
-    const tab = { id: newId('tab'), type: 'html', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', openAnchor: anchor || null, reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...(anchor || line ? {} : savedPosition('html', rel)) };
+    const tab = { id: newId('tab'), type: 'html', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', openAnchor: anchor || null, reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...savedPosition('html', rel, !anchor && !line) };
     setState({ tabs: [...getState().tabs, tab] });
     if (!background) activateTab(tab.id);
     return tab;
@@ -1274,7 +1280,7 @@ export async function openPath(rel, { line, view, anchor = null, page = null, ba
       if (!background) activateTab(found.id);
       return found;
     }
-    const tab = { id: newId('tab'), type: 'markdown', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...(line || anchor ? {} : savedPosition('markdown', rel)), previewReveal: anchor ? { anchor, at: Date.now() } : null };
+    const tab = { id: newId('tab'), type: 'markdown', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...savedPosition('markdown', rel, !line && !anchor), previewReveal: anchor ? { anchor, at: Date.now() } : null };
     setState({ tabs: [...s.tabs, tab] });
     if (!background) activateTab(tab.id);
     return tab;
@@ -1302,8 +1308,8 @@ export function openIndependentPreview(rel, { anchor = null, page = null, frac =
   const lower = rel.toLowerCase();
   const base = { id: newId('tab'), path: rel, tool: 'normal', pinnedTool: 'normal', independent: true };
   let tab;
-  if (/\.(md|markdown)$/.test(lower)) tab = { ...base, title: independentTitle(rel, { anchor }), type: 'markdown', view: 'preview', sourceTool: 'edit', ...newViewPrefs('markdown'), previewReveal: anchor ? { anchor, at: Date.now() } : null };
-  else if (/\.html?$/.test(lower)) tab = { ...base, title: independentTitle(rel, { anchor }), type: 'html', view: 'preview', sourceTool: 'edit', openAnchor: anchor || null, ...newViewPrefs('markdown') };
+  if (/\.(md|markdown)$/.test(lower)) tab = { ...base, title: independentTitle(rel, { anchor }), type: 'markdown', view: 'preview', sourceTool: 'edit', ...newViewPrefs('markdown'), ...savedPosition('markdown', rel, false), previewReveal: anchor ? { anchor, at: Date.now() } : null };
+  else if (/\.html?$/.test(lower)) tab = { ...base, title: independentTitle(rel, { anchor }), type: 'html', view: 'preview', sourceTool: 'edit', openAnchor: anchor || null, ...newViewPrefs('markdown'), ...savedPosition('html', rel, false) };
   else if (lower.endsWith('.pdf')) tab = { ...base, title: independentTitle(rel, { page }), type: 'pdf', page: page || 1, pageFrac: frac || 0, ...newViewPrefs('pdf') };
   else return openPath(rel, { background });
   const s = getState();

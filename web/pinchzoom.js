@@ -20,10 +20,10 @@ export function onZoomGesture(el, zoom) {
   let last = 1;
   let touching = false;
   const wheel = (e) => { if (!isZoomWheel(e)) return; e.preventDefault(); e.stopPropagation(); if (e.deltaY) zoom(wheelFactor(e), e.clientX, e.clientY); };
-  // (On an iPhone or iPad the same events come with touches, which are handled as such.)
+  // (On an iPhone or iPad the same events come with touches, which belong to whoever handles those.)
   const touch = (e) => { touching = e.touches.length > 0; };
-  const start = (e) => { e.preventDefault(); last = 1; };
-  const change = (e) => { e.preventDefault(); if (touching || !(e.scale > 0)) return; zoom(e.scale / last, e.clientX, e.clientY); last = e.scale; };
+  const start = (e) => { if (touching) return; e.preventDefault(); last = 1; };
+  const change = (e) => { if (touching) return; e.preventDefault(); if (!(e.scale > 0)) return; zoom(e.scale / last, e.clientX, e.clientY); last = e.scale; };
   const list = [['wheel', wheel], ['gesturestart', start], ['gesturechange', change], ['gestureend', start], ['touchstart', touch], ['touchend', touch], ['touchcancel', touch]];
   for (const [n, fn] of list) el.addEventListener(n, fn, { passive: n.startsWith('touch') });
   return () => { for (const [n, fn] of list) el.removeEventListener(n, fn); };

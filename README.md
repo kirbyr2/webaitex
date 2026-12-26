@@ -60,6 +60,7 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
   - Everything keeps page coordinates: Notes, find, SyncTeX in both directions, links and the reading position. A target in a hidden part (a match in a running head) shows its page whole. Print, Download and Open in the system app use the original PDF.
 - **Other documents.**
   - Markdown files open with Source, Preview and Split views and two-way navigation.
+  - In a Markdown or HTML preview, **A−** and **A+** change the text size, which breaks the lines anew; a trackpad pinch or Ctrl/⌘ + wheel zooms the page as a whole around the pointer (50–300%, not on phones), and no line breaks elsewhere. Each document remembers both; the **…** menu resets each. A Note's box stays around what it was drawn around, at any size.
   - Static HTML files open with a sandboxed preview.
   - DjVu files open with their text layer and outline.
   - Plain text files open in the source editor.

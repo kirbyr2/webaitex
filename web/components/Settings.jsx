@@ -236,7 +236,7 @@ function ReaderDefaults() {
           <option value="split">{t('Split')}</option>
         </select>
       </label>
-      <label class="field"><span>{m('mdZoom', (v) => `${Math.round(v * 100)}%`)}{t('Markdown zoom')}</span>
+      <label class="field"><span>{m('mdZoom', (v) => `${Math.round(v * 100)}%`)}{t('Markdown text size')}</span>
         <select data-setting="mdZoom" value={String(r.mdZoom)} onChange={(e) => save({ mdZoom: Number(e.currentTarget.value) })}>
           {[0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2].map((z) => <option key={z} value={String(z)}>{Math.round(z * 100)}%</option>)}
         </select>

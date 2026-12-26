@@ -58,9 +58,10 @@ const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'font-sty
  * A PNG data URL of `rect` (CSS pixels of `root`'s own box, unscaled by any
  * zoom: { x, y, w, h }) of the element `root`, drawn at `scale` × its size on
  * screen. `zoom`: the factor `root` is shown at (its font size scaled);
- * `skip(el)`: elements left out (markers, popups).
+ * `shown`: how much larger the page it is on is drawn (a transform, which the
+ * screenshot leaves out); `skip(el)`: elements left out (markers, popups).
  */
-export async function captureRegion(root, rect, { zoom = 1, scale = 2, skip = () => false, background = null } = {}) {
+export async function captureRegion(root, rect, { zoom = 1, shown = 1, scale = 2, skip = () => false, background = null } = {}) {
   const css = await pageCss();
   const width = root.offsetWidth;
   const r = { x: rect.x * zoom, y: rect.y * zoom, w: Math.max(1, rect.w * zoom), h: Math.max(1, rect.h * zoom) };
@@ -73,7 +74,7 @@ export async function captureRegion(root, rect, { zoom = 1, scale = 2, skip = ()
     const el = live[i];
     const c = copies[i];
     if (skip(el)) { c.remove(); continue; }
-    if (el.parentElement === root && el.getBoundingClientRect().top - top > r.y + r.h + 40) { c.remove(); continue; }
+    if (el.parentElement === root && (el.getBoundingClientRect().top - top) / shown > r.y + r.h + 40) { c.remove(); continue; }
     if (el.tagName === 'IMG') {
       const src = el.currentSrc || el.src;
       const d = await toDataUrl(src);
@@ -102,7 +103,7 @@ export async function captureRegion(root, rect, { zoom = 1, scale = 2, skip = ()
   let shift = 0;
   const first = root.firstElementChild;
   if (first) {
-    const live = first.getBoundingClientRect().top - root.getBoundingClientRect().top;
+    const live = (first.getBoundingClientRect().top - root.getBoundingClientRect().top) / shown;
     const fcs = getComputedStyle(first);
     shift = (parseFloat(rcs.paddingTop) || 0) + (parseFloat(rcs.borderTopWidth) || 0) + (parseFloat(fcs.marginTop) || 0) - live;
   }

@@ -390,13 +390,14 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
     updateTab(tab.id, { zoom: Math.min(6, Math.max(0.25, Math.round(cur * f * 100) / 100)) });
   };
   const zoomLabels = sourceOnly ? [t(md ? 'Decrease source font size' : 'Decrease TeX font size'), t(md ? 'Increase source font size' : 'Increase TeX font size')]
-    : md ? [t('Zoom out preview'), t('Zoom in preview')] : [t('Zoom out PDF'), t('Zoom in PDF')];
+    : md ? [t('Smaller text'), t('Larger text')] : [t('Zoom out PDF'), t('Zoom in PDF')];
+  const textSize = md && !sourceOnly; // a preview's text; its page zooms by a pinch (pagezoom.js)
   const rotatable = kind === 'pdf' || kind === 'djvu';
   const rotate = (dir) => updateTab(tab.id, { rotation: (((tab.rotation || 0) + dir * 90) % 360 + 360) % 360 });
   const zoom = (
     <div class="tool-group zoom-group" role="group" aria-label={t('Zoom')}>
-      <button class="tb-btn zoom-step" title={zoomLabels[0]} aria-label={zoomLabels[0]} onClick={() => zoomBy(-1)}>−</button>
-      <button class="tb-btn zoom-step" title={zoomLabels[1]} aria-label={zoomLabels[1]} onClick={() => zoomBy(1)}>+</button>
+      <button class={`tb-btn zoom-step ${textSize ? 'text-size' : ''}`} title={zoomLabels[0]} aria-label={zoomLabels[0]} onClick={() => zoomBy(-1)}>{textSize ? 'A−' : '−'}</button>
+      <button class={`tb-btn zoom-step ${textSize ? 'text-size' : ''}`} title={zoomLabels[1]} aria-label={zoomLabels[1]} onClick={() => zoomBy(1)}>{textSize ? 'A+' : '+'}</button>
       {rotatable && !mobile && <button class="tb-btn rotate-btn" data-action="rotate" {...hint(`${t('Rotate clockwise')}\n${clickTip(t('rotate clockwise'), t('rotate counterclockwise'))}`)} aria-label={t('Rotate clockwise')}
         onClick={() => rotate(1)} onContextMenu={(e) => { e.preventDefault(); rotate(-1); }}><IconRotate /></button>}
     </div>
@@ -488,7 +489,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
             {/* Phones: rotating is in this menu, which keeps the toolbar within the screen width. */}
             {!wideHeader && <>
               {onFind && <MenuItem role="menuitem" data-action="find" onClick={() => { setMenu(false); onFind(); }}><IconSearch size={14} /> {t('Find in document')}</MenuItem>}
-              <div class="menu-row zoom-row m-zoom-row"><span>{t('Zoom')}</span>{zoom}</div>
+              <div class="menu-row zoom-row m-zoom-row"><span>{t(textSize ? 'Text size' : 'Zoom')}</span>{zoom}</div>
               <div class="menu-sep" />
             </>}
             {rotatable && <><MenuItem role="menuitem" data-action="rotate" onClick={() => { setMenu(false); rotate(1); }}><IconRotate size={14} /> {t('Rotate clockwise')}</MenuItem><div class="menu-sep" /></>}
@@ -574,7 +575,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
               <div class="menu-sep" />
             </>
           )}
-          {md && showRendered && <><MenuItem role="menuitem" onClick={() => updateTab(tab.id, { mdZoom: 1 })}>{t('Reset preview zoom')}</MenuItem><div class="menu-sep" /></>}
+          {md && showRendered && <><MenuItem role="menuitem" data-action="reset-page-zoom" disabled={(tab.pageZoom || 1) === 1} onClick={() => { setMenu(false); updateTab(tab.id, { pageZoom: null }); }}>{t('Reset page zoom')}</MenuItem><MenuItem role="menuitem" data-action="reset-text-size" disabled={(tab.mdZoom || 1) === readerDefaults().mdZoom} onClick={() => { setMenu(false); updateTab(tab.id, { mdZoom: readerDefaults().mdZoom }); }}>{t('Reset text size')}</MenuItem><div class="menu-sep" /></>}
           {/* Repository settings… opens Settings → LaTeX in repository mode (update24). */}
           {inRepo && (
             <>

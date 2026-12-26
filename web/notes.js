@@ -255,7 +255,7 @@ async function markdownScreenshot(note) {
   const s = getState();
   const tab = s.tabs.find((x) => x.id === note.tabId && tabKey(x) === note.doc) || s.tabs.find((x) => tabKey(x) === note.doc);
   const api = tab && previewApis.get(tab.id)?.current;
-  return api && api.capture ? api.capture(note.preview.rect) : null;
+  return api && api.capture ? api.capture(note) : null;
 }
 
 /**

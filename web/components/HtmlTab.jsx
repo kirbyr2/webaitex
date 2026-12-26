@@ -38,6 +38,10 @@ import { ReturnControl } from './ReturnControl.jsx';
 import { IconReturn } from './icons.jsx';
 import { NotePopup } from './NotePopup.jsx';
 import { useNoTouchPan } from '../touchpan.js';
+import { usePageZoom } from '../pagezoom.js';
+import { onZoomGesture } from '../pinchzoom.js';
+import { anchorContent, anchoredRect, nodePath, resolvePath } from '../rectanchor.js';
+import { PageZoomBadge } from './PageZoomBadge.jsx';
 
 const PREVIEW_STYLE = `
 html { overflow-y: hidden !important; }
@@ -68,21 +72,6 @@ export async function openHtmlInBrowser(path) {
   catch (e) { toast(e.message, 'error'); }
 }
 
-function nodePath(root, node) {
-  const path = [];
-  while (node && node !== root) {
-    const parent = node.parentNode;
-    if (!parent) return null;
-    path.unshift(Array.prototype.indexOf.call(parent.childNodes, node));
-    node = parent;
-  }
-  return node === root ? path : null;
-}
-function resolvePath(root, path) {
-  let node = root;
-  for (const i of path || []) { node = node?.childNodes[i]; if (!node) return null; }
-  return node;
-}
 const lineOf = (node) => {
   const el = node && (node.nodeType === 1 ? node : node.parentElement);
   const w = el && el.closest('[data-wl]');
@@ -145,7 +134,21 @@ export function HtmlPreview({ tab, text }) {
   const [flash, setFlash] = useState(null);
   const [returnTo, setReturnTo] = useState(null); // the one return position of this tab
   const start = useRef(null);
-  const zoom = tab.mdZoom || 1;
+  // Two factors (update39): the text size makes everything larger within the same width, which breaks the lines
+  // anew (the frame is laid out narrower and drawn larger); the page zoom draws that page larger.
+  const textZoom = tab.mdZoom || 1;
+  const pageRef = useRef();
+  const widthRef = useRef(); // as wide as the page is by itself
+  const [width, setWidth] = useState(0);
+  const page = usePageZoom({ tab, scrollRef, frameRef: pageRef, fit: () => {}, onScrolled: () => { programmaticAt.current = performance.now() + 250; restore.current.user = true; } });
+  const zoom = textZoom * page.k;
+  useLayoutEffect(() => {
+    const measure = () => { const w = widthRef.current ? widthRef.current.getBoundingClientRect().width : 0; if (w) setWidth(w); };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(widthRef.current);
+    return () => ro.disconnect();
+  }, []);
   const tool = tab.tool || 'normal';
   useNoTouchPan(scrollRef, tool === 'rect');
   const numbered = notes.map((n, i) => ({ ...n, num: i + 1 }));
@@ -214,6 +217,18 @@ export function HtmlPreview({ tab, text }) {
     restore.current.user = true;
     el.scrollTop = Math.max(0, y * zoom - (center ? el.clientHeight / 2 : 24));
   };
+  // Another text size: the passage at the top stays there (also once the frame has its new height).
+  const sizeShown = useRef({ z: textZoom, at: 0 });
+  useLayoutEffect(() => {
+    const s = sizeShown.current;
+    if (s.z !== textZoom) { s.z = textZoom; s.at = performance.now(); }
+    const d = doc();
+    if (!d || !d.body || !tab.readPos || !s.at || performance.now() - s.at > 600) return;
+    const top = blockScrollTop(d.body, tab.readPos, blockTop, zoom);
+    if (top == null) return;
+    programmaticAt.current = performance.now() + 250;
+    scrollRef.current.scrollTop = top;
+  }, [textZoom, height]);
   const elementForLine = (line) => {
     const d = doc();
     if (!d) return null;
@@ -248,6 +263,11 @@ export function HtmlPreview({ tab, text }) {
     return d.getElementById(id) || d.getElementsByName(id)[0] || null;
   };
 
+  // A page zoomed wider than the view: sideways too. (From the page's left edge, on screen.)
+  const revealAcross = (left, right) => {
+    const s = scrollRef.current; const r = s.getBoundingClientRect(); const o = frameRect().left - r.left;
+    if (o + left < 0 || o + right > s.clientWidth) s.scrollLeft += o + left - Math.max(20, (s.clientWidth - (right - left)) / 2);
+  };
   const api0 = {
     findRoot: () => doc() && doc().body,
     findWin: () => frameRef.current && frameRef.current.contentWindow,
@@ -256,6 +276,7 @@ export function HtmlPreview({ tab, text }) {
       const s = scrollRef.current;
       const top = b.top * zoom; const bottom = b.bottom * zoom;
       if (top < s.scrollTop + 20 || bottom > s.scrollTop + s.clientHeight - 20) s.scrollTop = Math.max(0, top - s.clientHeight / 2);
+      revealAcross(b.left * zoom, b.right * zoom);
     },
     scrollToLine(line, { flash: doFlash = true } = {}) {
       const el = elementForLine(line);
@@ -296,7 +317,7 @@ export function HtmlPreview({ tab, text }) {
   useEffect(() => {
     const req = tab.previewReveal;
     if (!req || !req.noteId || !geom || !active || active.id !== req.noteId) return undefined;
-    const id = setTimeout(() => scrollToY(geom.y + geom.h / 2), 50);
+    const id = setTimeout(() => { scrollToY(geom.y + geom.h / 2); revealAcross(geom.x * zoom, (geom.x + geom.w) * zoom); }, 50);
     return () => clearTimeout(id);
   }, [tab.previewReveal && tab.previewReveal.at, geom && geom.y, active && active.id]);
 
@@ -335,6 +356,14 @@ export function HtmlPreview({ tab, text }) {
     return true;
   };
 
+  // What a box holds, to surround it again when the lines break elsewhere (rectanchor.js).
+  const anchorOf = (rect) => { const d = doc(); const a = anchorContent(d, rect, { skip: isSkipped }); return a && { ...a, at: { w: d.documentElement.clientWidth } }; };
+  const rectOf = (d, n) => {
+    const { rect, anchor } = n.preview;
+    if (!anchor || anchor.at.w === d.documentElement.clientWidth) return rect;
+    return anchoredRect(d, anchor) || rect;
+  };
+
   /** A rectangle Note: only the characters inside the box (re-evaluated after a move, resize or zoom). */
   const rectNote = (rect, existingId) => {
     const d = doc();
@@ -348,7 +377,7 @@ export function HtmlPreview({ tab, text }) {
       if (img) { quote = `[image: ${img.getAttribute('alt') || img.getAttribute('src') || ''}]`; line = lineOf(img); }
     }
     if (!line) { const el = d.elementFromPoint(rect.x + 2, rect.y + 2); line = (el && lineOf(el)) || 1; }
-    create({ kind: 'rect', quote, line, preview: { rect } }, existingId);
+    create({ kind: 'rect', quote, line, preview: { rect, anchor: anchorOf(rect) } }, existingId);
   };
 
   /** An insertion Note at a point of the frame (a Create Note click outside a selection). */
@@ -405,7 +434,7 @@ export function HtmlPreview({ tab, text }) {
         } catch { /* stale */ }
       }
     }
-    if (p && p.rect) box = p.rect;
+    if (p && p.rect) box = rectOf(d, n);
     if (!box && n.source) {
       const el = elementForLine(n.source.startLine);
       if (el) { const bb = el.getBoundingClientRect(); box = { x: 0, y: bb.top - 2, w: d.documentElement.scrollWidth, h: bb.height + 4, lines: true }; }
@@ -435,7 +464,7 @@ export function HtmlPreview({ tab, text }) {
     }
     setGeom(mine ? mine.box : null);
     setOthers(rest);
-  }, [marksKey, loaded, zoom]);
+  }, [marksKey, loaded, textZoom, width, height]);
 
   // The frame: size, events (links, Notes, keys), the zone for Find.
   const onLoad = () => {
@@ -466,6 +495,8 @@ export function HtmlPreview({ tab, text }) {
         setTimeout(() => { restore.current.user = true; }, 4000);
       }
     }
+    // A pinch or Ctrl/Cmd + wheel over the frame, at its place in the window.
+    onZoomGesture(d, (k, x, y) => { const r = f.getBoundingClientRect(); pageStep.current(k, r.left + x * zoomRef.current, r.top + y * zoomRef.current); });
     let down = null;
     let hoverTimer = null;
     let preview = null;
@@ -573,6 +604,8 @@ export function HtmlPreview({ tab, text }) {
   getToolRef.current = () => tool;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  const pageStep = useRef(null);
+  pageStep.current = page.step;
 
   // The return shortcut after a click in this preview (outside the frame).
   useEffect(() => {
@@ -589,7 +622,7 @@ export function HtmlPreview({ tab, text }) {
   const onPointerDown = (e) => {
     if (e.button !== 0 || tool !== 'rect' || e.target.closest('.note-popup, .md-marker, .pdf-return')) return;
     const pt = toContent(e.clientX, e.clientY);
-    const r = active && active.preview && active.preview.rect;
+    const r = active && active.preview && active.preview.rect && geom;
     const handle = r ? rectangleHandle(r, pt, 5 / zoom) : null;
     start.current = { x: e.clientX, y: e.clientY, pt, pointer: e.pointerId, hit: handle ? { note: active, handle } : null };
     e.preventDefault();
@@ -598,8 +631,8 @@ export function HtmlPreview({ tab, text }) {
   const onPointerMove = (e) => {
     const s0 = start.current;
     const pt = toContent(e.clientX, e.clientY);
-    if (s0 && s0.pointer === e.pointerId) { setDrag(dragRectangle(s0.pt, pt, contentSize(), s0.hit?.note.preview.rect, s0.hit?.handle)); return; }
-    const r = active && active.preview && active.preview.rect;
+    if (s0 && s0.pointer === e.pointerId) { setDrag(dragRectangle(s0.pt, pt, contentSize(), s0.hit ? geom : undefined, s0.hit?.handle)); return; }
+    const r = active && active.preview && active.preview.rect && geom;
     const handle = r ? rectangleHandle(r, pt, 5 / zoom) : null;
     e.currentTarget.style.cursor = handle ? (handle === 'move' ? 'move' : `${handle}-resize`) : 'crosshair';
   };
@@ -610,7 +643,7 @@ export function HtmlPreview({ tab, text }) {
     setDrag(null);
     const movedBy = Math.hypot(e.clientX - s0.x, e.clientY - s0.y) > 4;
     if (!movedBy) { if (s0.hit) setState({ activeNoteId: s0.hit.note.id, popupNoteId: s0.hit.note.id }); return; }
-    const rect = dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit?.note.preview.rect, s0.hit?.handle);
+    const rect = dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit ? geom : undefined, s0.hit?.handle);
     if (!s0.hit && (rect.w < 2 || rect.h < 2)) return;
     rectNote(rect, s0.hit?.note.id);
   };
@@ -619,10 +652,11 @@ export function HtmlPreview({ tab, text }) {
   const stacks = markerStacks([...(shown ? [{ id: active.id, y: geom.y * zoom }] : []), ...others.map((o) => ({ id: o.note.id, y: o.box.y * zoom }))]);
   return (
     <div class={`md-preview html-preview tool-${tool}`} data-find-pane="preview">
-      <div class="md-scroll html-scroll" ref={scrollRef} tabIndex={0} onScroll={() => { if (performance.now() > programmaticAt.current) restore.current.user = true; savePosition(); }}>
-        <div class="html-page" style={{ height: `${height * zoom}px` }}>
+      <div class="md-scroll html-scroll" ref={scrollRef} tabIndex={0} style={{ overflowX: page.k > 1 ? 'auto' : 'hidden' }} onScroll={() => { if (performance.now() > programmaticAt.current) restore.current.user = true; savePosition(); page.seen(); }}>
+        <div class="html-width" ref={widthRef} />
+        <div class="html-page" ref={pageRef} style={{ height: `${height * zoom}px`, ...(page.k === 1 ? {} : { width: `${width * page.k}px`, marginLeft: `${30 + Math.max(0, (width - width * page.k) / 2)}px` }) }}>
           {srcdoc && <iframe ref={frameRef} class="html-frame" title={tab.title} sandbox="allow-same-origin allow-modals" srcdoc={srcdoc} onLoad={onLoad}
-            style={{ width: `${100 / zoom}%`, height: `${height}px`, transform: `scale(${zoom})` }} />}
+            style={{ width: width ? `${Math.floor(width / textZoom)}px` : `${100 / textZoom}%`, height: `${height}px`, transform: `scale(${zoom})` }} />}
           {!srcdoc && <div class="pane-message">{t('Loading…')}</div>}
           {tool === 'rect' && <div class="html-capture" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
             onPointerCancel={() => { start.current = null; setDrag(null); }} />}
@@ -643,6 +677,7 @@ export function HtmlPreview({ tab, text }) {
           </div>
         </div>
       </div>
+      <PageZoomBadge percent={page.percent} />
       {topAt && returnTo == null && <div class="return-corner"><ReturnControl key={topAt} kind="top" onReturn={() => { restore.current.user = true; programmaticAt.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onExpire={() => setTopAt(null)} /></div>}
       {returnTo != null && (
         <button class="pdf-return html-return" title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} aria-label={t('Return to the previous reading position')} onClick={swapReturn}>

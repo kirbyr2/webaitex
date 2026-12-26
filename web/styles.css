@@ -1242,6 +1242,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .tool-group + .tool-group { border-left: 1px solid var(--border); padding-left: 6px; }
 .toolbar > .seg + .tool-group, .toolbar > .tool-group + .pager, .toolbar > .seg + .pager { margin-left: 4px; }
 .zoom-group .zoom-step { font-size: 18px; line-height: 1; }
+.zoom-group .zoom-step.text-size { font-size: 14px; }
 .toolbar .pager { flex: none; display: inline-flex; align-items: center; }
 .toolbar .build-pending { white-space: nowrap; }
 .menu-sublabel { font-size: 11px; color: var(--muted); padding: 4px 10px 0 32px; }
@@ -1266,10 +1267,14 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .md-tab .split-a, .md-tab .split-b { flex-direction: column; }
 .md-source { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .md-preview { flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--bg-soft); position: relative; }
-.md-scroll { flex: 1; overflow: auto; position: relative; }
+.md-scroll { flex: 1; overflow: auto; position: relative; scrollbar-gutter: stable; } /* (the gutter: the page's width, so its lines, must not depend on its height) */
 .md-preview.tool-rect .md-scroll { cursor: var(--rect-cursor, crosshair); user-select: none; }
 .md-preview.tool-text .md-doc { cursor: text; }
-.md-page { position: relative; max-width: 860px; margin: 16px auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 28px 36px 40px 44px; }
+/* The page's place, at its size on screen (pagezoom.js); .md-width: its own width. */
+.md-width { max-width: 860px; margin: 0 auto; }
+.md-frame { position: relative; max-width: 860px; margin: 16px auto; }
+.page-zoom-badge { position: absolute; z-index: 25; top: 12px; left: 50%; transform: translateX(-50%); padding: 4px 12px; border-radius: 14px; background: var(--c-lightbox-bar-bg); color: var(--c-button-on-text); font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.md-page { position: relative; transform-origin: 0 0; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 28px 36px 40px 44px; }
 .md-doc { line-height: 1.6; overflow-wrap: anywhere; color: var(--text); }
 .md-doc h1, .md-doc h2 { border-bottom: 1px solid var(--border); padding-bottom: .25em; }
 .md-doc h1 { font-size: 1.9em; margin: .4em 0 .6em; }
@@ -1287,7 +1292,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .md-doc th, .md-doc td { border: 1px solid var(--border); padding: .3em .7em; }
 .md-doc a { color: var(--accent); }
 .md-doc hr { border: 0; border-top: 1px solid var(--border); margin: 1.4em 0; }
-.md-overlay { position: absolute; left: 44px; right: 36px; pointer-events: none; }
+.md-overlay { position: absolute; left: 45px; right: 37px; pointer-events: none; }
 .md-overlay > * { position: absolute; }
 .md-overlay .md-marker, .md-overlay .note-popup { pointer-events: auto; }
 .md-marker { left: -34px; width: 22px; height: 22px; border-radius: 50%; border: 0; color: var(--c-button-on-text); font-size: 12px; font-weight: 700; cursor: pointer; }
@@ -1821,8 +1826,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 
 /* HTML reader. */
 .html-preview { position: relative; }
-.html-page { position: relative; margin-left: 30px; width: calc(100% - 30px); }
-.html-scroll { overflow-x: hidden; }
+.html-page, .html-width { position: relative; margin-left: 30px; width: calc(100% - 30px); }
 .html-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: var(--c-html-frame-bg); display: block; }
 .html-capture { position: absolute; inset: 0; z-index: 3; cursor: crosshair; touch-action: none; }
 .md-overlay.html-overlay { left: 0; right: 0; top: 0; height: 0; z-index: 4; }

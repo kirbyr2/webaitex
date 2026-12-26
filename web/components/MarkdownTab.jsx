@@ -40,8 +40,13 @@ import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } fr
 import { agentName } from '../agentnames.js';
 import { NotePopup } from './NotePopup.jsx';
 import { useNoTouchPan } from '../touchpan.js';
+import { usePageZoom } from '../pagezoom.js';
+import { anchorContent, anchoredRect, sameContent, nodePath, resolvePath } from '../rectanchor.js';
+import { PageZoomBadge } from './PageZoomBadge.jsx';
 
 const BASE_FONT = 15;
+// In the page but not of the document: marks, popups, copy buttons, hidden math.
+const NOT_CONTENT = '.md-marker, .note-popup, .md-overlay, .katex-mathml, .code-corner, .code-copy, .code-wrap, .md-anchor-preview';
 
 /** Leaf blocks: elements with a source range and no nested block. */
 function leafBlocks(root) {
@@ -49,21 +54,6 @@ function leafBlocks(root) {
 }
 const range = (el) => ({ start: Number(el.dataset.line), end: Number(el.dataset.lineEnd || el.dataset.line) });
 
-function nodePath(root, node) {
-  const path = [];
-  while (node && node !== root) {
-    const parent = node.parentNode;
-    if (!parent) return null;
-    path.unshift(Array.prototype.indexOf.call(parent.childNodes, node));
-    node = parent;
-  }
-  return node === root ? path : null;
-}
-function resolvePath(root, path) {
-  let node = root;
-  for (const i of path || []) { node = node?.childNodes[i]; if (!node) return null; }
-  return node;
-}
 function domRange(root, sel) {
   if (!sel || !sel.start || !sel.end) return null;
   const a = resolvePath(root, sel.start.path);
@@ -84,6 +74,9 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const popupId = useStore((s) => s.popupNoteId);
   const scrollRef = useRef();
   const docRef = useRef();
+  const pageRef = useRef();
+  const frameRef = useRef(); // the page's place in the scroller, at its size on screen (pagezoom.js)
+  const widthRef = useRef(); // as wide as the page is by itself
   const start = useRef(null);
   const programmatic = useRef(0);
   const [drag, setDrag] = useState(null);
@@ -106,7 +99,11 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     return true;
   };
   useSwapper(tab.id, swapRef);
-  const zoom = tab.mdZoom || 1;
+  // Two factors: the text size breaks the lines anew, the page zoom draws the page larger (update39).
+  // `zoom`, both: from the content coordinates Notes are kept in to pixels on screen.
+  const textZoom = tab.mdZoom || 1;
+  const page = usePageZoom({ tab, scrollRef, frameRef, fit: () => fitRef.current(), onScrolled: () => { programmatic.current = performance.now() + 250; restore.current.user = true; } });
+  const zoom = textZoom * page.k;
   const tool = tab.tool || 'normal';
   useNoTouchPan(scrollRef, tool === 'rect');
   const texVersion = useStore((s) => s.texDisplayVersion); // the papers' macros and numbers (update35)
@@ -149,7 +146,53 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     const r = docRef.current.getBoundingClientRect();
     return { x: (clientX - r.left) / zoom, y: (clientY - r.top) / zoom };
   };
-  const contentSize = () => ({ w: docRef.current.offsetWidth / zoom, h: docRef.current.offsetHeight / zoom });
+  const contentSize = () => ({ w: docRef.current.offsetWidth / textZoom, h: docRef.current.offsetHeight / textZoom });
+  // The page's own size; a change moves what is on it (images loading, another width).
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const fitFrame = () => {
+    const f = frameRef.current; const p = pageRef.current;
+    if (!f || !p) return;
+    if (page.k === 1) { f.style.cssText = ''; p.style.cssText = ''; }
+    else {
+      const w = widthRef.current.getBoundingClientRect().width;
+      p.style.cssText = `width:${w}px;transform:scale(${page.k})`;
+      f.style.cssText = `max-width:none;width:${w * page.k}px;height:${p.offsetHeight * page.k}px`;
+    }
+    const w = docRef.current.offsetWidth; const h = docRef.current.offsetHeight;
+    setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+  };
+  const fitRef = useRef(fitFrame);
+  fitRef.current = fitFrame;
+  useLayoutEffect(() => { fitFrame(); }, [page.k, textZoom, html]);
+  useEffect(() => {
+    const ro = new ResizeObserver(() => fitRef.current());
+    ro.observe(pageRef.current);
+    ro.observe(widthRef.current);
+    return () => ro.disconnect();
+  }, []);
+
+  // A rectangle Note's box in this layout: as drawn, or around the same content when the lines break elsewhere now.
+  const layout = () => ({ z: textZoom, w: docRef.current.offsetWidth });
+  const boxes = useRef(new Map()); // Note id → its box as shown last
+  const rectOf = (n) => {
+    const { rect, anchor } = n.preview;
+    if (!anchor || (anchor.at.z === textZoom && Math.abs(anchor.at.w - docRef.current.offsetWidth) < 1)) return rect;
+    const b = anchoredRect(docRef.current, anchor, { scale: zoom });
+    if (!b) return rect;
+    const a = toContent(b.x, b.y); const max = contentSize();
+    const x = Math.max(0, a.x); const y = Math.max(0, a.y);
+    return { x, y, w: Math.min(max.w, a.x + b.w / zoom) - x, h: Math.min(max.h, a.y + b.h / zoom) - y };
+  };
+  const toClient = (rect) => { const o = docRef.current.getBoundingClientRect(); return { x: o.left + rect.x * zoom, y: o.top + rect.y * zoom, w: rect.w * zoom, h: rect.h * zoom }; };
+  const anchorOf = (rect) => { const a = anchorContent(docRef.current, toClient(rect), { scale: zoom, skip: (el) => !!el.closest(NOT_CONTENT) }); return a && { ...a, at: layout() }; };
+  // An insertion point's caret: at its character, wherever that is now.
+  const caretBox = (node, offset) => {
+    const r = document.createRange();
+    r.setStart(node, offset); r.setEnd(node, offset);
+    const b = r.getClientRects()[0] || node.parentElement.closest('[data-line]').getBoundingClientRect();
+    const o = docRef.current.getBoundingClientRect();
+    return { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, h: Math.max(12, b.height / zoom) };
+  };
   const blockAt = (clientX, clientY) => {
     let best = null;
     for (const el of leafBlocks(docRef.current)) {
@@ -181,8 +224,12 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
         box = { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, w: b.width / zoom, h: b.height / zoom };
       }
     }
-    if (p && p.rect) box = p.rect;
-    if (p && p.caret) box = { x: p.caret.x - 1, y: p.caret.y, w: 2, h: p.caret.h };
+    if (p && p.rect) { box = rectOf(n); boxes.current.set(n.id, box); }
+    if (p && p.caret) {
+      const node = p.caret.at && resolvePath(docRef.current, p.caret.at.path);
+      const c = node && node.nodeType === 3 && node.length >= p.caret.at.offset ? caretBox(node, p.caret.at.offset) : p.caret;
+      box = { x: c.x - 1, y: c.y, w: 2, h: c.h };
+    }
     if (!box && n.source) {
       // Notes written in the source pane: mark the blocks of their lines.
       const els = leafBlocks(docRef.current).filter((el) => { const g = range(el); return g.end >= n.source.startLine && g.start <= n.source.endLine; });
@@ -190,11 +237,29 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
         const o = docRef.current.getBoundingClientRect();
         const rs = els.map((el) => el.getBoundingClientRect());
         const top = Math.min(...rs.map((x) => x.top)); const bottom = Math.max(...rs.map((x) => x.bottom));
-        box = { x: 0, y: (top - o.top) / zoom - 2, w: docRef.current.offsetWidth / zoom, h: (bottom - top) / zoom + 4, lines: true };
+        box = { x: 0, y: (top - o.top) / zoom - 2, w: docRef.current.offsetWidth / textZoom, h: (bottom - top) / zoom + 4, lines: true };
       }
     }
     return { box, range: r };
   };
+  // The preview changed under its boxes (an edit, update25): each box's Preview text is read again,
+  // and a screenshot no longer showing it is dropped (taken again when it is sent).
+  const shownHtml = useRef(html);
+  useLayoutEffect(() => {
+    if (shownHtml.current === html || !docRef.current) return;
+    shownHtml.current = html;
+    for (const n of numbered) {
+      if (!isMarkdownRect(n) || n.doc !== `md:${tab.path}`) continue;
+      // (Where it was shown until now: its content is found anew.)
+      const rect = boxes.current.get(n.id) || n.preview.rect;
+      const box = boxContent(rect);
+      const quote = box ? box.quote : '';
+      const anchor = anchorOf(rect);
+      const patch = quote !== (n.quote || '') ? { quote, capture: null } : {};
+      if (!sameContent(anchor, n.preview.anchor)) patch.preview = { ...n.preview, rect, anchor };
+      if (Object.keys(patch).length) updateNote(n.id, patch);
+    }
+  }, [html]);
   // Every Note of this file (update29): the current one as before, the others lighter.
   const fileNotes = numbered.filter((n) => n.origin === 'source' && n.source?.file === tab.path);
   const marksKey = JSON.stringify([activeId, fileNotes.map((n) => [n.id, n.num, n.preview, n.source && n.source.startLine, n.source && n.source.endLine])]);
@@ -216,7 +281,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     }
     setGeom(mine ? mine.box : null);
     setOthers(rest);
-  }, [marksKey, html, zoom]);
+  }, [marksKey, html, textZoom, size.w, size.h]);
   useEffect(() => () => { if (window.CSS && CSS.highlights) { CSS.highlights.delete('md-note'); CSS.highlights.delete('md-note-dim'); } }, []);
 
   // Reading position: saved about 150 ms after scrolling stops (the workspace
@@ -272,6 +337,17 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     return () => { clearTimeout(stop); imgs.forEach((i) => i.removeEventListener('load', again)); };
   }, [html]);
 
+  // Another text size: the passage at the top stays there.
+  const sizeShown = useRef(textZoom);
+  useLayoutEffect(() => {
+    if (sizeShown.current === textZoom) return;
+    sizeShown.current = textZoom;
+    const top = blockScrollTop(docRef.current, tab.readPos, blockTop, zoom);
+    if (top == null) return;
+    programmatic.current = performance.now() + 250;
+    scrollRef.current.scrollTop = top;
+  }, [textZoom]);
+
   useMidKept(scrollRef, () => docRef.current, blockTop, zoom, () => { programmatic.current = performance.now() + 250; restore.current.user = true; }, !!html);
 
   const scrollToY = (y, center = true) => {
@@ -282,12 +358,18 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     el.scrollTop = Math.max(0, top + y * zoom - (center ? el.clientHeight / 2 : 40));
   };
 
+  // A page zoomed wider than the view: sideways too.
+  const revealAcross = (x, w) => {
+    const el = scrollRef.current; const e = el.getBoundingClientRect(); const o = docRef.current.getBoundingClientRect().left - e.left;
+    if (o + x * zoom < 0 || o + (x + w) * zoom > el.clientWidth) el.scrollLeft += o + x * zoom - Math.max(20, (el.clientWidth - w * zoom) / 2);
+  };
+
   // Reveal requests (clicking a note in chat, navigation from the source).
   useEffect(() => {
     const req = tab.previewReveal;
     if (!req || !docRef.current) return;
     const id = setTimeout(() => {
-      if (req.noteId && req.noteId === active?.id && geom) { scrollToY(geom.y + geom.h / 2); return; }
+      if (req.noteId && req.noteId === active?.id && geom) { scrollToY(geom.y + geom.h / 2); revealAcross(geom.x, geom.w); return; }
       if (req.noteId) return; // waits for the Note's geometry
       if (req.anchor) {
         const el = docRef.current.querySelector(`[id="${String(req.anchor).replace(/"/g, '')}"]`);
@@ -300,10 +382,10 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   }, [tab.previewReveal && tab.previewReveal.at, geom]);
 
   const api0 = {
-    /** A PNG data URL of a content-space rectangle, as rendered (a Markdown box's Screenshot, update25). */
-    capture(rect) {
+    /** A PNG data URL of a box Note's area, as rendered (a Markdown box's Screenshot, update25); the page zoom changes nothing of it. */
+    capture(note) {
       if (!docRef.current) return null;
-      return captureRegion(docRef.current, rect, { zoom, scale: 2, skip: (el) => !!el.closest('.md-marker, .note-popup, .md-overlay, .code-corner, .code-copy, .md-anchor-preview') });
+      return captureRegion(docRef.current, rectOf(note), { zoom: textZoom, shown: page.k, scale: 2, skip: (el) => !!el.closest('.md-marker, .note-popup, .md-overlay, .code-corner, .code-copy, .md-anchor-preview') });
     },
     centerLine() {
       const el = scrollRef.current;
@@ -383,11 +465,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       const all = block.textContent;
       const at = pre.toString().length;
       quote = `${all.slice(Math.max(0, at - 48), at).replace(/\s+/g, ' ').trimStart()}▏${all.slice(at, at + 48).replace(/\s+/g, ' ').trimEnd()}`;
-      const cr = document.createRange();
-      cr.setStart(node, offset); cr.setEnd(node, offset);
-      const b = cr.getClientRects()[0] || block.getBoundingClientRect();
-      const o = docRef.current.getBoundingClientRect();
-      caret = { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, h: Math.max(12, b.height / zoom) };
+      caret = { ...caretBox(node, offset), at: { path: nodePath(docRef.current, node), offset } };
     } else {
       const b = block.getBoundingClientRect();
       const o = docRef.current.getBoundingClientRect();
@@ -414,8 +492,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     // The characters inside the box, from their rendered positions (as in the HTML preview);
     // the source lines are those of their blocks. A box with no text or image quotes nothing
     // (it sends its screenshot, update25).
-    const client = { x: o.left + rect.x * zoom, y: o.top + rect.y * zoom, w: rect.w * zoom, h: rect.h * zoom };
-    const skipped = '.md-marker, .note-popup, .md-overlay, .katex-mathml, .code-corner, .code-copy, .code-wrap, .md-anchor-preview';
+    const client = toClient(rect);
+    const skipped = NOT_CONTENT;
     const chars = quoteInRect(docRef.current, client, (el) => !!el.closest(skipped));
     // Found in the source without formulas (their rendering isn't their source); a formula or image at an edge joins the quote.
     const bare = quoteInRect(docRef.current, client, (el) => !!el.closest(`${skipped}, .katex`));
@@ -448,22 +526,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   };
   const rectNote = (rect, hitId) => {
     const box = boxContent(rect);
-    if (box) create({ kind: 'rect', quote: box.quote, startLine: box.startLine, endLine: box.endLine, preview: { rect }, md: box.md }, hitId);
+    if (box) create({ kind: 'rect', quote: box.quote, startLine: box.startLine, endLine: box.endLine, preview: { rect, anchor: anchorOf(rect) }, md: box.md }, hitId);
   };
-  // The preview changed under its boxes (an edit, update25): each box's Preview text is read again,
-  // and a screenshot no longer showing it is dropped (taken again when it is sent).
-  const shownHtml = useRef(html);
-  useLayoutEffect(() => {
-    if (shownHtml.current === html || !docRef.current) return;
-    shownHtml.current = html;
-    for (const n of numbered) {
-      if (!isMarkdownRect(n) || n.doc !== `md:${tab.path}`) continue;
-      const box = boxContent(n.preview.rect);
-      const quote = box ? box.quote : '';
-      if (quote !== (n.quote || '')) updateNote(n.id, { quote, capture: null });
-    }
-  }, [html]);
-
   /** A text Note for the current selection in the preview; false when there is none. */
   const textNote = () => {
     const sel = window.getSelection();
@@ -504,14 +568,14 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     const pt = toContent(e.clientX, e.clientY);
     const s0 = { x: e.clientX, y: e.clientY, pt, mod: e.ctrlKey || e.metaKey, pointer: e.pointerId, link: !e.altKey && !!e.target.closest('a') };
     if (tool === 'rect' && !s0.mod) {
-      const r = active && active.preview && active.preview.rect;
+      const r = active && active.preview && active.preview.rect && geom;
       const handle = r ? rectangleHandle(r, pt, 5 / zoom) : null;
       s0.hit = handle ? { note: active, handle } : null;
       e.preventDefault();
       scrollRef.current.setPointerCapture(e.pointerId);
     } else if (!s0.mod && !e.shiftKey && !e.altKey) {
       // The selected rectangle's edges and corners resize it whatever tool is active (update28).
-      const r = active && active.preview && active.preview.rect;
+      const r = active && active.preview && active.preview.rect && geom;
       const handle = r ? rectangleHandle(r, pt, 6 / zoom) : null;
       if (handle && handle !== 'move') {
         s0.hit = { note: active, handle };
@@ -526,8 +590,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const onPointerMove = (e) => {
     const s0 = start.current;
     if (tool !== 'rect') {
-      if (s0 && s0.resize && s0.pointer === e.pointerId) { setDrag(dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit.note.preview.rect, s0.hit.handle)); return; }
-      const r = !e.buttons && active && active.preview && active.preview.rect;
+      if (s0 && s0.resize && s0.pointer === e.pointerId) { setDrag(dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), geom, s0.hit.handle)); return; }
+      const r = !e.buttons && active && active.preview && active.preview.rect && geom;
       const handle = r ? rectangleHandle(r, toContent(e.clientX, e.clientY), 6 / zoom) : null;
       const edge = handle && handle !== 'move';
       scrollRef.current.classList.toggle('rect-resize-hover', !!edge);
@@ -536,10 +600,10 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     }
     const pt = toContent(e.clientX, e.clientY);
     if (s0 && s0.pointer === e.pointerId && !s0.mod) {
-      setDrag(dragRectangle(s0.pt, pt, contentSize(), s0.hit?.note.preview.rect, s0.hit?.handle));
+      setDrag(dragRectangle(s0.pt, pt, contentSize(), s0.hit ? geom : undefined, s0.hit?.handle));
       return;
     }
-    const r = active && active.preview && active.preview.rect;
+    const r = active && active.preview && active.preview.rect && geom;
     const handle = r ? rectangleHandle(r, pt, 5 / zoom) : null;
     scrollRef.current.style.setProperty('--rect-cursor', handle ? (handle === 'move' ? 'move' : `${handle}-resize`) : 'crosshair');
   };
@@ -556,7 +620,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     }
     // A resized rectangle Note: the same Note takes the new area.
     if (s0.resize) {
-      if (moved) rectNote(dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit.note.preview.rect, s0.hit.handle), s0.hit.note.id);
+      if (moved) rectNote(dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), geom, s0.hit.handle), s0.hit.note.id);
       else setState({ activeNoteId: s0.hit.note.id, popupNoteId: s0.hit.note.id });
       return;
     }
@@ -564,7 +628,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     if (!moved && s0.link) return; // links navigate (see onClick)
     if (tool === 'rect') {
       if (moved) {
-        const rect = dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit?.note.preview.rect, s0.hit?.handle);
+        const rect = dragRectangle(s0.pt, toContent(e.clientX, e.clientY), contentSize(), s0.hit ? geom : undefined, s0.hit?.handle);
         if (!s0.hit && (rect.w < 2 || rect.h < 2)) return;
         rectNote(rect, s0.hit?.note.id);
         return;
@@ -687,23 +751,32 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       for (let k = 0; node && k < 6 && size < 700; k += 1) { const c = node.cloneNode(true); if (c.removeAttribute) c.removeAttribute('id'); parts.push(c.outerHTML); size += (node.textContent || '').length; node = node.nextElementSibling; }
       const b = a.getBoundingClientRect();
       const width = Math.min(460, window.innerWidth - 16);
-      setLinkPreview({ html: parts.join(''), left: Math.max(8, Math.min(b.left, window.innerWidth - width - 8)), top: b.bottom + 6 < window.innerHeight - 120 ? b.bottom + 6 : Math.max(8, b.top - 266), width, fontSize: BASE_FONT * zoom * 0.9 });
+      setLinkPreview({ html: parts.join(''), left: Math.max(8, Math.min(b.left, window.innerWidth - width - 8)), top: b.bottom + 6 < window.innerHeight - 120 ? b.bottom + 6 : Math.max(8, b.top - 266), width, fontSize: BASE_FONT * textZoom * 0.9 });
     }, 350);
   };
   const onLinkOut = (e) => { if (e.target.closest && e.target.closest('a')) hideLinkPreview(); };
 
+  // Over the document, at its size on screen.
+  const overlayPlace = () => {
+    const d = docRef.current; const p = pageRef.current;
+    if (!d || !p) return {};
+    return { left: `${(d.offsetLeft + p.clientLeft) * page.k}px`, top: `${(d.offsetTop + p.clientTop) * page.k}px`, width: `${d.offsetWidth * page.k}px` };
+  };
   const shown = active && geom;
   const stacks = markerStacks([...(shown ? [{ id: active.id, y: geom.y * zoom }] : []), ...others.map((o) => ({ id: o.note.id, y: o.box.y * zoom }))]);
   return (
     <div class={`md-preview tool-${tool}`} data-find-pane="preview">
       <div class="md-scroll" ref={scrollRef} tabIndex={0}
-        onScroll={() => { if (performance.now() > programmatic.current) { restore.current.user = true; onUserScroll?.(); } savePosition(); if (linkPreview) hideLinkPreview(); }}
+        onScroll={() => { if (performance.now() > programmatic.current) { restore.current.user = true; onUserScroll?.(); } savePosition(); page.seen(); if (linkPreview) hideLinkPreview(); }}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
         onPointerCancel={() => { start.current = null; setDrag(null); }} onClick={onClick} onAuxClick={onAuxClick} onCopy={copyMathSource}
         onMouseOver={onLinkOver} onMouseOut={onLinkOut}>
-        <div class="md-page">
-          <div class="md-doc" ref={docRef} style={{ fontSize: `${BASE_FONT * zoom}px` }} dangerouslySetInnerHTML={{ __html: html }} />
-          <div class="md-overlay" style={{ top: `${docRef.current ? docRef.current.offsetTop : 0}px` }}>
+        <div class="md-width" ref={widthRef} />
+        <div class="md-frame" ref={frameRef}>
+          <div class="md-page" ref={pageRef}>
+            <div class="md-doc" ref={docRef} style={{ fontSize: `${BASE_FONT * textZoom}px` }} dangerouslySetInnerHTML={{ __html: html }} />
+          </div>
+          <div class="md-overlay" style={overlayPlace()}>
             {flash && <div class="md-flash" style={{ top: `${flash.y * zoom}px`, height: `${flash.h * zoom}px` }} />}
             {shown && geom.lines && <div class="md-note-lines" style={{ top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num) }} />}
             {shown && active.preview?.rect && <div class="md-note-rect" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, width: `${geom.w * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num), background: `${noteColor(active.num)}22` }} />}
@@ -723,6 +796,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
           </div>
         </div>
       </div>
+      <PageZoomBadge percent={page.percent} />
       {linkPreview && <div class="md-anchor-preview md-doc" aria-hidden="true" style={{ left: `${linkPreview.left}px`, top: `${linkPreview.top}px`, width: `${linkPreview.width}px`, fontSize: `${linkPreview.fontSize}px` }} dangerouslySetInnerHTML={{ __html: linkPreview.html }} />}
       {topAt && !(saved && btnAt) && <div class="return-corner"><ReturnControl key={topAt} kind="top" onReturn={() => { restore.current.user = true; programmatic.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onExpire={() => setTopAt(null)} /></div>}
       {saved && btnAt && <div class="return-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}

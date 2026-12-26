@@ -5,7 +5,11 @@
 // a new block starts a new line. `rect` is in client coordinates of `root`'s
 // window; `skip(el)` excludes elements (markers, previews, hidden math).
 
-/** Returns { text, first, last } (first / last: { node, offset } of the quoted characters). */
+/**
+ * Returns { text, first, last, runs }: first / last: { node, offset } of the
+ * quoted characters; runs: [{ node, from, to }], the pieces of text nodes they
+ * make up (white space between two of them included).
+ */
 export function quoteInRect(root, rect, skip = () => false) {
   const doc = root.ownerDocument;
   const win = doc.defaultView;
@@ -18,17 +22,21 @@ export function quoteInRect(root, rect, skip = () => false) {
   let first = null;
   let prev = null; // { node, index, block }
   let gapSpace = false;
+  const runs = [];
+  let run = null; // the piece being read, until a character of its node outside the box
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const el = n.parentElement;
     if (!el || skip(el)) continue;
     const eb = el.getBoundingClientRect();
     if (!hits(eb) && el.getClientRects().length <= 1) { if (prev) gapSpace = true; continue; }
     const v = n.nodeValue;
+    run = null;
     for (let i = 0; i < v.length; i += 1) {
       const ch = v[i];
       r.setStart(n, i); r.setEnd(n, i + 1);
       const rects = r.getClientRects();
       const b = rects[0];
+      if (run && b && !inside(b) && !/\s/.test(ch)) run = null;
       if (!b || !inside(b)) { if (prev) gapSpace = gapSpace || /\s/.test(ch) || (b && !inside(b)); continue; }
       if (/\s/.test(ch)) { if (prev) gapSpace = true; continue; }
       const block = blockOf(n);
@@ -37,12 +45,13 @@ export function quoteInRect(root, rect, skip = () => false) {
         else if (gapSpace && (prev.node !== n || prev.index !== i - 1) && /\s/.test(between(prev, n, i))) out += ' ';
       }
       if (!first) first = { node: n, offset: i };
+      if (run) run.to = i + 1; else { run = { node: n, from: i, to: i + 1 }; runs.push(run); }
       out += ch;
       prev = { node: n, index: i, block };
       gapSpace = false;
     }
   }
-  return { text: out.trim(), first, last: prev ? { node: prev.node, offset: prev.index } : null };
+  return { text: out.trim(), first, last: prev ? { node: prev.node, offset: prev.index } : null, runs };
 }
 
 // The source characters between two positions (to tell a space from a line wrap of one word).
