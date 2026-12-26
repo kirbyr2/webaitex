@@ -25,6 +25,7 @@ import { UserMessage, AssistantMessage, RetryDialog, messageImages, FileRefMarkd
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
 import { ImageButton } from './NoteEditor.jsx';
 import { useReplyGestures, useChatToolClass, ReplyMarkers } from '../replynotes.jsx';
+import { noteTitles, useReplyTitles } from '../replylabel.js';
 import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
@@ -849,6 +850,7 @@ export function AgentPanel({ agent }) {
     try {
       const r = await api.get('/api/agents/sessions', { agent, repo: repo.path, directoryOnly: repo.directoryOnly, scope: sc });
       setSessions(r.sessions || []);
+      noteTitles(agent, r.sessions);
       if (sc === 'repo') setRecent(r.sessions || []);
     } catch (e) { setSessions([]); errorToast(e); }
   };
@@ -856,6 +858,7 @@ export function AgentPanel({ agent }) {
     try {
       const r = await api.get('/api/agents/sessions', { agent, repo: repo.path, directoryOnly: repo.directoryOnly, scope: 'repo' });
       setRecent(r.sessions || []);
+      noteTitles(agent, r.sessions);
     } catch { setRecent([]); }
   };
   useEffect(() => { loadRecent(); setEditing(null); }, [agent, repo && repo.path, sessionId]);
@@ -895,6 +898,7 @@ export function AgentPanel({ agent }) {
     const upd = (list) => (list ? list.map((x) => (x.id === s0.id ? { ...x, pinned: !!m.pinned, hidden: !!m.hidden, title: m.title || x.nativeTitle || x.title } : x)) : list);
     setSessions(upd);
     setRecent(upd);
+    noteTitles(agent, [{ id: s0.id, title: m.title || s0.nativeTitle || s0.title }]);
     setTitleMeta((cur) => (cur && cur.id === s0.id ? { ...cur, pinned: !!m.pinned, title: m.title || cur.nativeTitle || cur.title } : cur));
   };
   const renameTo = (s0, v) => {
@@ -949,6 +953,7 @@ export function AgentPanel({ agent }) {
   useMinuteTick(held);
   const cKey = chatKey(agent, sessionId);
   const numbered = draft.notes;
+  useReplyTitles(numbered);
   const hasImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
   // Send, Queue or Send at: the same decision as sendDraft's (and a Note's Send).
   const uploads = useStore((s) => uploadBlock(activeDraftId(s), s));
@@ -997,7 +1002,7 @@ export function AgentPanel({ agent }) {
   }, [cKey, running]);
   const onBtw = () => {
     if (!btwMode || hasImage) return;
-    const text = draftMessagePreview(activeDraftId()).text;
+    const text = draftMessagePreview(activeDraftId(), { to: { agent, sessionId } }).text;
     if (text) askSideQuestion(agent, sessionId, text, { draftId: activeDraftId() });
   };
   // Cmd/Ctrl+Enter in the composer: BTW while Claude works (inactive when the draft holds an image).
@@ -1061,7 +1066,7 @@ export function AgentPanel({ agent }) {
   const paging = sessionId && chat ? {
     start: chat.start || 0, bottomCollapsed: !!chat.bottomCollapsed,
     loadingOlder: !!chat.loadingOlder, olderError: chat.olderError || null, loadingNewer: !!chat.loadingNewer, newerError: chat.newerError || null,
-    olderVersion: chat.olderVersion || 0, jumpVersion: chat.jumpVersion || 0, fillVersion: chat.fillVersion || 0,
+    olderVersion: chat.olderVersion || 0, jumpVersion: chat.jumpVersion || 0, jumping: !!chat.jumping, fillVersion: chat.fillVersion || 0,
     // The navigation rail (update31): the turns, from the server's index and what was shown since; the messages in all.
     rail: railTurns(chat.rail, chat.railTotal, msgs), total: Math.max(chat.total || 0, chat.railTotal || 0) + msgs.filter((m) => m.seq == null).length, sentCount: chat.sentCount || 0,
     onOlder: () => loadOlder(agent, sessionId), onNewer: () => loadNewer(agent, sessionId), onLatest: () => jumpToLatest(agent, sessionId),

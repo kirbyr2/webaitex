@@ -7,6 +7,8 @@ import { replaceMath, displayBlock, displayOpenAt } from './math.js';
 import { replaceProseRefs, forNote } from './texdisplay.js';
 import { noteSource } from '../shared/message.js';
 import { compactLabel } from '../shared/fileref.js';
+import { parseReplyRef, shortReplyLabel } from '../shared/replyref.js';
+import { replyGone } from './replystatus.js';
 import { tableAt } from './mdrender.js';
 import { t } from './i18n.js';
 
@@ -31,12 +33,26 @@ function linkablePath(p) {
   return file.includes('/') || file !== p;
 }
 
+// A link to an agent reply, as a Note's first line has it (update39); its label may hold code or a formula (a conversation's title).
+const CODE = /`([^`\n]+)`/g;
+const CODE_OR_REPLY = /`([^`\n]+)`|\[((?:\\[[\]\\]|[^\]\n])+)\]\(<?((?:codex|claude|antigravity)\/[^\s<>()]+)>?\)/g;
+/** Its label, shortened when long; copying and quoting give the whole link (data-tex). */
+function replyLink(src, label, target, ref) {
+  const gone = replyGone(ref.base);
+  return `<a href="#" class="file-ref reply-link${gone ? ' gone' : ''}" data-reply-link="${esc(target)}" data-label="${esc(label)}" data-tex="${esc(src)}" aria-label="${esc(label)}"${gone ? ` aria-disabled="true" title="${esc(t('This reply can no longer be found'))}"` : ''}>${esc(shortReplyLabel(label))}</a>`;
+}
+
 function inline(src) {
   const tokens = [];
   const hold = (html) => { tokens.push(html); return `\u0000${tokens.length - 1}\u0000`; };
   const fileLink = (target, labelHtml) => hold(`<a href="#" class="file-ref" data-file-ref="${target}">${labelHtml}</a>`);
   // A code span holding just a path links the path (keeping the code style).
-  let s = String(src).replace(/`([^`\n]+)`/g, (_, c) => (PATH_ONLY.test(c.trim()) && linkablePath(c.trim()) ? fileLink(esc(c.trim()), `<code>${esc(c)}</code>`) : hold(`<code>${esc(c)}</code>`)));
+  const codeSpan = (_, c) => (PATH_ONLY.test(c.trim()) && linkablePath(c.trim()) ? fileLink(esc(c.trim()), `<code>${esc(c)}</code>`) : hold(`<code>${esc(c)}</code>`));
+  let s = String(src).replace(CODE_OR_REPLY, (m, c, l, target) => {
+    if (c != null) return codeSpan(m, c);
+    const ref = parseReplyRef(target);
+    return ref ? hold(replyLink(m, l.replace(/\\([[\]\\])/g, '$1'), target, ref)) : m.replace(CODE, codeSpan);
+  });
   s = replaceMath(s, hold);
   // \ref, \eqref, \cite… in prose: the paper's numbers as links (display only, update35).
   s = replaceProseRefs(s, hold);

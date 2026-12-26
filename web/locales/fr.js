@@ -2160,4 +2160,6 @@ export default {
   "Reset text size": "Réinitialiser la taille du texte",
   "Markdown text size": "Taille du texte Markdown",
   "Text size": "Taille du texte",
+  "{a}’s reply": "Réponse de {a}",
+  "This reply can no longer be found": "Cette réponse est introuvable",
 };

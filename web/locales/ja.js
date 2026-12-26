@@ -2160,4 +2160,6 @@ export default {
   "Reset text size": "文字サイズをリセット",
   "Markdown text size": "Markdown の文字サイズ",
   "Text size": "文字サイズ",
+  "{a}’s reply": "{a} の返信",
+  "This reply can no longer be found": "この返信は見つかりません",
 };

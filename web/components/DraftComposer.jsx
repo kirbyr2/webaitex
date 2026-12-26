@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useStore, getState, setState } from '../store.js';
 import { t } from '../i18n.js';
 import { isMac } from '../prefs.js';
-import { getDraft, activeDraftId, setPromptText, draftMessagePreview, draftBinding, setDraftBinding, attachmentUrl } from '../actions.js';
+import { getDraft, activeDraftId, setPromptText, draftMessagePreview, draftBinding, setDraftBinding, attachmentUrl, currentConversation } from '../actions.js';
 import { currentSelection, clearElementSelection, effectiveSelection } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 import { NoteEditor, sendKeyHandler, imageDropProps, pasteImagesInto } from './NoteEditor.jsx';
@@ -128,7 +128,12 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
   /** Phone layout: a single space typed into the empty input, outside a composition, while a suggestion shows. */
   const spaceAccepts = (el, inserted) => phone && !big && !!(suggestion && suggestion.inline) && !composing.current && inserted && !(text || '').length && el && (el.value === '' || el.value === ' ');
 
-  const onLocate = (note, opts) => (note.reply ? openReplyAnnotation(note) : locateNote(note, opts));
+  // Writing in the card of a Note on another conversation's reply stays in this conversation; its location label goes there (update39).
+  const here = (r) => r.agent === agent && r.sessionId === currentConversation(agent);
+  const onLocate = (note, opts) => {
+    if (!note.reply) return locateNote(note, opts);
+    return opts && opts.keepFocus && !here(note.reply) ? undefined : openReplyAnnotation(note);
+  };
 
   return (
     <div class={`draft-body ${big ? 'big' : ''} ${selecting ? 'selecting' : ''} ${wiggle ? 'wiggle' : ''}`} data-draft={draftId}>
@@ -250,7 +255,8 @@ export function PreviewDialog({ agent, title = null, cwd = null, onClose, onSend
   const [view, setView] = useState('editor');
   const draftId = useStore((s) => activeDraftId(s));
   useStore((s) => getDraft(s)); // re-render with the draft
-  const msg = view === 'preview' ? draftMessagePreview(draftId) : null;
+  useStore((s) => s.convTitles); // the titles its links to agent replies name
+  const msg = view === 'preview' ? draftMessagePreview(draftId, { to: { agent, sessionId: currentConversation(agent) } }) : null;
   const previewRef = useRef();
   const notesNow = useStore((s) => getDraft(s)).notes;
   useLayoutEffect(() => { if (view === 'preview') markSourceQuotes(previewRef.current, notesNow); });

@@ -207,6 +207,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     const el = listRef.current;
     if (!el) return;
     const user = Date.now() - intent.current < 1500;
+    if (paging && paging.jumping) { atBottom.current = false; readPlace(el); setDown(true); return; }
     if (!programmatic.current && user) edges(el);
     // At the end, content that grows (a message settling at its height, the browser keeping its place)
     // does not leave it: only the reader's own scrolling, or a jump elsewhere, does.
@@ -250,7 +251,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     const el = listRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(() => {
-      if (!atBottom.current || (paging && paging.bottomCollapsed)) return;
+      if (!atBottom.current || (paging && (paging.bottomCollapsed || paging.jumping))) return;
       if (el.scrollHeight - el.scrollTop - el.clientHeight > 2) scrollTo(el.scrollHeight);
     });
     // (The list itself too: the composer or an approval below it takes height from it.)

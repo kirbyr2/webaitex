@@ -7,6 +7,7 @@
 // Search runs on the server over every message of the conversation.
 
 import { messageWeight } from '../shared/chatweight.js';
+import { namedReply } from './agents/replynames.js';
 
 export const BATCH = 40;
 const KEEP = 8; // conversations kept parsed
@@ -131,7 +132,24 @@ function matches(m, target) {
   if (m.turnId && m.turnId === target) return true;
   // Claude Code replies: message ids are "<uuid>:<n>"; codex items live in an assistant message.
   if (typeof m.id === 'string' && m.id.split(':')[0] === target) return true;
-  return Array.isArray(m.items) && m.items.some((it) => it && (it.id === target || (typeof it.id === 'string' && it.id.split(':')[0] === target)));
+  return Array.isArray(m.items) && m.items.some((it) => it && (it.id === target || it.ref === target || (typeof it.id === 'string' && it.id.split(':')[0] === target)));
+}
+
+/**
+ * The reply that a reference means (shared/replyref.js): { ids, texts }, its
+ * ids and its texts in order; null when the conversation does not have it.
+ */
+export function findReply(messages, { agent, ids }) {
+  if (agent === 'antigravity') {
+    const it = namedReply(messages, ids[0]);
+    return it && { ids: [it.ref], texts: [it.text] };
+  }
+  const texts = [];
+  for (const m of messages) for (const it of m.items || []) {
+    if (it.kind !== 'assistant' || typeof it.id !== 'string') continue;
+    if (agent === 'codex' ? it.id === ids[1] && (it.turnId || m.turnId) === ids[0] : it.id.split(':')[0] === ids[0]) texts.push(it.text);
+  }
+  return texts.length ? { ids, texts } : null;
 }
 
 /**

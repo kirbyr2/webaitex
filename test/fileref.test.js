@@ -55,7 +55,7 @@ test('a link whose label is the path with its line or page shows the file name; 
 
   // The first line as sent, read back; one plain line of it for titles and notifications.
   const both = formatLocation({ source: { file: 'd/!!!引 言.tex', startLine: 2, endLine: 9 }, pdfPath: 'd/out.pdf', page: 12 });
-  assert.equal(both, '[d/!!!引 言.tex:2-9](<d/!!!引 言.tex:2-9>) · [d/out.pdf#page=12](<d/out.pdf#page=12>)');
+  assert.equal(both, '[!!!引 言.tex:2-9](<d/!!!引 言.tex:2-9>) · [out.pdf#page=12](<d/out.pdf#page=12>)', 'the names in the labels, the paths once');
   assert.deepEqual(noteSource(both), { file: 'd/!!!引 言.tex', start: 2, end: 9, pdf: 'd/out.pdf' });
   assert.equal(formatLocation({ pdfPath: 'paper.pdf', page: 12 }), '[paper.pdf#page=12](<paper.pdf#page=12>)');
   assert.equal(formatLocation({ source: { file: 'a[1].md', startLine: 3 } }), '[a\\[1\\].md:3](<a[1].md:3>)');

@@ -16,6 +16,7 @@ import { buildFailed, buildSucceeded, forgetBuildPanel } from './buildpanel.js';
 import { resetStateText } from './repostate.js';
 import { t, withLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
+import { replyLabel } from './replylabel.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { readerDefaults, newViewPrefs, newTabView, KEY_SET } from './prefs.js';
 import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../shared/activity.js';
@@ -2619,10 +2620,29 @@ export function targetAgent(s = getState()) {
   return AGENT_IDS.includes(s.activity) ? s.activity : (s.lastAgent || 'claude');
 }
 
-/** The message of a draft as the chat shows it while it is being sent: its Markdown and image URLs. */
-export function draftMessagePreview(draftId, s = getState()) {
-  const m = buildMessage(draftView(s, draftId));
+/**
+ * The message of a draft as the chat shows it while it is being sent: its
+ * Markdown and image URLs. to: the conversation it would go to ({ agent,
+ * sessionId }), which its links to agent replies depend on; without it they
+ * are as they were sent.
+ */
+export function draftMessagePreview(draftId, { to = null, s = getState() } = {}) {
+  const view = draftView(s, draftId);
+  const m = buildMessage(to ? { ...view, notes: view.notes.map((n) => (n.reply ? { ...n, reply: { ...n.reply, label: replyLabel(n.reply, to, s) } } : n)) } : view);
   return { text: m.text, images: m.images.map((img) => ({ id: img.id, name: img.name, mime: img.mime, url: attachmentUrl(img.id, s) })) };
+}
+
+/** A draft is being sent: the labels of its links to agent replies are the ones of this moment (the server builds the message from them). */
+function labelReplies(draftId, to) {
+  if (!draftView(getState(), draftId).notes.some((n) => n.reply)) return;
+  writeStore((st) => {
+    const elements = { ...st.elements };
+    for (const m of st.drafts[draftId].members) {
+      const el = elements[m.uuid];
+      if (el && el.reply) elements[m.uuid] = { ...el, reply: { ...el.reply, label: replyLabel(el.reply, to) } };
+    }
+    return { ...st, elements };
+  });
 }
 
 /** Whether images of the draft keep it from being sent now (Enter says why; the Send button shows it). */
@@ -2667,10 +2687,11 @@ export async function sendDraft({ agent, tab, draftId = null }) {
     askSideQuestion(agent, sid, v0.text.trim().replace(/^\/btw\s+/, ''), { draftId: did });
     return true;
   }
-  const preview = draftMessagePreview(did);
   // The conversation active at send time.
   const convKey = CONV_KEY;
   const sessionId = currentConversation(agent, tab);
+  labelReplies(did, { agent, sessionId });
+  const preview = draftMessagePreview(did);
   const key = chatKey(agent, sessionId);
   const cur = getState().chats[key];
   const notes = draftView(getState(), did).notes;
@@ -2961,6 +2982,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
     const ok = await confirmDialog(t('Codex rewinds whole turns'), t('This message was a follow-up inside a turn. Codex can only rewind the whole turn: sending removes that turn, including the message that started it, and every later message. Continue?'), { okLabel: t('Rewind the turn') });
     if (!ok) return false;
   }
+  labelReplies(did, { agent, sessionId: binding.sessionId });
   const preview = draftMessagePreview(did);
   const clientTaskId = newId('task');
   const pos = takeOutDraft(did);

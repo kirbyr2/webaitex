@@ -71,7 +71,7 @@ export function messageImages(msg) {
  */
 export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, foldKey = null }) {
   const repo = getState().repo && getState().repo.path;
-  useStore((s) => s.texDisplayVersion); // the papers' macros and numbers (update35)
+  useStore((s) => `${s.texDisplayVersion} ${s.replyLinksVersion}`); // the papers' macros and numbers (update35), links to replies that are gone
   // Long quotes fold (update28): "… N more lines" expands and collapses them; copying takes the full text.
   const fold = (e) => {
     const btn = e.target.closest && e.target.closest('[data-quote-toggle]');
@@ -416,7 +416,7 @@ function watchCopy(on) {
 }
 
 export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, running = false, model = null }) {
-  useStore((s) => s.texDisplayVersion); // the papers' macros and numbers (update35)
+  useStore((s) => `${s.texDisplayVersion} ${s.replyLinksVersion}`); // the papers' macros and numbers (update35), links to replies that are gone
   if (!msg.live && !msg.items.some(visibleItem)) return null;
   const original = msg.items.filter((it) => it.kind === 'assistant').map((it) => it.text).join('\n\n');
   const mdOpts = { roots: [getState().repo && getState().repo.path, cwd] };

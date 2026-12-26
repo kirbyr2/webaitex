@@ -117,16 +117,18 @@ export async function refPreview(repo, p, { kind, key }) {
 
 /**
  * A hover excerpt for a source line of a TeX file (file links in agent
- * replies): the compiled region of the PDF around the line when SyncTeX
- * locates it, otherwise the source lines around it.
+ * replies), or for its lines up to endLine: the compiled region of the PDF
+ * around the line, or of just those lines, when SyncTeX locates it, otherwise
+ * the source there.
  */
-export async function linePreview(repo, p, fileAbs, line) {
+export async function linePreview(repo, p, fileAbs, line, endLine = null) {
   let text = '';
   try { text = await fsp.readFile(fileAbs, 'utf8'); } catch { return { found: false }; }
   const lines = text.split('\n');
   const n = Math.max(1, Math.min(lines.length, Number(line) || 1));
-  const a = Math.max(1, n - 2);
-  const b = Math.min(lines.length, n + 2);
+  const last = Math.min(lines.length, Number(endLine) || 0);
+  const a = last ? n : Math.max(1, n - 2);
+  const b = last ? Math.max(n, Math.min(last, n + MAX_LINES - 1)) : Math.min(lines.length, n + 2);
   const source = { file: toRepoRelOrAbs(repo, fileAbs), line: n, begin: a, text: lines.slice(a - 1, b).join('\n') };
   const region = fs.existsSync(p.pdfPath) ? await regionFor(p, fileAbs, range(a, b)) : null;
   return { found: true, source, pdf: region ? { ...region, version: p.pdfVersion() } : null };

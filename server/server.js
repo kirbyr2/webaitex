@@ -23,6 +23,7 @@ import { findSessionFile as claudeSessionFile } from './agents/claude.js';
 import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, recentRepositories, removeRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
 import { compareHost } from '../shared/hostcheck.js';
 import { relativeTo, completeRepo } from '../shared/links.js';
+import { parseReplyRef, replyRef } from '../shared/replyref.js';
 import { checkSettings, applySettings } from './settings.js';
 import * as files from './files.js';
 import { configFilesIn } from './configfiles.js';
@@ -1393,6 +1394,13 @@ async function paperOf(body) {
   return { repo, ctx, p };
 }
 
+/** The papers a source file belongs to: by the sources, and by what the builds read. */
+async function rootsOfSource(repo, file) {
+  const ctx = getRepoContext(repo);
+  const { roots } = await ctx.texIndex.rootsOf(file, { deps: paperDeps(repo, ctx) });
+  return roots;
+}
+const paperDeps = (repo, ctx) => (rel) => [...ctx.papers].filter(([, p]) => [...(p.deps || [])].includes(path.join(repo, rel))).map(([root]) => root);
 route('POST', '/api/paper/open', async ({ body }) => {
   const repo = repoOf(body.repo);
   const root = await findRoot(repo, body.file);
@@ -1407,6 +1415,11 @@ route('POST', '/api/paper/of-pdf', async ({ body }) => {
   const repo = repoOf(body.repo);
   const ctx = getRepoContext(repo);
   return { root: await paperOfPdf(repo, String(body.path || ''), (root) => ctx.getPaper(root)) };
+});
+// The papers a source file belongs to (update39): a Note names its PDF beside the source when that is not one paper.
+route('POST', '/api/paper/of-source', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  return { roots: await rootsOfSource(repo, relPath(repo, repoPath(repo, String(body.file || '')))) };
 });
 route('GET', '/api/paper/status', async ({ url }) => {
   const { p, ctx } = await paperOf({ repo: q(url, 'repo'), root: q(url, 'root') });
@@ -1492,7 +1505,7 @@ route('POST', '/api/paper/notes', async ({ body }) => {
   const notes = (Array.isArray(body.notes) ? body.notes : []).slice(0, 200).map((n) => ({ file: (typeof n?.file === 'string' && inside(n.file)) || '', start: line(n?.start), end: line(n?.end), pdf: typeof n?.pdf === 'string' ? inside(n.pdf) : null }));
   return {
     notes: await noteTables(ctx.texIndex, notes, {
-      deps: (rel) => [...ctx.papers].filter(([, p]) => [...(p.deps || [])].includes(path.join(repo, rel))).map(([root]) => root),
+      deps: paperDeps(repo, ctx),
       paperOfPdf: (pdf) => paperOfPdf(repo, pdf, (root) => ctx.getPaper(root)),
     }),
   };
@@ -1502,15 +1515,15 @@ route('POST', '/api/paper/find', async ({ body }) => {
   const names = (v) => (Array.isArray(v) ? v : []).filter((x) => typeof x === 'string' && x && x.length <= 300).slice(0, 500);
   return getRepoContext(repoOf(body.repo)).texIndex.find({ labels: names(body.labels), cites: names(body.cites), macros: names(body.macros), skip: names(body.skip) });
 });
-// A file link's hover excerpt for a TeX line: its paper, and the PDF region.
+// A file link's hover excerpt for a TeX line or lines: its paper (the given one, where several use the file), and the PDF region.
 route('POST', '/api/paper/line-preview', async ({ body }) => {
   const repo = repoOf(body.repo);
   const abs = path.resolve(repo, String(body.file || ''));
   if (abs !== repo && !abs.startsWith(repo + path.sep)) throw new HttpError(400, 'Not a file of this repository');
-  const root = await findRoot(repo, path.relative(repo, abs));
+  const root = body.root ? relPath(repo, repoPath(repo, String(body.root))) : await findRoot(repo, path.relative(repo, abs));
   const ctx = getRepoContext(repo);
   const p = await ctx.getPaper(root);
-  return { root, ...(await linePreview(repo, p, abs, body.line)) };
+  return { root, ...(await linePreview(repo, p, abs, body.line, body.endLine)) };
 });
 route('POST', '/api/paper/math-preview', async ({ body }) => {
   const repo = repoOf(body.repo);
@@ -1701,6 +1714,23 @@ route('GET', '/api/agents/session/image', async ({ url, req, res }) => {
 route('GET', '/api/agents/session/search', async ({ url }) => {
   const full = await conversation(q(url, 'agent'), q(url, 'id'));
   return convpage.search(full.messages || [], q(url, 'q'));
+});
+// The replies that Notes in a message link to (update39): whether each is still there ('ok', 'gone', or 'unknown' when it
+// cannot be told), under which reference, and with `text` what it says (the passage's preview).
+const NO_CONVERSATION = /thread not (?:loaded|found)|invalid thread id|no rollout|(?:session|conversation) not found/i;
+route('POST', '/api/agents/replies', async ({ body }) => {
+  const replies = [];
+  for (const ref of (Array.isArray(body.refs) ? body.refs : []).slice(0, 200)) {
+    const r = parseReplyRef(ref, { sure: true });
+    if (!r) { replies.push({ status: 'gone' }); continue; }
+    try {
+      const found = convpage.findReply((await conversation(r.agent, r.sessionId)).messages || [], r);
+      // (A turn that runs may not be in the history yet.)
+      if (!found) replies.push({ status: agents.find(r.agent, r.sessionId)?.session.running ? 'unknown' : 'gone' });
+      else replies.push({ status: 'ok', base: replyRef(r.agent, r.sessionId, found.ids), ...(body.text === true ? { texts: found.texts } : {}) });
+    } catch (e) { replies.push({ status: e.notFound || NO_CONVERSATION.test(e.message || '') ? 'gone' : 'unknown' }); }
+  }
+  return { replies };
 });
 // Images an agent produced or referenced during a turn (temporary files too).
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp']);

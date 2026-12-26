@@ -1900,6 +1900,9 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .md .chat-table th { background: var(--bg-soft); font-weight: 600; }
 /* Links to repository files in chat replies. */
 .md a.file-ref { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
+/* A link to an agent reply (update39): one line where it can be; grey once the reply is gone. */
+.md a.reply-link { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.md a.reply-link.gone { color: var(--muted); text-decoration: none; cursor: default; }
 /* References into the paper (update35): the PDF's numbers as links; an unknown key upright and muted. */
 .md a.tex-ref, .md-preview a.tex-ref, .md .tex-ref, .md-math .tex-ref { color: var(--accent); text-decoration: none; cursor: pointer; }
 .md a.tex-ref:hover, [data-texref]:hover .tex-ref { text-decoration: underline; }
@@ -1907,6 +1910,11 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .tex-ref-unknown { color: var(--muted); font-style: normal; }
 .file-ref-preview { position: fixed; z-index: 9000; max-width: 560px; max-height: 360px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow); font-size: 13px; }
 .file-ref-preview .frp-head { font: 600 11px/1.4 var(--mono); color: var(--muted); margin-bottom: 6px; }
+.file-ref-preview .frp-ref { margin-top: 6px; font: 11px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.reply-passage > :first-child { margin-top: 0; }
+.reply-passage > :last-child { margin-bottom: 0; }
+.reply-passage mark, .reply-passage .marked { background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; border-radius: 2px; }
+.reply-passage mark.caret { background: none; color: var(--accent); }
 .file-ref-preview pre { margin: 0; font: 12px/1.45 var(--mono); white-space: pre-wrap; }
 .file-ref-preview img { display: block; max-width: 100%; }
 .chat-return { position: absolute; right: 14px; bottom: 14px; z-index: 30; }
@@ -2021,6 +2029,8 @@ html.phone .upload-failed .linkish { min-height: 40px; padding: 0 10px; margin-l
 .reply-markers { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 1; }
 .reply-hl { position: absolute; background: color-mix(in srgb, var(--note-color) 28%, transparent); border-radius: 2px; pointer-events: none; mix-blend-mode: multiply; }
 .reply-hl.caret { background: var(--note-color); width: 2px !important; mix-blend-mode: normal; }
+.reply-hl.flash { animation: reply-flash 2.6s ease-out forwards; }
+@keyframes reply-flash { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 .reply-marker { position: absolute; min-width: 18px; height: 18px; border-radius: 5px; border: 0; color: var(--c-reply-marker-text); font: 700 11px/18px inherit; cursor: pointer; padding: 0 4px; }
 .reply-marker.unresolved { outline: 2px dashed var(--red); }
 .reply-rubber { position: fixed; z-index: 60; border: 1.5px dashed var(--accent); background: var(--c-pdf-rubber-bg); pointer-events: none; }

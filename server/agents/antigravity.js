@@ -25,6 +25,7 @@ import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { FULL_ACCESS, autoDecision, nativeValue } from '../../shared/permission-modes.js';
 import { COMPILE_INSTRUCTION } from './instructions.js';
 import { recordSent, noteSent, mergeSent, REPLY_CHARS } from './agysent.js';
+import { ReplyNames, nameReplies } from './replynames.js';
 import { agyLimitError, agyLimitText } from './ratelimit.js';
 import { isBuildCommand } from '../agentbuild.js';
 
@@ -459,7 +460,7 @@ class AcpShared {
         await c.request('session/load', { sessionId: id, cwd: dir, mcpServers: [] }, { timeoutMs: 120_000 });
         if (c.can('close')) await c.request('session/close', { sessionId: id }, { timeoutMs: 5000 }).catch(() => {});
       }, (p) => { if (p.sessionId === id) transcript.add(p.update); });
-      return { messages: mergeSent(id, transcript.result()), cwd: dir, goal: null };
+      return { messages: nameReplies(mergeSent(id, transcript.result())), cwd: dir, goal: null };
     })();
     this.reading.set(id, run);
     try { return await run; } finally { this.reading.delete(id); }
@@ -584,6 +585,7 @@ export class AntigravitySession extends EventEmitter {
     this.loaded = false;
     this.options = null;
     this.stream = null; // { id, kind, text }: the item being streamed
+    this.names = new ReplyNames();
     this.tools = new Map();
     this.overridden = {};
   }
@@ -696,6 +698,7 @@ export class AntigravitySession extends EventEmitter {
     this.turnLimit = null;
     this.textLimit = null;
     this.asked = (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n');
+    this.names.message(this.asked);
     let c;
     try {
       c = await this.ensureSession();
@@ -765,7 +768,7 @@ export class AntigravitySession extends EventEmitter {
     if (!s) return;
     this.stream = null;
     if (s.kind === 'assistant' && s.text.trim()) this.replyStarts({ mid: s.mid, text: s.text.replace(/\s+/g, ' ').trim().slice(0, REPLY_CHARS) });
-    if (s.kind === 'assistant') this.emit('event', { type: 'item', item: { id: s.id, kind: 'assistant', text: s.text } });
+    if (s.kind === 'assistant') this.emit('event', { type: 'item', item: { id: s.id, kind: 'assistant', text: s.text, ...(s.text.trim() ? { ref: this.names.reply(s.text) } : {}) } });
     else if (s.text.trim()) this.emit('event', { type: 'item', item: { id: s.id, kind: 'reasoning', text: s.text } });
     if (s.kind === 'assistant' && s.text.trim()) {
       // A quota warning that ends the reply is no work of the turn's.
@@ -929,7 +932,9 @@ export class AntigravitySession extends EventEmitter {
     const prompt = this.input(parts, false);
     if (!prompt.some((b) => b.type === 'image' || b.text)) throw new Error('The message is empty');
     this.flush();
-    this.asked += `\n${(parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n')}`;
+    const more = (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n');
+    this.asked += `\n${more}`;
+    this.names.message(more);
     this.sent = recordSent(this.sessionId, parts);
     this.replyAt = null;
     this.prompt(this.conn, prompt);

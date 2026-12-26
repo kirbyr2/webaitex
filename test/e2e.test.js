@@ -1511,7 +1511,7 @@ test('PDF Notes quote the TeX source: a text Note shows exactly the selected wor
   assert.equal(await popupLoc(page), '• Line 3');
   assert.equal(await page.eval(`getComputedStyle(document.querySelector('.note-popup .source-quote')).fontFamily.includes('monospace')`), true, 'monospace');
   const prev = await sendPreviewText(page);
-  assert.deepEqual(prev.links, ['notepaper/paper.tex:3', 'notepaper/paper.pdf#page=1']);
+  assert.deepEqual(prev.links, ['notepaper/paper.tex:3']);
   assert.deepEqual(prev.source.map((x) => x.text), ['charlie delta echo']);
   assert.match(prev.source[0].font, /mono/);
   await page.key('Escape', 'Escape', 27);
@@ -2567,12 +2567,12 @@ test('Code, PDF, Screenshot on a paper: PDF during the lookup, Code once the sou
   // Code sends \cite{…}; PDF sends [1] with file:lines; Screenshot the image.
   let prev = await sendPreviewText(page);
   assert.deepEqual(prev.source.map((x) => x.text), ['Results of \\cite{ahl} show']);
-  assert.deepEqual(prev.links, ['citepaper/paper.tex:3', 'citepaper/paper.pdf#page=1']);
+  assert.deepEqual(prev.links, ['citepaper/paper.tex:3']);
   await page.click('.note-popup [data-quote-as=pdf]');
   assert.match(await popupText(page), /^“Results of \[1\] show”$/);
   prev = await sendPreviewText(page);
   assert.deepEqual(prev.source, [], 'no source block');
-  assert.deepEqual(prev.links, ['citepaper/paper.tex:3', 'citepaper/paper.pdf#page=1']);
+  assert.deepEqual(prev.links, ['citepaper/paper.tex:3']);
   assert.match(prev.text, /Results of \[1\] show/);
   await page.click('.note-popup [data-quote-as=screenshot]');
   await page.waitFor(`!!document.querySelector('.note-popup img.note-shot')`, 10000);
@@ -3499,7 +3499,7 @@ test('a point Note on the paper PDF: Code is the source line with ▏ where clic
   // The message: the location and the image.
   await page.key('Escape', 'Escape', 27);
   const { text, links } = await sendPreviewText(page);
-  assert.deepEqual(links, ['notepaper/paper.tex:3', 'notepaper/paper.pdf#page=1']);
+  assert.deepEqual(links, ['notepaper/paper.tex:3']);
   assert.ok(!/▏/.test(text), 'a screenshot replaces the quotation');
   await page.key('Escape', 'Escape', 27);
   assert.deepEqual(page.errors, []);
@@ -4259,6 +4259,7 @@ test('a Note from paper A while B is read shows A\'s macro and number, hover and
 test('compact file links: names only, hover with the full path and range, the source editor at the line, the PDF at its page with the paper open or closed, whole links copied (update37)', { skip: paperSkip, timeout: 120000 }, async () => {
   for (const d of ['cl-a', 'cl-b']) { fs.mkdirSync(path.join(repo, d), { recursive: true }); fs.writeFileSync(path.join(repo, d, '!!!引言 x.js'), Array.from({ length: 300 }, (_, i) => `const ${d.replace('-', '')}${i + 1} = 1;`).join('\n')); }
   await buildPaper('clpaper/paper.tex', NOTE_PAPER.replace('\\end{document}', '\\newpage\nSecond page.\n\\end{document}'));
+  await post('/api/repo/workspace/patch', { repo, patch: { tabs: [], activeTabId: null } }); // (other tests' papers are paper.tex too)
   const page = await newPage(`${workbench()}&file=${encodeURIComponent('clpaper/paper.tex')}`);
   await page.waitFor(`!!document.querySelector('.pdf-page[data-page="1"] .textLayer span')`, 20000);
   await sendToClaude(page, '[clpaper/paper.tex:5-7](<clpaper/paper.tex:5-7>) · [clpaper/paper.pdf#page=2](<clpaper/paper.pdf#page=2>) [cl-a/!!!引言 x.js:150](<cl-a/!!!引言 x.js:150>) [cl-b/!!!引言 x.js:250](<cl-b/!!!引言 x.js:250>) [in words](<cl-a/!!!引言 x.js:9>)');
@@ -4287,13 +4288,12 @@ test('compact file links: names only, hover with the full path and range, the so
   const inSource = `(() => { const s = [...document.querySelectorAll('.cm-scroller')].find((x) => x.getClientRects().length); const r = s && s.getBoundingClientRect(); return !!r && [...document.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].some((l) => { const b = l.getBoundingClientRect(); return l.textContent === '5' && b.height > 0 && b.top >= r.top && b.bottom <= r.bottom; }); })()`;
   const onPage2 = `document.querySelector('.page-input') && document.querySelector('.page-input').value === '2'`;
   for (const state of ['open', 'closed']) {
-    const close = async () => { if (state === 'closed') { await page.eval(`document.querySelector('[data-tab-id][aria-selected=true] .tab-close').click()`); await page.waitFor(`!/paper\\.tex/.test((document.querySelector('[data-tab-id][aria-selected=true]') || {}).textContent || '')`); } };
+    const close = async () => { if (state === 'closed') { const id = await page.eval(`(() => { const e = document.querySelector('[data-tab-id][aria-selected=true]'); e.querySelector('.tab-close').click(); return e.dataset.tabId; })()`); await page.waitFor(`!document.querySelector('[role=tab][data-tab-id="${id}"]')`); } };
     await close();
     await page.eval(`document.querySelector(${q(sel('clpaper/paper.tex:5-7'))}).click()`);
     await page.waitFor(inSource, 15000);
     await close();
     await page.eval(`document.querySelector(${q(sel('clpaper/paper.pdf#page=2'))}).click()`);
-    // (An earlier test's paper may be on page 2 too: this one's tab.)
     await page.waitFor(`/paper\\.tex/.test((document.querySelector('[data-tab-id][aria-selected=true]') || {}).textContent || '')`, 15000);
     await page.waitFor(onPage2, 15000);
   }

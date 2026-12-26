@@ -29,6 +29,7 @@ import { mediaKind } from '../../shared/filekind.js';
 import { AgentIcon } from '../components/AgentIcon.jsx';
 import { HeaderSlot } from './header.js';
 import { setOverlays } from './back.js';
+import { backInChat } from './chattrail.js';
 import { WaitingNotice } from './waiting.jsx';
 
 const AGENT_NAME = AGENT_NAMES;
@@ -38,13 +39,18 @@ export function MobileApp() {
   const sheet = useStore((s) => s.mobileSheet || null);
   const drawer = useStore((s) => !!s.mobileDrawer);
   const document = useStore((s) => !!s.activeTabId);
-  // Back closes Settings, then the chat or the files over a document; with no document, it does what it does.
+  const trail = useStore((s) => (s.chatTrail || []).length);
+  const chat = !!repo && (drawer || repo.directoryOnly);
+  useEffect(() => { if (trail && !chat) setState({ chatTrail: [] }); }, [trail, chat]);
+  // Back closes Settings, returns to the conversations left by a link to a reply (update39), then closes the chat or
+  // the files over a document; with no document, it does what it does.
   useEffect(() => {
     setOverlays([
       repo && !repo.directoryOnly && document && drawer && (() => setState({ mobileDrawer: false })),
+      ...Array(chat ? trail : 0).fill(backInChat),
       sheet && (() => setState({ mobileSheet: null })),
     ].filter(Boolean));
-  }, [repo, document, drawer, sheet]);
+  }, [repo, document, drawer, sheet, trail]);
   useEffect(() => () => setOverlays([]), []);
   return (
     <div class="mobile-app">

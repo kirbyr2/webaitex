@@ -2160,4 +2160,6 @@ export default {
   "Reset text size": "重置文字大小",
   "Markdown text size": "Markdown 文字大小",
   "Text size": "文字大小",
+  "{a}’s reply": "{a} 的回复",
+  "This reply can no longer be found": "找不到这条回复",
 };

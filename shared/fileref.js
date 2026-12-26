@@ -58,7 +58,8 @@ export function repoRelative(p, repoPath, cwd = repoPath) {
   return full.startsWith(`${root}/`) ? full.slice(root.length + 1) : null;
 }
 
-const wide = (s) => [...s].reduce((n, c) => n + (/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60\u{20000}-\u{3ffff}]/u.test(c) ? 2 : 1), 0);
+/** How many columns a text takes: a Chinese, Japanese or Korean character two. */
+export const wide = (s) => [...s].reduce((n, c) => n + (/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60\u{20000}-\u{3ffff}]/u.test(c) ? 2 : 1), 0);
 /** A long file name shortened in the middle: its beginning, its ending and the extension stay ("frequency…estimate.tex"). */
 export function shortName(name, max = 28) {
   if (wide(name) <= max) return name;
@@ -87,8 +88,8 @@ export function compactLabel(label, target) {
   return shortName(base(l.path));
 }
 
-/** A Markdown link to a file: its label the target itself, the target in angle brackets. */
-export const fileLinkSource = (target) => `[${target.replace(/[[\]\\]/g, '\\$&')}](<${target}>)`;
+/** A Markdown link to a file: the file's name with its lines or page, the full target in angle brackets (update39). */
+export const fileLinkSource = (target) => `[${target.split('/').pop().replace(/[[\]\\]/g, '\\$&')}](<${target}>)`;
 
 /** Text for one plain line (a conversation's title, a notification): links as their labels, those to file lines compact. */
 export function plainLinks(text) {

@@ -2159,4 +2159,6 @@ export default {
   "Reset text size": "Сбросить размер текста",
   "Markdown text size": "Размер текста Markdown",
   "Text size": "Размер текста",
+  "{a}’s reply": "Ответ {a}",
+  "This reply can no longer be found": "Этот ответ больше не найти",
 };

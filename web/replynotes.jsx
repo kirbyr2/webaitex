@@ -1,9 +1,11 @@
 // Notes on agent replies.
 //
 // A reply is one assistant text of the native conversation: a Codex
-// agentMessage item (codex/<threadId>/<turnId>/<itemId>) or a Claude Code
-// assistant message (claude/<sessionId>/<messageId>); each id is URL-encoded
-// on its own. Its prose blocks carry data-reply-ref. Positions are half-open
+// agentMessage item (codex/<threadId>/<turnId>/<itemId>), a Claude Code
+// assistant message (claude/<sessionId>/<messageId>) or a text of
+// Antigravity's, by the name the server gives it
+// (antigravity/<sessionId>/<name>, server/agents/replynames.js); see
+// shared/replyref.js. Its prose blocks carry data-reply-ref. Positions are half-open
 // UTF-16 offsets into the reply's visible text (#text=a-b, several ranges
 // separated by ';', a point when a = b): the text of the rendered blocks in
 // reading order, block boundaries as line breaks, code indentation kept and
@@ -14,19 +16,25 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getState, setState, useStore } from './store.js';
 import { t } from './i18n.js';
-import { addNote, getDraft, openNoteAgent, chatTool, chatToolActionDone } from './actions.js';
+import { addNote, getDraft, openNoteAgent, chatTool, chatToolActionDone, chatKey, currentConversation, selectConversation, loadAround, toast } from './actions.js';
+import { parseReplyRef, replyRef, refWithRanges, rangesOf, sentencesAround } from '../shared/replyref.js';
+import { conversationTitle } from './replylabel.js';
+import { findReply } from './replystatus.js';
+import { renderMarkdown } from './markdown.js';
+import { leaveChat } from './mobile/chattrail.js';
+import { chatList, chatLoaded, frames, settleChat } from './chatplace.js';
 import { usePreviewGestures, caretAt } from './gestures.js';
 import { noteColor } from './pdf/PdfViewer.jsx';
 
-const enc = encodeURIComponent;
 const CONTEXT = 40;
 
 /** The reply ref (without #text) of an assistant item, or null when its native ids are not known yet. */
 export function replyBase(agent, sessionId, item) {
   if (!sessionId || !item || !item.id) return null;
-  if (agent === 'codex') return item.turnId ? `codex/${enc(sessionId)}/${enc(item.turnId)}/${enc(item.id)}` : null;
+  if (agent === 'codex') return item.turnId ? replyRef(agent, sessionId, [item.turnId, item.id]) : null;
+  if (agent === 'antigravity') return item.ref ? replyRef(agent, sessionId, [item.ref]) : null;
   const msgId = String(item.id).split(':')[0];
-  return msgId ? `claude/${enc(sessionId)}/${enc(msgId)}` : null;
+  return msgId ? replyRef(agent, sessionId, [msgId]) : null;
 }
 
 export const chatDoc = (agent, sessionId) => `chat:${agent}:${sessionId}`;
@@ -118,13 +126,6 @@ export function rangeOf(map, a, b) {
   return r;
 }
 
-const parseRanges = (ref) => {
-  const m = /#text=([\d;-]+)$/.exec(ref || '');
-  if (!m) return [];
-  return m[1].split(';').map((x) => x.split('-').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
-};
-export const refWithRanges = (base, ranges) => `${base}#text=${ranges.map(([a, b]) => `${a}-${b}`).join(';')}`;
-
 function quoteOf(text, ranges, kind) {
   if (kind === 'point') {
     const a = ranges[0][0];
@@ -142,8 +143,10 @@ function quoteOf(text, ranges, kind) {
  * quotation and context, uniquely) or 'unresolved'.
  */
 export function resolveReply(map, reply, kind) {
-  const ranges = (reply.ranges && reply.ranges.length ? reply.ranges : parseRanges(reply.ref)) || [];
+  const ranges = (reply.ranges && reply.ranges.length ? reply.ranges : rangesOf(reply.ref)) || [];
   const text = map.text;
+  // (A link in a message has the places only.)
+  if (reply.quote == null) return ranges.length && ranges.every(([, b]) => b <= text.length) ? { ranges, status: 'ok' } : { ranges: [], status: 'unresolved' };
   const check = (rs) => {
     if (!rs.length) return false;
     if (kind === 'point') {
@@ -177,7 +180,7 @@ function addReplyNote(agent, sessionId, base, kind, ranges, map) {
   if (kind !== 'point' && !quote.trim()) return null;
   const id = addNote(chatDoc(agent, sessionId), {
     kind, quote, origin: 'reply',
-    reply: { agent, sessionId, ref, base, ranges, quote: kind === 'point' ? '' : q.quote, before: q.before, after: q.after },
+    reply: { agent, sessionId, ref, base, ranges, quote: kind === 'point' ? '' : q.quote, before: q.before, after: q.after, title: conversationTitle(agent, sessionId) },
   });
   window.getSelection()?.removeAllRanges();
   setState({ popupNoteId: null, activeNoteId: id, focusCardId: id });
@@ -306,18 +309,22 @@ export function useChatToolClass(agent, sessionId) {
  */
 export function ReplyMarkers({ listRef, agent, sessionId, version }) {
   const notes = useStore((s) => getDraft(s).notes);
-  const mine = notes.filter((n) => n.reply && n.reply.agent === agent && n.reply.sessionId === sessionId);
+  const flash = useStore((s) => (s.replyFlash && s.replyFlash.agent === agent && s.replyFlash.sessionId === sessionId ? s.replyFlash : null));
+  // A passage just gone to (goToReply) is drawn like a Note's, without a number, for a moment.
+  const mine = [...notes.filter((n) => n.reply && n.reply.agent === agent && n.reply.sessionId === sessionId), ...(flash ? [{ id: 'flash', flash: true, kind: flash.kind, reply: flash.reply }] : [])];
   const [boxes, setBoxes] = useState([]);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const el = listRef.current;
-    if (!el) return undefined;
+    if (!el || !mine.length) return undefined;
+    // (Every message: one that comes into view settles at its real height, which moves those below it.)
     const ro = new ResizeObserver(() => setTick((x) => x + 1));
-    ro.observe(el);
-    const inner = el.firstElementChild;
-    if (inner) ro.observe(inner);
-    return () => ro.disconnect();
-  }, [listRef.current]);
+    const watch = () => { ro.disconnect(); ro.observe(el); for (const c of el.children) if (!c.classList.contains('reply-markers')) ro.observe(c); };
+    watch();
+    const mo = new MutationObserver(watch);
+    mo.observe(el, { childList: true });
+    return () => { ro.disconnect(); mo.disconnect(); };
+  }, [listRef.current, mine.length > 0]);
   useLayoutEffect(() => {
     const el = listRef.current;
     if (!el || !mine.length) { if (boxes.length) setBoxes([]); return; }
@@ -337,7 +344,7 @@ export function ReplyMarkers({ listRef, agent, sessionId, version }) {
       }
       const first = rects[0] || (() => { const c = blocks[0].getBoundingClientRect(); return { l: c.left, t: c.top, w: 0, h: 16 }; })();
       out.push({
-        id: n.id, num: n.num, status: res.status, color: noteColor(n.num),
+        id: n.id, num: n.num, status: res.status, color: n.flash ? 'var(--accent)' : noteColor(n.num), flash: !!n.flash,
         rects: rects.map((r) => ({ ...r, l: r.l - lr.left + el.scrollLeft, t: r.t - lr.top + el.scrollTop })),
         badge: { t: first.t - lr.top + el.scrollTop, l: blocks[0].getBoundingClientRect().left - lr.left + el.scrollLeft - 20 },
       });
@@ -353,7 +360,7 @@ export function ReplyMarkers({ listRef, agent, sessionId, version }) {
       if (e.button !== 0 || !window.getSelection().isCollapsed) return;
       const lr = el.getBoundingClientRect();
       const x = e.clientX - lr.left + el.scrollLeft; const y = e.clientY - lr.top + el.scrollTop;
-      const hit = boxes.find((b) => b.rects.some((r) => x >= r.l - 2 && x <= r.l + r.w + 2 && y >= r.t - 2 && y <= r.t + r.h + 2));
+      const hit = boxes.find((b) => !b.flash && b.rects.some((r) => x >= r.l - 2 && x <= r.l + r.w + 2 && y >= r.t - 2 && y <= r.t + r.h + 2));
       if (hit) openNoteCard(hit.id);
     };
     el.addEventListener('click', click);
@@ -364,8 +371,8 @@ export function ReplyMarkers({ listRef, agent, sessionId, version }) {
   return (
     <div class="reply-markers" aria-hidden="false">
       {boxes.map((b) => [
-        ...b.rects.map((r, i) => <div key={`${b.id}-${i}`} class={`reply-hl ${r.caret ? 'caret' : ''}`} style={{ left: `${r.l}px`, top: `${r.t}px`, width: `${r.w}px`, height: `${r.h}px`, '--note-color': b.color }} />),
-        <button key={`${b.id}-n`} class={`reply-marker ${b.status}`} data-note-id={b.id} style={{ left: `${Math.max(0, b.badge.l)}px`, top: `${b.badge.t}px`, background: b.color }}
+        ...b.rects.map((r, i) => <div key={`${b.id}-${i}`} class={`reply-hl${r.caret ? ' caret' : ''}${b.flash ? ' flash' : ''}`} style={{ left: `${r.l}px`, top: `${r.t}px`, width: `${r.w}px`, height: `${r.h}px`, '--note-color': b.color }} />),
+        !b.flash && <button key={`${b.id}-n`} class={`reply-marker ${b.status}`} data-note-id={b.id} style={{ left: `${Math.max(0, b.badge.l)}px`, top: `${b.badge.t}px`, background: b.color }}
           title={b.status === 'unresolved' ? t('The location of this Note cannot be uniquely resolved in the reply') : t('Open Note {n}', { n: b.num })}
           onClick={(e) => { e.stopPropagation(); openNoteCard(b.id); }}>{b.num}</button>,
       ])}
@@ -379,49 +386,112 @@ export function openNoteCard(id) {
   setState({ activeNoteId: id, focusCardId: id, popupNoteId: null });
 }
 
-/** The draft card's location label: open the original conversation at the annotation. */
-export async function openReplyAnnotation(note) {
-  const { selectConversation, activeTab, loadAround, chatKey } = await import('./actions.js');
-  const r = note.reply;
-  setState({ activity: r.agent, lastAgent: r.agent, activeNoteId: note.id });
-  selectConversation(r.agent, activeTab(), r.sessionId);
-  // The reply's native id (Claude Code: the message; Codex: the item): a window around it when it isn't loaded (update28).
-  const ids = String(r.base || '').split('/').slice(2).map(decodeURIComponent);
-  const target = ids[ids.length - 1] || null;
-  let around = false;
-  // Wait for the conversation to render, then bring the passage into view.
-  for (let i = 0; i < 60; i += 1) {
-    await new Promise((res) => setTimeout(res, 100));
-    const list = document.querySelector('.agent-panel .messages');
-    let blocks = list ? replyBlocks(list, r.base) : [];
-    const chat = getState().chats[chatKey(r.agent, r.sessionId)];
-    if (!blocks.length && !around && target && chat && !chat.loading) {
-      around = true;
-      try { await loadAround(r.agent, r.sessionId, { target }); } catch { /* the passage stays unresolved */ }
-      continue;
-    }
-    // Sections that hide it (tool output, folded quotes) open.
-    if (!blocks.length && list) {
-      const msg = [...list.querySelectorAll('.msg')].find((m) => m.querySelector(`[data-reply-ref="${CSS.escape(r.base)}"]`));
-      if (msg) { for (const d of msg.querySelectorAll('details:not([open])')) d.open = true; blocks = replyBlocks(list, r.base); }
-    }
-    if (!blocks.length) continue;
-    const map = replyText(blocks);
-    const res = resolveReply(map, r, note.kind);
-    const range = res.ranges.length ? rangeOf(map, res.ranges[0][0], res.ranges[0][1]) : null;
-    const target = range ? range.getBoundingClientRect() : blocks[0].getBoundingClientRect();
-    const lr = list.getBoundingClientRect();
-    list.scrollTop += target.top - lr.top - lr.height / 3;
-    return res.status;
+const FLASH_MS = 2600;
+let going = 0; // the latest jump wins
+
+/** Whether the page shows this reply already (its conversation need not be asked). */
+const replyLoaded = (agent, sessionId, base) => ((getState().chats[chatKey(agent, sessionId)] || {}).messages || []).some((m) => (m.items || []).some((it) => it.kind === 'assistant' && !it.streaming && replyBase(agent, sessionId, { ...it, turnId: it.turnId || m.turnId }) === base));
+
+/**
+ * Go to a passage of a reply (update39): its conversation opens (another one,
+ * another agent's, also of an agent whose icon is hidden), the history around
+ * the reply loads when it isn't loaded, the passage scrolls into view and is
+ * highlighted for a moment. reply: { agent, sessionId, base, ranges, … } of a
+ * Note or of a link. Resolves to 'ok', 'moved', 'unresolved' (the reply is
+ * there, the passage isn't found in it) or 'gone' (nothing opens).
+ */
+export async function goToReply(reply, { kind = 'text', noteId = null } = {}) {
+  const me = ++going;
+  const { agent, sessionId } = reply;
+  let { base } = reply;
+  if (!replyLoaded(agent, sessionId, base)) {
+    const found = await findReply(base);
+    if (me !== going) return 'unresolved';
+    if (found.status === 'gone') { toast(t('This reply can no longer be found'), 'info', 4000); return 'gone'; }
+    base = found.base;
   }
-  return 'unresolved';
+  const s = getState();
+  const other = s.activity !== agent || currentConversation(agent) !== sessionId;
+  if (other) leaveChat();
+  setState({
+    activity: agent, lastAgent: agent, ...(noteId ? { activeNoteId: noteId } : {}),
+    ...(s.mobile && !(s.repo && s.repo.directoryOnly) ? { mobileDrawer: true, mobilePane: 'agent' } : {}),
+  });
+  if (currentConversation(agent) !== sessionId) selectConversation(agent, null, sessionId);
+  const current = () => me === going && currentConversation(agent) === sessionId;
+  if (!await chatLoaded(agent, sessionId, current)) return 'unresolved';
+  if (!replyBlocks(chatList(agent, sessionId), base).length) {
+    try { await loadAround(agent, sessionId, { target: parseReplyRef(base, { sure: true }).ids.pop() }); } catch { return 'unresolved'; }
+    await frames(2);
+  }
+  let status = 'unresolved';
+  let shown = false;
+  await settleChat({
+    agent, sessionId, current,
+    // A third of the way down the view.
+    by: (list) => {
+      const blocks = replyBlocks(list, base);
+      if (!blocks.length) return null;
+      const map = replyText(blocks);
+      const res = resolveReply(map, { ...reply, base }, kind);
+      const range = res.ranges.length ? rangeOf(map, res.ranges[0][0], res.ranges[0][1]) : null;
+      if (!shown && range) flashPassage({ agent, sessionId, kind, reply: { ...reply, base } });
+      shown = true;
+      status = res.status;
+      const lr = list.getBoundingClientRect();
+      return (range || blocks[0]).getBoundingClientRect().top - lr.top - lr.height / 3;
+    },
+  });
+  return status;
 }
 
-/** The hover preview of a reply Note's passage: context before, the passage, context after. */
-export function replyPreviewText(note) {
-  const r = note.reply || {};
-  const mid = note.kind === 'point' ? '▏' : `«${r.quote || note.quote || ''}»`;
-  return `…${r.before || ''}${mid}${r.after || ''}…`;
+/** Highlight a passage for a moment (ReplyMarkers draws it). */
+function flashPassage(flash) {
+  const at = Date.now();
+  setState({ replyFlash: { ...flash, at } });
+  setTimeout(() => setState((s) => (s.replyFlash && s.replyFlash.at === at ? { replyFlash: null } : {})), FLASH_MS);
 }
 
-void getState;
+/** The draft card's location label: open the original conversation at the annotation. */
+export const openReplyAnnotation = (note) => goToReply(note.reply, { kind: note.kind, noteId: note.id });
+
+/** A link of a message to a reply. */
+export function openReplyLink(target) {
+  const r = parseReplyRef(target);
+  return r ? goToReply(r, { kind: r.ranges.length && r.ranges.every(([a, b]) => a === b) ? 'point' : 'text' }) : Promise.resolve('gone');
+}
+
+/** The hover preview of a linked passage: a few sentences of the reply as it shows them, the passage marked; null when it can't be had. */
+export async function replyPassage(target, opts = {}) {
+  const r = parseReplyRef(target);
+  const found = r && await findReply(r.base);
+  if (!found || found.status !== 'ok' || !found.texts) return { status: found ? found.status : 'gone', el: null };
+  const all = document.createElement('div');
+  all.append(...found.texts.map((x) => { const d = document.createElement('div'); d.innerHTML = renderMarkdown(x, opts); return d; }));
+  const map = replyText([...all.children]);
+  const ranges = r.ranges.filter(([, b]) => b <= map.text.length);
+  if (!ranges.length) return { status: 'ok', el: null };
+  const point = ranges.every(([a, b]) => a === b);
+  const [from, to] = sentencesAround(map.text, ranges[0][0], ranges[ranges.length - 1][1]);
+  for (const x of [...map.nodes].reverse()) {
+    for (const [a, b] of [...ranges].reverse()) {
+      const end = x.start + unitLen(x);
+      if (a === b ? a < x.start || a > end || !x.node : b <= x.start || a >= end) continue;
+      const mark = document.createElement('mark');
+      if (a === b) { mark.className = 'caret'; mark.textContent = '▏'; x.node.splitText(a - x.start).before(mark); ranges.length = 0; break; }
+      if (x.el) { x.el.classList.add('marked'); continue; }
+      const mid = x.node.splitText(Math.max(0, a - x.start));
+      mid.splitText(Math.min(end, b) - Math.max(x.start, a));
+      mid.replaceWith(mark);
+      mark.append(mid);
+    }
+  }
+  const range = rangeOf(replyText([...all.children]), from, to + (point ? 1 : 0));
+  if (!range) return { status: 'ok', el: null };
+  const el = document.createElement('div');
+  el.className = 'md reply-passage';
+  if (from > 0) el.append('… ');
+  el.append(range.cloneContents());
+  if (to < map.text.length) el.append(' …');
+  return { status: 'ok', el };
+}

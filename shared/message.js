@@ -22,17 +22,23 @@
 import { noteUsesCapture, noteQuoteAs } from './draftmodel.js';
 import { sentText, sentLines } from './texquote.js';
 import { fileLinkSource, parseFileRef } from './fileref.js';
+import { replyLinkSource } from './replyref.js';
+import { MODEL_NAMES } from './agentnames.js';
 
 export const EN_DASH = '–';
 export const SECTION_BREAK = '\n\n---\n\n';
 
 /**
- * The first line of a Note: a Markdown link to its source lines, one to its
- * PDF page, or both, source first (the full path in the label and in the
- * target); or its agent reply.
+ * The first line of a Note (update39): a Markdown link to its source lines;
+ * without them, to its PDF page; or to its agent reply, labelled as it was
+ * when the message was sent (reply.label, web/replylabel.js). A label is the
+ * file's name with the lines or the page, the target the full path. The PDF
+ * link stays beside the source's when the source belongs to more than one
+ * paper, or it is not known to belong to this one only (note.onePaper): it
+ * tells which paper the Note is about.
  */
 export function formatLocation(note) {
-  if (note.reply && note.reply.ref) return note.reply.ref;
+  if (note.reply && note.reply.ref) return replyLinkSource(note.reply.label || `${MODEL_NAMES[note.reply.agent] || 'Agent'}’s reply`, note.reply.ref);
   const at = (s) => `${s.file}:${s.startLine}${s.endLine && s.endLine !== s.startLine ? `-${s.endLine}` : ''}`;
   // A PDF Note quoting the TeX source: the lines of the part that is sent.
   const sent = note.texSource && note.source && note.source.file ? sentLines(note) : null;
@@ -40,7 +46,7 @@ export function formatLocation(note) {
   const src = [sent ? { file: note.source.file, ...sent } : note.source, note.beamer && note.frame].find((s) => s && s.file && s.startLine);
   const links = [];
   if (src) links.push(fileLinkSource(at(src)));
-  if (note.pdfPath && note.page) links.push(fileLinkSource(`${note.pdfPath}#page=${note.page}`));
+  if (note.pdfPath && note.page && !(src && note.onePaper)) links.push(fileLinkSource(`${note.pdfPath}#page=${note.page}`));
   return links.length ? links.join(' · ') : `document.pdf#page=${note.page || 1}`;
 }
 

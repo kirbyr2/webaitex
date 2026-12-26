@@ -36,6 +36,9 @@ function isBeamerPaper(repo, root) {
   return beamerRoots.get(k);
 }
 
+/** Whether a source file belongs to this paper and to no other (update39): its Notes then need not name the PDF too. */
+const onlyPaper = (repo, file, root) => api.post('/api/paper/of-source', { repo, file }).then((r) => r.roots.length === 1 && r.roots[0] === root).catch(() => false);
+
 const STRUCTURAL = /^\s*(?:(?:\\(?:begin|end)\{(?!equation|align|gather|multline|flalign|eqnarray|displaymath|math)[^}]*\}(?:\[[^\]]*\])?|\\label\{[^}]*\})\s*)+(?:%.*)?$/;
 const isStructural = (line) => STRUCTURAL.test(line);
 
@@ -45,7 +48,7 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
   const geometry = {
     kind: info.kind, page: info.page, rects: info.rects, point: info.point, rect: info.rect, quote: info.quote || '', pointLine: info.pointLine || null,
     pdfVersion: version, pdfUrl, pdfPath, tabId: tab.id, selection: info.selection,
-    source: null, sourceError: null, sourceWritable: false, texFragment: '', texSource: null, texRange: null, texPoint: null, quoteDefault: null, mapping: tab.type === 'paper',
+    source: null, onePaper: false, sourceError: null, sourceWritable: false, texFragment: '', texSource: null, texRange: null, texPoint: null, quoteDefault: null, mapping: tab.type === 'paper',
   };
   const id = existingId || addNote(doc, geometry);
   if (!existingId) toolActionDone(tab.id); // a temporary tool did its one action
@@ -136,6 +139,7 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
       }
     } catch { /* keep the PDF text */ }
   }
+  patch.onePaper = await onlyPaper(repo, file, tab.root);
   if (info.kind === 'point') {
     // The click's place in the source: the text before and after it meeting at exactly one place (Code).
     try {
@@ -168,7 +172,7 @@ async function beamerNote(id, info, repo, root, saveMapping) {
     if (hit) {
       const sn = await api.post('/api/paper/snippet', { repo, file: hit.file, from: hit.line, to: hit.line, context: 1e7 });
       const fr = frameAt(sn.lines, sn.from, hit.line, hit.line);
-      if (fr) patch.frame = { file: hit.file, startLine: fr.from, endLine: fr.to };
+      if (fr) { patch.frame = { file: hit.file, startLine: fr.from, endLine: fr.to }; patch.onePaper = await onlyPaper(repo, hit.file, root); }
     }
   } catch { /* the page only */ }
   saveMapping(patch);
