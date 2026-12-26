@@ -60,7 +60,7 @@ import * as trash from './trash.js';
 import * as entries from './entries.js';
 import { holdIndex, releaseIndex } from './fileindex.js';
 import { readMargins, writeMargins, validMargins } from './pdfmargins.js';
-import { codexServer } from './agents/codex.js';
+import { codexServer, lastFinishedTurn } from './agents/codex.js';
 import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, workspaceDir, withoutDrafts, releaseSavedDraft, imageArrived, missingImages, withArrived } from './draftstore.js';
 import { createQueues } from './agentqueue.js';
 import { isNewConversation } from '../shared/convid.js';
@@ -1896,7 +1896,8 @@ route('POST', '/api/agents/rewind-send', async ({ body, session, req }) => {
 route('POST', '/api/agents/branch', async ({ body }) => {
   const { dir: repo } = workspaceDir(body);
   if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
-  try { return await agents.branch({ agent: body.agent, repo, sessionId: body.sessionId, at: body.at || null }); } catch (e) { throw new HttpError(409, e.message); }
+  const last = body.last ? branchPoint(body.sessionId, body.before) : null;
+  try { return await agents.branch({ agent: body.agent, repo, sessionId: body.sessionId, at: body.at || null, last }); } catch (e) { throw new HttpError(409, e.message); }
 });
 route('POST', '/api/agents/btw', async ({ body }) => {
   if (typeof body.question !== 'string' || !body.question.trim()) throw new HttpError(400, 'The question is empty');
@@ -1904,7 +1905,14 @@ route('POST', '/api/agents/btw', async ({ body }) => {
 });
 // Release session…: the external Codex CLI that holds a conversation's writer lock.
 const ownCodexPids = () => [process.pid, codexServer.proc && codexServer.proc.pid].filter(Boolean);
-route('GET', '/api/agents/codex-lock', async ({ url }) => ({ ...lockOwner(q(url, 'sessionId'), ownCodexPids()), platform: process.platform }));
+/** Which reply a conversation in use elsewhere is branched from (update39): the last finished one (before: before that turn), or the one a limit cut off when its continuation waits. */
+const branchPoint = (sessionId, before) => ({ before: typeof before === 'string' && before ? before : null, failed: ((queues.get(`codex:${sessionId}`) || {}).items || []).some((i) => i.kind === 'continue') });
+// What the notice of a conversation in use elsewhere needs: who holds it, and whether it can be branched (unknown: trying it says why).
+route('GET', '/api/agents/codex-lock', async ({ url }) => {
+  const sessionId = q(url, 'sessionId');
+  const branch = await lastFinishedTurn(sessionId, branchPoint(sessionId, q(url, 'before'))).then((x) => !!x, () => true);
+  return { ...lockOwner(sessionId, ownCodexPids()), platform: process.platform, branch };
+});
 route('POST', '/api/agents/codex-lock/release', async ({ body, session, req }) => {
   auth.touch(session, clientIp(req), 'Released a Codex session lock');
   return releaseLock(String(body.sessionId || ''), body.pid, String(body.token || ''), ownCodexPids());
@@ -1921,10 +1929,11 @@ route('PUT', '/api/agents/task', async ({ body }) => {
 route('POST', '/api/agents/task/dismiss-notice', async ({ body }) => ({ task: taskMonitor.dismissNotice(body.agent, body.sessionId || null, body.taskId || null) }));
 // A conversation's settings changed: the running session follows (permission mode, network switches).
 const SETTING_KEYS = ['model', 'effort', 'speed', 'workMode', 'permissionMode', 'networkAccess', 'webTools', 'useDefaults'];
+const settingsOf = (x) => { const src = x && typeof x === 'object' ? x : {}; return Object.fromEntries(SETTING_KEYS.filter((k) => k in src).map((k) => [k, src[k] == null ? null : (typeof src[k] === 'boolean' ? src[k] : String(src[k]))])); };
 route('POST', '/api/agents/settings', async ({ body }) => {
   if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
-  const src = body.settings && typeof body.settings === 'object' ? body.settings : {};
-  const settings = Object.fromEntries(SETTING_KEYS.filter((k) => k in src).map((k) => [k, src[k] == null ? null : (typeof src[k] === 'boolean' ? src[k] : String(src[k]))]));
+  const settings = settingsOf(body.settings);
+  queues.settingsChanged(body.agent, body.sessionId, settings);
   return agents.changeSettings({ agent: body.agent, sessionId: typeof body.sessionId === 'string' ? body.sessionId : null, taskId: typeof body.taskId === 'string' ? body.taskId : null, settings });
 });
 route('POST', '/api/agents/approval', async ({ body }) => ({ ok: agents.respondApproval(body.agent, body.sessionId, body.requestId, body.decision, body.answers) }));
@@ -2066,6 +2075,7 @@ const taskMonitor = watchAgents(agents);
 
 /** A conversation's settings at the moment a queued message goes out. */
 function queueSettings(conv) {
+  if (conv.settings) return conv.settings; // (a folder without Git: only the pages know them)
   const ws = readWorkspace(localDir(conv.repo, conv.directoryOnly)) || {};
   const defaults = (loadConfig().agentDefaults || {})[conv.agent] || {};
   return conversationSettings(ws.agentSettings, `${conv.agent}:${conv.sessionId || conv.fresh}`, !conv.sessionId, defaults);
@@ -2110,26 +2120,36 @@ route('GET', '/api/agents/queues', async ({ url }) => {
  * The queue of a conversation: add (a saved draft, at the end), remove (×),
  * retry (a message that failed to send), without (send it without the images
  * that couldn't be uploaded), force (Force send now), options (a hold's
- * notification switches). A message can join while its images are uploading
- * (item.needs, by body.page).
+ * notification switches), move (all that waits in it, and the saved drafts
+ * in items, goes to the queue of the conversation `to` and is sent there). A
+ * message can join while its images are uploading (item.needs, by body.page).
  */
 route('POST', '/api/agents/queue', async ({ body }) => {
   if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   const { dir, directoryOnly } = workspaceDir(body);
   const key = typeof body.key === 'string' ? body.key : null;
   const own = () => { const c = key && queues.get(key); if (!c || c.repo !== dir) throw new HttpError(404, 'This queue no longer exists'); return c; };
+  const itemOf = (x) => {
+    const it = x && typeof x === 'object' ? x : {};
+    const needs = missingImages(localDir(dir, directoryOnly), (Array.isArray(it.needs) ? it.needs : []).filter(isUuid).slice(0, 50));
+    return { id: it.id, text: it.text, images: it.images, paper: directoryOnly ? null : it.paper, locations: it.locations, needs };
+  };
   switch (body.action) {
     case 'add': {
       if (!isUuid(body.draftId)) throw new HttpError(400, 'Unknown draft');
       const sessionId = typeof body.sessionId === 'string' && body.sessionId ? body.sessionId : null;
       const named = (v) => (typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : null);
       if (!sessionId && !isNewConversation(body.fresh)) throw new HttpError(400, 'Missing conversation');
-      const it = body.item && typeof body.item === 'object' ? body.item : {};
-      const needs = missingImages(localDir(dir, directoryOnly), (Array.isArray(it.needs) ? it.needs : []).filter(isUuid).slice(0, 50));
       return queues.add({
-        agent: body.agent, sessionId, fresh: sessionId ? null : body.fresh, taskId: named(body.taskId), pendingKey: named(body.pendingKey), repo: dir, directoryOnly, page: named(body.page),
-        item: { id: it.id, draftId: body.draftId, text: it.text, images: it.images, paper: directoryOnly ? null : it.paper, locations: it.locations, needs },
+        agent: body.agent, sessionId, fresh: sessionId ? null : body.fresh, taskId: named(body.taskId), pendingKey: named(body.pendingKey), repo: dir, directoryOnly, settings: directoryOnly ? settingsOf(body.settings) : null, page: named(body.page),
+        item: { ...itemOf(body.item), draftId: body.draftId },
       });
+    }
+    case 'move': {
+      if (typeof body.sessionId !== 'string' || typeof body.to !== 'string' || !body.sessionId || !body.to) throw new HttpError(400, 'Missing conversation');
+      const items = (Array.isArray(body.items) ? body.items : []).slice(0, 100);
+      if (!items.every((x) => x && isUuid(x.draftId))) throw new HttpError(400, 'Unknown draft');
+      return { conv: queues.move({ agent: body.agent, sessionId: body.sessionId, to: body.to, repo: dir, directoryOnly, settings: directoryOnly ? settingsOf(body.settings) : null, page: typeof body.page === 'string' && /^[\w-]{1,64}$/.test(body.page) ? body.page : null, items: items.map((x) => ({ ...itemOf(x), draftId: x.draftId, at: x.at })) }) };
     }
     case 'remove': own(); return { item: queues.remove(key, String(body.id || '')) };
     case 'retry': own(); return { conv: queues.retry(key, String(body.id || '')) };

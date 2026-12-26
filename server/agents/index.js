@@ -271,10 +271,16 @@ class AgentService extends EventEmitter {
   /**
    * Branch conversation at a reply: Codex forks the thread through that turn
    * (thread/fork); Claude Code forks the session at that entry when the new
-   * conversation's first message starts it (--fork-session).
+   * conversation's first message starts it (--fork-session). last: at the
+   * last finished reply instead (codex.js lastFinishedTurn's options).
    */
-  async branch({ agent, repo, sessionId, at }) {
+  async branch({ agent, repo, sessionId, at, last = null }) {
     if (!FEATURES[agent] || !FEATURES[agent].branch) throw new Error('This agent cannot branch a conversation');
+    if (last && agent === 'codex' && sessionId) {
+      const turnId = await codex.lastFinishedTurn(sessionId, last);
+      if (!turnId) throw new Error('This conversation has no finished reply to branch from');
+      at = { turnId };
+    }
     if (!sessionId || !at) throw new Error('This reply has no native id; reload the conversation and try again');
     if (agent === 'codex') {
       // The fork runs on the branch's own app-server (the original's may be

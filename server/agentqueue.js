@@ -176,6 +176,15 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
     const lost = Object.fromEntries(Object.entries(i.lost || {}).filter(([x]) => needs.includes(x)));
     return { ...i, needs, lost, status: !needs.length ? 'queued' : Object.keys(lost).length ? 'failed' : 'images' };
   }
+  /** A page's message for the queue (item.needs: its images that `page` is still uploading). */
+  function message(item, page) {
+    const needs = Array.isArray(item.needs) ? item.needs : [];
+    if (needs.length && page) {
+      if (!pages.has(page)) { pages.set(page, { images: new Map(), timer: null }); away(page); }
+      for (const id of needs) if (!pages.get(page).images.has(id)) pages.get(page).images.set(id, null);
+    }
+    return { id: item.id && /^[\w-]{1,64}$/.test(item.id) ? item.id : newId(), kind: 'message', draftId: item.draftId, text: String(item.text || '').slice(0, 200000), images: Array.isArray(item.images) ? item.images.slice(0, 50) : [], paper: item.paper || null, locations: Array.isArray(item.locations) ? item.locations.slice(0, 200) : [], needs, status: needs.length ? 'images' : 'queued', at: new Date(now()).toISOString() };
+  }
   /** A page's connection was lost: its images count as on their way for a while. */
   function away(page) {
     const p = pages.get(page);
@@ -400,25 +409,57 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
      * fresh, its name until it has an id, and taskId, the task of its first
      * message while that one is on its way; pendingKey: the branch it starts
      * with (Claude Code). item.needs: its images that `page` is still uploading.
+     * settings: the conversation's, where the server doesn't keep them.
      */
-    add({ agent, sessionId = null, fresh = null, taskId = null, pendingKey = null, repo, directoryOnly = false, page = null, item }) {
+    add({ agent, sessionId = null, fresh = null, taskId = null, pendingKey = null, repo, directoryOnly = false, settings = null, page = null, item }) {
       sessionId = sessionId || named.get(keyOf(agent, null, fresh)) || null;
       const key = keyOf(agent, sessionId, fresh);
       let c = convs.get(key);
       if (!c) { c = { key, agent, sessionId, fresh: sessionId ? null : fresh, taskId: null, repo, directoryOnly: !!directoryOnly, items: [], hold: null }; convs.set(key, c); }
       if (!c.sessionId && taskId && !unstarted.has(taskId)) c.taskId = taskId;
       if (!c.sessionId && pendingKey) c.pendingKey = pendingKey;
-      const needs = Array.isArray(item.needs) ? item.needs : [];
-      if (needs.length && page) {
-        if (!pages.has(page)) { pages.set(page, { images: new Map(), timer: null }); away(page); }
-        for (const id of needs) if (!pages.get(page).images.has(id)) pages.get(page).images.set(id, null);
-      }
-      const it = { id: item.id && /^[\w-]{1,64}$/.test(item.id) ? item.id : newId(), kind: 'message', draftId: item.draftId, text: String(item.text || '').slice(0, 200000), images: Array.isArray(item.images) ? item.images.slice(0, 50) : [], paper: item.paper || null, locations: Array.isArray(item.locations) ? item.locations.slice(0, 200) : [], needs, status: needs.length ? 'images' : 'queued', at: new Date(now()).toISOString() };
+      if (settings) c.settings = settings;
+      const it = message(item, page);
       c.items.push(it);
       changed(c);
-      if (needs.length) checkImages();
+      if (it.needs.length) checkImages();
       else if (!running(c)) setTimeout(() => drain(key), 0);
       return { conv: view(c), item: publicItem(it) };
+    },
+    /**
+     * All that waits in a conversation another program uses (update39) goes to
+     * the conversation `to` (its branch, or itself: another try) and out from
+     * there: its queue, a usage limit's hold with it, and the saved drafts in
+     * items ({ at }: when each was refused), in the order they were sent. A
+     * draft sent or queued meanwhile, by another page, is not taken again.
+     */
+    move({ agent, sessionId, to, repo, directoryOnly = false, settings = null, page = null, items = [] }) {
+      const known = new Set([...sent.map((x) => x.draftId), ...[...convs.values()].flatMap((c) => c.items.map((i) => i.draftId))]);
+      const drafts = items.filter((i) => !known.has(i.draftId)).map((i) => ({ ...message(i, page), at: String(i.at || '') }));
+      const had = convs.get(keyOf(agent, sessionId));
+      const from = had && had.repo === repo ? had : null;
+      const list = (from ? from.items : []).filter((i) => i.status !== 'steering').map((i) => ((i.needs || []).length ? i : { ...i, status: 'queued', error: null }));
+      for (const d of drafts) { const at = list.findIndex((i) => i.at > d.at); list.splice(at < 0 ? list.length : at, 0, d); }
+      const key = keyOf(agent, to);
+      let c = convs.get(key);
+      if (!list.length) return c ? view(c) : null;
+      if (!c) { c = { key, agent, sessionId: to, fresh: null, taskId: null, repo, directoryOnly: !!directoryOnly, items: [], hold: null }; convs.set(key, c); }
+      if (from) {
+        from.items = from.items.filter((i) => i.status === 'steering');
+        if (from !== c) {
+          c.hold = c.hold || from.hold;
+          from.hold = null;
+          schedule(from);
+          changed(from);
+        }
+      }
+      c.items = [...c.items, ...list];
+      if (settings) c.settings = settings;
+      schedule(c);
+      changed(c);
+      checkImages();
+      setTimeout(() => drain(key), 0);
+      return view(c);
     },
     remove(key, id) {
       const c = convs.get(key);
@@ -475,6 +516,11 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       changed(c);
       drain(key);
       return view(c);
+    },
+    /** The settings of a conversation changed: what waits there goes out with them (add). */
+    settingsChanged(agent, sessionId, settings) {
+      const c = sessionId && convs.get(keyOf(agent, sessionId));
+      if (c && c.settings) { c.settings = settings; save(); }
     },
     setStatus(key, id, status, error = null) {
       const c = convs.get(key);

@@ -378,11 +378,16 @@ export class CodexSession extends EventEmitter {
    * history through `lastTurnId` (inclusive). The fork reads the original's
    * saved history, so the original may be loaded or busy elsewhere; it is not
    * changed. The new thread is released at once (its app-server stops) and
-   * resumed by its first message.
+   * resumed by its first message. It has the original's model and effort:
+   * asked for none, Codex gives a fork those of its configuration.
    */
   async forkFrom(sourceId, lastTurnId) {
     if (this.releasing) await this.releasing;
-    const r = await this.server.request('thread/fork', { threadId: sourceId, lastTurnId, cwd: this.repo, excludeTurns: true, developerInstructions: COMPILE_INSTRUCTION });
+    const { thread: from = {} } = await this.server.request('thread/read', { threadId: sourceId, includeTurns: false });
+    const r = await this.server.request('thread/fork', {
+      threadId: sourceId, lastTurnId, cwd: this.repo, excludeTurns: true, developerInstructions: COMPILE_INSTRUCTION,
+      ...(from.model ? { model: from.model } : {}), ...(from.reasoningEffort ? { config: { model_reasoning_effort: from.reasoningEffort } } : {}),
+    });
     this.sessionId = r.thread.id;
     this.loaded = true;
     this.loadedIn = this.server.generation;
@@ -1005,6 +1010,20 @@ function userInputToParts(content) {
     } else if (c.type === 'localImage') parts.push({ type: 'image', path: c.path, name: c.path });
   }
   return parts;
+}
+
+/**
+ * The last finished reply of a conversation (its turn's id, or null), to
+ * branch from (update39): as saved now, also by another program that uses it.
+ * before: of the turns before this one (an earlier message is rewritten).
+ * failed: a turn cut off by an error counts too (a limit; "continue" follows it).
+ */
+export async function lastFinishedTurn(id, { before = null, failed = false } = {}) {
+  const { thread = {} } = await codexServer.request('thread/read', { threadId: id, includeTurns: true });
+  const turns = thread.turns || [];
+  const end = before ? turns.findIndex((x) => x.id === before) : -1;
+  const last = (end < 0 ? turns : turns.slice(0, end)).filter((x) => x.status === 'completed' || (failed && x.status === 'failed')).pop();
+  return last ? last.id : null;
 }
 
 export async function readSession(id) {

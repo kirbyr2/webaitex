@@ -66,6 +66,35 @@ test('waits for its images, in its place, though the agent is idle; Force send d
   assert.deepEqual(sent.map((x) => x[1]), ['elsewhere', 'with two', 'behind']);
 });
 
+test('what waits in a conversation in use goes to its branch: in the order it was sent, each once, also those waiting for images; a hold goes with it', async () => {
+  const fail = { now: true };
+  const { q, sent, end, list, told } = setup({ fail });
+  const put = (sessionId, text, needs = []) => q.add({ agent: 'codex', repo: '/r', page: 'p1', sessionId, item: { id: text, draftId: `d-${text}`, text, needs } });
+  put('s1', 'one'); put('s1', 'two', [A]); put('s1', 'three');
+  await tick();
+  assert.deepEqual(list('codex:s1'), [['one', 'failed'], ['two', 'images'], ['three', 'queued']]);
+  fail.now = false;
+  const draft = (text, at) => ({ id: text, draftId: `d-${text}`, text, at });
+  const move = (o) => q.move({ agent: 'codex', repo: '/r', page: 'p1', sessionId: 's1', to: 's2', ...o });
+  assert.equal(move({ repo: '/other' }), null, 'only its own repository');
+  assert.equal(list('codex:s1').length, 3);
+  move({ items: [draft('before', '2000-01-01'), draft('after', '2999-01-01'), draft('three', '2000-01-01')] });
+  assert.deepEqual(q.get('codex:s1').items, []);
+  assert.deepEqual(told.filter((m) => m.conv && m.conv.sessionId === 's1').at(-1).conv.items, [], 'other pages hear it');
+  await tick();
+  assert.deepEqual(sent, [['s2', 'before', '/r']]);
+  assert.deepEqual(list('codex:s2').map((x) => x[0]), ['one', 'two', 'three', 'after']);
+  await end('codex', 's2', 'before'); await end('codex', 's2', 'one');
+  assert.deepEqual(sent.map((x) => x[1]), ['before', 'one'], 'the next one waits for its image');
+  q.imageIn(A);
+  await tick();
+  await end('codex', 's2', 'two'); await end('codex', 's2', 'three'); await end('codex', 's2', 'after');
+  assert.deepEqual(sent.map((x) => x[1]), ['before', 'one', 'two', 'three', 'after']);
+  // A second press, on another device: the drafts are sent already.
+  assert.deepEqual(move({ to: 's3', items: [draft('before', '1')] }), null);
+  assert.equal(q.get('codex:s3'), null);
+});
+
 test('new conversations of one agent, and in two repositories, have a queue each, before and after they have an id', async () => {
   for (const agent of ['codex', 'claude']) {
     const { q, sent, add, live, end } = setup();

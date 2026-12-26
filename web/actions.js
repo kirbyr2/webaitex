@@ -106,7 +106,7 @@ export function errorToast(e) { toast(e && e.message ? e.message : String(e), 'e
 /**
  * Codex lets one program at a time use a conversation (update39). A message it
  * refused for that stays: its draft remembers the conversation and Codex's own
- * message (inUse: { key, error }), or it waits in the queue as Not sent. The
+ * message (inUse: { key, error, at }), or it waits in the queue as Not sent. The
  * notice above that conversation's input (InUseNotice.jsx) is made from them,
  * so it is still there after a reload; without a message (a goal, a turn that
  * failed later) the chat itself remembers it.
@@ -121,42 +121,113 @@ function setDraftInUse(did, inUse) {
     return { ...st, drafts: { ...st.drafts, [did]: inUse ? { ...rec, inUse } : rec } };
   });
 }
-/** A conversation's notice: { error, drafts, queued, again (what Retry sends or repeats), busy }, or null. */
+/**
+ * A conversation's notice, or null: { error, drafts (in the order they were
+ * refused), queued, again (what Retry repeats when no message waits), there
+ * (the same in a branch), before (the turn a waiting draft rewrites), busy,
+ * branching, branchError }.
+ */
 export function inUseOf(s, key) {
   const st = storeOf(s);
   const c = s.chats[key];
   const closed = new Set((st.closed || []).map((x) => x.id));
-  const drafts = Object.keys(st.drafts).filter((id) => { const d = st.drafts[id]; return d.inUse && d.inUse.key === key && !closed.has(id); });
+  const drafts = Object.keys(st.drafts).filter((id) => { const d = st.drafts[id]; return d.inUse && d.inUse.key === key && !closed.has(id); })
+    .sort((a, b) => ((st.drafts[a].inUse.at || '') < (st.drafts[b].inUse.at || '') ? -1 : 1));
   const queued = ((c && c.queue) || []).find((q) => isCodexLockError(q.error) && q.status === 'failed' && q.id !== (c && c.inUseClosed)) || null;
   if (!drafts.length && !queued && !(c && c.inUse)) return null;
-  const { error, again = null } = queued || (drafts.length ? st.drafts[drafts[0]].inUse : c.inUse);
-  return { error, again, drafts, queued: queued && queued.id, busy: drafts.some((id) => st.drafts[id].sending) };
+  const { error, again = null, there = null } = queued || (drafts.length ? st.drafts[drafts[0]].inUse : c.inUse);
+  const rewrite = drafts.map((id) => st.drafts[id].rewind).find((r) => r && !r.rewound);
+  return {
+    error, again, there, drafts, queued: queued && queued.id, before: (rewrite && rewrite.target && rewrite.target.turnId) || null,
+    busy: !!(c && c.branching) || drafts.some((id) => st.drafts[id].sending), branching: !!(c && c.branching), branchError: (c && c.branchError) || null,
+  };
 }
 export function closeInUse(key) {
   const v = inUseOf(getState(), key);
   if (!v) return;
   for (const id of v.drafts) setDraftInUse(id, null);
-  updateIn('chats', key, (c) => ({ ...(c || {}), inUse: null, inUseClosed: v.queued || null }));
+  updateIn('chats', key, (c) => ({ ...(c || {}), inUse: null, inUseClosed: v.queued || null, branchError: null }));
 }
 /** Retry: the messages that were refused go out again, in their order, until one is refused. */
 export async function retryInUse(key, tab = activeTab()) {
   const v = inUseOf(getState(), key);
   if (!v || v.busy) return;
   const agent = key.slice(0, key.indexOf(':'));
+  if (v.branchError) updateIn('chats', key, (c) => ({ ...c, branchError: null }));
+  // Both a queue and drafts: in the order they were sent.
+  if (v.queued && v.drafts.length && !v.before) {
+    if (!v.drafts.some((id) => uploadsBlockSend(id))) try { await moveWaiting(key, v, currentSessionOfKey(key, agent), tab); } catch (e) { errorToast(e); }
+    return;
+  }
   if (v.queued) await retryQueued(agent, key, v.queued);
   for (const draftId of v.drafts) if (chatKey(agent, shownConversation(agent)) !== key || !(await sendDraft({ agent, tab, draftId }))) return;
   if (!v.queued && !v.drafts.length && v.again) { updateIn('chats', key, (c) => ({ ...(c || {}), inUse: null })); v.again(); }
 }
 /**
+ * Branch conversation in the notice (update39): a new conversation with the
+ * history up to the last finished reply (before the message a waiting draft
+ * rewrites), where all that waited is sent, each message once; it is opened.
+ * The original stays as it is, with the program that uses it. When that fails,
+ * the notice says why and everything still waits there.
+ */
+export async function branchInUse(key, tab = activeTab()) {
+  const v = inUseOf(getState(), key);
+  if (!v || v.busy || v.drafts.some((id) => uploadsBlockSend(id))) return;
+  const { repo } = getState();
+  const agent = key.slice(0, key.indexOf(':'));
+  const here = chatsHere();
+  const patch = (p) => updateIn('chats', key, (c) => ({ ...(c || {}), ...p }));
+  // (One made already, whose messages could not go there: not another one.)
+  let to = (getState().chats[key] || {}).branchMade || null;
+  patch({ branching: true, branchError: null });
+  try {
+    if (!to) to = (await api.post('/api/agents/branch', { agent, repo: repo.path, directoryOnly: repo.directoryOnly, sessionId: currentSessionOfKey(key, agent), last: true, before: v.before })).sessionId;
+    if (!here()) return;
+    const own = getState().agentSettings[key];
+    if (own) setState((s) => ({ agentSettings: { ...s.agentSettings, [chatKey(agent, to)]: own } }));
+    if (v.queued || v.drafts.length) await moveWaiting(key, v, to, tab);
+    if (!here()) return;
+    patch({ branching: false, branchMade: null, inUse: null, inUseClosed: null });
+    selectConversation(agent, tab, to);
+    toast(t('Branched into a new conversation'));
+    if (v.there) v.there();
+  } catch (e) {
+    if (here()) patch({ branching: false, branchMade: to, branchError: to ? t('The branch was made, but the messages could not be sent there: {e}', { e: e.message }) : t('The branch could not be made: {e}', { e: e.message }) });
+  }
+}
+/** What waits in a conversation that is in use goes to the conversation `to` (its branch, or itself: another try), and out from there in the order it was sent. */
+async function moveWaiting(key, v, to, tab) {
+  const { repo } = getState();
+  const agent = key.slice(0, key.indexOf(':'));
+  const refused = (id) => storeOf().drafts[id].inUse.at || '';
+  // (A rewritten message comes first: the branch ends before it.)
+  const items = v.drafts.filter((id) => !isDraftEmpty(id)).map((id) => {
+    labelReplies(id, { agent, sessionId: to });
+    return { ...queueItem(id, tab, { agent, conversation: to }), at: draftBinding(id) ? '' : refused(id) };
+  });
+  const places = items.map((x) => [x.draftId, takeOutDraft(x.draftId)]);
+  const here = chatsHere();
+  try {
+    await inTurn(key, async () => {
+      await saveWorkspaceAwait();
+      await api.post('/api/agents/queue', { action: 'move', agent, repo: repo.path, directoryOnly: repo.directoryOnly, sessionId: currentSessionOfKey(key, agent), to, settings: agentSettingsFor(agent, to), page: PAGE_ID, items });
+    });
+  } catch (e) {
+    if (here()) for (const [id, pos] of places.reverse()) restoreDraftTab(id, pos);
+    throw e;
+  }
+  if (here()) for (const id of v.drafts) { setDraftInUse(id, null); setDraftBinding(id, null); }
+}
+/**
  * An action Codex refused because the conversation is in use elsewhere: the
  * notice says so, with the message's draft (draftId) or what repeats the
- * action (again()). False for any other error.
+ * action (again(); there(): in a branch). False for any other error.
  */
-function refusedInUse(agent, sessionId, e, { draftId = null, again = null } = {}) {
+function refusedInUse(agent, sessionId, e, { draftId = null, again = null, there = null } = {}) {
   if (!inUseError(agent, sessionId, e && e.message)) return false;
   const key = chatKey(agent, sessionId);
-  if (draftId) setDraftInUse(draftId, { key, error: e.message });
-  else updateIn('chats', key, (c) => ({ ...(c || {}), inUse: { error: e.message, again } }));
+  if (draftId) setDraftInUse(draftId, { key, error: e.message, at: ((storeOf().drafts[draftId] || {}).inUse || {}).at || new Date().toISOString() });
+  else updateIn('chats', key, (c) => ({ ...(c || {}), inUse: { error: e.message, again, there } }));
   return true;
 }
 
@@ -2774,14 +2845,8 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   labelReplies(did, { agent, sessionId: startedId(conversation) });
   // The images still on their way take their places in the message.
   const id = newId('q');
-  const needs = joinUploads(did, { agent, conversation: conversation || newConversationId(id) });
-  const preview = draftMessagePreview(did);
-  const { notes } = draftView(getState(), did);
-  const item = {
-    id, draftId: did, text: preview.text, images: preview.images, needs, status: needs.length ? 'images' : 'queued', at: new Date().toISOString(),
-    paper: tab && tab.type === 'paper' ? tab.root : null,
-    locations: notes.map((n) => formatNoteLocation(n)),
-  };
+  const item = queueItem(did, tab, { agent, conversation: conversation || newConversationId(id), id });
+  const { needs } = item;
   const here = () => getState().repo?.path === s.repo.path && !!getState().repo?.directoryOnly === !!s.repo.directoryOnly;
   // A reply running, a queue, a usage-limit hold, or images to wait for: the server's queue takes it (at the end).
   const queues = needs.length > 0 || sendQueues(getState().chats[key]);
@@ -2800,7 +2865,7 @@ export async function sendDraft({ agent, tab, draftId = null }) {
       const now = keyNow(key);
       await api.post('/api/agents/queue', {
         action: 'add', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId: currentSessionOfKey(now, agent), fresh: freshOfKey(now, agent) || freshOfKey(key, agent), taskId: runningTaskOf(now), page: PAGE_ID,
-        pendingKey: (getState().chats[now] || {}).pendingKey || null, draftId: did, item: { id: item.id, text: item.text, images: item.images, paper: item.paper, locations: item.locations, needs },
+        pendingKey: (getState().chats[now] || {}).pendingKey || null, settings: agentSettingsFor(agent, now.slice(agent.length + 1)), draftId: did, item: { id: item.id, text: item.text, images: item.images, paper: item.paper, locations: item.locations, needs },
       });
     });
     if (!here()) return true;
@@ -2817,6 +2882,17 @@ export async function sendDraft({ agent, tab, draftId = null }) {
     return false;
   }
   return true;
+}
+/** A draft as a message for a conversation; its images still on their way take their places in it (needs). */
+function queueItem(did, tab, { agent, conversation, id = newId('q') }) {
+  const needs = joinUploads(did, { agent, conversation });
+  const preview = draftMessagePreview(did);
+  const { notes } = draftView(getState(), did);
+  return {
+    id, draftId: did, text: preview.text, images: preview.images, needs, status: needs.length ? 'images' : 'queued', at: new Date().toISOString(),
+    paper: tab && tab.type === 'paper' ? tab.root : null,
+    locations: notes.map((n) => formatNoteLocation(n)),
+  };
 }
 const formatNoteLocation = (n) => (n.reply ? n.reply.ref : n.source ? `${n.source.file}:${n.source.startLine}` : `${n.pdfPath}#page=${n.page}`);
 
@@ -3381,7 +3457,11 @@ export async function goalAction(agent, action, objective = '') {
     if (sid) updateIn('chats', chatKey(agent, sid), (c) => ({ ...(c || {}), goal: r.goal || null }));
     if (action === 'clear') toast(t('Goal cleared'), 'info');
     return r.goal;
-  } catch (e) { if (!here() || !refusedInUse(agent, sessionId, e, { again: () => goalAction(agent, action, objective) })) errorToast(e); return undefined; }
+  } catch (e) {
+    const again = () => goalAction(agent, action, objective);
+    if (!here() || !refusedInUse(agent, sessionId, e, { again, there: action === 'set' ? again : null })) errorToast(e);
+    return undefined;
+  }
 }
 
 /** Claude Code: set or replace the goal with its /goal message (it starts working at once). */
