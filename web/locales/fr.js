@@ -2153,4 +2153,5 @@ export default {
   "Details": "Détails",
   "Copy the command": "Copier la commande",
   "Copy the update command": "Copier la commande de mise à jour",
+  "Upload to {f}": "Importer dans {f}",
 };

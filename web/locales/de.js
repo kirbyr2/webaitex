@@ -2153,4 +2153,5 @@ export default {
   "Details": "Details",
   "Copy the command": "Befehl kopieren",
   "Copy the update command": "Update-Befehl kopieren",
+  "Upload to {f}": "Nach {f} hochladen",
 };

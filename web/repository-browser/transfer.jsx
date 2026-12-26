@@ -64,12 +64,15 @@ const conflictChoice = (names) => choose(
  * stopped it (the active request aborted, later files not started).
  * onBytes(index, loaded) reports each file's progress, onFile(index, state)
  * its state ('uploading', 'done' once the server confirmed it, 'skipped',
- * 'failed'); quiet: no toast.
+ * 'failed'); quiet: no toast. where: the destination's name for the questions,
+ * or a function of the subfolder ('' for none) giving it.
  */
 export async function uploadAll(items, send, { where = '', signal = null, onBytes = null, onFile = null, quiet = false } = {}) {
   const list = items.map((x) => (x instanceof Blob ? { file: x, rel: x.webkitRelativePath || x.name } : x));
   const applyAll = {}; // conflict kind -> action, for this batch only
+  const place = (sub) => (typeof where === 'function' ? where(sub) : sub ? `${where}/${sub}` : where) || t('this folder');
   const done = [];
+  const told = new Set(); // an error every file of a folder has is shown once
   for (const [index, { file, rel }] of list.entries()) {
     if (signal && signal.aborted) { done.canceled = true; break; }
     const parts = String(rel || file.name || 'pasted-file').split('/').filter(Boolean);
@@ -93,7 +96,7 @@ export async function uploadAll(items, send, { where = '', signal = null, onByte
             choice = await showDialog({
               kind: 'conflict', conflictKind: kind,
               title: kind === 'folder' ? t('A folder “{n}” already exists', { n: name }) : t('“{n}” already exists', { n: name }),
-              body: kind === 'folder' ? t('A folder with this name already exists in {d}.', { d: sub ? `${where}/${sub}` : where || t('this folder') }) : t('A file with this name already exists in {d}.', { d: sub ? `${where}/${sub}` : where || t('this folder') }),
+              body: kind === 'folder' ? t('A folder with this name already exists in {d}.', { d: place(sub) }) : t('A file with this name already exists in {d}.', { d: place(sub) }),
               suggestion: e.data.suggestion, multiple: list.length > 1,
             });
             choice = choice || { action: 'cancel' };
@@ -108,7 +111,7 @@ export async function uploadAll(items, send, { where = '', signal = null, onByte
           continue;
         }
         onFile?.(index, 'failed');
-        errorToast(e);
+        if (!told.has(e.message)) { told.add(e.message); errorToast(e); }
         break;
       }
     }
@@ -119,6 +122,13 @@ export async function uploadAll(items, send, { where = '', signal = null, onByte
 
 /** Upload into an absolute directory (the browser before a repository is open). */
 export const uploadToDir = (dir, items, opts = {}) => uploadAll(items, (p, file, x) => api.putRawProgress('/api/fs/upload', { dir, name: p.name, sub: p.sub || '', conflict: p.conflict }, file, x), { where: dir, ...opts });
+
+/** The file browser's upload window for these files, their destination `dir`: a drop on its list or on a folder's row, there or in the sidebar (update39). */
+export async function openUpload(dir, dt) {
+  let items = [];
+  try { items = await droppedItems(dt); } catch (e) { errorToast(e); }
+  if (items.length) setState({ browserUpload: { dir, initial: items } });
+}
 
 /** Files of a drop, folders included, with their relative paths. */
 export async function droppedItems(dt) {

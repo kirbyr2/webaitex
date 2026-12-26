@@ -2061,6 +2061,9 @@ html.phone .upload-failed .linkish { min-height: 40px; padding: 0 10px; margin-l
 .hb-toolbar .tb-sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
 .open-repo-btn { white-space: nowrap; }
 .hb-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 14px 14px; outline: none; }
+/* Files from the computer over the list: the shown folder's name, in sight however far the list is scrolled. */
+.hb-drop-label { position: sticky; top: 6px; z-index: 5; height: 0; display: flex; justify-content: flex-end; padding-right: 10px; pointer-events: none; }
+.hb-drop-label span { flex: none; height: 20px; line-height: 20px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; padding: 0 8px; border-radius: 6px; background: var(--accent); color: var(--c-button-on-text); }
 .hb-body.drop-over { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .hb-check { display: inline-flex; align-items: center; justify-content: center; }
 .hb-check input { margin: 0; width: 15px; height: 15px; cursor: pointer; }

@@ -13,12 +13,13 @@ import { openContextMenu } from '../components/ContextMenu.jsx';
 import { openShareDialog } from '../components/ShareDialog.jsx';
 import {
   crumbs, fmtSize, fmtTime, previewable, useSortRule, sortEntries, sortLabel, openSortMenu, isArchive, useDirectory, useDirScroll, recentOf, openGesture, copyDirectLink, directLink,
-  downloadPaths, repoRootOf, deletePaths, undoLast, recordRename, recordBlocked,
+  downloadPaths, repoRootOf, deletePaths, undoLast, refreshBrowser, recordRename, recordBlocked,
 } from './core.js';
 import { rootCheck, rootState, linkItems, linkable, linksFor, outsideTip, sharingAvailable } from '../links.js';
-import { UploadPanel, MoveDialog, extractArchive, droppedItems } from './transfer.jsx';
+import { UploadPanel, MoveDialog, extractArchive, openUpload } from './transfer.jsx';
+import { hasFiles, filesOver, filesGone } from '../filedrag.js';
 import { FilePreview } from './preview.jsx';
-import { startMoveDrag, endMoveDrag, dropTargetProps } from './dragmove.js';
+import { startMoveDrag, endMoveDrag, dropTargetProps, uploadLabel } from './dragmove.js';
 import { NewRepoScreen } from './NewRepo.jsx';
 import { isEntryName, openEntryFile, openEntryDialog } from '../components/Projects.jsx';
 import {
@@ -57,7 +58,9 @@ export function HomeBrowser({ workspace = null }) {
   const [selected, setSelected] = useState([]);
   const anchor = useRef(null);
   const [preview, setPreview] = useState(null);
-  const [uploading, setUploading] = useState(false); // true, or { initial } after a drop on the list
+  // The upload window: { dir, initial } (initial: the files of a drop, on this list or on a folder in the sidebar).
+  const uploading = useStore((s) => s.browserUpload || null);
+  useEffect(() => () => setState({ browserUpload: null }), []);
   const [moving, setMoving] = useState(null);
   const [copying, setCopying] = useState(null);
   const [query, setQuery] = useState('');
@@ -170,13 +173,20 @@ export function HomeBrowser({ workspace = null }) {
       if (undoEntry && !undoEntry.blocked) doUndo();
     }
   };
-  const hasFiles = (ev) => [...((ev.dataTransfer && ev.dataTransfer.types) || [])].includes('Files');
-  const onListDrop = async (ev) => {
-    if (!hasFiles(ev)) return;
+  const chooseUpload = () => setState({ browserUpload: { dir: listing.path } });
+  // Files from the computer over the list: a folder's row takes them itself (dragmove.js), anywhere else is the shown folder (update39).
+  const onListOver = (ev) => {
+    if (!hasFiles(ev) || ev.defaultPrevented) return;
     ev.preventDefault();
-    setDropOver(false);
-    const items = await droppedItems(ev.dataTransfer);
-    if (items.length) setUploading({ initial: items });
+    ev.dataTransfer.dropEffect = 'copy';
+    setDropOver(true);
+    filesOver(ev.currentTarget, () => setDropOver(false));
+  };
+  const onListDrop = (ev) => {
+    if (!hasFiles(ev) || ev.defaultPrevented) return;
+    ev.preventDefault();
+    filesGone();
+    openUpload(listing.path, ev.dataTransfer);
   };
   const rowMenu = async (ev, e) => {
     ev.preventDefault();
@@ -239,7 +249,7 @@ export function HomeBrowser({ workspace = null }) {
         <button class="btn small" disabled={listing.isRepo} title={listing.isRepo ? t('This folder is already a Git repository') : undefined} onClick={() => setCreating(true)}><IconPlus size={15} /> {t('New Git Repository')}</button>
         <button class="btn small" data-action="create-entry" disabled={!entryRepo} title={entryRepo ? t('A .webaitex file that opens {n}', { n: entryRepo.split('/').pop() }) : t('Select a Git repository')} onClick={createEntry}><IconRepo size={15} /> {t('Create Project Entry…')}</button>
         <span class="tb-sep" />
-        <button class="btn small" data-action="upload" onClick={() => setUploading(true)}><IconUpload size={15} /> {t('Upload')}</button>
+        <button class="btn small" data-action="upload" onClick={chooseUpload}><IconUpload size={15} /> {t('Upload')}</button>
         <button class="btn small" data-action="download" disabled={!sel.length} onClick={() => downloadPaths(sel)}><IconDownload size={15} /> {t('Download')}</button>
         <button class="btn small" data-action="copy-direct-link" disabled={!linkTarget || !targetLinkable} title={!linkTarget ? t('Select a Git repository') : targetLinkable ? linksFor(linkTarget).direct : outsideTip()} onClick={() => copyDirectLink(linkTarget)}><IconLink size={15} /> {t('Copy direct link')}</button>
         <button class="btn small" data-action="move" disabled={!sel.length} onClick={() => setMoving(sel)}><IconMove size={15} /> {t('Move files')}</button>
@@ -265,9 +275,10 @@ export function HomeBrowser({ workspace = null }) {
         {searching && <span class="muted small hb-search-info">{!found ? t('Searching…') : found.error ? found.error : t('{n} match(es) in {p} and its subfolders', { n: found.results.length, p: listing.path.split('/').pop() || '/' })}{found && found.truncated ? ' +' : ''}</span>}
       </div>
       <div class={`hb-body ${dropOver ? 'drop-over' : ''}`} ref={bodyRef} tabIndex={-1} data-file-list onKeyDown={onListKey}
-        onDragOver={(ev) => { if (hasFiles(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; setDropOver(true); } }}
-        onDragLeave={(ev) => { if (!ev.currentTarget.contains(ev.relatedTarget)) setDropOver(false); }}
+        onDragEnter={onListOver} onDragOver={onListOver}
+        onDragLeave={(ev) => { if (hasFiles(ev) && !ev.currentTarget.contains(ev.relatedTarget)) filesGone(); }}
         onDrop={onListDrop}>
+        {dropOver && <div class="hb-drop-label" aria-hidden="true"><span data-list-drop-label>{uploadLabel(listing.path)}</span></div>}
         <div class="hb-table" role="grid" aria-label={t('Files in {p}', { p: listing.path })}>
           <div class="hb-row hb-header" role="row">
             <span class="hb-check"><SelectAll total={entries.length} count={sel.length} onChange={(on) => { anchor.current = null; setSelected(on ? entries.map((x) => x.path) : []); }} /></span>
@@ -279,7 +290,7 @@ export function HomeBrowser({ workspace = null }) {
               draggable={sel.includes(e.path)}
               onDragStart={(ev) => { if (!sel.includes(e.path)) { ev.preventDefault(); return; } startMoveDrag(ev, selEntries); }}
               onDragEnd={endMoveDrag}
-              {...(e.isDir ? dropTargetProps(e.path) : {})}
+              {...(e.isDir ? dropTargetProps(e.path, { files: true }) : {})}
               onClick={(ev) => select(e, ev)}
               onDblClick={() => (e.isDir ? browse(e.path) : isEntryName(e.name) ? openEntryFile(e.path) : previewable(e.name) && setPreview(e.path))}
               onContextMenu={(ev) => rowMenu(ev, e)}>
@@ -312,7 +323,7 @@ export function HomeBrowser({ workspace = null }) {
               <p class="muted small">{t('Upload a paper or create a folder. Codex or Claude Code can initialize a repository here.')}</p>
               <p class="muted small">{t('You can also drop files here to upload them.')}</p>
               <div class="browser-actions">
-                <button class="btn small" onClick={() => setUploading(true)}><IconUpload size={15} /> {t('Upload')}</button>
+                <button class="btn small" onClick={chooseUpload}><IconUpload size={15} /> {t('Upload')}</button>
                 {visibleAgents(activityLayout(getState())).map((a) => (
                   <button key={a} class="btn small" data-agent={a} onClick={() => openDirectoryWorkspace(listing.path, a)}><AgentIcon agent={a} size={15} /> {agentName(a)}</button>
                 ))}
@@ -339,7 +350,7 @@ export function HomeBrowser({ workspace = null }) {
           </div>
         </div>
       )}
-      {uploading && <UploadPanel dir={listing.path} initial={uploading.initial || null} onClose={() => setUploading(false)} onDone={refresh} />}
+      {uploading && <UploadPanel dir={uploading.dir} initial={uploading.initial || null} onClose={() => setState({ browserUpload: null })} onDone={refreshBrowser} />}
       {moving && <MoveDialog sources={moving} start={listing.path} onClose={() => setMoving(null)} onDone={() => { setSelected([]); refresh(); }} />}
       {copying && <MoveDialog copy sources={copying} start={listing.path} onClose={() => setCopying(null)} onDone={() => { setSelected([]); refresh(); }} />}
       {preview && <FilePreview path={preview} onClose={() => setPreview(null)} />}

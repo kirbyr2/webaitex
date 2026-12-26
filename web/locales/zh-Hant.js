@@ -2153,4 +2153,5 @@ export default {
   "Details": "詳細資訊",
   "Copy the command": "複製指令",
   "Copy the update command": "複製更新指令",
+  "Upload to {f}": "上傳到 {f}",
 };

@@ -2152,4 +2152,5 @@ export default {
   "Details": "Подробности",
   "Copy the command": "Копировать команду",
   "Copy the update command": "Копировать команду обновления",
+  "Upload to {f}": "Загрузить в {f}",
 };

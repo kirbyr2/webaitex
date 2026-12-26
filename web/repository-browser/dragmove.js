@@ -5,9 +5,12 @@
 // are highlighted with "Move here"; invalid ones (a dragged folder itself or
 // one of its descendants, or the folder the items are already in) show the
 // prohibited cursor. The drop runs the usual Move files operation (conflict
-// questions, Undo) and refreshes the listings.
+// questions, Undo) and refreshes the listings. The folders of the list and of
+// the sidebar tree also accept files from the computer, highlighted alike
+// with "Upload to folder/" (update39).
 import { t } from '../i18n.js';
-import { moveFiles } from './transfer.jsx';
+import { moveFiles, openUpload } from './transfer.jsx';
+import { hasFiles, filesOver, filesGone } from '../filedrag.js';
 import { refreshBrowser } from './core.js';
 
 const MIME = 'application/x-webaitex-move';
@@ -62,9 +65,25 @@ export function endMoveDrag() {
 
 const ours = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes(MIME);
 
-/** Props for a folder that accepts moves. */
-export function dropTargetProps(dir) {
+/** What a drop of files into `dir` says: "Upload to figures/". */
+export const uploadLabel = (dir) => t('Upload to {f}', { f: dir === '/' ? '/' : `${dir.split('/').pop()}/` });
+
+/**
+ * Props for a folder that accepts moves and, with `files`, files from the
+ * computer. Those events go on to the list around the row, which sees them
+ * already taken (defaultPrevented).
+ */
+export function dropTargetProps(dir, { files = false } = {}) {
   const over = (e) => {
+    if (files && hasFiles(e)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      const el = e.currentTarget;
+      el.classList.add('drop-ok');
+      el.dataset.dropLabel = uploadLabel(dir);
+      filesOver(el, () => el.classList.remove('drop-ok'));
+      return;
+    }
     if (!ours(e)) return;
     e.stopPropagation();
     const ok = canDropInto(dir);
@@ -76,8 +95,13 @@ export function dropTargetProps(dir) {
   return {
     onDragEnter: over,
     onDragOver: over,
-    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.classList.remove('drop-ok', 'drop-no'); },
+    onDragLeave: (e) => {
+      if (e.currentTarget.contains(e.relatedTarget)) return;
+      e.currentTarget.classList.remove('drop-ok', 'drop-no');
+      if (files && hasFiles(e) && !e.relatedTarget) filesGone();
+    },
     onDrop: async (e) => {
+      if (files && hasFiles(e)) { e.preventDefault(); filesGone(); await openUpload(dir, e.dataTransfer); return; }
       if (!ours(e)) return;
       e.preventDefault();
       e.stopPropagation();

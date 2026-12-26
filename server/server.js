@@ -852,10 +852,18 @@ const safeSub = (sub) => {
   if (parts.some((x) => !files.validName(x))) throw new HttpError(400, 'Invalid folder name');
   return parts.join('/');
 };
+/** The folders of an uploaded folder, inside its destination. */
+async function uploadFolders(dir, sub) {
+  if (!sub) return;
+  try { await fsp.mkdir(path.join(dir, sub), { recursive: true }); } catch (e) {
+    if (e.code === 'EEXIST' || e.code === 'ENOTDIR') throw new HttpError(409, `The folder ${sub.split('/')[0]} cannot be uploaded: a file has the name of one of its folders`);
+    throw e;
+  }
+}
 route('PUT', '/api/fs/upload', async ({ url, req }) => {
   const dir = absPath(q(url, 'dir'));
   const sub = safeSub(q(url, 'sub'));
-  if (sub) await fsp.mkdir(path.join(dir, sub), { recursive: true });
+  await uploadFolders(dir, sub);
   const r = await files.saveUpload(dir, sub || '.', q(url, 'name'), q(url, 'conflict') || 'fail', req);
   return { ...r, abs: path.join(dir, r.path || r.name) };
 }, { rawBody: true });
@@ -1236,7 +1244,13 @@ route('POST', '/api/repo/delete', async ({ body }) => {
   }
   return { ok: true, trashed };
 });
-route('PUT', '/api/repo/upload', async ({ url, req }) => files.saveUpload(repoOf(q(url, 'repo')), q(url, 'dir') || '.', q(url, 'name'), q(url, 'conflict') || 'fail', req), { rawBody: true });
+route('PUT', '/api/repo/upload', async ({ url, req }) => {
+  const repo = repoOf(q(url, 'repo'));
+  const dir = q(url, 'dir') || '.';
+  const sub = safeSub(q(url, 'sub'));
+  await uploadFolders(repoPath(repo, dir), sub);
+  return files.saveUpload(repo, path.join(dir, sub || '.'), q(url, 'name'), q(url, 'conflict') || 'fail', req);
+}, { rawBody: true });
 route('GET', '/api/markdown/changes', async ({ url }) => markdownChange(repoOf(q(url, 'repo')), String(q(url, 'path') || '')));
 // The counts on Markdown tabs' changes buttons, and clearing one when its comparison is opened (every device).
 route('GET', '/api/markdown/counts', async ({ url }) => markdownCounts(repoOf(q(url, 'repo'))));

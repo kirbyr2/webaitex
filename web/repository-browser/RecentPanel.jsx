@@ -1,7 +1,8 @@
 // The Repositories screen's "Recent" tool panel: the recently opened Git
 // repositories above, and below a folder tree for navigation that follows the
 // main file browser's shown folder (store.browserPath) both ways. The tree's
-// folders accept the browser's drag-and-drop moves (dragmove.js).
+// folders accept the browser's drag-and-drop moves and files from the
+// computer (dragmove.js).
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
@@ -110,7 +111,7 @@ function DirTree() {
     return (
       <div key={node.path} role="treeitem" aria-expanded={isOpen}>
         <div class={`dir-row tree-row ${current === node.path ? 'current' : ''}`} data-dir-path={node.path} style={{ paddingLeft: `${6 + depth * 14}px` }} title={node.path}
-          onClick={() => browse(node.path)} {...dropTargetProps(node.path)}
+          onClick={() => browse(node.path)} {...dropTargetProps(node.path, { files: true })}
           onContextMenu={(ev) => { ev.preventDefault(); ev.stopPropagation(); openContextMenu(ev, [{ label: t('Copy path'), action: 'copy-path', onClick: () => copyText(pathsText([node.path])) }], { label: node.name }); }}>
           <button class="dir-twisty" aria-label={isOpen ? t('Collapse') : t('Expand')} onClick={(e) => { e.stopPropagation(); toggle(node.path); }}>
             {isOpen ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}

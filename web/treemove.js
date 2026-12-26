@@ -8,7 +8,8 @@
 // that receives the drop: a folder's row is that folder, a file is the folder
 // it is in, the root's files and the empty space are the repository root. A
 // box encloses that folder's row and its children shown, with "Move to
-// folder/", or, grey, why the drop isn't possible.
+// folder/", or, grey, why the drop isn't possible. Files dragged in from the
+// computer (update39) get the same box, with "Upload to folder/".
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
 import { moveFiles } from './repository-browser/transfer.jsx';

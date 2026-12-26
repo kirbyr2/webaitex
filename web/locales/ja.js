@@ -2153,4 +2153,5 @@ export default {
   "Details": "詳細",
   "Copy the command": "コマンドをコピー",
   "Copy the update command": "更新コマンドをコピー",
+  "Upload to {f}": "{f} にアップロード",
 };

@@ -251,6 +251,11 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
         await call('DOM.setFileInputFiles', { files, backendNodeId });
         await call('Page.setInterceptFileChooserDialog', { enabled: false });
       },
+      /** Files or folders (absolute paths) dragged in from the computer: type 'dragEnter' | 'dragOver' | 'drop' | 'dragCancel' (left the window, or Esc) at a point. */
+      async dragFiles(type, files, { x = 0, y = 0 } = {}) {
+        await toFront();
+        await call('Input.dispatchDragEvent', { type, x, y, data: { items: [], files, dragOperationsMask: 1 } });
+      },
       /** The page's network: up (bytes a second; null: as it is), offline. */
       async network({ up = null, offline = false } = {}) {
         await call('Network.enable');
