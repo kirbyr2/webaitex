@@ -17,7 +17,7 @@ import { retryable } from './retry.js';
 import { t } from './i18n.js';
 import { storeOf, writeStore, activeDraftId, draftBinding, deleteElements, noticeUnsent, toast, PAGE_ID } from './actions.js';
 import { locate } from './drafts.js';
-import { keepLocal, knownAs, dropLocal } from './pictures.jsx';
+import { keepLocal, knownAs, dropLocal } from './pictures.js';
 import { uuid, imageElement } from '../shared/draftmodel.js';
 
 /** Image formats agents read (update29); HEIC/HEIF is converted to JPEG by the server; others are refused. */
@@ -328,5 +328,9 @@ if (typeof window !== 'undefined') {
     const images = Object.values(getState().uploads || {}).map((u) => ({ id: u.id, error: u.phase === 'failed' ? u.error : null }));
     const now = JSON.stringify(images);
     if (now !== told) { told = now; live.setUploads(PAGE_ID, images); }
+  });
+  // The page is left or reloaded with images on their way: also by a request that outlives it (the connection may break before it has said so).
+  window.addEventListener('pagehide', () => {
+    if (told !== '[]') fetch('/api/agents/queue/left', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ page: PAGE_ID }) }).catch(() => {});
   });
 }

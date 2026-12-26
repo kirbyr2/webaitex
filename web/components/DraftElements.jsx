@@ -12,7 +12,8 @@ import { storeOf, activeDraftId, attachmentUrl, deleteElements, deleteElementsSa
 import { toggleElementSelection, currentSelection, effectiveSelection, moveElements, tabTitle, MAX_DRAFTS, locate } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 import { uploadsIn, placeByOrder, cancelUpload, retryUpload, reasonText, addAgain } from '../imageuploads.js';
-import { Picture, dropLocal } from '../pictures.jsx';
+import { dropLocal } from '../pictures.js';
+import { Picture } from './Picture.jsx';
 
 const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey);
 

@@ -1,7 +1,7 @@
 // Creating, locating and capturing PDF notes.
 import { api } from './api.js';
 import { getState, setState, subscribe } from './store.js';
-import { keepLocal, knownAs } from './pictures.jsx';
+import { keepLocal, knownAs } from './pictures.js';
 import { t } from './i18n.js';
 import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNoteAgent, openPath, isOpen, toolActionDone, writeStore } from './actions.js';
 import { onFileEdit, holdFile, releaseHold } from './edithistory.js';

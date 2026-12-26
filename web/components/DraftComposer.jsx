@@ -12,7 +12,7 @@ import { pressElement } from '../draftdrag.js';
 import { NoteEditor, sendKeyHandler, imageDropProps, pasteImagesInto } from './NoteEditor.jsx';
 import { AttachmentChips, selectionClick, elementContextMenu, confirmDeleteElements } from './DraftElements.jsx';
 import { openLightbox } from './Chrome.jsx';
-import { Picture } from '../pictures.jsx';
+import { Picture } from './Picture.jsx';
 import { FileRefMarkdown, SuggestionText } from './ChatMessages.jsx';
 import { restoreNoteSelection, locateNote, screenshotNote } from '../notes.js';
 import { openReplyAnnotation } from '../replynotes.jsx';

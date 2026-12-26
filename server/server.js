@@ -2159,6 +2159,12 @@ route('POST', '/api/agents/queue', async ({ body }) => {
     default: throw new HttpError(400, 'Unknown queue operation');
   }
 });
+// A page with images on their way was left or reloaded (its connection says so too, when it can).
+route('POST', '/api/agents/queue/left', async ({ body }) => {
+  for (const s of sockets) if (s.uploads === body.page) s.uploads = null;
+  if (typeof body.page === 'string') queues.pageGone(body.page, { closed: true });
+  return { ok: true };
+});
 taskMonitor.onChange((task, extra) => { if (task.repo) broadcastRepo(task.repo, { type: 'task-state', task, ...extra }); });
 
 auth.onRevoke((ids) => {

@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
 import { holdToast, dismissToast } from '../actions.js';
 import { ImageZoom } from './ImageZoom.jsx';
-import { pictureSrc, pictureLost } from '../pictures.jsx';
+import { pictureSrc, pictureLost } from '../pictures.js';
 import { t } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
 import { PasskeyChoice } from './Passkeys.jsx';
@@ -378,7 +378,7 @@ export function Toasts() {
   );
 }
 
-/** Open the in-app image viewer on images[index] ({ src | pic (pictures.jsx), name, download? }). */
+/** Open the in-app image viewer on images[index] ({ src | pic (pictures.js), name, download? }). */
 export function openLightbox(images, index = 0) {
   const list = (images || []).filter((x) => x && (x.src || x.pic));
   if (list.length) setState({ lightbox: { images: list, index: Math.max(0, Math.min(index, list.length - 1)) } });

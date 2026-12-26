@@ -14,7 +14,7 @@ import { can } from '../../shared/agentfeatures.js';
 import { copyMathSource } from '../math.js';
 import { redact } from '../../shared/message.js';
 import { openLightbox } from './Chrome.jsx';
-import { Picture } from '../pictures.jsx';
+import { Picture } from './Picture.jsx';
 import { renderMarkdown, codeBlockText, toggleQuoteFold } from '../markdown.js';
 import { fileRefClick, chatLinkDown } from '../filerefs.js';
 import { isMac } from '../prefs.js';

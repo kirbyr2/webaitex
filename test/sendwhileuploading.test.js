@@ -381,6 +381,32 @@ test('the page reloaded while uploading: it asks first; the text and the images 
   assert.deepEqual([...page.errors, ...device.errors], []);
 });
 
+test('reloaded while the workspace is still being saved (a slow connection): the text and the image are kept, as typed and just sent', { skip, timeout: 60000 }, async () => {
+  // With window.slow, nothing reaches the server but what is made to outlive the page.
+  const page = await wb.open('a.md', { init: `{ const real = window.fetch; window.fetch = (u, o) => (window.slow && o && o.method !== 'GET' && !o.keepalive ? new Promise(() => {}) : real(u, o)); }` });
+  await show(page, 'claude');
+  await paste(page, field('claude'), [['small.png', 8, IMAGES.red]]);
+  await page.waitFor(`!!document.querySelector('${panel('claude')} .general .attach-chip:not([data-phase])')`);
+  await sleep(900); // (saved)
+  await page.eval('window.slow = true');
+  await type(page, 'claude', 'Not yet anywhere');
+  await sleep(800); // (its save has begun, and nothing changes after it)
+  await page.goto(wb.url('a.md'));
+  await show(page, 'claude');
+  const draft = () => page.eval(`[document.querySelector('${field('claude')}').value, document.querySelectorAll('${panel('claude')} .general .attach-chip').length]`);
+  await wb.until(async () => (await draft())[1] === 1);
+  assert.deepEqual(await draft(), ['Not yet anywhere', 1]);
+  await page.eval('window.slow = true');
+  await enter(page);
+  await sleep(900);
+  await page.goto(wb.url('a.md'));
+  await show(page, 'claude');
+  // (Back as a draft, the selected one or a tab beside it.)
+  await wb.until(async () => { await page.eval(`[...document.querySelectorAll('.draft-tab')].find((x) => x.innerText.includes('Not yet anywhere'))?.click()`); return (await draft())[1] === 1; });
+  assert.deepEqual(await draft(), ['Not yet anywhere', 1]);
+  assert.deepEqual(got('claude'), []);
+});
+
 test('rewriting an earlier message does not go through the queue: Send waits for its images there', { skip, timeout: 90000 }, async () => {
   const page = await wb.open('a.md');
   const agent = 'claude';

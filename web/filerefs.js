@@ -19,7 +19,6 @@ import { renderMarkdownDocument } from './mdrender.js';
 import { docVersion } from './doccache.js';
 import { decodeTexRef, labelPage } from './texdisplay.js';
 import { selectFromLink } from './gestures.js';
-import { openReplyLink, replyPassage } from './replynotes.jsx';
 
 export { parseFileRef, repoRelative };
 
@@ -247,7 +246,7 @@ export function fileRefClick(e) {
   if (!a) return false;
   e.preventDefault();
   e.stopPropagation();
-  if (a.dataset.replyLink) { hideExcerpt(); openReplyLink(a.dataset.replyLink); return !a.classList.contains('gone'); }
+  if (a.dataset.replyLink) { hideExcerpt(); import('./replynotes.jsx').then((m) => m.openReplyLink(a.dataset.replyLink)); return !a.classList.contains('gone'); }
   const mod = isMac ? e.metaKey : e.ctrlKey;
   const bg = e.button === 1 || mod;
   openFileRef(a, { background: bg && !e.shiftKey });
@@ -363,7 +362,7 @@ function showExcerpt(a) {
   // A reply (update39): the full label, the passage with a few sentences around it, the full reference.
   if (a.dataset.replyLink) {
     showCard(a, a.dataset.label, async () => {
-      const r = await replyPassage(a.dataset.replyLink, { roots });
+      const r = await (await import('./replynotes.jsx')).replyPassage(a.dataset.replyLink, { roots });
       if (r.status !== 'gone') return r.el;
       const gone = document.createElement('div');
       gone.className = 'muted small';

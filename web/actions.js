@@ -25,7 +25,7 @@ import { newConversationSettings, conversationSettings, withSettingsPatch, merge
 import { holdWaiting } from './holdui.js';
 import { sendQueues, sendButtonState, holdLineState, btwAvailable, uploadBlockText } from './sendstate.js';
 import { addImages, draftUploads, uploadBlock, imageMimeOf, joinUploads, cancelUpload, leaveUploads, imagesIn } from './imageuploads.js';
-import { pictureSrc, namesFromHistory } from './pictures.jsx';
+import { pictureSrc, namesFromHistory } from './pictures.js';
 import { agentName } from './agentnames.js';
 import { MAX_CONV_TABS } from './convtabs.js';
 import { turnPart, joinTurn, withSnapshot } from '../shared/liveturn.js';
@@ -635,6 +635,7 @@ export function keysToSave(changed) {
 let lastSaved = '';
 let savingRepo = null; // the repository pendingSave is for
 let savedParts = {}; // key -> JSON of the last workspace sent in full
+let safeParts = {}; // the same, of the last one that arrived, while a save is on its way (pendingSave)
 const KEEPALIVE_BUDGET = 60000;
 
 function saveWorkspaceNow({ keepalive = false } = {}) {
@@ -649,16 +650,18 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   // A source comparison tab is temporary: it is not saved with the workspace.
   else if (!folder) ws.tabs = (s.tabs || []).filter((x) => x.type !== 'compare').map(({ transient, ...rest }) => rest);
   const json = JSON.stringify(ws);
-  if (json === lastSaved) return pendingSave || Promise.resolve();
+  if (json === lastSaved && !(keepalive && pendingSave)) return pendingSave || Promise.resolve();
   lastSaved = json;
   const parts = Object.fromEntries(keys.map((k) => [k, JSON.stringify(ws[k] ?? null)]));
   const where = { repo: s.repo.path, directoryOnly: folder || undefined, page: PAGE_ID };
   if (keepalive) {
-    // The page is going away: the request must outlive it, and a keepalive
+    // The page is going away, and with it a save still on its way (a slow
+    // connection): the request must outlive it, and a keepalive
     // body is limited to 64 KB. Send only the changed keys, smallest first
     // (model preferences, layout, …), so large drafts cannot crowd them out.
     // The tab keys go as one group (or not at all).
-    const changed = keysToSave(keys.filter((k) => parts[k] !== savedParts[k]));
+    const safe = pendingSave ? safeParts : savedParts;
+    const changed = keysToSave(keys.filter((k) => parts[k] !== safe[k]));
     const groups = [...changed.filter((k) => !TAB_KEYS.includes(k)).map((k) => [k]), ...(changed.includes('tabs') ? [TAB_KEYS] : [])]
       .map((g) => ({ g, n: g.reduce((n, k) => n + parts[k].length + k.length + 4, 0) })).sort((a, b) => a.n - b.n);
     const patch = {};
@@ -677,6 +680,7 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   const prev = savedParts;
   const changed = keysToSave(keys.filter((k) => parts[k] !== prev[k]));
   const full = !s.mobile && (!Object.keys(prev).length || changed.length === keys.length);
+  if (!pendingSave) safeParts = prev;
   savedParts = parts;
   // Saves reach the server in order (a patch never overtakes the full save before it).
   const send = () => (full
@@ -772,7 +776,7 @@ export function scheduleWorkspaceSave() {
 // Closing or reloading the page within the debounce must not lose the last change.
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => {
-    if (!saveTimer || !workspaceReady) return;
+    if ((!saveTimer && !pendingSave) || !workspaceReady) return;
     clearTimeout(saveTimer);
     saveTimer = null;
     saveWorkspaceNow({ keepalive: true });

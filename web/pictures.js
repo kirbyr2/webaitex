@@ -10,7 +10,7 @@
 // server's copy. An address belongs to one content for good, so the browser
 // keeps what it loaded; one loaded on this page under another address (a
 // draft's attachment, another conversation) is used again.
-import { setState, useStore } from './store.js';
+import { setState } from './store.js';
 
 const local = new Map(); // attachment id → object URL of the file it was added from
 const ids = new Map(); // content → attachment id
@@ -60,16 +60,8 @@ export function pictureLost(p, src) {
   return false;
 }
 
-/**
- * An image element for a picture; onError: it cannot be shown at all. One
- * that has been shown is drawn with its element (decoding), not a moment
- * later: a message taking the place of a draft doesn't blink.
- */
-export function Picture({ pic, onError = null, loading, ...rest }) {
-  useStore((s) => s.pictures); // a local file was given up
-  const src = pictureSrc(pic);
-  const here = !!localOf(pic);
-  return <img {...rest} src={src || ''} loading={here ? undefined : loading} decoding={drawn.has(src) ? 'sync' : undefined}
-    onLoad={() => { drawn.add(src); if (!here && pic.sha && !pic.data && !loaded.has(pic.sha)) loaded.set(pic.sha, src); }}
-    onError={() => { if (!pictureLost(pic, src) && onError) onError(); }} />;
-}
+/** Whether a picture shows from its local file, and whether an address has been shown (it can be drawn at once). */
+export const isLocal = (p) => !!localOf(p);
+export const wasDrawn = (src) => drawn.has(src);
+/** A picture has loaded from src. */
+export function pictureShown(p, src) { drawn.add(src); if (!localOf(p) && p.sha && !p.data && !loaded.has(p.sha)) loaded.set(p.sha, src); }

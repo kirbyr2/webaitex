@@ -21,7 +21,7 @@ import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
 import { IconCamera, IconImage, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconFile, IconEdit, IconLocate, IconWarning, IconSend, IconCopy } from './icons.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
-import { Picture } from '../pictures.jsx';
+import { Picture } from './Picture.jsx';
 import { AGENT_NAMES, agentName } from '../agentnames.js';
 import { hint } from '../hint.js';
 import { sendFromPromptBox } from '../promptsend.js';
