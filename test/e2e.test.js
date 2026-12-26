@@ -104,7 +104,7 @@ before(async () => {
 after(async () => {
   if (browser) await browser.close();
   if (server) server.kill('SIGKILL');
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 // Each test's pages close after it, and its drafts (Notes, composer text) are cleared.
@@ -1625,9 +1625,11 @@ test('the handles: a tooltip on hover; dragging inward sends less (the rest grey
   await other.waitFor(`[...document.querySelectorAll('.agent-panel .note-card')].some((c) => c.textContent.includes('mike'))`, 10000);
   assert.match(await other.eval(`document.querySelector('.agent-panel .note-card').textContent`), /Lines 3–4/);
   await other.close();
-  // The context is the snapshot: the file changes, the box does not.
+  // The context is the snapshot: the file changes while no page is open (an open one's Notes follow), the box does not.
   const texFile = path.join(repo, 'notepaper', 'paper.tex');
+  await page.goto('about:blank');
   fs.writeFileSync(texFile, NOTE_PAPER.replace('Alpha bravo', 'Changed words'));
+  await new Promise((r) => setTimeout(r, 1000));
   await page.goto(workbench('notepaper/paper.pdf'));
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('charlie'))`, 20000);
   await showClaudePanel(page);

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { visibleActivities, visibleAgents, activityIds, activityLayout, AGENT_IDS } from '../../shared/activity.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath, openDirectoryWorkspace, saveActivityLayout } from '../actions.js';
+import { scheduleWorkspaceSave, findNote, activeTab, updateTab, toast, openPath, openDirectoryWorkspace, agentWhenOpen, saveActivityLayout } from '../actions.js';
 import { IconFiles, IconSearch, IconGpt, IconClaude, IconGit, IconSettings, IconTerminal, IconTrash, IconRecent } from './icons.jsx';
 import { openContextMenu } from './ContextMenu.jsx';
 import { RecentPanel } from '../repository-browser/RecentPanel.jsx';
@@ -114,7 +114,7 @@ function ActivityBar({ onMoveStart }) {
   };
   const onActivity = (it) => {
     // Only the New Git Repository form prefills a repository-creation request.
-    if (!repo && isAgent(it.id)) { openDirectoryWorkspace(browserPath, it.id); return; }
+    if (!repo && isAgent(it.id)) { if (!agentWhenOpen(it.id)) openDirectoryWorkspace(browserPath, it.id); return; }
     setState({ activity: it.id, ...(isAgent(it.id) ? { lastAgent: it.id } : {}) });
     scheduleWorkspaceSave();
   };

@@ -425,6 +425,15 @@ let choices = 0;
 /** A repository, a folder or the repository list is chosen: an earlier choice that is still opening no longer counts. */
 export const chooseRepo = () => { choices += 1; return choices; };
 export const isChosen = (choice) => choice === choices;
+let opening = null; // { choice, agent }: the repository on its way (a link, a reload, one picked in the list)
+export const startOpening = (choice) => { if (!opening || opening.choice !== choice) opening = { choice, agent: null }; };
+export const endOpening = (choice) => { if (opening && opening.choice === choice) opening = null; };
+/** An agent's icon pressed while a repository is on its way: that agent, there, once it is open. False: none is. */
+export function agentWhenOpen(agent) {
+  if (!opening || !isChosen(opening.choice)) return false;
+  opening.agent = agent;
+  return true;
+}
 /** Whether an answer about this repository (state.repo, or its path) still belongs to the open one. */
 export const isOpen = (repo) => { const now = getState().repo; return !!repo && !!now && now.path === (repo.path || repo); };
 
@@ -561,7 +570,11 @@ export function restoredTabs(ws) {
  * failed(e): why it could not be opened; what is open stays. Resolves to
  * whether it is open now (or what then or failed say).
  */
-export async function openRepo(repo, { choice = chooseRepo(), then = null, failed = errorToast } = {}) {
+export async function openRepo(repo, { choice = chooseRepo(), ...how } = {}) {
+  startOpening(choice);
+  try { return await openChosen(repo, { choice, ...how }); } finally { endOpening(choice); }
+}
+async function openChosen(repo, { choice, then = null, failed = errorToast }) {
   flushWorkspaceSave();
   if (pendingSave && savingRepo === repo) await pendingSave; // (opened again: with the change just saved)
   let r;
@@ -573,6 +586,8 @@ export async function openRepo(repo, { choice = chooseRepo(), then = null, faile
   rememberRootState(r.repo, r);
   document.title = `${r.name} — WebAiTeX`;
   const tabs = getState().mobile ? phoneTabs(r.repo, restoredTabs(ws)) : restoredTabs(ws);
+  const agent = opening && opening.choice === choice ? opening.agent : null;
+  endOpening(choice);
   return inOnePlace(async () => {
     setState({
       ...nothingOpen(),
@@ -581,7 +596,7 @@ export async function openRepo(repo, { choice = chooseRepo(), then = null, faile
       ...tabs,
       layout: { sidebarSize: 400, ...(ws.layout || {}) },
       // (the sidebar side chosen by dragging stays for this browser session, across repositories)
-      activity: ws.activity && ws.activity !== 'diagnostics' ? ws.activity : 'files',
+      activity: agent || (ws.activity && ws.activity !== 'diagnostics' ? ws.activity : 'files'), ...(agent ? { lastAgent: agent } : {}),
       conversations: savedConversations(ws.conversations),
       agentSettings: ws.agentSettings || {},
       treeVersion: 1,

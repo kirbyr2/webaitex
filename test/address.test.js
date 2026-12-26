@@ -367,6 +367,35 @@ test('switching quickly: the last choice is shown, whatever answers late; one th
   clean(page);
 });
 
+test('an agent\'s icon pressed while a link\'s repository is on its way (a slow connection): the agent there, not in the folder; when it can\'t be opened, in the folder as ever', { skip, timeout: 90000 }, async () => {
+  const icon = `[data-activity=claude]`;
+  const page = await wb.open('a.md', { init: `{ const real = window.fetch; window.fetch = async (u, o) => { if (sessionStorage.slow && String(u).includes(sessionStorage.slow)) { window.asked = 1; await new Promise((r) => { window.letGo = r; }); } return real(u, o); }; }` });
+  /** Follow a link, and press the icon before the answer is there. */
+  const press = async (what, url) => {
+    await page.eval(`sessionStorage.slow = ${q(what)}`);
+    await page.goto(url);
+    await page.waitFor(`window.asked === 1 && !!document.querySelector('${icon}:not([disabled])')`);
+    await page.eval(`delete sessionStorage.slow`);
+    await page.click(icon);
+    await sleep(400);
+    await page.eval('letGo()');
+  };
+  for (const [what, file] of [['/api/fs/resolve', 'b.txt'], ['/api/repo/open', 'c.py']]) {
+    await page.click('[data-activity=files]');
+    await sleep(700); // (saved)
+    await press(what, wb.url(file));
+    await isShown(page, file);
+    await inProject(page, file);
+    await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=claude]') && document.querySelector('${icon}').getAttribute('aria-selected') === 'true'`);
+  }
+  await press('/api/fs/resolve', `${wb.base}/#/gone`);
+  await page.waitFor(`document.body.textContent.includes('gone')`);
+  assert.equal(await page.eval(`!!document.querySelector('.agent-panel')`), false);
+  await page.click(icon);
+  await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=claude]')`);
+  clean(page);
+});
+
 test('leaving with unsaved edits saves them where they belong; when that fails it asks, and staying keeps them', { skip, timeout: 90000 }, async () => {
   let failing = false;
   const page = await open('b.txt', { intercept: (url, method) => (failing && method === 'PUT' && /\/api\/repo\/file/.test(url) ? { status: 500, headers: { 'content-type': 'application/json' }, body: '{"error":"The disk is full."}' } : null) });

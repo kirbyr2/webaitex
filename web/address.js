@@ -9,7 +9,7 @@ import { t } from './i18n.js';
 import { parseAddress, writeAddress } from '../shared/links.js';
 import { rememberRootState, rootCheck, rootState, urlRepo } from './links.js';
 import {
-  activateTab, chooseRepo, closeRepo, isChosen, openDirectoryWorkspace, openPath, openPdfAsPaper, openRepo, toast, updateTab, validSplit,
+  activateTab, chooseRepo, closeRepo, endOpening, isChosen, openDirectoryWorkspace, openPath, openPdfAsPaper, openRepo, startOpening, toast, updateTab, validSplit,
 } from './actions.js';
 import { inOnePlace, pausePlaces, savedPlace, startPlaces } from './places.js';
 import { returnToChat } from './filerefs.js';
@@ -116,8 +116,9 @@ const failed = (e) => { cannotOpen(e.message, e.data && e.data.path); return e.s
  */
 export async function openTarget(repo, file = null, place = null) {
   const choice = chooseRepo();
+  startOpening(choice);
   let r;
-  try { r = await api.get('/api/fs/resolve', file ? { repo, file } : { repo }); } catch (e) { return isChosen(choice) ? failed(e) : false; }
+  try { r = await api.get('/api/fs/resolve', file ? { repo, file } : { repo }); } catch (e) { endOpening(choice); return isChosen(choice) ? failed(e) : false; }
   if (!isChosen(choice)) return false;
   rememberRootState(r.repo, r);
   return openResolved(r, { choice, place });
@@ -132,7 +133,7 @@ export async function openTarget(repo, file = null, place = null) {
  */
 export async function openResolved(r, { choice = chooseRepo(), place = null } = {}) {
   const cur = getState().repo;
-  if (cur && !cur.directoryOnly && cur.path === r.repo) return inOnePlace(() => openDocument(r, place, activeOf()));
+  if (cur && !cur.directoryOnly && cur.path === r.repo) { endOpening(choice); return inOnePlace(() => openDocument(r, place, activeOf())); }
   return openRepo(r.repo, { choice, then: () => openDocument(r, place) });
 }
 const activeOf = (s = getState()) => (s.tabs || []).find((x) => x.id === s.activeTabId) || null;
