@@ -1,5 +1,5 @@
 // End to end, from the real trigger to what the page shows: a real server
-// (local mode) with the fake Claude Code (test/fixtures/fake-claude.mjs), and
+// (local mode) with the fake CLIs (test/fixtures/fake-*.mjs), and
 // headless Chrome pages (test/fixtures/browser.mjs, the system's Chrome; the
 // tests skip without one).
 //   - Markdown changes count: an agent changes two passages of a file, and its
@@ -36,6 +36,7 @@ import { PNG } from 'pngjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE = path.join(ROOT, 'test', 'fixtures', 'fake-claude.mjs');
 const FAKE_AGY = path.join(ROOT, 'test', 'fixtures', 'fake-agy.mjs');
+const FAKE_CODEX = path.join(ROOT, 'test', 'fixtures', 'fake-codex.mjs');
 const CHROME = findChrome();
 const skip = !CHROME ? 'no Chrome or Chromium on this machine (set CHROME to one)' : !fs.existsSync(path.join(ROOT, 'dist', 'index.html')) ? 'the web app is not built (npm run build)' : false;
 
@@ -85,9 +86,9 @@ before(async () => {
   fs.mkdirSync(cfg);
   fs.writeFileSync(scripts, '[]');
   fs.mkdirSync(path.join(tmp, 'empty'));
-  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: FAKE, antigravityPath: FAKE_AGY, sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: tmp }));
+  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: FAKE, codexPath: FAKE_CODEX, antigravityPath: FAKE_AGY, sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: tmp }));
   const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'webaitex.js'), 'serve', '--local', '--port', '0'], {
-    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_CONTEXT: contextFile, FAKE_AGY_DIR: path.join(tmp, 'agy'), FAKE_AGY_IMAGES: 'drop' }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), CODEX_HOME: path.join(tmp, 'codex-home'), FAKE_CODEX_DIR: path.join(tmp, 'codex'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_CONTEXT: contextFile, FAKE_AGY_DIR: path.join(tmp, 'agy'), FAKE_AGY_IMAGES: 'drop' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   server = child;
   base = await new Promise((resolve, reject) => {
