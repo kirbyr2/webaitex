@@ -223,6 +223,8 @@ codex login                  # or, without a local browser: codex login --device
 agy login --no-browser       # Antigravity
 ```
 
+Tell the user that a Codex conversation cannot be used in ChatGPT (or Codex in a terminal) and in WebAiTeX at the same time: the other program has to be quit completely first (⌘Q on a Mac).
+
 Check sign-in without printing secrets: run `codex login status` and `agy login --status` (exit status 0 when signed in). For Claude Code, the agent panels and Settings → Agents in WebAiTeX show whether each CLI is signed in.
 
 A service uses the CLIs as they are found on the `PATH` recorded at setup: if you install a CLI later, rerun `scripts/install.sh --service`. A server the app runs finds them on the login shell's `PATH` at its next start.

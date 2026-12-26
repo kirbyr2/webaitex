@@ -33,12 +33,12 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
   fs.mkdirSync(cfg);
   fs.writeFileSync(scripts, '[]');
   const fixture = (f) => path.join(ROOT, 'test', 'fixtures', f);
-  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: fixture('fake-claude.mjs'), antigravityPath: fixture('fake-agy.mjs'), sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: tmp, ...config }));
+  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: fixture('fake-claude.mjs'), codexPath: fixture('fake-codex.mjs'), antigravityPath: fixture('fake-agy.mjs'), sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: tmp, ...config }));
   let server = null;
   let base = null;
   const start = async (port = 0) => {
     const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'webaitex.js'), 'serve', '--local', '--port', String(port)], {
-      env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_LOG: path.join(tmp, 'claude.log'), FAKE_AGY_DIR: path.join(tmp, 'agy'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_LOG: path.join(tmp, 'claude.log'), FAKE_AGY_DIR: path.join(tmp, 'agy'), FAKE_CODEX_DIR: path.join(tmp, 'codex'), FAKE_CODEX_LOG: path.join(tmp, 'codex.log'), CODEX_HOME: path.join(tmp, 'codex-home'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     server = child;
     base = await new Promise((resolve, reject) => {

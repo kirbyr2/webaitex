@@ -2146,6 +2146,10 @@ export default {
   "An image could not be uploaded. Retry or remove it before sending.": "Одно изображение не загрузилось. Повторите или удалите его перед отправкой.",
   "Images are still uploading. You can send once they are done.": "Изображения ещё загружаются. Отправить можно, когда они загрузятся.",
   "The connection was lost.": "Соединение потеряно.",
+  "This conversation is open in another program, such as ChatGPT. Quit that program completely and try again, or start a new conversation.": "Этот разговор открыт в другой программе, например в ChatGPT. Полностью закройте эту программу и повторите попытку или начните новый разговор.",
+  "⌘Q quits it; closing its window is not enough.": "⌘Q завершает её; закрыть окно недостаточно.",
+  "Retrying…": "Повторная попытка…",
+  "Details": "Подробности",
   "Copy the command": "Копировать команду",
   "Copy the update command": "Копировать команду обновления",
 };

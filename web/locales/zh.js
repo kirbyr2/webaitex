@@ -2147,6 +2147,10 @@ export default {
   "An image could not be uploaded. Retry or remove it before sending.": "有图片未能上传。请先重试或移除它，再发送。",
   "Images are still uploading. You can send once they are done.": "图片仍在上传，完成后即可发送。",
   "The connection was lost.": "连接已断开。",
+  "This conversation is open in another program, such as ChatGPT. Quit that program completely and try again, or start a new conversation.": "此对话正在另一个程序（例如 ChatGPT）中打开。请完全退出该程序后重试，或新建一个对话。",
+  "⌘Q quits it; closing its window is not enough.": "按 ⌘Q 退出它；只关闭窗口是不够的。",
+  "Retrying…": "正在重试…",
+  "Details": "详情",
   "Copy the command": "复制命令",
   "Copy the update command": "复制更新命令",
 };

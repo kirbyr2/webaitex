@@ -2147,6 +2147,10 @@ export default {
   "An image could not be uploaded. Retry or remove it before sending.": "Une image n’a pas pu être envoyée. Réessayez ou retirez-la avant d’envoyer.",
   "Images are still uploading. You can send once they are done.": "Des images sont encore en cours d’envoi. Vous pourrez envoyer ensuite.",
   "The connection was lost.": "La connexion a été perdue.",
+  "This conversation is open in another program, such as ChatGPT. Quit that program completely and try again, or start a new conversation.": "Cette conversation est ouverte dans un autre programme, par exemple ChatGPT. Quittez complètement ce programme et réessayez, ou commencez une nouvelle conversation.",
+  "⌘Q quits it; closing its window is not enough.": "⌘Q permet de le quitter ; fermer sa fenêtre ne suffit pas.",
+  "Retrying…": "Nouvelle tentative…",
+  "Details": "Détails",
   "Copy the command": "Copier la commande",
   "Copy the update command": "Copier la commande de mise à jour",
 };

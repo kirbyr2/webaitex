@@ -100,12 +100,61 @@ export async function discardReviewRounds() {
 
 export function errorToast(e) { toast(e && e.message ? e.message : String(e), 'error', 6000); }
 
-/** "Codex conversation in use": the red warning offers Release session… for that conversation. */
+/**
+ * Codex lets one program at a time use a conversation (update39). A message it
+ * refused for that stays: its draft remembers the conversation and Codex's own
+ * message (inUse: { key, error }), or it waits in the queue as Not sent. The
+ * notice above that conversation's input (InUseNotice.jsx) is made from them,
+ * so it is still there after a reload; without a message (a goal, a turn that
+ * failed later) the chat itself remembers it.
+ */
 export const isCodexLockError = (text) => /already has an active writer/.test(text || '');
-export function codexLockWarning(message, sessionId) {
-  const live = (getState().toasts || []).find((x) => x.lockSession === sessionId);
-  if (live) dismissToast(live.id);
-  return toast(message, 'error', 10000, { lockSession: sessionId, action: { name: 'release-session', label: t('Release session…'), onClick: () => setState({ releaseDialog: { sessionId } }) } });
+const inUseError = (agent, sessionId, text) => agent === 'codex' && !!sessionId && isCodexLockError(text);
+function setDraftInUse(did, inUse) {
+  writeStore((st) => {
+    const d = st.drafts[did];
+    if (!d || (!d.inUse && !inUse)) return null;
+    const { inUse: _old, ...rec } = d;
+    return { ...st, drafts: { ...st.drafts, [did]: inUse ? { ...rec, inUse } : rec } };
+  });
+}
+/** A conversation's notice: { error, drafts, queued, again (what Retry sends or repeats), busy }, or null. */
+export function inUseOf(s, key) {
+  const st = storeOf(s);
+  const c = s.chats[key];
+  const closed = new Set((st.closed || []).map((x) => x.id));
+  const drafts = Object.keys(st.drafts).filter((id) => { const d = st.drafts[id]; return d.inUse && d.inUse.key === key && !closed.has(id); });
+  const queued = ((c && c.queue) || []).find((q) => isCodexLockError(q.error) && q.status === 'failed' && q.id !== (c && c.inUseClosed)) || null;
+  if (!drafts.length && !queued && !(c && c.inUse)) return null;
+  const { error, again = null } = queued || (drafts.length ? st.drafts[drafts[0]].inUse : c.inUse);
+  return { error, again, drafts, queued: queued && queued.id, busy: drafts.some((id) => st.drafts[id].sending) };
+}
+export function closeInUse(key) {
+  const v = inUseOf(getState(), key);
+  if (!v) return;
+  for (const id of v.drafts) setDraftInUse(id, null);
+  updateIn('chats', key, (c) => ({ ...(c || {}), inUse: null, inUseClosed: v.queued || null }));
+}
+/** Retry: the messages that were refused go out again, in their order, until one is refused. */
+export async function retryInUse(key, tab = activeTab()) {
+  const v = inUseOf(getState(), key);
+  if (!v || v.busy) return;
+  const agent = key.slice(0, key.indexOf(':'));
+  if (v.queued) await retryQueued(agent, key, v.queued);
+  for (const draftId of v.drafts) if (chatKey(agent, currentConversation(agent, tab)) !== key || !(await sendDraft({ agent, tab, draftId }))) return;
+  if (!v.queued && !v.drafts.length && v.again) { updateIn('chats', key, (c) => ({ ...(c || {}), inUse: null })); v.again(); }
+}
+/**
+ * An action Codex refused because the conversation is in use elsewhere: the
+ * notice says so, with the message's draft (draftId) or what repeats the
+ * action (again()). False for any other error.
+ */
+function refusedInUse(agent, sessionId, e, { draftId = null, again = null } = {}) {
+  if (!inUseError(agent, sessionId, e && e.message)) return false;
+  const key = chatKey(agent, sessionId);
+  if (draftId) setDraftInUse(draftId, { key, error: e.message });
+  else updateIn('chats', key, (c) => ({ ...(c || {}), inUse: { error: e.message, again } }));
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -2071,8 +2120,9 @@ export async function compactConversation(agent, sessionId) {
     // The record gains the compaction; earlier messages stay readable.
     loadChat(agent, sessionId, { silent: true });
   } catch (e) {
-    updateIn('chats', key, (c) => ({ ...(c || {}), compacting: false, compactError: e.message }));
-    errorToast(e);
+    const inUse = refusedInUse(agent, sessionId, e, { again: () => compactConversation(agent, sessionId) });
+    updateIn('chats', key, (c) => ({ ...(c || {}), compacting: false, compactError: inUse ? null : e.message }));
+    if (!inUse) errorToast(e);
   }
 }
 
@@ -2412,7 +2462,7 @@ function onAgentEvent(msg) {
         last.items.push({ id: newId('e'), kind: 'error', text: msg.message });
         return { ...(cur || {}), messages: msgs };
       });
-      if (msg.agent === 'codex' && isCodexLockError(msg.message)) codexLockWarning(msg.message, key.slice('codex:'.length));
+      refusedInUse(msg.agent, currentSessionOfKey(key, msg.agent), msg);
       break;
     case 'user_message': {
       // A steered follow-up the agent took: into the running turn, or (Claude Code) as the next turn.
@@ -2449,7 +2499,7 @@ function onAgentEvent(msg) {
       });
       // The server sends the next queued message (agentqueue.js).
       if (!msg.continues) refreshFolderListing();
-      if (msg.agent === 'codex' && msg.status !== 'completed' && isCodexLockError(msg.error)) codexLockWarning(msg.error, key.slice('codex:'.length));
+      if (msg.status !== 'completed') refusedInUse(msg.agent, currentSessionOfKey(key, msg.agent), { message: msg.error });
       break;
     default: break;
   }
@@ -2633,6 +2683,7 @@ export async function sendDraft({ agent, tab, draftId = null }) {
         action: 'add', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, taskId: sessionId ? null : runningTaskOf(key),
         draftId: did, item: { id: item.id, text: item.text, images: item.images, paper: item.paper, locations: item.locations },
       });
+      setDraftInUse(did, null);
       // A queued message is one the user sent in this conversation (the context reminder counts it).
       updateIn('chats', key, (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1 }));
     } catch (e) {
@@ -2672,6 +2723,7 @@ async function deliver(agent, key, item) {
       }, sendOpts(clientTaskId));
     // The agent took the message: the draft and its attachments are released.
     if (item.draftId) releaseDraft(item.draftId);
+    closeInUse(key); // (free again)
     if (getState().repo?.path !== s.repo.path || getState().repo?.directoryOnly !== s.repo.directoryOnly) { taskChats.delete(clientTaskId); return true; }
     const live = taskChats.has(clientTaskId);
     taskChats.delete(clientTaskId);
@@ -2691,8 +2743,7 @@ async function deliver(agent, key, item) {
     taskChats.delete(clientTaskId);
     if (getState().repo?.path !== s.repo.path || getState().repo?.directoryOnly !== s.repo.directoryOnly) return false;
     updateIn('chats', key, (c) => ({ ...(c || {}), running: false, messages: ((c && c.messages) || []).filter((m) => m.id !== userMsg.id) }));
-    if (agent === 'codex' && sessionId && isCodexLockError(e.message)) codexLockWarning(e.message, sessionId);
-    else errorToast(e);
+    if (!refusedInUse(agent, sessionId, e, { draftId: item.draftId, again: () => deliver(agent, key, item) })) { if (item.draftId) setDraftInUse(item.draftId, null); errorToast(e); }
     return false;
   }
 }
@@ -2929,7 +2980,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
     } else if (stage === 'unknown') {
       // The outcome is uncertain: compare with native history before anything is repeated.
       await reconcileRewrite(agent, did, binding, preview.text);
-    } else errorToast(e);
+    } else if (!refusedInUse(agent, binding.sessionId, e, { draftId: did })) errorToast(e);
     return false;
   }
   releaseDraft(did);
@@ -2980,7 +3031,8 @@ export async function retryReply({ agent, sessionId, msgId, settings }) {
     if (r.task) { taskChats.set(r.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
   } catch (e) {
     taskChats.delete(clientTaskId);
-    if (e.data && e.data.stage === 'send') { loadChat(agent, sessionId); toast(t('Conversation rewound. The reply was not regenerated: {e}', { e: e.message }), 'error', 8000); } else errorToast(e);
+    if (e.data && e.data.stage === 'send') { loadChat(agent, sessionId); toast(t('Conversation rewound. The reply was not regenerated: {e}', { e: e.message }), 'error', 8000); }
+    else if (!refusedInUse(agent, sessionId, e, { again: () => retryReply({ agent, sessionId, msgId, settings }) })) errorToast(e);
   }
 }
 
@@ -3108,7 +3160,7 @@ export async function goalAction(agent, action, objective = '') {
     if (sid) updateIn('chats', chatKey(agent, sid), (c) => ({ ...(c || {}), goal: r.goal || null }));
     if (action === 'clear') toast(t('Goal cleared'), 'info');
     return r.goal;
-  } catch (e) { errorToast(e); return undefined; }
+  } catch (e) { if (!refusedInUse(agent, sessionId, e, { again: () => goalAction(agent, action, objective) })) errorToast(e); return undefined; }
 }
 
 /** Claude Code: set or replace the goal with its /goal message (it starts working at once). */

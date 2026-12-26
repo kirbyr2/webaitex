@@ -2147,6 +2147,10 @@ export default {
   "An image could not be uploaded. Retry or remove it before sending.": "アップロードできなかった画像があります。送信前に再試行するか削除してください。",
   "Images are still uploading. You can send once they are done.": "画像をアップロード中です。完了すると送信できます。",
   "The connection was lost.": "接続が切れました。",
+  "This conversation is open in another program, such as ChatGPT. Quit that program completely and try again, or start a new conversation.": "この会話は別のプログラム（ChatGPT など）で開かれています。そのプログラムを完全に終了してからもう一度試すか、新しい会話を始めてください。",
+  "⌘Q quits it; closing its window is not enough.": "⌘Q で終了できます。ウインドウを閉じるだけでは足りません。",
+  "Retrying…": "再試行中…",
+  "Details": "詳細",
   "Copy the command": "コマンドをコピー",
   "Copy the update command": "更新コマンドをコピー",
 };

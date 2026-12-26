@@ -8,6 +8,7 @@ import path from 'node:path';
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { startWorkbench, skip, sleep, q } from './fixtures/workbench.mjs';
+import { paste, pick, chips } from './fixtures/images.mjs';
 
 let wb = null; let dir = null;
 before(async () => {
@@ -23,17 +24,6 @@ after(async () => { if (wb) await wb.close(); if (dir) fs.rmSync(dir, { recursiv
 afterEach(async () => { if (wb) await wb.reset(); });
 
 const P = '.agent-panel[data-agent=claude]';
-/** File objects made in the page: [name, kB] each, PNG noise of about that size; .heic: bytes only a converter reads. */
-const FILES = (list) => `const files = await Promise.all(${JSON.stringify(list)}.map(async ([name, kb]) => {
-  if (/heic$/i.test(name)) return new File([crypto.getRandomValues(new Uint8Array(60000)), new Uint8Array(Math.max(0, kb * 1000 - 60000))], name, { type: 'image/heic' });
-  const side = Math.round(Math.sqrt(kb * 1000 / 3)); const c = document.createElement('canvas'); c.width = side; c.height = side; const x = c.getContext('2d'); const d = x.createImageData(side, side);
-  for (let i = 0; i < d.data.length; i += 1) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 256; x.putImageData(d, 0, 0);
-  return new File([await new Promise((r) => c.toBlob(r, 'image/png'))], name, { type: 'image/png' });
-})); const dt = new DataTransfer(); for (const f of files) dt.items.add(f);`;
-const paste = (page, field, list) => page.eval(`(async () => { ${FILES(list)} document.querySelector(${q(field)}).dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt })); await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))); })()`);
-const pick = (page, scope, list) => page.eval(`(async () => { ${FILES(list)} const i = document.querySelector(${q(`${scope} [data-image-picker]`)}); i.click = () => {}; document.querySelector(${q(`${scope} [data-action=attach-images]`)}).click(); i.files = dt.files; i.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))); })()`);
-/** The images of a place, in order: [name, phase ('done' once in), text]. */
-const chips = (page, scope) => page.eval(`[...document.querySelectorAll(${q(`${scope} .attach-chip`)})].map((c) => [c.querySelector('img')?.alt || c.title, c.dataset.phase || 'done', c.innerText.trim()])`);
 const send = (page) => page.eval(`(() => { const b = document.querySelector('${P} [data-action=send]'); return [b.textContent, b.disabled]; })()`);
 const all = (page, scope, n) => page.waitFor(`(() => { const c = [...document.querySelectorAll(${q(`${scope} .attach-chip`)})]; return c.length === ${n} && c.every((x) => !x.dataset.phase); })()`, 30000);
 const watch = (page) => page.eval(`(() => { window.__seen = {}; const look = () => { for (const c of document.querySelectorAll('[data-upload]')) { const s = (window.__seen[c.dataset.upload] ||= []); const v = c.dataset.phase + ' ' + (c.querySelector('.upload-state')?.textContent || ''); if (s[s.length - 1] !== v) s.push(v); } requestAnimationFrame(look); }; look(); })()`);

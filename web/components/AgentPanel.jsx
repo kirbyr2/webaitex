@@ -10,7 +10,7 @@ import {
   CONV_KEY, convTabs, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, currentConversation, selectConversation, loadChat, ensureHistory, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
-  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, dismissToast, confirmDialog, sendButtonState, holdLineState, openContextPanel,
+  steerQueued, unqueueToDraft, retryQueued, forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, confirmDialog, sendButtonState, holdLineState, openContextPanel,
   chatTool, selectChatTool, pinChatTool, togglePinChatTool, chatToolActionDone,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
@@ -29,6 +29,7 @@ import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
 import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
 import { openCliVersion } from './Updates.jsx';
+import { InUseNotice, queuedError } from './InUseNotice.jsx';
 import { uploadBlock } from '../imageuploads.js';
 import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconBack, IconPointer, IconTextCursor, IconRect } from './icons.jsx';
@@ -1162,6 +1163,7 @@ export function AgentPanel({ agent }) {
           {chat.btw.status === 'error' && <div class="msg-error">{t('Side question unavailable: {e}', { e: chat.btw.error })}</div>}
         </div>
       )}
+      {agent === 'codex' && sessionId && <InUseNotice agent={agent} sessionId={sessionId} />}
       <div class="compose-resize" role="separator" aria-orientation="horizontal" aria-label={t('Resize message area')} tabIndex={0}
         onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); } }}
         onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeDraft(e.clientY); }}
@@ -1183,7 +1185,7 @@ export function AgentPanel({ agent }) {
                 {!running && q.status === 'failed' && <button class="btn small" onClick={() => retryQueued(agent, cKey, q.id)}>{t('Send')}</button>}
                 {q.status !== 'steering' && <button class="btn icon tiny" data-action="unqueue" title={t('Back to the composer for editing')} aria-label={t('Back to the composer for editing')} onClick={() => unqueueToDraft(cKey, q.id)}><IconBack size={12} /></button>}
                 {q.status === 'steering' && <span class="queued-note muted small">{t('Waiting for {a} to take it into the current reply', { a: AGENT_NAMES[agent] })}</span>}
-                {q.error && <span class="queued-error small" role="status">{q.error}{q.status === 'steerFailed' ? ` ${t('It stays queued.')}` : ''}</span>}
+                {queuedError(q, chat.inUseClosed !== q.id) && <span class="queued-error small" role="status">{queuedError(q)}{q.status === 'steerFailed' ? ` ${t('It stays queued.')}` : ''}</span>}
               </div>
             ))}
           </div>
@@ -1244,7 +1246,6 @@ function ReleaseSessionDialog() {
       const r = await api.post('/api/agents/codex-lock/release', { sessionId: d.sessionId, pid: info.pid, token: info.token });
       if (r.status === 'changed') { setInfo({ ...r.owner, changed: true }); return; }
       toast(r.status === 'free' ? t('The conversation is free; it can be resumed.') : t('Session released. Send your draft again in this conversation.'));
-      for (const x of getState().toasts || []) if (x.lockSession === d.sessionId) dismissToast(x.id);
       close();
     } catch (e) { setInfo({ ...info, error: e.message }); } finally { setBusy(false); }
   };

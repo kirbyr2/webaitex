@@ -70,6 +70,8 @@ Node.js 必须满足 WebAiTeX `package.json` 中 `engines` 的版本要求，并
 
 各平台可选：AI 命令行工具 [Claude Code](https://docs.anthropic.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex) 和 [Antigravity](https://antigravity.google/) (`curl -fsSL https://antigravity.google/cli/install.sh | bash`)，在终端中登录一次。
 
+一个 Codex 对话同一时间只能在一个程序中使用：在 ChatGPT（或终端中的 Codex）中打开时，不能在 WebAiTeX 中使用，反之亦然。请先完全退出另一个程序（在 Mac 上按 ⌘Q；只关闭窗口是不够的）。
+
 <a id="this-computer-macos"></a>
 #### macOS
 

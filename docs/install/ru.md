@@ -70,6 +70,8 @@ Node.js должен быть версии из `package.json` WebAiTeX (`engine
 
 По желанию, везде: CLI ИИ [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex) и [Antigravity](https://antigravity.google/) (`curl -fsSL https://antigravity.google/cli/install.sh | bash`), один раз выполнив в них вход в терминале.
 
+Разговор Codex можно использовать только в одной программе одновременно: пока он открыт в ChatGPT или в Codex в терминале, в WebAiTeX он недоступен, и наоборот. Сначала полностью закройте другую программу (⌘Q на Mac; закрыть окно недостаточно).
+
 <a id="this-computer-macos"></a>
 #### macOS
 

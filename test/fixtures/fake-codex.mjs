@@ -5,6 +5,9 @@
 // app-server being stopped between turns, as WebAiTeX does. Each turn streams
 // a reply: the next entry of the JSON list in $FAKE_CODEX_SCRIPT
 // ({ text, pause: ms between words }), else "Codex reply to: <message>".
+// A thread whose id is in the JSON list $FAKE_CODEX_DIR/in-use is another
+// program's: resuming it fails as in Codex. $FAKE_CODEX_LOG: each turn's input,
+// a JSON line ({ threadId, text, images: their data URLs' lengths }).
 // `--version` prints a version. Anything else it doesn't know is an error.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,11 +44,11 @@ function nextScript() {
 
 const running = new Map(); // threadId -> { turnId, interrupted }
 
-async function runTurn(t, turnId, text) {
+async function runTurn(t, turnId, text, images = []) {
   const st = { turnId, interrupted: false };
   running.set(t.id, st);
   notify('turn/started', { threadId: t.id, turn: { id: turnId, status: 'inProgress' } });
-  const userItem = { type: 'userMessage', id: newId('u'), content: [{ type: 'text', text }] };
+  const userItem = { type: 'userMessage', id: newId('u'), content: [{ type: 'text', text }, ...images.map((url) => ({ type: 'image', url }))] };
   const script = nextScript() || { text: `Codex reply to: ${text.split('\n')[0]}` };
   const reply = String(script.text);
   const itemId = newId('a');
@@ -69,6 +72,7 @@ async function runTurn(t, turnId, text) {
 }
 
 const threadInfo = (t) => ({ thread: { id: t.id, cwd: t.cwd, preview: t.preview || '' }, model: MODEL, reasoningEffort: 'medium', serviceTier: null, approvalPolicy: 'on-request' });
+const inUse = (id) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, 'in-use'), 'utf8')).includes(id); } catch { return false; } };
 const mustLoad = (id) => { const t = load(id || ''); if (!t) throw new Error(`thread not found: ${id}`); return t; };
 
 const handlers = {
@@ -77,7 +81,7 @@ const handlers = {
   'config/read': () => ({ config: {} }),
   'model/list': () => ({ data: [{ id: MODEL, model: MODEL, displayName: 'GPT-5.5', description: 'Fake model', hidden: false, isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'medium', inputModalities: ['text', 'image'], serviceTiers: [] }], nextCursor: null }),
   'thread/start': (p) => { const t = { id: newId('thread'), cwd: p.cwd, createdAt: now(), updatedAt: now(), preview: '', turns: [] }; save(t); return threadInfo(t); },
-  'thread/resume': (p) => threadInfo(mustLoad(p.threadId)),
+  'thread/resume': (p) => { const t = mustLoad(p.threadId); if (inUse(t.id)) throw new Error(`thread ${t.id} already has an active writer`); return threadInfo(t); },
   'thread/read': (p) => { const t = mustLoad(p.threadId); return { thread: { id: t.id, cwd: t.cwd, model: MODEL, reasoningEffort: 'medium', turns: p.includeTurns ? t.turns : [] } }; },
   'thread/list': (p) => {
     const cwds = Array.isArray(p.cwd) ? p.cwd : p.cwd ? [p.cwd] : null;
@@ -89,8 +93,10 @@ const handlers = {
   'turn/start': (p) => {
     const t = mustLoad(p.threadId);
     const text = (p.input || []).filter((i) => i.type === 'text').map((i) => i.text).join('\n');
+    const images = (p.input || []).filter((i) => i.type === 'image').map((i) => String(i.url));
+    if (process.env.FAKE_CODEX_LOG) fs.appendFileSync(process.env.FAKE_CODEX_LOG, `${JSON.stringify({ threadId: t.id, text, images: images.map((u) => u.length) })}\n`);
     const turnId = newId('turn');
-    setImmediate(() => runTurn(t, turnId, text));
+    setImmediate(() => runTurn(t, turnId, text, images));
     return { turn: { id: turnId, status: 'inProgress' } };
   },
   'turn/interrupt': (p) => { const st = running.get(p.threadId); if (st) st.interrupted = true; return {}; },

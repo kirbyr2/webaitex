@@ -1837,7 +1837,7 @@ route('POST', '/api/agents/btw', async ({ body }) => {
 });
 // Release session…: the external Codex CLI that holds a conversation's writer lock.
 const ownCodexPids = () => [process.pid, codexServer.proc && codexServer.proc.pid].filter(Boolean);
-route('GET', '/api/agents/codex-lock', async ({ url }) => lockOwner(q(url, 'sessionId'), ownCodexPids()));
+route('GET', '/api/agents/codex-lock', async ({ url }) => ({ ...lockOwner(q(url, 'sessionId'), ownCodexPids()), platform: process.platform }));
 route('POST', '/api/agents/codex-lock/release', async ({ body, session, req }) => {
   auth.touch(session, clientIp(req), 'Released a Codex session lock');
   return releaseLock(String(body.sessionId || ''), body.pid, String(body.token || ''), ownCodexPids());
