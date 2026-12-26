@@ -2154,4 +2154,8 @@ export default {
   "Copy the command": "コマンドをコピー",
   "Copy the update command": "更新コマンドをコピー",
   "Upload to {f}": "{f} にアップロード",
+  "Fit": "全体を表示",
+  "Actual size": "実際のサイズ",
+  "Actual size (100%)": "実際のサイズ（100%）",
+  "Show the whole image": "画像全体を表示",
 };

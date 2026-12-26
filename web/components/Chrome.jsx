@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
 import { holdToast, dismissToast } from '../actions.js';
+import { ImageZoom } from './ImageZoom.jsx';
 import { t } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
 import { PasskeyChoice } from './Passkeys.jsx';
@@ -399,18 +400,20 @@ export function Lightbox() {
   }, [!!gallery, count]);
   if (!gallery) return null;
   const cur = gallery.images[gallery.index] || gallery.images[0];
-  const stop = (e) => e.stopPropagation();
+  const close = () => setState({ lightbox: null });
   return (
-    <div class="lightbox" role="dialog" aria-modal="true" aria-label={t('Image viewer')} onClick={() => setState({ lightbox: null })}>
-      <img src={cur.src} alt={cur.name || ''} onClick={stop} />
-      <div class="lightbox-bar" onClick={stop}>
-        {count > 1 && <button class="btn small" title={t('Previous image')} aria-label={t('Previous image')} onClick={() => go(-1)}>‹</button>}
-        {count > 1 && <span class="lightbox-count">{gallery.index + 1} / {count}</span>}
-        {count > 1 && <button class="btn small" title={t('Next image')} aria-label={t('Next image')} onClick={() => go(1)}>›</button>}
-        {cur.name && <span class="lightbox-name">{cur.name}</span>}
-        {cur.download && <a class="btn small" href={cur.download} download>{t('Download')}</a>}
-        <button class="btn small" onClick={() => setState({ lightbox: null })}>{t('Close')}</button>
-      </div>
+    <div class="lightbox" role="dialog" aria-modal="true" aria-label={t('Image viewer')}>
+      <ImageZoom key={gallery.index} src={cur.src} alt={cur.name || ''} onOutside={close}
+        before={<>
+          {count > 1 && <button class="btn small" title={t('Previous image')} aria-label={t('Previous image')} onClick={() => go(-1)}>‹</button>}
+          {count > 1 && <span class="lightbox-count">{gallery.index + 1} / {count}</span>}
+          {count > 1 && <button class="btn small" title={t('Next image')} aria-label={t('Next image')} onClick={() => go(1)}>›</button>}
+          {cur.name && <span class="lightbox-name" title={cur.name}>{cur.name}</span>}
+        </>}
+        after={<>
+          {cur.download && <a class="btn small" href={cur.download} download>{t('Download')}</a>}
+          <button class="btn small" data-action="close-image" onClick={close}>{t('Close')}</button>
+        </>} />
     </div>
   );
 }

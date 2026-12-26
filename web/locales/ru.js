@@ -2153,4 +2153,8 @@ export default {
   "Copy the command": "Копировать команду",
   "Copy the update command": "Копировать команду обновления",
   "Upload to {f}": "Загрузить в {f}",
+  "Fit": "Вместить",
+  "Actual size": "Реальный размер",
+  "Actual size (100%)": "Реальный размер (100 %)",
+  "Show the whole image": "Показать изображение целиком",
 };

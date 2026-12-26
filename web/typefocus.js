@@ -15,6 +15,10 @@
 import { getState, subscribe } from './store.js';
 
 const prompts = new Map(); // agent → { accept() or null (no suggestion), text(), setText(text), draftId() } of its open panel
+/** Whether a key pressed on this element is typed into it. */
+export const typingIn = (el) => el instanceof Element && !isCatcher(el) && !!el.closest(EDITABLE);
+/** Whether a dialog, a menu or the like is open over the workspace, with keys of its own. */
+export const coveredByOverlay = () => [...document.querySelectorAll(OVER)].some(shown);
 /** The agent panel's Prompt. Returns the unregister function. */
 export function registerPrompt(agent, api) {
   prompts.set(agent, api);
@@ -35,7 +39,7 @@ function target() {
   const api = prompts.get(s.activity);
   const field = api && document.querySelector(`.agent-panel[data-agent="${s.activity}"] .draft-body:not(.big) .general-input`);
   if (!field || !shown(field) || field.readOnly || field.disabled) return null;
-  for (const el of document.querySelectorAll(OVER)) if (shown(el)) return null;
+  if (coveredByOverlay()) return null;
   return { agent: s.activity, api, field };
 }
 
@@ -148,8 +152,12 @@ function makeCatcher() {
   };
   catcher.addEventListener('compositionstart', begin);
   catcher.addEventListener('compositionend', () => setTimeout(finish, 0));
-  // Punctuation of an input method arrives without a composition.
-  catcher.addEventListener('input', (e) => { if (!e.isComposing) { begin(); finish(); } });
+  // Punctuation of an input method arrives without a composition; so do the digits and signs that are a view's own keys (an image's zoom).
+  catcher.addEventListener('input', (e) => {
+    if (e.isComposing) return;
+    if (!composing && e.data && !window.dispatchEvent(new CustomEvent('webaitex:typed', { detail: e.data, cancelable: true }))) { const to = target(); if (to) place(to); return; }
+    begin(); finish();
+  });
   catcher.addEventListener('blur', () => { if (composing) finish(); });
   document.body.appendChild(catcher);
 }

@@ -2154,4 +2154,8 @@ export default {
   "Copy the command": "Befehl kopieren",
   "Copy the update command": "Update-Befehl kopieren",
   "Upload to {f}": "Nach {f} hochladen",
+  "Fit": "Einpassen",
+  "Actual size": "Originalgröße",
+  "Actual size (100%)": "Originalgröße (100 %)",
+  "Show the whole image": "Ganzes Bild anzeigen",
 };

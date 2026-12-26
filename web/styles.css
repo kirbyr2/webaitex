@@ -929,7 +929,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .tab-title.deleted { text-decoration: line-through; opacity: 0.75; }
 .pane-message { padding: 20px; color: var(--muted); }
 .image-view { flex: 1; overflow: auto; display: grid; place-items: center; background: var(--bg-soft); }
-.image-view img { max-width: 95%; }
+.image-view[data-media=image] { position: relative; overflow: hidden; }
 .image-view video { max-width: 95%; max-height: 95%; }
 .image-view audio { width: min(460px, 90%); }
 .no-text { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; background: var(--bg-soft); min-height: 0; }
@@ -1045,8 +1045,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .toast .toast-link { border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 0; cursor: pointer; }
 .toast .toast-link:hover { text-decoration: underline; }
 .toast .toast-action { background: var(--c-toast-toast-action-bg); color: var(--c-toast-toast-action-text); border-color: var(--c-toast-toast-action-line); }
-.lightbox { position: fixed; inset: 0; background: var(--c-lightbox-bg); display: grid; place-items: center; z-index: 150; cursor: zoom-out; }
-.lightbox img { max-width: 92vw; max-height: 92vh; background: var(--c-lightbox-img-bg); }
+.lightbox { position: fixed; inset: 0; background: var(--c-lightbox-bg); z-index: 150; }
 .field { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; }
 .field > span:first-child { font-size: 12.5px; color: var(--c-md-blockquote-text); }
 .field input, .field select { padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--bg); }
@@ -1201,11 +1200,22 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .agent-image.unavailable { flex-direction: row; align-items: center; gap: 6px; padding: 6px 8px; border: 1px dashed var(--border-strong); border-radius: 6px; color: var(--muted); font-size: 12.5px; }
 .agent-image.unavailable code { font-size: 11.5px; overflow-wrap: anywhere; }
 
+/* An image that zooms (components/ImageZoom.jsx): an image file's tab and the enlarged view; the bar floats at the bottom of both. */
+.zoom-stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.zoom-img { position: absolute; left: 0; top: 0; max-width: none; background: var(--c-lightbox-img-bg); -webkit-touch-callout: none; }
+.zoom-img.loading { right: 0; bottom: 72px; margin: auto; max-width: 94%; max-height: calc(94% - 72px); }
+.image-view .zoom-img { background: none; }
+.zoom-stage.zoomed { cursor: grab; }
+.zoom-stage.dragging { cursor: grabbing; }
+.zoom-bar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 8px; padding: 6px 10px; background: var(--c-lightbox-bar-bg); color: var(--c-button-on-text); border-radius: 10px; cursor: default; width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; }
+.zoom-bar .btn { background: var(--c-lightbox-bar-btn-bg); color: var(--c-lightbox-bar-btn-text); }
+.zoom-bar .btn[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent); }
+.zoom-tools { display: inline-flex; align-items: center; gap: 6px; }
+.zoom-percent { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
 /* Lightbox gallery. */
-.lightbox img { max-height: calc(92vh - 56px); cursor: default; }
-.lightbox-bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--c-lightbox-bar-bg); color: var(--c-button-on-text); border-radius: 10px; cursor: default; max-width: calc(100vw - 32px); }
-.lightbox-bar .btn { background: var(--c-lightbox-bar-btn-bg); color: var(--c-lightbox-bar-btn-text); }
-.lightbox-name { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.lightbox .zoom-stage:not(.zoomed) { cursor: zoom-out; }
+.lightbox .zoom-stage:not(.zoomed) .zoom-img { cursor: default; }
+.lightbox-name { max-width: min(40vw, 320px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .lightbox-count { font-variant-numeric: tabular-nums; font-size: 13px; }
 
 /* Terminal. */

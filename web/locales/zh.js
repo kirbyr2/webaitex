@@ -2154,4 +2154,8 @@ export default {
   "Copy the command": "复制命令",
   "Copy the update command": "复制更新命令",
   "Upload to {f}": "上传到 {f}",
+  "Fit": "适合窗口",
+  "Actual size": "实际大小",
+  "Actual size (100%)": "实际大小（100%）",
+  "Show the whole image": "显示整张图片",
 };

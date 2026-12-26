@@ -595,7 +595,7 @@ function PdfTab({ tab }) {
 
 function FileTab({ tab }) {
   const media = mediaKind(tab.path);
-  if (media) return <MediaView path={tab.path} kind={media} />;
+  if (media) return <MediaView tabId={tab.id} path={tab.path} kind={media} />;
   return (
     <div class="file-tab">
       <div class="toolbar file-toolbar"><UndoRedo tab={tab} /><span class="spacer" /></div>
