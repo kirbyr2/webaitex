@@ -24,6 +24,7 @@ import { closeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selec
 import { UserMessage, AssistantMessage, RetryDialog, messageImages, FileRefMarkdown } from './ChatMessages.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
 import { ImageButton } from './NoteEditor.jsx';
+import { useNoTouchPan } from '../touchpan.js';
 import { useReplyGestures, useChatToolClass, ReplyMarkers } from '../replynotes.jsx';
 import { noteTitles, useReplyTitles } from '../replylabel.js';
 import { GoalIndicator, openGoalMenu } from './GoalTask.jsx';
@@ -840,6 +841,7 @@ export function AgentPanel({ agent }) {
   const listRef = useRef();
   useReplyGestures(listRef, agent, sessionId);
   const toolClass = useChatToolClass(agent, sessionId);
+  useNoTouchPan(listRef, !!toolClass, '[data-reply-ref]'); // a finger draws, as on a document
 
   // Its history, whatever of the conversation arrived first (a queue, a running turn, a request), and again after a lost connection.
   const reconnects = useStore((s) => s.reconnects || 0);

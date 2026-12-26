@@ -28,8 +28,10 @@ function closing(s, i, close, multi = false) {
 /**
  * The inline constructs of Markdown source that a quotation never cuts, and
  * the parts of it that render no letters: { spans, hidden, opaque }.
- *   spans: [{ start, end, kind }] (math, image, link, code, em, strike, html);
- *   hidden: [{ start, end }] source that shows nothing of itself;
+ *   spans: [{ start, end, kind, from, to }] (math, image, link, code, em, strike, html);
+ *     [from, to): what is inside its marks (not for math, images and tags);
+ *   hidden: [{ start, end }] source that shows nothing of itself (raw: a tag
+ *     or comment, which the preview shows as it is written);
  *   opaque: math and images (rendered, but not as their source letters).
  */
 export function markdownSyntax(text) {
@@ -86,7 +88,7 @@ export function markdownSyntax(text) {
         const tick = '`'.repeat(n);
         let j = s.indexOf(tick, i + n);
         while (j >= 0 && s[j + n] === '`') j = s.indexOf(tick, j + n + 1);
-        if (j >= 0 && j <= end) { spans.push({ start: i, end: j + n, kind: 'code' }); hidden.push({ start: i, end: i + n }, { start: j, end: j + n }); i = j + n - 1; continue; }
+        if (j >= 0 && j <= end) { spans.push({ start: i, end: j + n, kind: 'code', from: i + n, to: j }); hidden.push({ start: i, end: i + n }, { start: j, end: j + n }); i = j + n - 1; continue; }
         i += n - 1;
         continue;
       }
@@ -99,18 +101,18 @@ export function markdownSyntax(text) {
         const m = /^\[((?:\\.|[^\]\n])+)\](\([^)\n]*\)|\[[^\]\n]*\])/.exec(s.slice(i, end));
         if (m) {
           const close = i + 1 + m[1].length;
-          spans.push({ start: i, end: i + m[0].length, kind: 'link' });
+          spans.push({ start: i, end: i + m[0].length, kind: 'link', from: i + 1, to: close });
           hidden.push({ start: i, end: i + 1 }, { start: close, end: i + m[0].length });
           continue; // the label is scanned on
         }
       }
       if (c === '<') {
         const com = s.startsWith('<!--', i) ? s.indexOf('-->', i + 4) : -1;
-        if (com >= 0) { hidden.push({ start: i, end: com + 3 }); i = com + 2; continue; }
+        if (com >= 0) { hidden.push({ start: i, end: com + 3, raw: true }); i = com + 2; continue; }
         const auto = /^<((?:https?|mailto):[^>\s]+)>/i.exec(s.slice(i, end));
-        if (auto) { spans.push({ start: i, end: i + auto[0].length, kind: 'link' }); hidden.push({ start: i, end: i + 1 }, { start: i + auto[0].length - 1, end: i + auto[0].length }); i += auto[0].length - 1; continue; }
+        if (auto) { spans.push({ start: i, end: i + auto[0].length, kind: 'link', from: i + 1, to: i + auto[0].length - 1 }); hidden.push({ start: i, end: i + 1 }, { start: i + auto[0].length - 1, end: i + auto[0].length }); i += auto[0].length - 1; continue; }
         const tag = /^<\/?[a-zA-Z][\w-]*(?:\s[^<>]*)?\/?>/.exec(s.slice(i, end));
-        if (tag) { spans.push({ start: i, end: i + tag[0].length, kind: 'html' }); hidden.push({ start: i, end: i + tag[0].length }); i += tag[0].length - 1; continue; }
+        if (tag) { spans.push({ start: i, end: i + tag[0].length, kind: 'html' }); hidden.push({ start: i, end: i + tag[0].length, raw: true }); i += tag[0].length - 1; continue; }
       }
     }
     // Emphasis and strikethrough on the line, outside code and math.
@@ -121,8 +123,8 @@ export function markdownSyntax(text) {
       for (const m of body.matchAll(re)) {
         const a = from + m.index;
         const b = a + m[0].length;
-        if (!free(a, b)) continue;
-        spans.push({ start: a, end: b, kind: m[1] === '~~' ? 'strike' : 'em' });
+        if (!free(a, b) || s[a - 1] === '\\' || s[b - m[1].length - 1] === '\\') continue;
+        spans.push({ start: a, end: b, kind: m[1] === '~~' ? 'strike' : 'em', from: a + m[1].length, to: b - m[1].length });
         hidden.push({ start: a, end: a + m[1].length }, { start: b - m[1].length, end: b });
       }
     }
@@ -208,7 +210,12 @@ export function buildMarkdownQuote({ file, lines, from, to, quote, startAt = nul
       if (after && quiet(b, after.start)) b = after.end;
     }
   }
-  [a, b] = safeRange(text, a, b, spans);
+  return sourceBlock(file, text, ...safeRange(text, a, b, spans));
+}
+
+/** The snapshot of [a, b) of a Markdown file: { texSource, startLine, endLine }. */
+export function sourceBlock(file, text, a, b) {
+  const lines = text.split('\n');
   const lineAt = (off) => (text.slice(0, off).match(/\n/g) || []).length + 1;
   const startLine = lineAt(a);
   const endLine = lineAt(Math.max(a, b - 1));
@@ -217,4 +224,73 @@ export function buildMarkdownQuote({ file, lines, from, to, quote, startAt = nul
   const base = offsetOfLine(lines, blockFrom);
   const block = lines.slice(blockFrom - 1, blockTo).join('\n');
   return { texSource: { file, line: blockFrom, text: block, qs: a - base, qe: b - base, lang: 'markdown' }, startLine, endLine };
+}
+
+// ---- Text selected in a Markdown preview (update39): each character shown,
+// ---- and each formula, reference and image, has its place in the source.
+
+/**
+ * The places of what a preview shows, in the source. items, in reading order:
+ * { line } (a block that begins on that source line), { ch } (a character
+ * that isn't white space), { tex } (a formula or reference, shown whole, with
+ * its source) and { img: true }. Returns for each [start, end) in `text`, or
+ * null: read along the source, where markup may stand between two characters
+ * but never a letter that isn't shown; after one that is, nothing is placed
+ * until the next block. (Tags are shown as they are written.)
+ */
+export function alignMarkdown(text, items, syntax = markdownSyntax(text)) {
+  const skip = new Uint8Array(text.length);
+  for (const h of syntax.hidden) if (!h.raw) skip.fill(1, h.start, h.end);
+  const at = (kind) => new Map(syntax.spans.filter((x) => x.kind === kind).map((x) => [x.start, x]));
+  const math = at('math');
+  const images = at('image');
+  const starts = [0];
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+  let p = 0;
+  let lost = false;
+  return items.map((item) => {
+    if (item.line != null) {
+      const from = starts[Math.min(starts.length, item.line) - 1];
+      if (lost || from > p) { p = Math.max(p, from); lost = false; }
+      return null;
+    }
+    if (lost) return null;
+    for (let i = p; i < text.length; i += 1) {
+      const c = text[i];
+      if (item.tex != null) {
+        const len = text.startsWith(item.tex, i) ? item.tex.length : math.has(i) ? math.get(i).end - i : 0;
+        if (len) { p = i + len; return [i, p]; }
+      } else if (item.img) {
+        if (images.has(i)) { p = images.get(i).end; return [i, p]; }
+      } else if (c === item.ch) {
+        // A dollar sign the preview shows as it is: no formula there.
+        if (math.has(i)) skip.fill(0, i, math.get(i).end);
+        if (!skip[i]) { p = i + 1; return [i, p]; }
+      }
+      if (!skip[i] && LETTER.test(c)) break;
+    }
+    if (item.ch != null && LETTER.test(item.ch)) lost = true;
+    return null;
+  });
+}
+
+/**
+ * What a selection of shown text, [a, b) of the source, quotes at first:
+ * exactly that, also part of a bold phrase, of a link's label or of code; but
+ * a formula is whole, and so is such a phrase the selection enters from
+ * outside. An escaped character has its backslash.
+ */
+export function selectedSource(text, a, b, spans = markdownSyntax(text).spans) {
+  if (a > 0 && text[a - 1] === '\\' && /[\\`*_{}[\]()#+\-.!|~<>$]/.test(text[a])) a -= 1;
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const x of spans) {
+      if (x.kind === 'html' || x.start >= b || x.end <= a || (x.start >= a && x.end <= b)) continue;
+      if (x.from != null && a >= x.from && b <= x.to) continue;
+      a = Math.min(a, x.start);
+      b = Math.max(b, x.end);
+      changed = true;
+    }
+  }
+  return [a, b];
 }

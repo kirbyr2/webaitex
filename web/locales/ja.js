@@ -2162,4 +2162,6 @@ export default {
   "Text size": "文字サイズ",
   "{a}’s reply": "{a} の返信",
   "This reply can no longer be found": "この返信は見つかりません",
+  "Send the Markdown source of the selection": "選択範囲の Markdown ソースを送信",
+  "Send the selected text as the preview shows it": "プレビューに表示されているとおりに選択したテキストを送信",
 };

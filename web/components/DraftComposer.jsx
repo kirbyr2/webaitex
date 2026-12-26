@@ -132,7 +132,8 @@ export function DraftComposer({ agent, big = false, onSend, sending = false, sug
   const here = (r) => r.agent === agent && r.sessionId === currentConversation(agent);
   const onLocate = (note, opts) => {
     if (!note.reply) return locateNote(note, opts);
-    return opts && opts.keepFocus && !here(note.reply) ? undefined : openReplyAnnotation(note);
+    if (opts && opts.keepFocus && !here(note.reply)) { setState({ activeNoteId: note.id }); return undefined; }
+    return openReplyAnnotation(note);
   };
 
   return (

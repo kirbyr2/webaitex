@@ -870,9 +870,10 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 /* The marks take no width: drawn over the text, they never re-wrap it. */
 .source-quote .quote-edge { position: relative; display: inline; }
 .source-quote .quote-edge::after { content: ""; position: absolute; left: 0; top: -0.05em; height: 1.3em; border-left: 1px dashed var(--muted); pointer-events: none; }
-.source-quote .quote-handle { position: relative; display: inline; cursor: ew-resize; touch-action: none; outline: none; }
+/* (touch-action does nothing on an inline element: it is on the area around the bar, which is what a finger hits.) */
+.source-quote .quote-handle { position: relative; display: inline; cursor: ew-resize; outline: none; }
 .source-quote .quote-handle .bar { position: absolute; left: -1px; top: -0.1em; width: 2px; height: 1.35em; background: var(--accent); border-radius: 1px; pointer-events: none; }
-.source-quote .quote-handle::before { content: ""; position: absolute; left: -11px; width: 22px; top: -8px; height: calc(1.35em + 16px); }
+.source-quote .quote-handle::before { content: ""; position: absolute; left: -11px; width: 22px; top: -8px; height: calc(1.35em + 16px); touch-action: none; }
 .source-quote .quote-handle .knob { position: absolute; left: 50%; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: var(--accent); pointer-events: none; }
 .source-quote .quote-handle.start .knob { top: -6px; }
 .source-quote .quote-handle.end .knob { bottom: -6px; }
@@ -2314,6 +2315,7 @@ html.phone .upload-failed .linkish { min-height: 40px; padding: 0 10px; margin-l
 @media (max-width: 380px) { .m-toolbar .page-total { display: none; } .m-toolbar { gap: 2px; } }
 /* Drawing a rectangle must not pan the page. */
 .tool-rect .pdf-scroll, .tool-rect .pdf-scroll *, .md-preview.tool-rect .md-scroll, .md-preview.tool-rect .md-scroll *, .html-capture { touch-action: none; }
+.messages:is(.chat-tool-text, .chat-tool-rect) [data-reply-ref], .messages:is(.chat-tool-text, .chat-tool-rect) [data-reply-ref] * { touch-action: none; }
 .mobile-app .note-popup { max-width: calc(100vw - 24px); }
 /* The Send button of a Note's question box: easy to hit with the keyboard open, apart from its neighbours. */
 .mobile-app .note-popup .note-send { width: 44px; height: 44px; margin: 4px 5px 5px 8px; border-radius: 10px; }
@@ -2673,6 +2675,9 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .note-card.card.typing .note-preview-text.code { font-size: 13px; }
 .note-card.card.typing .note-preview.shot { max-height: calc(8 * 1.4 * 15px + 12px); }
 .note-card.card.typing > .note-input { font-size: 15px; }
+/* The quotation of a Note on a reply with its handles (update39), in the card's own text and size. */
+.note-card.card .note-quote.reply-quote { font-family: var(--serif); font-size: 12px; line-height: 1.4; max-height: calc(2 * 1.4em + 12px); padding: 6px 10px; overflow-wrap: anywhere; }
+.note-card.card.typing .note-quote.reply-quote { font-size: 15px; max-height: calc(8 * 1.4em + 12px); }
 /* A popup no wider than the document pane keeps its − and × visible: its location shortens first. */
 .note-popup .note-head { min-width: 0; }
 .note-popup .note-head > .note-head-loc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }

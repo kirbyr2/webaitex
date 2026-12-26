@@ -4,7 +4,8 @@
 // an ACP agent (JSON-RPC over stdio) with sessions kept as JSON files in
 // $FAKE_AGY_DIR (each prompt and reply is recorded as the session/update
 // notifications session/load replays).
-// Each prompt answers "Antigravity reply to: <its first line>" in two chunks.
+// Each prompt answers "Antigravity reply to: <its first line>" in two chunks
+// ("say: <text>": that text).
 // A prompt that names "tools: run" asks to run `ls` (session/request_permission)
 // first and reports the tool's outcome; "write <path> <text>" writes the file
 // (relative to the working directory) as the agent's edit, with "ask first"
@@ -123,6 +124,7 @@ async function runTurn(l, firstText) {
     const ok = r && r.outcome && r.outcome.optionId === 'allow';
     update(s, { sessionUpdate: 'tool_call_update', toolCallId: call.toolCallId, status: ok ? 'completed' : 'failed' });
   }
+  if (body.startsWith('say: ')) { say(s, body.slice(5)); return 'end_turn'; }
   const w = /write (\S+) ([^\n]+)/.exec(body);
   if (w) {
     if (/ask first/.test(body) && l.mode === 'default') await ask('session/request_permission', { sessionId: s.id, toolCall: { toolCallId: 'edit-1', title: `Edit ${w[1]}`, kind: 'edit' }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });

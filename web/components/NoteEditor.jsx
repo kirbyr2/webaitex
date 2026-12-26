@@ -10,9 +10,11 @@ import { useStore, setState, getState } from '../store.js';
 import { updateNote, errorToast, attachmentUrl, activeDraftId, droppedImages, noteRecipient, chatKey, CONV_KEY, copyText } from '../actions.js';
 import { addImages, unreadableImageToast, imageMimeOf, uploadBlock, uploadsIn } from '../imageuploads.js';
 import { sendButtonState } from '../sendstate.js';
-import { noteUsesCapture, noteQuoteChoices, noteQuoteAs, isMarkdownRect } from '../../shared/draftmodel.js';
+import { noteUsesCapture, noteQuoteChoices, noteQuoteAs, isMarkdownRect, isMarkdownText } from '../../shared/draftmodel.js';
 import { captureNote, refreshCapture } from '../notes.js';
 import { SourceQuote } from './SourceQuote.jsx';
+import { ReplyQuote } from './ReplyQuote.jsx';
+import { replyRangeMoved, resetReplyRange } from '../replynotes.jsx';
 import { sentText, sentLines, sentRange, rangeAdjusted } from '../../shared/texquote.js';
 import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
@@ -269,7 +271,7 @@ export function NoteSendIcon() {
   );
 }
 
-export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, onToggle, gapBefore = false }) {
+export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, onToggle, gapBefore = false, rangePatch = null }) {
   const focusNoteId = useStore((s) => s.focusNoteId);
   // Phones: no source editing.
   const mobile = useStore((s) => !!s.mobile);
@@ -293,12 +295,24 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
   const choices = noteQuoteChoices(note);
   const quoteAs = noteQuoteAs(note);
   const markdown = isMarkdownRect(note);
+  const markdownText = isMarkdownText(note);
+  // The active card of a Note on an agent reply has the handles too: it has no popup (update39).
+  const activeCard = useStore((s) => s.activeNoteId === note.id);
+  const replyHandles = mode === 'card' && activeCard && !!note.reply && note.kind !== 'point';
   // Code: a text or rectangle Note's source between handles; a point Note's source line with ▏.
   const sourceQuote = quoteAs === 'code' && note.kind !== 'point';
   const pointCode = quoteAs === 'code' && note.kind === 'point';
   // While a handle is pressed the header doesn't change: ⟲ Reset shows (or not) as at the press.
   const [pressedReset, setPressedReset] = useState(null); // null: not pressed; else whether Reset showed
-  const showReset = sourceQuote && (pressedReset != null ? pressedReset : rangeAdjusted(note));
+  const moved = replyHandles ? replyRangeMoved(note) : sourceQuote && rangeAdjusted(note);
+  const showReset = (sourceQuote || replyHandles) && (pressedReset != null ? pressedReset : moved);
+  /** The handles' range; the source lines a Markdown Note names, and what its preview shows there, go with it. */
+  const setRange = (next) => updateNote(note.id, (n) => {
+    const whole = [n.texSource.qs, n.texSource.qe];
+    const texRange = next && (next[0] !== whole[0] || next[1] !== whole[1]) ? next : null;
+    const lines = n.texSource.lang === 'markdown' && n.source ? { source: { ...n.source, ...sentLines({ ...n, texRange }) } } : {};
+    return { texRange, ...lines, ...(rangePatch ? rangePatch(n, texRange || whole) : {}) };
+  });
   const firstWordOffset = sourceQuote ? (() => {
     const [a, b] = sentRange(note);
     const m = /[\p{L}\p{N}]/u.exec(note.texSource.text.slice(a, b));
@@ -408,6 +422,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       return t('Send a screenshot of the box as rendered');
     }
     // Rebuilt after its code was edited: the old PDF's text and screenshot are gone.
+    if (markdownText && (as !== 'code' || choices.code)) return as === 'code' ? t('Send the Markdown source of the selection') : t('Send the selected text as the preview shows it');
     if (note.pdfRebuilt && as !== 'code') return t('The PDF was rebuilt');
     if (note.kind === 'point') {
       if (as === 'code') return choices.code ? t('Send the source line, marked where you clicked') : note.mapping ? t('Looking up the TeX source…') : t('The place wasn’t found in the source');
@@ -573,23 +588,26 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
             ))}
           </span>
         )}
-        {showReset && mode !== 'card' && <button class="btn ghost small reset-range" title={t('Send the whole quotation again')} onClick={(e) => { e.stopPropagation(); updateNote(note.id, { texRange: null }); }}>⟲ {t('Reset')}</button>}
+        {showReset && (mode !== 'card' || replyHandles) && <button class="btn ghost small reset-range" title={t('Send the whole quotation again')} onClick={(e) => { e.stopPropagation(); if (replyHandles) resetReplyRange(note); else setRange(null); }}>⟲ {t('Reset')}</button>}
         {mode === 'popup' && <button class="dot-btn yellow" title={t('Hide (Esc)')} aria-label={t('Hide this Note')} onClick={(e) => { e.stopPropagation(); hidePopup(); }}><IconMinus size={13} /></button>}
         {mode === 'card' && onToggle && <button class="dot-btn plain" title={t('Collapse')} aria-label={t('Collapse this Note')} onClick={(e) => { e.stopPropagation(); onToggle(true); }}><IconChevronDown size={14} /></button>}
         <button class="dot-btn red" title={t('Delete note')} aria-label={t('Delete note')} onClick={async (e) => { e.stopPropagation(); if (await confirmDeleteElements([note.id])) onDelete?.(); }}><IconClose size={13} /></button>
       </div>
-      {mode === 'card'
+      {replyHandles
+        ? <ReplyQuote note={note} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip} onPress={(on) => setPressedReset(on ? replyRangeMoved(note) : null)}
+            fallback={<CardPreview note={note} code={false} usingCapture={false} />} />
+        : mode === 'card'
         ? <CardPreview note={note} code={(sourceQuote && !!note.texSource) || pointCode} usingCapture={usingCapture} />
         : sourceQuote && editing
         ? <QuoteEditor key={editing.at} note={note} caret={editing.caret} onClose={() => setEditing(null)} />
         : sourceQuote
-        ? <SourceQuote note={note} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip} onPress={(on) => setPressedReset(on ? rangeAdjusted(note) : null)}
+        ? <SourceQuote src={note.texSource} pieces={[sentRange(note)]} onRange={setRange} color={color} mobile={mobile} quoteRef={quoteRef} onTip={setHandleTip} onPress={(on) => setPressedReset(on ? rangeAdjusted(note) : null)}
             words={(text, base) => <QuoteWords text={text} base={base} active={wordFocus != null ? wordFocus : firstWordOffset} onFocusWord={setWordFocus} />}
             boxProps={{ onContextMenu: onQuoteEdit, onKeyDown: onQuoteKey, onPointerMove: onQuoteMove, onPointerLeave: hideTip }} />
-        : <div class={`note-quote${markdown && quoteAs === 'pdf' ? ' with-copy' : ''}`} ref={quoteRef} data-source={note.source ? 'yes' : 'no'} onContextMenu={onQuoteEdit} onKeyDown={onQuoteKey} onPointerMove={onQuoteMove} onPointerLeave={hideTip}>
+        : <div class={`note-quote${(markdown || markdownText) && quoteAs === 'pdf' ? ' with-copy' : ''}`} ref={quoteRef} data-source={note.source ? 'yes' : 'no'} onContextMenu={onQuoteEdit} onKeyDown={onQuoteKey} onPointerMove={onQuoteMove} onPointerLeave={hideTip}>
             {quoteView()}
             {/* Preview (update25): the box's text, copied with one click. */}
-            {markdown && quoteAs === 'pdf' && <button type="button" class="dot-btn plain quote-copy" data-action="copy-preview-text" title={t('Copy the text')} aria-label={t('Copy the text')}
+            {(markdown || markdownText) && quoteAs === 'pdf' && <button type="button" class="dot-btn plain quote-copy" data-action="copy-preview-text" title={t('Copy the text')} aria-label={t('Copy the text')}
               onClick={(e) => { e.stopPropagation(); copyText(note.quote || ''); }}><IconCopy size={13} /></button>}
           </div>}
       {mode !== 'card' && quoteTip && !handleTip && <QuoteTip rect={quoteTip.rect} text={t('Right-click or press {k} to edit the code at this word.', { k: keyLabel(keyBinding('sync')) })} />}

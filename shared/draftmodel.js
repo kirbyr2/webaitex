@@ -237,13 +237,16 @@ export function draftHasImage(store, draftId) {
  *     the source exactly (texSource);
  *   pdf (shown as Preview): the visible text inside the box, when there is some;
  *   screenshot: the rendered region, always.
+ * Text selected in a Markdown preview (update39): code and pdf alike, once its
+ *   source is found exactly.
  * null for Notes with no choice: points elsewhere (a standalone PDF or DjVu),
- * Notes made in the source editor, agent-reply quotes, text and point Notes
- * on a Markdown preview, Notes on an HTML preview.
+ * Notes made in the source editor, agent-reply quotes, point Notes on a
+ * Markdown preview, Notes on an HTML preview.
  */
 export function noteQuoteChoices(n) {
   if (!n || n.reply) return null;
   if (isMarkdownRect(n)) return { code: !!n.texSource, pdf: !!(n.quote && n.quote.trim()), screenshot: true };
+  if (isMarkdownText(n)) return n.texSource || n.quoteDeleted ? { code: !!n.texSource, pdf: !!(n.quote && n.quote.trim()) } : null;
   if (n.origin === 'source' || !n.pdfUrl) return null;
   const paper = typeof n.doc === 'string' ? n.doc.startsWith('paper:') : !!(n.mapping || n.texSource || n.texPoint || n.source || n.sourceError);
   // Rebuilt after its code was edited (0.4.0 §7): the old PDF's text and region are gone; Code only.
@@ -256,6 +259,11 @@ export function noteQuoteChoices(n) {
 /** A rectangle Note drawn on a Markdown preview (update25). */
 export function isMarkdownRect(n) {
   return !!n && n.kind === 'rect' && !n.reply && typeof n.doc === 'string' && n.doc.startsWith('md:') && !!(n.preview && n.preview.rect);
+}
+
+/** A Note on text selected in a Markdown preview (update39). */
+export function isMarkdownText(n) {
+  return !!n && n.kind === 'text' && !n.reply && typeof n.doc === 'string' && n.doc.startsWith('md:') && !!(n.preview && n.preview.sel);
 }
 
 /**

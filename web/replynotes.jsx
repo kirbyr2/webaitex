@@ -16,7 +16,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getState, setState, useStore } from './store.js';
 import { t } from './i18n.js';
-import { addNote, getDraft, openNoteAgent, chatTool, chatToolActionDone, chatKey, currentConversation, selectConversation, loadAround, toast } from './actions.js';
+import { addNote, updateNote, getDraft, openNoteAgent, chatTool, chatToolActionDone, chatKey, currentConversation, selectConversation, loadAround, toast } from './actions.js';
 import { parseReplyRef, replyRef, refWithRanges, rangesOf, sentencesAround } from '../shared/replyref.js';
 import { conversationTitle } from './replylabel.js';
 import { findReply } from './replystatus.js';
@@ -380,6 +380,33 @@ export function ReplyMarkers({ listRef, agent, sessionId, version }) {
   );
 }
 
+/** A reply's texts rendered as the chat shows them, a block each. */
+const renderedReply = (texts, opts = {}) => texts.map((x) => { const d = document.createElement('div'); d.innerHTML = renderMarkdown(x, opts); return d; });
+
+/** The visible text of a whole reply (as its Notes' places count it): from the chat, else from the server; null when it can't be had. */
+export async function currentReplyText({ agent, sessionId, base }) {
+  const shown = replyBlocks(chatList(agent, sessionId), base);
+  if (shown.length) return replyText(shown).text;
+  const found = await findReply(base);
+  return found.status === 'ok' && found.texts ? replyText(renderedReply(found.texts)).text : null;
+}
+
+/** What a move of a reply Note's handles changes: the first piece's start and the last one's end; first: as it was quoted, for Reset. */
+export function moveReplyRange(note, text, pieces, [a, b]) {
+  const ranges = pieces.map(([p, q], i) => [i === 0 ? a : p, i === pieces.length - 1 ? b : q]);
+  return replyRangePatch(note.reply, text, ranges, note.kind, note.reply.first || pieces);
+}
+function replyRangePatch(reply, text, ranges, kind, first) {
+  const q = quoteOf(text, ranges, kind);
+  return { quote: q.quote, reply: { ...reply, ranges, ref: refWithRanges(reply.base, ranges), ...q, first } };
+}
+/** Whether its handles moved a reply Note's quotation (⟲ Reset shows). */
+export const replyRangeMoved = (note) => !!(note.reply && note.reply.first && JSON.stringify(note.reply.first) !== JSON.stringify(note.reply.ranges));
+export async function resetReplyRange(note) {
+  const text = await currentReplyText(note.reply);
+  if (text != null) updateNote(note.id, replyRangePatch(note.reply, text, note.reply.first, note.kind, note.reply.first));
+}
+
 /** Open and focus a Note's card above the composer (the sole editor location). */
 export function openNoteCard(id) {
   openNoteAgent();
@@ -467,7 +494,7 @@ export async function replyPassage(target, opts = {}) {
   const found = r && await findReply(r.base);
   if (!found || found.status !== 'ok' || !found.texts) return { status: found ? found.status : 'gone', el: null };
   const all = document.createElement('div');
-  all.append(...found.texts.map((x) => { const d = document.createElement('div'); d.innerHTML = renderMarkdown(x, opts); return d; }));
+  all.append(...renderedReply(found.texts, opts));
   const map = replyText([...all.children]);
   const ranges = r.ranges.filter(([, b]) => b <= map.text.length);
   if (!ranges.length) return { status: 'ok', el: null };

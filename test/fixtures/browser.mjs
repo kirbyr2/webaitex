@@ -19,10 +19,13 @@ export function findChrome() {
   return null;
 }
 
+// Chrome's own downloads (models, lists: up to 160 MB in every new profile) are nothing the tests need.
+const QUIET = ['--disable-component-update', '--disable-background-networking', '--disable-features=OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationHints,OptimizationTargetPrediction'];
+
 /** Launch Chrome: { newPage(url), close() }. password-store: never the desktop keyring (it can hold a start up for 25 s). */
 export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-chrome-'));
-  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--no-sandbox', '--window-size=1400,900', ...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const proc = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--no-sandbox', ...QUIET, '--window-size=1400,900', ...args, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((resolve, reject) => {
     let err = '';
     const timer = setTimeout(() => reject(new Error(`Chrome did not start:\n${err}`)), 20000);
@@ -207,6 +210,8 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
         }
         await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       },
+      /** One finger, step by step: type 'touchStart' | 'touchMove' | 'touchEnd'. */
+      async touch(type, x, y) { await toFront(); await call('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }); },
       /** Mouse: move to (x, y) with no button (hover). */
       async mouseTo(x, y) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); },
       /** A mouse wheel at (x, y); modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift. */

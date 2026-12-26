@@ -19,8 +19,10 @@ import { renderMarkdownDocument, resolveRelative, toggleTaskAt } from '../mdrend
 import { rectangleHandle, dragRectangle } from '../pdf/rectangle.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
 import { createSourceNote, locateNote, restoreNoteSelection, refreshCapture } from '../notes.js';
-import { buildMarkdownQuote } from '../../shared/mdquote.js';
-import { isMarkdownRect } from '../../shared/draftmodel.js';
+import { buildMarkdownQuote, sourceBlock } from '../../shared/mdquote.js';
+import { sentRange } from '../../shared/texquote.js';
+import { isMarkdownRect, isMarkdownText } from '../../shared/draftmodel.js';
+import { lineStart, selectionSource, shownRange, shownText } from '../mdmap.js';
 import { captureRegion } from '../domshot.js';
 import { TextFilePane, flushPendingSaves } from './TextFilePane.jsx';
 import { useEditHistory, editFile, onFileEdit } from '../edithistory.js';
@@ -212,17 +214,30 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   };
 
   // Geometry of a Note in client-independent content coordinates: { box, range }.
+  /** [a, b) of a Markdown Note's stored source, as the preview shows it: a Range, or null. */
+  const quoteRange = (n, [a, b]) => {
+    const at = lineStart(text || '', n.texSource.line);
+    return (text || '').startsWith(n.texSource.text, at) ? shownRange(docRef.current, text, at + a, at + b) : null;
+  };
+  /** What follows a move of a text Note's handles (or Reset): the text shown there. */
+  const rangePatch = (n, next) => { const r = isMarkdownText(n) && docRef.current && quoteRange(n, next); return r ? { quote: shownText(docRef.current, r) } : {}; };
   const noteGeom = (n) => {
     const p = n.preview;
     let box = null;
     let r = null;
+    let first = null;
     if (p && p.sel) {
-      r = domRange(docRef.current, p.sel);
-      if (r) {
-        const b = r.getBoundingClientRect();
+      const boxOf = (x) => {
+        const b = x.getBoundingClientRect();
         const o = docRef.current.getBoundingClientRect();
-        box = { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, w: b.width / zoom, h: b.height / zoom };
-      }
+        return { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, w: b.width / zoom, h: b.height / zoom };
+      };
+      // The part of the source that is sent, as the preview shows it now (update39); else the selection it was made from.
+      const all = isMarkdownText(n) && n.texSource ? [n.texSource.qs, n.texSource.qe] : null;
+      if (all) { r = quoteRange(n, sentRange(n)); first = n.texRange && quoteRange(n, all); }
+      r = r || domRange(docRef.current, p.sel);
+      if (r) box = boxOf(r);
+      first = first && boxOf(first);
     }
     if (p && p.rect) { box = rectOf(n); boxes.current.set(n.id, box); }
     if (p && p.caret) {
@@ -240,7 +255,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
         box = { x: 0, y: (top - o.top) / zoom - 2, w: docRef.current.offsetWidth / textZoom, h: (bottom - top) / zoom + 4, lines: true };
       }
     }
-    return { box, range: r };
+    // first: the popup's place, which a handle doesn't move.
+    return { box, first: first || box, range: r };
   };
   // The preview changed under its boxes (an edit, update25): each box's Preview text is read again,
   // and a screenshot no longer showing it is dropped (taken again when it is sent).
@@ -249,7 +265,9 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     if (shownHtml.current === html || !docRef.current) return;
     shownHtml.current = html;
     for (const n of numbered) {
-      if (!isMarkdownRect(n) || n.doc !== `md:${tab.path}`) continue;
+      if (n.doc !== `md:${tab.path}`) continue;
+      if (isMarkdownText(n) && n.texSource) { const { quote } = rangePatch(n, sentRange(n)); if (quote && quote !== n.quote) updateNote(n.id, { quote }); }
+      if (!isMarkdownRect(n)) continue;
       // (Where it was shown until now: its content is found anew.)
       const rect = boxes.current.get(n.id) || n.preview.rect;
       const box = boxContent(rect);
@@ -262,7 +280,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   }, [html]);
   // Every Note of this file (update29): the current one as before, the others lighter.
   const fileNotes = numbered.filter((n) => n.origin === 'source' && n.source?.file === tab.path);
-  const marksKey = JSON.stringify([activeId, fileNotes.map((n) => [n.id, n.num, n.preview, n.source && n.source.startLine, n.source && n.source.endLine])]);
+  const marksKey = JSON.stringify([activeId, fileNotes.map((n) => [n.id, n.num, n.preview, n.source && n.source.startLine, n.source && n.source.endLine, n.texRange, n.texSource && [n.texSource.line, n.texSource.qs, n.texSource.qe]])]);
   useLayoutEffect(() => {
     const hl = window.CSS && CSS.highlights && window.Highlight ? CSS.highlights : null;
     if (!docRef.current) { setGeom(null); setOthers([]); if (hl) { hl.delete('md-note'); hl.delete('md-note-dim'); } return; }
@@ -279,7 +297,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       if (mine && mine.range) hl.set('md-note', new Highlight(mine.range)); else hl.delete('md-note');
       if (dim.length) hl.set('md-note-dim', new Highlight(...dim)); else hl.delete('md-note-dim');
     }
-    setGeom(mine ? mine.box : null);
+    setGeom(mine && mine.box ? { ...mine.box, first: mine.first } : null);
     setOthers(rest);
   }, [marksKey, html, textZoom, size.w, size.h]);
   useEffect(() => () => { if (window.CSS && CSS.highlights) { CSS.highlights.delete('md-note'); CSS.highlights.delete('md-note-dim'); } }, []);
@@ -433,7 +451,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     let source = { file: tab.path, startLine: info.startLine, endLine: info.endLine };
     const fragment = lines.slice(info.startLine - 1, info.endLine).join('\n');
     // A box's Code (update25): its Markdown source, when the box is found there exactly; else Code is off, with why.
-    const md = info.kind === 'rect' ? (info.md || { error: 'notfound' }) : null;
+    // Text selected (update39): the same; without it, the text shown.
+    const md = info.kind === 'rect' ? (info.md || { error: 'notfound' }) : info.md || null;
     if (md && md.texSource) source = { file: tab.path, startLine: md.startLine, endLine: md.endLine };
     const code = md
       ? { texSource: md.texSource || null, texRange: null, quoteDeleted: false, capture: null, sourceError: md.texSource ? null : t('The source of this box could not be located exactly, so Code is off. Preview and Screenshot still work.') }
@@ -447,7 +466,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       updateNote(id, { pane: 'preview', preview: info.preview, texFragment: info.kind === 'rect' ? fragment : '', ...code });
     }
     // A box with no text sends its screenshot: taken now.
-    if (md) refreshCapture(id, info.preview.rect);
+    if (info.kind === 'rect') refreshCapture(id, info.preview.rect);
   };
 
   const pointNote = (clientX, clientY) => {
@@ -537,9 +556,11 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     const endEl = (r.endContainer.nodeType === 1 ? r.endContainer : r.endContainer.parentElement).closest('[data-line]');
     if (!startEl || !endEl) return false;
     const saved = { start: { path: nodePath(docRef.current, r.startContainer), offset: r.startOffset }, end: { path: nodePath(docRef.current, r.endContainer), offset: r.endOffset } };
-    const quote = sel.toString().replace(/[ \t]+\n/g, '\n').trim();
+    const at = selectionSource(docRef.current, r, text || '');
+    const shown = at && shownRange(docRef.current, text, at[0], at[1]);
+    const quote = shown ? shownText(docRef.current, shown) : sel.toString().replace(/[ \t]+\n/g, '\n').trim();
     sel.removeAllRanges();
-    create({ kind: 'text', quote, startLine: range(startEl).start, endLine: Math.max(range(startEl).start, range(endEl).end), preview: { sel: saved } });
+    create({ kind: 'text', quote, startLine: range(startEl).start, endLine: Math.max(range(startEl).start, range(endEl).end), preview: { sel: saved }, md: shown ? sourceBlock(tab.path, text, at[0], at[1]) : null });
     return true;
   };
 
@@ -787,9 +808,9 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
               onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { toggleElementSelection(active.id, { enter: true }); return; } setState({ popupNoteId: active.id }); }}>{active.num}</button>}
             {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}
             {shown && popupId === active.id && (active.pane === 'preview' || tab.view === 'preview') && (
-              <NotePopup key={active.id} noteId={active.id} class="md-popup" sel={{ x: geom.x * zoom, y: geom.y * zoom, w: geom.w * zoom, h: geom.h * zoom }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
-                <NoteEditor note={active} mode="popup"
-                  onDelete={() => restoreNoteSelection(active, { root: docRef.current, resolve: domRange })}
+              <NotePopup key={active.id} noteId={active.id} class="md-popup" sel={{ x: geom.first.x * zoom, y: geom.first.y * zoom, w: geom.first.w * zoom, h: geom.first.h * zoom }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+                <NoteEditor note={active} mode="popup" rangePatch={rangePatch}
+                  onDelete={() => restoreNoteSelection(active, { root: docRef.current, resolve: (root, s) => (active.texSource && quoteRange(active, sentRange(active))) || domRange(root, s) })}
                   onLocate={(n, o) => locateNote(n, o)} />
               </NotePopup>
             )}

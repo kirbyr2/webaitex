@@ -38,7 +38,7 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
   let base = null;
   const start = async (port = 0) => {
     const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'webaitex.js'), 'serve', '--local', '--port', String(port)], {
-      env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_LOG: path.join(tmp, 'claude.log'), FAKE_AGY_DIR: path.join(tmp, 'agy'), FAKE_CODEX_DIR: path.join(tmp, 'codex'), FAKE_CODEX_LOG: path.join(tmp, 'codex.log'), CODEX_HOME: path.join(tmp, 'codex-home'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_LOG: path.join(tmp, 'claude.log'), FAKE_AGY_DIR: path.join(tmp, 'agy'), FAKE_CODEX_DIR: path.join(tmp, 'codex'), FAKE_CODEX_LOG: path.join(tmp, 'codex.log'), FAKE_CODEX_SCRIPT: path.join(tmp, 'codex-script.json'), CODEX_HOME: path.join(tmp, 'codex-home'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     server = child;
     base = await new Promise((resolve, reject) => {

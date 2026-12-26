@@ -48,7 +48,7 @@ const zoomNow = async (page) => { const w = (r) => r.right - r.left; return w(aw
 async function pinchTo(page, x, y, w, k) {
   const drawn = () => page.eval('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
   const off = async () => (await zoomNow(page)) / w / k;
-  for (let round = 0; round < 3; round += 1) {
+  for (let round = 0; round < 10; round += 1) {
     for (let i = 0; i < 90; i += 1) {
       const d = await off();
       if (Math.abs(d - 1) < 0.006) break;
@@ -174,6 +174,9 @@ for (const file of ['doc.md', 'page.html']) {
 
 test('the screenshot of a box over an image is of that image at its own size, whatever the page zoom; a Note at a point keeps its place when the text grows', { skip, timeout: 90000 }, async () => {
   const page = await open('doc.md');
+  // (The document remembers the zoom of the tests before.)
+  await page.click('.toolbar button[aria-label="More options"]');
+  if (await page.eval(`(() => { const b = document.querySelector('[data-action=reset-page-zoom]'); if (b.disabled) return false; b.click(); return true; })()`)) await sleep(300); else await page.key('Escape', 'Escape', 27);
   const w = await zoomNow(page);
   await page.eval(`document.querySelector('.md-doc img').scrollIntoView({ block: 'center' })`);
   await sleep(200);

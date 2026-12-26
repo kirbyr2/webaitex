@@ -2161,4 +2161,6 @@ export default {
   "Text size": "Размер текста",
   "{a}’s reply": "Ответ {a}",
   "This reply can no longer be found": "Этот ответ больше не найти",
+  "Send the Markdown source of the selection": "Отправить исходник Markdown выделения",
+  "Send the selected text as the preview shows it": "Отправить выделенный текст так, как показывает предпросмотр",
 };

@@ -1,8 +1,10 @@
-// The TeX source quotation of a PDF Note (shared/texquote.js), with its two
-// handles. The handles choose what is sent: drag one inward to send less;
-// pressing one (mouse, finger or keyboard focus) shows the source around the
-// quotation, and dragging into it sends more. Selecting text in the box stays
-// an ordinary selection for copying. Nothing here writes the file.
+// The source quotation of a Note (shared/texquote.js: a PDF's TeX, a Markdown
+// preview's Markdown) with its two handles; in its sidebar card, the quotation
+// of an agent reply (update39: ReplyQuote.jsx). The handles choose what is
+// sent: drag one inward to send less; pressing one (mouse, finger or keyboard
+// focus) shows the source around the quotation, and dragging into it sends
+// more. Selecting text in the box stays an ordinary selection for copying.
+// Nothing here writes the file.
 //
 // From pressing a handle to releasing it nothing already on screen moves: the
 // box lifts out as a layer over the Note (same left edge and width), placed so
@@ -14,11 +16,11 @@
 // changing its style. Editing the code is QuoteEditor.jsx's (the pencil).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
-import { updateNote } from '../actions.js';
-import { charStops, moveHandle, sentRange, SHOWN_CONTEXT } from '../../shared/texquote.js';
+import { charStops, moveHandle, SHOWN_CONTEXT } from '../../shared/texquote.js';
 import { isMac } from '../prefs.js';
 
 const HANDLE_TIP_DELAY = 500;
+const noPan = (e) => { if (e.cancelable) e.preventDefault(); };
 
 /** Offset of the start of line `n` lines from the one holding `off` (negative: before). */
 function lineStart(text, off, n) {
@@ -82,13 +84,16 @@ const LAYER_PROPS = ['position', 'left', 'right', 'top', 'height', 'max-height',
  * The quotation box. `words(text, base)` renders a piece of the sent text as
  * focusable word spans (the quotation's word focus and right-click); `base`
  * is that piece's offset within the box's textContent.
+ *   src: { text, qs, qe }: the text around, the quotation at first;
+ *   pieces: [[a, b], …], what is sent (one, or a reply's several); the
+ *     handles move the first one's start and the last one's end;
+ *   onRange([a, b]): from that start to that end.
  */
-export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, onTip, onPress }) {
-  const src = note.texSource;
+export function SourceQuote({ src, pieces, onRange, color, mobile, words, quoteRef, boxProps, class: cls = '', onTip, onPress }) {
   const text = src.text;
   const stops = useMemo(() => charStops(text), [text]); // any character, inside commands, formulas and markup too (update38 §12)
-  const range = sentRange(note);
-  const [a, b] = range;
+  const a = pieces[0][0];
+  const b = pieces[pieces.length - 1][1];
   const { qs, qe } = src;
   // Which handle is pressed ('start' | 'end' | null), and how much context shows while it is.
   const [pressed, setPressed] = useState(null);
@@ -185,11 +190,13 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
   }, [pressed, text, a, b]);
   useEffect(() => () => clearTimeout(tipTimer.current), []);
 
+  const writing = () => { const el = document.activeElement; return !!el && el.matches('.note-card.card .note-input') && el.closest('.note-card').contains(quoteRef.current); };
   const setRange = (next) => {
     if (next[0] === a && next[1] === b) return;
-    const initial = next[0] === qs && next[1] === qe;
-    updateNote(note.id, { texRange: initial ? null : next });
+    onRange(next);
   };
+  /** Within its own piece: at least one character of it stays. */
+  const moved = (which, to) => (which === 'start' ? [moveHandle(text, [a, pieces[0][1]], which, to, stops)[0], b] : [a, moveHandle(text, [pieces[pieces.length - 1][0], b], which, to, stops)[1]]);
 
   // A drag is followed on the window: a handle that moves into another row
   // block is a new element, which has no pointer capture.
@@ -197,11 +204,15 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
     if (e.button != null && e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.focus({ preventScroll: true });
+    // (Being written in, the question keeps the focus: its card stays as tall as it is.)
+    if (!writing()) e.currentTarget.focus({ preventScroll: true });
     const id = e.pointerId;
+    // (A finger drags the handle, never the page: also where touch-action isn't honoured, and once the
+    // handle has moved into another row block, when this element, the touch's target, is gone.)
+    e.currentTarget.addEventListener('touchmove', noPan, { passive: false });
     // The handle keeps its place under the pointer: pressed beside its bar or on its knob, it does not jump.
     const at = e.currentTarget.getBoundingClientRect();
-    drag.current = { which, range: [a, b], id, dx: e.clientX - at.left, dy: e.clientY - (at.top + at.height / 2) };
+    drag.current = { which, id, dx: e.clientX - at.left, dy: e.clientY - (at.top + at.height / 2) };
     setDragging(true);
     press(which);
     const move = (ev) => { if (ev.pointerId === id) moveRef.current(ev); };
@@ -238,9 +249,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
     const x = Math.min(r.right - 2, Math.max(r.left + 2, e.clientX - d.dx));
     const off = offsetAt(box, x, y);
     if (off == null) return;
-    const next = moveHandle(text, d.range, d.which, off, stops);
-    d.range = next;
-    setRange(next);
+    setRange(moved(d.which, off));
   };
   const moveRef = useRef(onHandleMove);
   moveRef.current = onHandleMove;
@@ -257,8 +266,9 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     e.stopPropagation();
+    const next = moved(which, { step: e.key === 'ArrowLeft' ? -1 : 1, word: isMac ? e.altKey : e.ctrlKey });
+    if (next[0] === a && next[1] === b) return; // (at the end of the text)
     keyMoved.current = which;
-    const next = moveHandle(text, [a, b], which, { step: e.key === 'ArrowLeft' ? -1 : 1, word: isMac ? e.altKey : e.ctrlKey }, stops);
     if (next[0] < win[0] || next[1] > win[1]) setExtent((x) => { const cur = x || initialExtent(); return [Math.min(cur[0], lineStart(text, next[0], 0)), Math.max(cur[1], lineEnd(text, next[1], 0))]; });
     setRange(next);
   };
@@ -275,7 +285,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
       role="slider" tabIndex={0} data-handle={which} data-src={which === 'start' ? a : b}
       aria-label={which === 'start' ? t('Start of what is sent') : t('End of what is sent')}
       aria-valuemin={0} aria-valuemax={text.length} aria-valuenow={which === 'start' ? a : b}
-      onPointerDown={onHandleDown(which)}
+      onPointerDown={onHandleDown(which)} onMouseDown={(e) => { if (writing()) e.preventDefault(); }}
       onPointerEnter={tipOn} onPointerLeave={tipOff}
       onFocus={(e) => { press(which); tipOn(e); }} onBlur={() => { tipOff(); if (!drag.current && !keyMoved.current) release(); }}
       onKeyDown={onHandleKey(which)} onClick={(e) => e.stopPropagation()}
@@ -288,7 +298,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
   // pressed they fall in three row blocks: before, the quotation's rows at the
   // press (F), after.
   const F = pressed && frozen ? frozen : [lo, hi];
-  const cuts = [...new Set([win[0], win[1], a, b, qs, qe, F[0], F[1]].filter((x) => x >= win[0] && x <= win[1]))].sort((p, q) => p - q);
+  const cuts = [...new Set([win[0], win[1], ...pieces.flat(), qs, qe, F[0], F[1]].filter((x) => x >= win[0] && x <= win[1]))].sort((p, q) => p - q);
   const blocks = { before: [], mid: [], after: [] };
   const markIn = (x) => (x < F[0] ? 'before' : x > F[1] ? 'after' : 'mid');
   let base = 0;
@@ -308,7 +318,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
     if (where === 'before' && y === F[0] && piece.endsWith('\n')) piece = piece.slice(0, -1);
     if (where === 'after' && x === F[1] && piece.startsWith('\n')) { piece = piece.slice(1); from += 1; }
     if (!piece) continue;
-    const sent = x >= a && y <= b;
+    const sent = pieces.some((p) => x >= p[0] && y <= p[1]);
     const original = x >= qs && y <= qe;
     const kind = sent ? 'sent' : original ? 'excluded' : 'context';
     blocks[where].push(<span key={`p-${x}`} class={`quote-part ${kind}`} data-src={from}>{sent ? words(piece, base) : piece}</span>);
@@ -319,7 +329,7 @@ export function SourceQuote({ note, color, mobile, words, quoteRef, boxProps, on
   const cutAfter = F[1] < win[1] && text[F[1]] !== '\n';
   return (
     <div class="source-quote-slot" ref={slotRef}>
-      <div class={`note-quote source-quote${pressed ? ' pressed' : ''}${dragging ? ' dragging' : ''}`} ref={quoteRef} data-source="yes" data-window={win.join(',')} {...boxProps}>
+      <div class={`note-quote source-quote ${cls}${pressed ? ' pressed' : ''}${dragging ? ' dragging' : ''}`} ref={quoteRef} data-source="yes" data-window={win.join(',')} {...boxProps}>
         {blocks.before.length > 0 && <div class={`quote-rows before${cutBefore ? ' cut' : ''}`}>{blocks.before}</div>}
         <div class="quote-rows mid">{blocks.mid}</div>
         {blocks.after.length > 0 && <div class={`quote-rows after${cutAfter ? ' cut' : ''}`}>{blocks.after}</div>}

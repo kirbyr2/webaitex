@@ -2162,4 +2162,6 @@ export default {
   "Text size": "Textgröße",
   "{a}’s reply": "Antwort von {a}",
   "This reply can no longer be found": "Diese Antwort ist nicht mehr zu finden",
+  "Send the Markdown source of the selection": "Den Markdown-Quelltext der Auswahl senden",
+  "Send the selected text as the preview shows it": "Den ausgewählten Text so senden, wie die Vorschau ihn zeigt",
 };

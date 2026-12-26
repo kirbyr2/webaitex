@@ -2162,4 +2162,6 @@ export default {
   "Text size": "文字大小",
   "{a}’s reply": "{a} 的回复",
   "This reply can no longer be found": "找不到这条回复",
+  "Send the Markdown source of the selection": "发送所选内容的 Markdown 源码",
+  "Send the selected text as the preview shows it": "按预览中的显示发送所选文字",
 };
