@@ -280,15 +280,18 @@ export class UndoHistory extends EventEmitter {
     this.trimClaims();
   }
 
+  /** The agents' tasks whose tools may have written one of these files then: those naming it, else those that may write anything. */
+  writers(files, at) {
+    const live = this.claims.filter((c) => c.from <= at + EARLY_MS && at <= c.to + GRACE_MS);
+    const named = live.filter((c) => c.files && files.some((f) => c.files.has(f)));
+    return [...new Map((named.length ? named : live.filter((c) => !c.files)).map((c) => [c.task.id, c.task])).values()];
+  }
+
   sourceOf(abs, at) {
     if (isOwnWrite(abs)) return { who: 'user', kind: 'file' };
-    const live = this.claims.filter((c) => c.from <= at + EARLY_MS && at <= c.to + GRACE_MS);
-    for (const group of [live.filter((c) => c.files && c.files.has(abs)), live.filter((c) => !c.files)]) {
-      const tasks = new Map(group.map((c) => [c.task.id, c.task]));
-      if (tasks.size > 1) return { who: 'unclear' };
-      if (tasks.size === 1) { const t = [...tasks.values()][0]; return { who: 'agent', task: t.id, agent: t.agent, session: t.session || null, title: t.title || '' }; }
-    }
-    return { who: 'outside' };
+    const [t, other] = this.writers([abs], at);
+    if (other) return { who: 'unclear' };
+    return t ? { who: 'agent', task: t.id, agent: t.agent, session: t.session || null, title: t.title || '' } : { who: 'outside' };
   }
 
   // -------------------------------------------------------------------------

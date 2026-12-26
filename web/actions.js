@@ -1240,7 +1240,8 @@ export async function openPath(rel, { line, view, anchor = null, page = null, ba
     try {
       const r = await api.post('/api/paper/open', { repo: s.repo.path, file: rel });
       applyPaperStatus(r.root, r.status);
-      if (r.review) updateIn('reviews', r.root, () => r.review);
+      // (one that became ready while the paper was closed here is still unseen: its comparison opens, update39)
+      if (r.review) updateIn('reviews', r.root, (cur) => ({ ...r.review, unseen: !!cur && cur.id === r.review.id && !!cur.unseen }));
       const st = getState();
       let tab = st.tabs.find((x) => x.type === 'paper' && x.root === r.root);
       if (tab) {

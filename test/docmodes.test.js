@@ -9,7 +9,8 @@ import { startWorkbench, paperSkip, sleep } from './fixtures/workbench.mjs';
 
 test('modes start from the settings in effect when a document opens; they stay while a page has it open and start again after the last one closes it', async () => {
   const settings = { autoBuild: true, reviewMode: 'direct' };
-  const m = new DocModes(() => settings, { graceMs: 30, awayMs: 90 });
+  const log = [];
+  const m = new DocModes(() => settings, { graceMs: 30, awayMs: 90, opened: (r) => log.push(`+${r}`), closed: (r, { reviewMode }) => log.push(`-${r} ${reviewMode}`) });
   m.open('a.tex');
   m.page('pc', ['a.tex', 'b.tex']);
   m.set('a.tex', { autoBuild: false });
@@ -50,6 +51,8 @@ test('modes start from the settings in effect when a document opens; they stay w
   assert.equal(m.isOpen('d.tex'), true);
   await sleep(60);
   assert.equal(m.isOpen('d.tex'), false);
+  // Each opening and the last closing once, with the modes it had (update39).
+  assert.deepEqual(log, ['+a.tex', '+b.tex', '-a.tex direct', '+e.tex', '-e.tex review', '-b.tex review', '+d.tex', '-d.tex direct']);
   assert.throws(() => m.set('a.tex', { autoBuild: 'no' }), /true or false/);
   assert.throws(() => m.set('a.tex', { reviewMode: 'maybe' }), /Invalid/);
   m.dispose();

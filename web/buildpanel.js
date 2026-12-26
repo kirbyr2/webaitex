@@ -1,7 +1,7 @@
 // The build panel of each paper (update38): at the bottom of its tab, with
 // the pages Diagnostics and Log. Here: which papers have it open, and what a
 // reported failure or a good build does to it. The server says when a failed
-// build is due (server/buildreport.js).
+// build is due, and only once for the same errors (server/buildreport.js).
 import { getState, setState, updateIn } from './store.js';
 import { t } from './i18n.js';
 import { toast, dismissToast, openPath } from './actions.js';
@@ -23,9 +23,10 @@ export function collapseBuildPanel(root) {
 
 const dropToasts = (root) => { for (const x of getState().toasts || []) if (x.buildRoot === root) dismissToast(x.id); };
 
-/** A failed build is due: the current document's panel opens, another's says so at the bottom right. */
+/** A failed build is due: the current document's panel opens, another one with a tab here says so at the bottom right; one without a tab is not this page's (update39). */
 export function buildFailed(root, status) {
   const s = getState();
+  if (!(s.tabs || []).some((x) => x.type === 'paper' && !x.guest && x.root === root)) return;
   const cur = (s.tabs || []).find((x) => x.id === s.activeTabId);
   dropToasts(root);
   if (cur && cur.type === 'paper' && cur.root === root) {
@@ -48,7 +49,8 @@ export function buildSucceeded(root) {
   if (p) updateIn('buildPanels', root, { dismissed: null, ...(p.by === 'auto' ? { open: false } : {}) });
 }
 
-/** A paper's tab closed: its panel closes with it. */
+/** A paper's tab closed: its panel closes with it, and what was said about it goes. */
 export function forgetBuildPanel(root) {
+  dropToasts(root);
   setState((s) => { const { [root]: gone, ...rest } = s.buildPanels || {}; return gone ? { buildPanels: rest } : null; });
 }

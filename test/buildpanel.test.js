@@ -17,17 +17,17 @@ const REPORT = 60;
 const bad = (...messages) => ({ ok: false, diagnostics: messages.map((message) => ({ severity: 'error', file: 'a.tex', message })) });
 /** A paper whose sources change and builds end when the test says so. */
 function fakePaper(root, autoBuild = true) {
-  const p = Object.assign(new EventEmitter(), { root, state: 'idle', pending: false, queued: false, rerun: false, lastResult: null, reported: null, settings: { autoBuild } });
+  const p = Object.assign(new EventEmitter(), { root, state: 'idle', pending: false, queued: false, rerun: false, lastResult: null, reported: null, settings: { autoBuild }, changed: [], changedSince: () => p.changed });
   p.change = (file) => { p.pending = true; p.emit('pending', { file }); };
   p.start = () => { p.pending = false; p.state = 'building'; p.emit('state'); };
   p.end = (res) => { p.state = 'idle'; p.lastResult = res; p.emit('built', res); p.emit('state'); };
   p.build = (res) => { p.start(); p.end(res); };
   return p;
 }
-function setup(roots = ['a.tex'], auto = true) {
+function setup(roots = ['a.tex'], auto = true, writers = () => []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-br-'));
   const seen = [];
-  const reports = new BuildReports((root) => seen.push(root), { reportMs: REPORT, settleMs: 5 });
+  const reports = new BuildReports((root, news) => { if (news) seen.push(root); }, { reportMs: REPORT, settleMs: 5, writers });
   const papers = Object.fromEntries(roots.map((r) => [r, fakePaper(r, auto)]));
   for (const p of Object.values(papers)) reports.watch(p);
   const file = (n) => path.join(dir, n);
@@ -68,7 +68,7 @@ test('an agent\'s failure waits for its whole turn: fixed in time, nothing; stil
   x.reports.taskEnded('t3');
   await sleep(20);
   assert.equal(x.seen.length, 1, 'its result is waited for');
-  x.a.end(bad('Missing $ inserted'));
+  x.a.end(bad('Missing } inserted'));
   assert.equal(x.seen.length, 2);
   // … and succeeds: the report before is cleared.
   x.reports.taskStarted('t4');
@@ -136,6 +136,80 @@ test('a person\'s failure: after the delay, canceled by further edits or a new b
   assert.equal(x.seen.length, 3);
   x.reports.taskEnded('t');
   await sleep(20);
+  assert.equal(x.seen.length, 4);
+  x.done();
+});
+
+test('the same errors are reported once, without line numbers, until a build succeeds or another error appears; the count still follows (update39)', async () => {
+  const x = setup();
+  const err = (message, line, context, file = 'a.tex') => ({ severity: 'error', file, line, message, context: `l.${line} ${context}` });
+  const fail = async (...diagnostics) => { await x.userWrites(x.a); x.a.build({ ok: false, diagnostics }); await sleep(REPORT * 2); return x.seen.length; };
+  const undef = 'Undefined control sequence.';
+  assert.equal(await fail(err(undef, 5, 'Some text \\foo')), 1);
+  assert.equal(await fail(err(undef, 7, 'Some more text \\foo')), 1, 'moved, and the text before it changed');
+  assert.equal(await fail(err(undef, 7, 'Some more text \\foo'), err(undef, 9, 'again \\foo')), 1, 'the same one twice');
+  assert.equal(x.a.reported.errors, 2, 'the badge counts them');
+  assert.equal(await fail(err(undef, 7, 'Some more text \\bar')), 2, 'another command');
+  assert.equal(await fail(err(undef, 7, '\\bar'), err('LaTeX Error: \\begin{a} on input line 3 ended by \\end{b}.', 9, '\\end{b}')), 3, 'one more error');
+  assert.equal(await fail(err(undef, 7, '\\bar'), err('LaTeX Error: \\begin{a} on input line 30 ended by \\end{b}.', 36, '\\end{b}')), 3);
+  assert.equal(await fail(err(undef, 7, '\\bar')), 3, 'one of them gone: no news');
+  assert.equal(x.a.reported.errors, 1);
+  assert.equal(await fail(err(undef, 7, '\\bar'), err('LaTeX Error: \\begin{a} on input line 3 ended by \\end{b}.', 9, '\\end{b}')), 4, 'and back');
+  assert.equal(await fail(err(undef, 7, '\\bar', 'part.tex')), 5, 'in another file');
+  x.a.build({ ok: true, diagnostics: [] });
+  assert.equal(await fail(err(undef, 7, '\\bar', 'part.tex')), 6, 'fixed and broken again');
+  // An agent's turn that ends with the error reported already says nothing.
+  x.reports.taskStarted('t');
+  x.agentWrites(x.a);
+  x.a.build({ ok: false, diagnostics: [err(undef, 12, '\\bar', 'part.tex')] });
+  x.reports.taskEnded('t');
+  await sleep(REPORT);
+  assert.equal(x.seen.length, 6);
+  // Closed and opened again: afresh.
+  x.reports.forget('a.tex');
+  assert.equal(await fail(err('Lost.', 1, 'x')), 6, 'closed: nothing is reported');
+  x.reports.watch(x.a);
+  assert.equal(await fail(err(undef, 12, '\\bar', 'part.tex')), 7);
+  x.done();
+});
+
+test('a file outside the repository: another program wrote it, so 3 s after the failure; a task that may have written it, or is changing this paper, holds it to its end (update39)', async () => {
+  let writers = [];
+  const x = setup(['a.tex', 'b.tex'], true, (files) => (files.includes('/notes/n.tex') ? writers : []));
+  const b = x.papers['b.tex'];
+  const outside = (p) => { p.pending = true; p.emit('pending', { file: '/notes/n.tex', outside: ['/notes/n.tex', '/repo/n.tex'] }); };
+  x.reports.taskStarted('t');
+  x.agentWrites(b, 'b.tex'); // at work on B
+  b.build({ ok: true, diagnostics: [] });
+  outside(x.a);
+  x.a.build(bad('Oops'));
+  await sleep(REPORT / 2);
+  assert.deepEqual(x.seen, []);
+  await sleep(REPORT * 2);
+  assert.deepEqual(x.seen, ['a.tex'], 'the task does not touch A');
+  outside(b);
+  b.build(bad('Oops'));
+  await sleep(REPORT * 3);
+  assert.deepEqual(x.seen, ['a.tex'], 'it is changing B, though B was fine a moment ago');
+  writers = ['t'];
+  x.a.build({ ok: true, diagnostics: [] });
+  outside(x.a);
+  x.a.build(bad('By the task'));
+  await sleep(REPORT * 3);
+  assert.deepEqual(x.seen, ['a.tex'], 'its tool wrote the file');
+  x.reports.taskEnded('t');
+  await sleep(30);
+  assert.deepEqual(x.seen, ['a.tex', 'a.tex', 'b.tex']);
+  // Opened during a task that has changed it already: maybe that task's failure.
+  x.reports.taskStarted('u');
+  x.reports.forget('b.tex');
+  b.changed = ['/repo/b.tex'];
+  x.reports.watch(b);
+  b.build(bad('Half done'));
+  await sleep(REPORT * 3);
+  assert.equal(x.seen.length, 3);
+  x.reports.taskEnded('u');
+  await sleep(30);
   assert.equal(x.seen.length, 4);
   x.done();
 });

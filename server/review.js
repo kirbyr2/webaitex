@@ -170,18 +170,28 @@ export class ReviewManager extends EventEmitter {
   persist(round) {
     const dir = temDir(this.repo, round.paper);
     fs.mkdirSync(dir, { recursive: true });
-    const { snapshot, ...rest } = round;
+    const { snapshot, closedModes, ...rest } = round;
     fs.writeFileSync(path.join(dir, 'round.json'), JSON.stringify(rest));
   }
 
   publicRound(round) {
     if (!round) return null;
-    const { snapshot, ...rest } = round;
+    const { snapshot, closedModes, ...rest } = round;
     // Changes whose step was undone are out of the list until it is redone.
     return { ...rest, items: (round.items || []).filter((i) => !i.undone) };
   }
 
   get(paperRoot) { return this.publicRound(this.rounds.get(paperRoot)); }
+
+  /** Whether a paper's changes wait for the build that shows them. */
+  awaitsBuild(paperRoot) { const r = this.rounds.get(paperRoot); return !!r && r.status === 'awaiting-build'; }
+
+  /** A paper was closed on every device: what a turn is changing in it, or has changed, is still reviewed and built by the modes it had. */
+  paperClosed(paperRoot, modes) {
+    for (const r of [this.rounds.get(paperRoot), ...(this.pendingRound ? this.pendingRound.values() : [])]) if (r && r.paper === paperRoot && (r.status === 'running' || r.status === 'awaiting-build')) r.closedModes = modes;
+  }
+  reviewModeOf(round, p) { return round.closedModes && round.closedModes.reviewMode === 'review' ? 'review' : p.settings.reviewMode; }
+  autoBuilds(round, p) { return round.closedModes && !p.opened ? round.closedModes.autoBuild : p.settings.autoBuild; }
 
   /** Every paper's latest round, by paper root. */
   all() { return Object.fromEntries([...this.rounds].map(([paper, r]) => [paper, this.publicRound(r)])); }
@@ -212,7 +222,7 @@ export class ReviewManager extends EventEmitter {
     const current = opts.record === false ? null : await this.snapshot(papers);
     const files = rounds.map((r, i) => new Set([...r.deps, ...papers[i].deps])); // what each read, before and after
     const reads = (i, f) => files[i].has(f);
-    const order = rounds.map((r, i) => i).sort((a, b) => (rounds[b].target - rounds[a].target) || ((papers[b].settings.reviewMode === 'review') - (papers[a].settings.reviewMode === 'review')));
+    const order = rounds.map((r, i) => i).sort((a, b) => (rounds[b].target - rounds[a].target) || ((this.reviewModeOf(rounds[b], papers[b]) === 'review') - (this.reviewModeOf(rounds[a], papers[a]) === 'review')));
     const ownerOf = (f) => order.find((i) => reads(i, f)) ?? rounds.findIndex((r) => r.target);
     for (const [i, r] of rounds.entries()) await this.endRound(r.id, { ...opts, current, mine: (f) => ownerOf(f) === i });
   }
@@ -302,7 +312,7 @@ export class ReviewManager extends EventEmitter {
     round.status = 'awaiting-build';
     round.finishedAt = Date.now();
     // The mode in effect now, for all of the turn's edits; a later switch is for later ones.
-    round.reviewMode = p.settings.reviewMode;
+    round.reviewMode = this.reviewModeOf(round, p);
     delete round.snapshot;
     delete round.deps;
     this.rounds.set(round.paper, round);
@@ -329,7 +339,7 @@ export class ReviewManager extends EventEmitter {
       if (this.rounds.get(round.paper) !== round || round.status !== 'awaiting-build') { p.off('built', onBuilt); return; }
       if (!fresh(res)) {
         // A newer source change is waiting for its build.
-        if (res && res.ok && p.settings.autoBuild && p.state !== 'building') p.scheduleBuild(100);
+        if (res && res.ok && this.autoBuilds(round, p) && p.state !== 'building') p.scheduleBuild(100);
         return;
       }
       p.off('built', onBuilt);
@@ -338,7 +348,7 @@ export class ReviewManager extends EventEmitter {
     p.on('built', onBuilt);
     if (p.state === 'building') return; // the running build will report
     if (fresh(p.lastResult)) { p.off('built', onBuilt); await this.captureAfter(round, p); return; }
-    if (p.settings.autoBuild) p.build();
+    if (this.autoBuilds(round, p)) p.build();
     // Manual builds: the PDF shows "Build pending" until the user builds.
   }
 

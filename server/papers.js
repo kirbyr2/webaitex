@@ -1,6 +1,6 @@
 // Papers: root detection, latexmk builds, diagnostics, dependency watching
 // and SyncTeX navigation.
-import { failureId } from './buildreport.js';
+import { failureOf } from './buildreport.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -385,6 +385,7 @@ export class Paper extends EventEmitter {
     this.repo = repo;
     this.settings = settings;
     this.root = root;
+    this.opened = false; // open on some page: only then its sources are watched and it builds by itself (update39)
     this.mainAbs = repoPath(repo, root);
     this.mainDir = path.dirname(this.mainAbs);
     this.jobname = path.basename(root, path.extname(root));
@@ -396,7 +397,10 @@ export class Paper extends EventEmitter {
     this.lastResult = null; // { ok, startedAt, finishedAt, log, diagnostics }
     this.deps = new Set();
     this.depsKnown = false; // from a good build: complete, even if it is only the main file
-    this.externalWatches = new Map();
+    this.externalWatches = new Map(); // a file outside the repository (or a link's target) -> its listener
+    this.startedAt = null; // when the last build here began
+    this.seen = null; // while it is closed: its sources' times when it was last watched
+    this.targets = new Map(); // dependency -> the file it leads to, also while that one is away
     this.proc = null;
     this.waiters = [];
     this.buildCount = 0;
@@ -519,21 +523,57 @@ export class Paper extends EventEmitter {
     try {
       const log = await fsp.readFile(path.join(this.auxDir, `${this.jobname}.log`), 'utf8');
       this.lastResult = { ok: fs.existsSync(this.pdfPath), log: '', diagnostics: parseLog(log, this.mainDir, this.repo), finishedAt: null };
-      const errors = this.lastResult.diagnostics.filter((d) => d.severity === 'error').length;
-      if (errors) this.reported = { errors, id: failureId(this.lastResult.diagnostics) };
+      this.showLast();
     } catch { /* none */ }
     this.indexSynctex();
     // Detect stale output.
     const v = this.pdfVersion();
     const builtWith = this.readEnvRecord()[this.root];
     if (v && builtWith && builtWith !== this.envKey()) { this.pending = true; this.forceNext = true; }
-    if (!v) this.pending = true;
-    else {
-      const pdfM = fs.statSync(this.pdfPath).mtimeMs;
-      for (const d of this.deps) {
-        try { if (fs.statSync(d).mtimeMs > pdfM + 1000) { this.pending = true; break; } } catch { /* gone */ }
-      }
-    }
+    if (!v || this.changedSince(fs.statSync(this.pdfPath).mtimeMs + 1000).length) this.pending = true;
+    if (!this.opened) this.seen = this.times();
+  }
+
+  /** The errors of the last build are those the pages show; they are not news. */
+  showLast() {
+    const { diagnostics } = this.lastResult || {};
+    this.reported = diagnostics && diagnostics.some((d) => d.severity === 'error') ? failureOf(diagnostics) : null;
+  }
+
+  /** Its sources' modification times (null: gone). */
+  times() { return new Map([...this.deps].map((d) => [d, fs.statSync(d, { throwIfNoEntry: false })?.mtimeMs ?? null])); }
+
+  changedSince(ms) { return [...this.times()].filter(([, at]) => at > ms).map(([d]) => d); }
+
+  /**
+   * Closed on every device (update39): nothing is watched or built any more.
+   * A build that runs goes on to its end; one that waits stays only when
+   * `needed` (a review of an agent's changes waits for it).
+   */
+  close(needed) {
+    this.opened = false;
+    // (a file outside the repository is polled: its last change may not have been heard yet)
+    if (this.startedAt && [...this.externalWatches.keys()].some((f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs > this.startedAt)) this.pending = true;
+    this.seen = this.times();
+    this.watchExternal();
+    if (needed) return;
+    clearTimeout(this.timer);
+    this.queued = false;
+    this.rerun = false;
+  }
+
+  /** Opened again: watched, with what changed meanwhile to be built; after the build that runs, if one does. */
+  open() {
+    this.opened = true;
+    this.watchExternal();
+    const now = this.times();
+    if (this.seen && [...this.seen].some(([d, at]) => now.has(d) && now.get(d) !== at)) this.pending = true;
+    this.seen = null;
+    const building = this.state === 'building';
+    if (!building) this.showLast();
+    // (one not built since the server started is built when a page asks for it, or when it changes)
+    if (this.startedAt && this.pending && this.settings.autoBuild) { if (building) this.queued = true; else this.scheduleBuild(50); }
+    this.emit('state');
   }
 
   outputDirs() {
@@ -562,35 +602,42 @@ export class Paper extends EventEmitter {
     return SOURCE_EXTS.includes(path.extname(abs).toLowerCase()) && path.extname(abs) !== '.pdf';
   }
 
+  /** The files its links lead to, outside the repository too: polled while it is open. Another open paper may watch the same file, so each removes only its own listener. */
   watchExternal() {
     const want = new Set();
+    const outside = new Set();
     let realRepo = this.repo;
     try { realRepo = fs.realpathSync(this.repo); } catch { /* keep */ }
-    for (const d of this.deps) {
-      let real = d;
-      try { real = fs.realpathSync(d); } catch { continue; }
-      if (!real.startsWith(realRepo + path.sep) || real !== d) want.add(real);
+    for (const d of this.opened ? this.deps : []) {
+      let real = this.targets.get(d);
+      try { real = fs.realpathSync(d); this.targets.set(d, real); } catch { /* away for now (being replaced, or a disk not there): still watched */ }
+      if (!real) continue;
+      if (!real.startsWith(realRepo + path.sep)) { want.add(real); outside.add(real); } else if (real !== d) want.add(real);
     }
-    for (const [p] of this.externalWatches) {
-      if (!want.has(p)) { fs.unwatchFile(p); this.externalWatches.delete(p); }
+    for (const [p, fn] of this.externalWatches) {
+      if (!want.has(p)) { fs.unwatchFile(p, fn); this.externalWatches.delete(p); }
     }
     for (const p of want) {
       if (this.externalWatches.has(p)) continue;
-      const fn = (cur, prev) => { if (cur.mtimeMs !== prev.mtimeMs) this.sourceChanged(p); };
+      const names = () => [p, ...[...this.targets].filter(([, real]) => real === p).map(([d]) => d)];
+      const fn = (cur, prev) => { if (cur.mtimeMs !== prev.mtimeMs) this.sourceChanged(p, { outside: outside.has(p) ? names() : null }); };
       fs.watchFile(p, { interval: 1500, persistent: false }, fn);
       this.externalWatches.set(p, fn);
     }
   }
 
-  sourceChanged(abs) {
+  /** outside: for a file outside the repository, its name there and the links to it. */
+  sourceChanged(abs, { outside = null } = {}) {
     this.pending = true;
-    this.emit('pending', { file: abs });
+    if (!this.opened) return; // built once it is opened again
+    this.emit('pending', { file: abs, outside });
     if (this.settings.autoBuild && !this.held) this.scheduleBuild();
     else this.emit('state');
   }
 
   /** Automatic builds were switched on or off: build what waits, or stop waiting to. */
   autoBuildChanged() {
+    if (!this.opened) return;
     if (!this.settings.autoBuild) clearTimeout(this.timer);
     else if (this.pending && !this.held && this.state !== 'building') this.scheduleBuild(100);
   }
@@ -611,7 +658,7 @@ export class Paper extends EventEmitter {
   release() {
     if (!this.held) return;
     this.held = false;
-    if (this.state !== 'building' && (this.rerun || (this.pending && this.settings.autoBuild))) {
+    if (this.state !== 'building' && (this.rerun || (this.opened && this.pending && this.settings.autoBuild))) {
       this.rerun = false;
       this.scheduleBuild(100);
     }
@@ -668,6 +715,7 @@ export class Paper extends EventEmitter {
     this.queued = false;
     this.aborted = false;
     const startedAt = Date.now();
+    this.startedAt = startedAt;
     const pendingAtStart = this.pending;
     const forced = !!this.forceNext;
     this.pending = false;
@@ -725,7 +773,8 @@ export class Paper extends EventEmitter {
     if (ok) this.writeEnvRecord();
     this.buildCount += 1;
     const deps = await readDeps(this.mainDir, this.auxDir, this.jobname);
-    if (deps.length) { this.deps = new Set(deps); this.deps.add(this.mainAbs); }
+    // (a failed build may have stopped before reading them all: those known before stay)
+    if (deps.length) this.deps = new Set([this.mainAbs, ...deps, ...(ok ? [] : this.deps)]);
     this.depsKnown = ok && deps.length > 0;
     this.watchExternal();
     if (!ok && !pdfOk && pendingAtStart) this.pending = this.pending || false;
@@ -745,7 +794,7 @@ export class Paper extends EventEmitter {
 
   dispose() {
     clearTimeout(this.timer);
-    for (const [p] of this.externalWatches) fs.unwatchFile(p);
+    for (const [p, fn] of this.externalWatches) fs.unwatchFile(p, fn);
     this.externalWatches.clear();
     if (this.proc) killBuild(this.proc);
   }

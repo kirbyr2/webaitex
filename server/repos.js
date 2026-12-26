@@ -25,6 +25,9 @@ const globalRepoSettings = () => {
   return Object.fromEntries(REPO_SETTING_KEYS.map((k) => [k, k === 'activityIcons' ? visibleActivities(cfg.activityIcons) : cfg[k]]));
 };
 
+/** Whether a file or link is there (a link also while its target is away). */
+const present = (abs) => { try { return !!fs.lstatSync(abs); } catch { return false; } };
+
 const contexts = new Map();
 
 export class RepoContext extends EventEmitter {
@@ -41,12 +44,13 @@ export class RepoContext extends EventEmitter {
     // else follows the global settings, read each time (ctx.settings).
     this.own = cleanRepoSettings(readStateFile(this.settingsFile, { localDir }) || {});
     // Each open document's build and review mode; the settings are their defaults.
-    this.modes = new DocModes(() => this.settings);
-    // Failed builds are reported when they are due (buildreport.js), to every page.
-    this.reports = new BuildReports((root) => {
+    // Only an open document is watched, built by itself and reported on (update39).
+    this.modes = new DocModes(() => this.settings, { opened: (root) => this.paperOpened(root), closed: (root, modes) => this.paperClosed(root, modes) });
+    // Failed builds are reported when they are due (buildreport.js), to every page; the same errors again only change the count.
+    this.reports = new BuildReports((root, news) => {
       const p = this.papers.get(root);
-      if (p) this.emit('broadcast', { type: 'build-report', root, status: p.status() });
-    });
+      if (p) this.emit('broadcast', { type: news ? 'build-report' : 'paper', root, status: p.status() });
+    }, { writers: (files) => this.undo.writers(files, Date.now()).map((t) => t.id) });
     // What every paper reads: always the values in effect now.
     const ctx = this;
     this.liveSettings = {
@@ -87,7 +91,7 @@ export class RepoContext extends EventEmitter {
       for (const [root, p] of this.papers) {
         // A paper whose main file was deleted (or its folder removed) is
         // forgotten rather than rebuilt; opening it again starts afresh.
-        if (!fs.existsSync(p.mainAbs)) {
+        if (!present(p.mainAbs)) {
           p.dispose();
           this.papers.delete(root);
           this.reports.forget(root);
@@ -166,9 +170,10 @@ export class RepoContext extends EventEmitter {
       get texmfHome() { return liveSettings.texmfHome; },
       get bibInputs() { return liveSettings.bibInputs; },
     });
+    p.opened = modes.isOpen(root);
     if (this.agentBuilds.size) p.hold();
     this.papers.set(root, p);
-    this.reports.watch(p); // (before the listeners below: they send its status)
+    if (p.opened) this.reports.watch(p);
     const init = p.init().catch(() => {});
     this.paperInits.set(root, init);
     p.on('state', () => this.emit('broadcast', { type: 'paper', root, status: p.status() }));
@@ -178,6 +183,22 @@ export class RepoContext extends EventEmitter {
     p.on('output', (chunk) => this.emit('broadcast', { type: 'build-output', root, chunk }));
     await init;
     return p;
+  }
+
+  /** Open on a page again after being closed on every device: afresh, with what changed meanwhile built. */
+  paperOpened(root) {
+    const p = this.papers.get(root);
+    if (!p || p.opened) return;
+    this.reports.watch(p);
+    p.open();
+  }
+
+  /** Closed on every device: not watched, built or reported on any more; the build a review waits for still comes. */
+  paperClosed(root, modes) {
+    this.review.paperClosed(root, modes);
+    this.reports.forget(root);
+    const p = this.papers.get(root);
+    if (p) p.close(this.review.awaitsBuild(root));
   }
 
   /**

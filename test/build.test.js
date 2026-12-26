@@ -93,6 +93,7 @@ test('which commands are an agent\'s own build', () => {
 test('Claude\'s Bash build holds builds: changes wait, one build follows the tool result; the turn\'s end also ends it', { skip, timeout: 120_000 }, async () => {
   const repo = makeRepo({ 'main.tex': DOC, 'ch/one.tex': 'Chapter\n' });
   const ctx = context(repo);
+  ctx.modes.page('a page', ['main.tex']); // (only an open paper builds by itself)
   const p = await ctx.getPaper('main.tex');
   await p.build();
   const s = new ClaudeSession({ repo, settings: {} });

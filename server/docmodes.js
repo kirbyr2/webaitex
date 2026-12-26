@@ -2,7 +2,9 @@
 // mode belong to the document while a page has it open. Kept here in memory,
 // so every device shows the same; the settings in effect give the first
 // values, when a document opens. Closed in its last page, or after a server
-// restart, a document starts from the settings again.
+// restart, a document starts from the settings again. The same moment decides
+// what the server watches and builds (update39): opened(root) and
+// closed(root, its modes then) say it.
 import { HttpError } from './files.js';
 
 /** A page that went away without closing its documents (a reload) has this long to come back. */
@@ -12,8 +14,10 @@ export const AWAY_MS = 12 * 3600_000;
 
 export class DocModes {
   /** defaults(): the { autoBuild, reviewMode } in effect now. */
-  constructor(defaults, { graceMs = RELOAD_GRACE_MS, awayMs = AWAY_MS } = {}) {
+  constructor(defaults, { graceMs = RELOAD_GRACE_MS, awayMs = AWAY_MS, opened = () => {}, closed = () => {} } = {}) {
     this.defaults = defaults;
+    this.opened = opened;
+    this.closed = closed;
     this.graceMs = graceMs;
     this.awayMs = awayMs;
     this.docs = new Map(); // root -> { autoBuild, reviewMode }
@@ -36,6 +40,7 @@ export class DocModes {
     if (this.docs.has(root)) return;
     this.docs.set(root, this.of(root));
     if (!this.held(root)) this.fresh.set(root, this.later(() => { this.fresh.delete(root); this.drop(root); }, this.graceMs));
+    this.opened(root);
   }
 
   set(root, patch) {
@@ -82,7 +87,12 @@ export class DocModes {
 
   held(root) { return [...this.pages.values()].some((p) => p.roots.has(root)); }
 
-  drop(root) { if (!this.held(root) && !this.fresh.has(root)) this.docs.delete(root); }
+  drop(root) {
+    if (!this.docs.has(root) || this.held(root) || this.fresh.has(root)) return;
+    const modes = this.of(root);
+    this.docs.delete(root);
+    this.closed(root, modes);
+  }
 
   later(fn, ms) { const t = setTimeout(fn, ms); if (t.unref) t.unref(); return t; }
 
