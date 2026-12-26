@@ -16,7 +16,7 @@ Den Server kann auch ein Coding-Agent installieren: Der Prompt steht am Anfang v
 
 | **Desktop-App (optional)** | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.3/WebAiTeX-0.5.3-linux-aarch64.tar.gz) |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-linux-aarch64.tar.gz) |
 
 Welche Datei: auf einem Mac zeigt **Apple-Menü → Über diesen Mac** den Chip (*Apple M…* ist Apple Silicon); unter Windows zeigt **Einstellungen → System → Info → Systemtyp** *x64-basierter Prozessor* oder *ARM-basierter Prozessor*; unter Linux gibt `uname -m` `x86_64` oder `aarch64` aus.
 <!-- /install-table -->
