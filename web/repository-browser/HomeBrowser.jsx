@@ -12,10 +12,10 @@ import { openTrash } from '../trash.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
 import { openShareDialog } from '../components/ShareDialog.jsx';
 import {
-  crumbs, fmtSize, fmtTime, previewable, useSortRule, sortEntries, sortLabel, openSortMenu, isArchive, useDirectory, useDirScroll, recentOf, openGesture, copyDirectLink, directLink,
+  crumbs, fmtSize, fmtTime, previewable, useSortRule, sortEntries, sortLabel, openSortMenu, isArchive, useDirectory, useDirScroll, recentOf, openGesture, copyDirectLink,
   downloadPaths, repoRootOf, deletePaths, undoLast, refreshBrowser, recordRename, recordBlocked,
 } from './core.js';
-import { rootCheck, rootState, linkItems, linkable, linksFor, outsideTip, sharingAvailable } from '../links.js';
+import { rootCheck, rootState, linkItems, linkable, linksFor, openInNewWindow, outsideTip, sharingAvailable } from '../links.js';
 import { UploadPanel, MoveDialog, extractArchive, openUpload } from './transfer.jsx';
 import { hasFiles, filesOver, filesGone } from '../filedrag.js';
 import { FilePreview } from './preview.jsx';
@@ -198,7 +198,7 @@ export function HomeBrowser({ workspace = null }) {
     const items = [];
     if (e.isRepo) {
       items.push({ label: t('Open'), onClick: () => openGesture(e.path).onClick({ button: 0, stopPropagation() {}, preventDefault() {} }) });
-      items.push({ label: t('Open in new window'), onClick: () => window.open(directLink(e.path), '_blank', 'noopener') });
+      items.push({ label: t('Open in new window'), onClick: () => openInNewWindow(e.path) });
       items.push({ sep: true });
       items.push(...linkItems(e.path, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: e.path }) } }));
       items.push({ sep: true });

@@ -396,7 +396,7 @@ test('on a phone: a tap goes to the other conversation, Back returns to the prev
   await page.click('[data-action=close-drawer]');
   await page.waitFor(`!document.querySelector('.m-drawer')`);
   await sleep(500);
-  assert.equal(await page.eval(`history.state && history.state.webaitexOver || 0`), 0);
+  assert.equal(await page.eval(`history.state.webaitex.over`), 0);
   assert.deepEqual(page.errors, []);
 });
 

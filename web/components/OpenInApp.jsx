@@ -5,19 +5,21 @@
 // on the sign-in screen, where the desktop app may already be signed in. The
 // link's target stays in the address bar through a browser sign-in.
 //
-// Never on phones and tablets, inside the desktop app, or on navigation
-// within the web app (only once per opened link). "Always open in the app"
+// Never on phones and tablets, inside the desktop app, or for anything but a
+// link opened from outside (update39): not after a reload, on Back, in a
+// window this app opened, or while moving between files. "Always open in the app"
 // hands later direct links to the app at once; the tab then says so and
 // offers to stay in the browser.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { desktop } from '../desktop.js';
-import { parseDirectLink, writeWebaitexLink } from '../../shared/links.js';
-import { openFromUrl } from '../actions.js';
+import { parseDirectLink, writeAddress, writeWebaitexLink } from '../../shared/links.js';
+import { followPageAddress } from '../address.js';
+import { openedByUs } from '../links.js';
+import { savedPlace } from '../places.js';
 
 const PREF = 'webaitex-open-in-app'; // 'always' | 'never' | absent
-const SEEN = 'webaitex-open-in-app-seen'; // per tab: the links already offered
 const INSTALL_GUIDE = 'https://github.com/kirbyr2/webaitex/blob/main/README.md#desktop-apps';
 const DISMISS_MS = 10000;
 const NO_RESPONSE_MS = 2500;
@@ -39,16 +41,15 @@ function handheld() {
  */
 export function appLinkForPage(href = location.href) {
   const u = new URL(href);
-  if (!u.searchParams.get('repo')) return null;
-  let text = href;
-  if (u.searchParams.has('notify')) {
-    const v = new URL(u.origin);
-    v.searchParams.set('repo', u.searchParams.get('repo'));
-    text = v.toString();
-  }
-  const p = parseDirectLink(text);
-  if (!p.ok) return null;
-  return writeWebaitexLink({ server: p.server, repo: p.repo, file: p.file, rel: p.repo }, null);
+  const notice = u.searchParams.has('notify') ? u.searchParams.get('repo') : null;
+  const p = parseDirectLink(notice ? `${u.origin}/${writeAddress({ repo: notice })}` : href);
+  return p.ok ? writeWebaitexLink({ server: p.server, repo: p.repo, file: p.file, rel: p.repo }, null) : null;
+}
+
+/** Opened from outside: a link clicked elsewhere, or an address typed in a new tab. */
+function fromOutside() {
+  const [nav] = performance.getEntriesByType('navigation');
+  return !openedByUs() && !savedPlace() && (!nav || nav.type === 'navigate');
 }
 
 /** Launch the app's link, and report whether the page lost focus (the app, or the browser's own prompt, took over). */
@@ -78,14 +79,10 @@ let decided = null;
 function decide() {
   if (decided) return decided;
   decided = { kind: null };
-  if (desktop || handheld() || pref() === 'never') return decided;
+  if (desktop || handheld() || !fromOutside() || pref() === 'never') return decided;
   let link = null;
   try { link = appLinkForPage(); } catch { link = null; }
   if (!link) return decided;
-  let seen = [];
-  try { seen = JSON.parse(sessionStorage.getItem(SEEN) || '[]'); } catch { seen = []; }
-  if (seen.includes(location.href)) return decided;
-  try { sessionStorage.setItem(SEEN, JSON.stringify([...seen, location.href].slice(-20))); } catch { /* private window */ }
   decided = { kind: pref() === 'always' ? 'handoff' : 'prompt', link };
   // Always open in the app: the browser does not open the target unless the user stays.
   if (decided.kind === 'handoff') setState({ handoff: { link } });
@@ -120,7 +117,7 @@ export function OpenInAppPrompt() {
     launch(d.link).then((left) => { if (!left) setPhase('handoff-silent'); });
   }, []);
 
-  const stay = () => { setState({ handoff: null }); setPhase(null); if (getState().auth && getState().auth.authenticated) openFromUrl(); };
+  const stay = () => { setState({ handoff: null }); setPhase(null); if (getState().auth && getState().auth.authenticated) followPageAddress(); };
   if (!phase) return null;
   if (phase === 'handoff' || phase === 'handoff-silent') {
     if (!handoff) return null;

@@ -12,6 +12,8 @@ import { stepDraftTab, newDraftTab, reopenDraftTab, canReopenDraft } from './dra
 import { hasReturn, swapReturn } from './returnpos.js';
 import { printability } from './printdoc.js';
 import { printTab } from './print.js';
+import { goBack, goForward } from './places.js';
+import { desktop } from './desktop.js';
 
 const runners = new Map();
 /** A component's action: registerKeyAction('toggleSidebar', fn) → unregister. */
@@ -22,6 +24,8 @@ export function registerKeyAction(id, run) {
 
 const VIEW_TYPES = new Set(['paper', 'markdown', 'html']);
 const AGENT_PANELS = new Set(AGENT_IDS);
+runners.set('goBack', goBack);
+runners.set('goForward', goForward);
 runners.set('prevTab', () => stepDocumentTab(-1));
 runners.set('nextTab', () => stepDocumentTab(1));
 runners.set('prevPromptTab', () => stepDraftTab(-1));
@@ -45,6 +49,9 @@ export function runKeyAction(id) {
   return true;
 }
 
+/** Back and Forward are a browser's own; in the desktop app they end at the first and the last place shown in the window. */
+const canGo = (which) => !desktop || !window.navigation || !!window.navigation[which];
+
 /**
  * Which actions apply now: nothing before sign-in or without a repository
  * (Open Settings and the sidebar excepted); view items only in a TeX,
@@ -59,6 +66,8 @@ export function availableActions(s = getState()) {
   const docTab = !!tab && VIEW_TYPES.has(tab.type);
   const agentPanel = AGENT_PANELS.has(s.activity);
   return {
+    goBack: signedIn && canGo('canGoBack'),
+    goForward: signedIn && canGo('canGoForward'),
     openSettings: signedIn,
     toggleSidebar: signedIn,
     viewSource: signedIn && docTab,

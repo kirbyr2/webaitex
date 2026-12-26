@@ -1,6 +1,6 @@
 // Conversations left by tapping a link to a reply in another one, on a phone
 // (update39): the browser's Back returns to each, at the place it was read at
-// (one history entry per step, back.js). Closing the chat forgets them.
+// (one history entry per step, places.js). Closing the chat forgets them.
 import { getState, setState } from '../store.js';
 import { selectConversation, loadAround } from '../actions.js';
 import { chatList, chatLoaded, frames, placedMessage, readChatPlace, settleChat } from '../chatplace.js';

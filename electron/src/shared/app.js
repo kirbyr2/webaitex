@@ -45,7 +45,7 @@ const { appDialog, copiedDialog, AGENT_PROMPT } = require('./compat');
 const { machineArch } = require('./releasefiles');
 const { ensureLauncher, launcherIcon } = require('./linuxlauncher');
 const { createNotice } = require('./notice');
-const { createRegistry, chooseForActivate, offsetFrom } = require('./windows');
+const { createRegistry, chooseForActivate, offsetFrom, forgetAppPages } = require('./windows');
 const { parseLink, writeDirectLink } = require('./links');
 const { routeLink } = require('./linkroute');
 const { openPdf } = require('./printpdf');
@@ -443,6 +443,9 @@ function createApp() {
       const main = e && typeof e.isMainFrame === 'boolean' ? e.isMainFrame : isMainFrame;
       const same = e && typeof e.isSameDocument === 'boolean' ? e.isSameDocument : isSameDocument;
       if (main && !same) { projects.pageReset(id); reports.delete(id); }
+    });
+    win.webContents.on('did-navigate', () => {
+      if (isServerUrl(entry, win.webContents.getURL())) forgetAppPages(win.webContents.navigationHistory, isServersPage);
     });
     // Each page of the server asks for its version again (a restarted or upgraded server).
     win.webContents.on('did-finish-load', () => {
@@ -1121,7 +1124,7 @@ function createApp() {
       dialog.showMessageBox(parent || undefined, { type: 'warning', title: t('linkInvalidTitle'), message: t('linkInvalidTitle'), detail: `${linkReason(p.reason)}\n\n${String(text).slice(0, 300)}`, buttons: [t('ok')] }).catch(() => {});
       return { ok: false, reason: p.reason };
     }
-    const target = { server: p.server, repo: p.repo, file: p.file };
+    const target = { server: p.server, repo: p.repo, file: p.file, place: p.place || null };
     const r = routeLink({ target, servers: servers.list(), windows: liveEntries().map((e) => ({ id: e.id, serverId: e.serverId, lastUsed: e.lastUsed })) });
     if (r.action === 'window') { projects.openTarget(r.serverId, target, { entry: registry.get(r.id) }); return { ok: true }; }
     if (r.action === 'new') { projects.openTarget(r.serverId, target, { entry: createWindow({ serverId: r.serverId, near: focusedWin() }) }); return { ok: true }; }

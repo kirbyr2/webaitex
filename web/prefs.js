@@ -156,6 +156,9 @@ export const keyName = (k) => (k ? t('Hold {k} and left-drag', { k: k === 'Alt' 
 // Cmd+Option+C opens Inspect); Windows / Linux defaults are unchanged.
 
 const KEY_ACTION_LIST = [
+  // As in browsers (update39): the documents and repositories shown before, in the desktop app as well.
+  { id: 'goBack', label: 'Go back', where: 'Everywhere: the document or repository shown before (in the terminal, Alt+arrows stay the shell’s)', defs: { mac: 'Mod+[', other: 'Alt+ArrowLeft' }, editable: true },
+  { id: 'goForward', label: 'Go forward', where: 'Everywhere: the document or repository gone back from', defs: { mac: 'Mod+]', other: 'Alt+ArrowRight' }, editable: true },
   { id: 'sync', label: 'Jump between source and preview', where: 'TeX, PDF and Markdown views', defs: { mac: 'Mod+Ctrl+J', other: 'Mod+Alt+J' }, editable: true },
   { id: 'returnSwap', label: 'Swap with the return position', where: 'Chat history, PDF, Markdown, HTML and DjVu readers', defs: { mac: 'Mod+Ctrl+Z', other: 'Alt+Shift+Z' }, editable: true },
   { id: 'prevTab', label: 'Documents: Previous tab', where: 'Document tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+A', other: 'Alt+Shift+A' }, editable: true },
@@ -224,15 +227,16 @@ export function keyBindingPatch(id, keys, set = KEY_SET) {
   return { keyBindings: { set, id, keys: keys === keyDefault(id, set) ? null : keys } };
 }
 
+const ARROWS = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' };
 /** Human-readable keys for this platform: ⌘⌃J on macOS, Ctrl+Alt+J elsewhere. */
 export function keyLabel(keys, mac = isMac) {
   if (!keys) return t('None');
   const parts = keys.split('+');
   if (mac) {
-    const sym = { Mod: '⌘', Meta: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Escape: 'Esc' };
+    const sym = { Mod: '⌘', Meta: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Escape: 'Esc', ...ARROWS };
     return parts.map((p) => sym[p] || (p === 'Click' ? t('click') : p)).join(parts.includes('Click') ? '' : '');
   }
-  const name = { Mod: 'Ctrl', Meta: 'Win', Escape: 'Esc' };
+  const name = { Mod: 'Ctrl', Meta: 'Win', Escape: 'Esc', ...ARROWS };
   return parts.map((p) => name[p] || (p === 'Click' ? t('click') : p)).join('+');
 }
 

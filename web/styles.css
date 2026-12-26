@@ -507,6 +507,8 @@
 
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
+/* A sideways swipe of a trackpad past the end of what scrolls is no Back or Forward (update39). */
+html, body { overscroll-behavior-x: none; }
 body { font-family: var(--font); font-size: 14px; color: var(--text); background: var(--bg); overflow: hidden; }
 body.dragging { user-select: none; cursor: col-resize; }
 button { font: inherit; color: inherit; }
@@ -1221,7 +1223,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 
 /* Terminal. */
 .terminal-panel { min-height: 0; }
-.terminal-panel[hidden] { display: none; }
+.terminal-panel[hidden], .terminal-host[hidden] { display: none; }
 .terminal-panel .panel-title { gap: 8px; }
 .terminal-cwd { flex: 1; min-width: 0; font-weight: 400; font-size: 11.5px; color: var(--muted); }
 .terminal-host { flex: 1; min-height: 0; padding: 4px 6px 6px; background: var(--c-terminal-host-bg); }

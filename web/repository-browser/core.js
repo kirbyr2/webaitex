@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { getState, setState, useStore } from '../store.js';
-import { copyLink } from '../links.js';
+import { copyLink, openInNewWindow } from '../links.js';
 import { t, uiLocale } from '../i18n.js';
 import { openRepo, copyText, errorToast } from '../actions.js';
 
@@ -85,14 +85,8 @@ export const previewKind = (name) => {
 export const isArchive = (name) => /\.(zip|7z|rar|tar\.gz|tgz)$/i.test(name || '');
 
 // ---------------------------------------------------------------------------
-// Opening a repository in a new browser window: this server's address with
-// ?repo= (absolute, which works inside and outside the root). Links for
-// copying are written relative to the root by web/links.js.
+// Opening a repository, here or in a new window (its address: web/links.js).
 
-const enc = (v) => encodeURIComponent(v).replace(/%2F/gi, '/');
-export function directLink(repo, file = null) {
-  return `${location.origin}/?repo=${enc(repo)}${file ? `&file=${enc(file)}` : ''}`;
-}
 /** Copy a repository's (or file's) direct link, relative to the root; outside the root it explains why not. */
 export function copyDirectLink(repo, file = null) {
   return copyLink('direct', repo, file);
@@ -111,7 +105,7 @@ export function openGesture(repoPath, before = null) {
     onClick: (e) => {
       e.stopPropagation();
       if (e.button !== 0) return;
-      if (newWindow(e)) { e.preventDefault(); window.open(directLink(repoPath), '_blank', 'noopener'); return; }
+      if (newWindow(e)) { e.preventDefault(); openInNewWindow(repoPath); return; }
       if (before) before();
       openRepo(repoPath);
     },
@@ -119,7 +113,7 @@ export function openGesture(repoPath, before = null) {
       if (e.button !== 1) return;
       e.preventDefault();
       e.stopPropagation();
-      window.open(directLink(repoPath), '_blank', 'noopener');
+      openInNewWindow(repoPath);
     },
   };
 }

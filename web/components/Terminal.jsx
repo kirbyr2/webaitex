@@ -1,6 +1,7 @@
 // Sidebar Terminal: an interactive shell on the VPS that starts in the same
 // working directory as Codex and Claude Code (the open repository, or the
-// directory shown on the repository creation screen).
+// directory shown on the repository creation screen). Each repository keeps
+// its shell until the page closes (update39).
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -19,7 +20,7 @@ export function terminalCwd(s) {
 
 let lastCommand = 0; // the last command handed to a shell (terminalCommand.at)
 
-function Shell({ cwd, visible, onExit, command }) {
+function Shell({ cwd, shown, visible, onExit, command }) {
   const host = useRef();
   const term = useRef(null);
   const fit = useRef(null);
@@ -78,29 +79,40 @@ function Shell({ cwd, visible, onExit, command }) {
     if (!visible) return;
     requestAnimationFrame(() => { try { fit.current?.fit(); } catch { /* hidden */ } term.current?.focus(); });
   }, [visible]);
-  return <div class="terminal-host" ref={host} />;
+  return <div class="terminal-host" ref={host} hidden={!shown} />;
 }
 
-/** Kept mounted while hidden so the shell survives switching sidebar panels. */
+/** Whose shell is shown: a repository's (or an agent folder's) own, or the one of the folder browser, which goes along with the folder. */
+const shellOf = (s) => (s.repo ? s.repo.path : '');
+
+/** Kept mounted while hidden, so the shells survive switching sidebar panels and repositories. */
 export function TerminalPanel({ visible }) {
   const cwd = useStore(terminalCwd);
+  const id = useStore(shellOf);
   const command = useStore((s) => s.terminalCommand || null);
-  const [generation, setGeneration] = useState(0);
-  const [exited, setExited] = useState(false);
-  const [started, setStarted] = useState(null);
-  useEffect(() => { if (visible && cwd && started !== cwd) { setStarted(cwd); setExited(false); } }, [visible, cwd]);
+  const [shells, setShells] = useState({}); // id → { cwd, n: counts its shells, exited }
+  const cur = shells[id];
+  const start = (dir) => setShells((all) => ({ ...all, [id]: { cwd: dir, n: all[id] ? all[id].n + 1 : 0, exited: false } }));
+  useEffect(() => { if (visible && cwd && (!cur || cur.cwd !== cwd)) start(cwd); }, [visible, cwd, id]);
   // A command for a shell that has ended starts a new one.
-  useEffect(() => { if (command && exited && command.at !== lastCommand) { setExited(false); setGeneration((g) => g + 1); } }, [command && command.at]);
-  if (!started) return visible ? <div class="panel"><div class="panel-title">{t('Terminal')}</div><div class="panel-body pad muted">{t('Choose a folder or open a repository first.')}</div></div> : null;
+  useEffect(() => { if (command && cur && cur.exited && command.at !== lastCommand) start(cur.cwd); }, [command && command.at]);
   return (
-    <div class="panel terminal-panel" hidden={!visible}>
-      <div class="panel-title">
-        <span>{t('Terminal')}</span>
-        <code class="terminal-cwd ellipsis" title={started}>{started}</code>
-        <button class="btn icon tiny" title={t('New shell')} aria-label={t('New shell')} onClick={() => { setExited(false); setStarted(cwd || started); setGeneration((g) => g + 1); }}><IconRefresh size={14} /></button>
+    <>
+      {!cur && visible && <div class="panel"><div class="panel-title">{t('Terminal')}</div><div class="panel-body pad muted">{t('Choose a folder or open a repository first.')}</div></div>}
+      <div class="panel terminal-panel" hidden={!visible || !cur}>
+        {cur && (
+          <div class="panel-title">
+            <span>{t('Terminal')}</span>
+            <code class="terminal-cwd ellipsis" title={cur.cwd}>{cur.cwd}</code>
+            <button class="btn icon tiny" title={t('New shell')} aria-label={t('New shell')} onClick={() => start(cwd || cur.cwd)}><IconRefresh size={14} /></button>
+          </div>
+        )}
+        {Object.entries(shells).map(([k, x]) => (
+          <Shell key={`${k}:${x.n}`} cwd={x.cwd} shown={k === id} visible={visible && k === id} command={k === id ? command : null}
+            onExit={() => setShells((all) => (all[k] && all[k].n === x.n ? { ...all, [k]: { ...all[k], exited: true } } : all))} />
+        ))}
+        {cur && cur.exited && <div class="terminal-exited"><button class="btn small" onClick={() => start(cur.cwd)}>{t('Start a new shell')}</button></div>}
       </div>
-      <Shell key={`${started}:${generation}`} cwd={started} visible={visible} command={command} onExit={() => setExited(true)} />
-      {exited && <div class="terminal-exited"><button class="btn small" onClick={() => { setExited(false); setGeneration((g) => g + 1); }}>{t('Start a new shell')}</button></div>}
-    </div>
+    </>
   );
 }

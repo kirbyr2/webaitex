@@ -1298,7 +1298,7 @@ route('PUT', '/api/repo/workspace', async ({ body }) => {
  * anywhere goes everywhere). `page` names the sender, which ignores it.
  */
 function broadcastDrafts(dir, draftStore, page) {
-  broadcastRepo(dir, { type: 'drafts', repo: dir, page: typeof page === 'string' ? page.slice(0, 64) : null, draftStore: draftStore || null });
+  broadcastRepo(dir, { type: 'drafts', page: typeof page === 'string' ? page.slice(0, 64) : null, draftStore: draftStore || null });
 }
 // A page that is closing sends only its changed top-level keys (a keepalive
 // request is limited to 64 KB); they replace those keys of the saved workspace.
@@ -1939,8 +1939,9 @@ function broadcastAll(msg) {
   for (const s of sockets) if (s.ws.readyState === 1) s.ws.send(data);
 }
 
+/** To the pages that have this repository open. The message names it: a page that has gone to another one meanwhile drops it (update39). */
 function broadcastRepo(repo, msg) {
-  const data = JSON.stringify(msg);
+  const data = JSON.stringify({ ...msg, repo });
   for (const s of sockets) if (s.repo === repo && s.ws.readyState === 1) s.ws.send(data);
 }
 

@@ -234,7 +234,7 @@ export class RepoContext extends EventEmitter {
     writeJsonAtomic(this.settingsFile, next);
     this.own = next;
     this.settingsChanged(before);
-    this.emit('broadcast', { type: 'repo-settings', repo: this.repo, settings: next });
+    this.emit('broadcast', { type: 'repo-settings', settings: next });
     return next;
   }
 

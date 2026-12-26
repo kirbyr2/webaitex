@@ -231,6 +231,19 @@ export function fileWritable(repo, path) {
   return e && current(e) ? !!e.writable : null;
 }
 
+/** The lines of the cursor or the selection in the file's source editor, as a link names them ({ line, endLine }); null when none is open. */
+export function cursorPlace(repo, path) {
+  const e = entries.get(historyKey(repo, path));
+  const ed = e && editorOf(e);
+  if (!ed) return null;
+  const { doc, selection: { main } } = ed.view.state;
+  const line = doc.lineAt(main.from).number;
+  const last = doc.lineAt(main.to);
+  // (a selection that ends at the start of a line doesn't take that line)
+  const endLine = last.number > line && main.to === last.from ? last.number - 1 : last.number;
+  return endLine > line ? { line, endLine } : { line };
+}
+
 /** An edit of the document kept here (no editor has it). */
 function editStored(e, changes, userEvent) {
   const set = ChangeSet.of(changes, e.doc.length);
@@ -341,7 +354,7 @@ export function editorChanged(repo, path, ed, u) {
 /** Save the edits of one editor (or of the document kept here), after the saves before it. */
 function save(e, unsaved, doc, { encoding = null, recreate = false, always = false } = {}) {
   const run = async () => {
-    if (!unsaved.dirty && !always) return null;
+    if (e.left || (!unsaved.dirty && !always)) return null;
     const text = doc().toString();
     const { n, ...steps } = unsaved.take();
     let r;
@@ -379,6 +392,23 @@ export function saveEditor(repo, path, ed, opts) {
   const e = entry(repo, path);
   return save(e, ed.unsaved, () => ed.view.state.doc, opts);
 }
+
+/**
+ * A repository is about to be left: save all its unsaved edits, the panes'
+ * their own way (panes()), then the documents kept here. Resolves to the
+ * files that still have some, also when the server takes too long.
+ */
+export async function saveAll(repo, { panes, within = 10000 }) {
+  const mine = () => [...entries.values()].filter((e) => e.repo === repo && isUnsaved(e));
+  if (!mine().length) return [];
+  let timer;
+  const saved = panes().then(() => Promise.all(mine().filter((e) => !e.editors.size).map((e) => Promise.resolve(saveStored(e)).catch(() => {}))));
+  await Promise.race([saved, new Promise((r) => { timer = setTimeout(r, within); })]);
+  clearTimeout(timer);
+  return mine().map((e) => e.path);
+}
+/** It is left without them, as the user chose: nothing saves them any more. */
+export function leaveUnsaved(repo) { for (const e of entries.values()) if (e.repo === repo) e.left = true; }
 
 /** Wait until the saves of the file have finished (a pane loading it waits). */
 export async function settled(repo, path) {
@@ -503,6 +533,7 @@ export async function editFile(repo, path, change) {
 const blocked = (e) => !!(getState().undoWait || {})[e.path] && e.waiting > 0;
 function showWait(e, on) {
   setState((s) => {
+    if (!s.repo || s.repo.path !== e.repo) return {}; // (the repository was left meanwhile)
     if (((s.undoWait || {})[e.path] || null) === on) return {};
     const w = { ...(s.undoWait || {}) };
     if (on) w[e.path] = on; else delete w[e.path];

@@ -349,10 +349,12 @@ export function Workbench() {
       }
       if (returnSwapShortcut(e)) return;
       if (undoShortcut(e)) return;
-      // Sidebar pinning, document full screen, Focus and Open Settings: each chord acts once
+      // Back and Forward, sidebar pinning, document full screen, Focus and Open Settings: each chord acts once
       // (no repeats, not while composing), through the same entry as the desktop menu bar.
-      for (const id of ['toggleSidebar', 'docFullscreen', 'focusMode', 'openSettings']) {
+      for (const id of ['goBack', 'goForward', 'toggleSidebar', 'docFullscreen', 'focusMode', 'openSettings']) {
         if (e.isComposing || !matchesKey(e, keyBinding(id))) continue;
+        // Alt+← and Alt+→ in the terminal are the shell's.
+        if (id.startsWith('go') && e.altKey && /^Arrow/.test(e.key) && e.target.closest && e.target.closest('.terminal-host')) continue;
         if (!availableActions()[id]) continue;
         e.preventDefault();
         e.stopPropagation();
@@ -449,11 +451,11 @@ export function Workbench() {
       <aside class="sidebar" ref={asideRef} style={{ width: `${size}px` }} aria-hidden={autoHide && !peek ? 'true' : undefined}>
         <SidebarEdgeStrip onMoveStart={startMove} />
         <ActivityBar onMoveStart={startMove} />
-        <div class="sidebar-panel"><SidebarPanel /><TerminalPanel visible={activity === 'terminal'} /></div>
+        <div class="sidebar-panel"><SidebarPanel key={repo ? repo.path : ''} /><TerminalPanel visible={activity === 'terminal'} /></div>
       </aside>
       {!autoHide && !docHidden && <div class="splitter h main-split" onMouseDown={startDrag} />}
       {(!docHidden || autoHide) && (
-        <main class="main">{repo?.directoryOnly ? <HomeBrowser key={repo.path} workspace={repo} /> : repo ? (docHidden ? <RepoOverview /> : <DocumentArea />) : nativeProjects ? <DesktopHome /> : <HomeBrowser key="home" />}</main>
+        <main class="main">{repo?.directoryOnly ? <HomeBrowser key={repo.path} workspace={repo} /> : repo ? (docHidden ? <RepoOverview /> : <DocumentArea key={repo.path} />) : nativeProjects ? <DesktopHome /> : <HomeBrowser key="home" />}</main>
       )}
       {docHidden && (
         <ExpandButton />

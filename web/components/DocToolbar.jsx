@@ -25,7 +25,8 @@ import { openBuildPanel } from '../buildpanel.js';
 import { placeMenu, visibleView } from '../menuplace.js';
 import { noteToolClicked } from './GestureTip.jsx';
 import { flushPendingSaves } from './TextFilePane.jsx';
-import { useEditHistory, undoFile, redoFile } from '../edithistory.js';
+import { cursorPlace, useEditHistory, undoFile, redoFile } from '../edithistory.js';
+import { writePlace } from '../../shared/links.js';
 import { readerDefaults, editorDefaults, clickTip, pointerTooltip, editingTooltip, isMac, keyLabel, keyBinding, settingsInUse } from '../prefs.js';
 import { pendingCount } from '../reviews.js';
 import { hint } from '../hint.js';
@@ -264,6 +265,13 @@ function FileMenu({ tab, kind, status, close }) {
   const off = inRoot ? undefined : outsideTip();
   // Print… right after Download (HTML has no Download: first).
   const printItem = item('print', <IconPrint size={14} />, t('Print…'), () => printTab(tab), !canPrint(tab), printTip(tab));
+  // A place in the file, next to its link: the cursor's line of an open source, the page shown of a PDF.
+  const line = cursorPlace(repo, path);
+  const lineItem = line && item('copy-line-link', <IconLink size={14} />, t('Copy link to this line'), () => copyLink('direct', repo, path, { place: line }), !inRoot, off || `${path}${writePlace(line)}`);
+  const pageItem = (file) => {
+    const place = { page: (getState()[`pageInfo:${tab.id}`] || tab).page || 1 };
+    return item('copy-page-link', <IconLink size={14} />, t('Copy link to this page'), () => copyLink('direct', repo, file, { place }), !inRoot, off || `${file}${writePlace(place)}`);
+  };
   const openPdf = () => window.open(isPaper ? api.url('/api/paper/pdf', { repo, root: tab.root, v: status && status.version }) : api.url('/api/raw', { repo, path: tab.path }), '_blank', 'noopener');
   return (
     <div class="menu-group file-group" role="group" aria-label={t('File')}>
@@ -281,8 +289,13 @@ function FileMenu({ tab, kind, status, close }) {
       {sharingAvailable() && item('share-file', <IconShare size={14} />, t('Create share link…'), () => openShareDialog({ repo, path }), !inRoot, off)}
       {isPaper ? <>
         {item('copy-tex-link', <IconLink size={14} />, t('Copy TeX source link'), () => copyLink('direct', repo, path), !inRoot, off)}
+        {lineItem}
         {item('copy-pdf-link', <IconLink size={14} />, t('Copy compiled PDF link'), () => copyLink('direct', repo, status.pdfRel), !pdfReady || !inRoot, off)}
-      </> : item('copy-direct-link', <IconLink size={14} />, t('Copy direct link'), () => copyLink('direct', repo, tab.path), !inRoot, off)}
+        {pdfReady && tab.view !== 'tex' && pageItem(status.pdfRel)}
+      </> : <>
+        {item('copy-direct-link', <IconLink size={14} />, t('Copy direct link'), () => copyLink('direct', repo, tab.path), !inRoot, off)}
+        {kind === 'pdf' ? pageItem(tab.path) : lineItem}
+      </>}
       {item('copy-webaitex-link', <IconLink size={14} />, t('Copy WebAiTeX link'), () => copyLink('webaitex', repo, path), !inRoot, off)}
       {item('copy-webaitex-link-md', <IconLink size={14} />, t('Copy WebAiTeX link as Markdown'), () => copyLink('webaitex', repo, path, { markdown: true }), !inRoot, off)}
     </div>

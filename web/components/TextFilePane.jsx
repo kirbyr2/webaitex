@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preac
 import { api } from '../api.js';
 import { useStore, getState, setState, subscribe } from '../store.js';
 import { t } from '../i18n.js';
-import { errorToast, toast, setDeleted } from '../actions.js';
+import { errorToast, toast, setDeleted, rememberSource, sourcePosition } from '../actions.js';
 import { NoTextNotice } from './FileViews.jsx';
 import { editorDefaults, viewPref } from '../prefs.js';
 import { CodeEditor } from './CodeEditor.jsx';
@@ -168,17 +168,37 @@ export function TextFilePane({ path, apiRef, reveal, extraKeys, header, onCursor
   useEffect(() => () => { clearTimeout(timer.current); markDirty(path, false); }, [path]);
 
   // The line to show: in the same task as the render that brings it when the
-  // editor is there already (a prepared code pane), else once it is created
-  // (the passive effect, after the editor's own); not both for one render.
-  const shownInLayout = useRef(false);
+  // editor is there already (a prepared code pane), else once it is created.
+  // A file opened again is where it was read last, unless a line was asked for since (update39).
   const doReveal = () => {
-    if (!reveal || !reveal.line || !editorApi.current || file.loading || file.path !== path) return false;
-    if (reveal.file && reveal.file !== path) return false;
+    if (!editorApi.current || file.loading || file.path !== path) return false;
+    const read = sourcePosition(path);
+    const asked = reveal && reveal.line && (!reveal.file || reveal.file === path) ? reveal : null;
+    if (read && !(asked && asked.at > read.at)) return editorApi.current.openAtLine(read.line, read.frac) !== false;
+    if (!asked) return false;
     // false: the editor isn't created yet (a file just loaded).
-    return editorApi.current.gotoLine(reveal.line, reveal.column || 0, { flash: reveal.flash !== false, length: reveal.length || 0 }) !== false;
+    return editorApi.current.gotoLine(asked.line, asked.column || 0, { flash: asked.flash !== false, length: asked.length || 0, endLine: asked.endLine || null }) !== false;
   };
-  useLayoutEffect(() => { shownInLayout.current = doReveal(); }, [reveal && reveal.at, file.loading, file.path]);
-  useEffect(() => { if (!shownInLayout.current) doReveal(); shownInLayout.current = false; }, [reveal && reveal.at, file.loading, file.path]);
+  const scrolled = useRef(0);
+  const centre = useRef(null); // the line read last (taken as it is scrolled: the pane may be hidden the next moment)
+  const onScrolled = () => {
+    centre.current = (editorApi.current && editorApi.current.centerLine()) || centre.current;
+    clearTimeout(scrolled.current);
+    scrolled.current = setTimeout(() => keepPosition.current(), 400);
+  };
+  const keepPosition = useRef(null);
+  keepPosition.current = () => {
+    if (!scrolled.current) return;
+    clearTimeout(scrolled.current);
+    scrolled.current = 0;
+    if (centre.current) rememberSource(repo, path, centre.current);
+  };
+  useEffect(() => {
+    const flush = () => keepPosition.current();
+    window.addEventListener('webaitex:flush-position', flush);
+    return () => { window.removeEventListener('webaitex:flush-position', flush); flush(); };
+  }, [path]);
+  useLayoutEffect(() => { doReveal(); }, [reveal && reveal.at, file.loading, file.path]);
 
   useEffect(() => {
     if (searchMarks && editorApi.current && !file.loading) editorApi.current.setSearchMarks(searchMarks.matches, searchMarks.current);
@@ -243,6 +263,8 @@ export function TextFilePane({ path, apiRef, reveal, extraKeys, header, onCursor
         showNumbers={showNumbers}
         wordWrap={wordWrap}
         onUserScroll={onUserScroll}
+        onScrolled={onScrolled}
+        onReady={doReveal}
         sourceAnchor={sourceAnchor} sourceNotes={sourceNotes}
         onSourceNote={onSourceNote && ((info) => onSourceNote(info, file.writable))}
         onCursor={(line, column, total) => {

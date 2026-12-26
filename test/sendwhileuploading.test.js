@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { pageUrl } from './fixtures/browser.mjs';
 import { startWorkbench, skip, sleep, q } from './fixtures/workbench.mjs';
 import { paste, pick, chips, received, IMAGES } from './fixtures/images.mjs';
 
@@ -113,7 +114,7 @@ test('two new conversations with one agent, both with images uploading, and one 
     assert.deepEqual(await tabs(page, agent), [['First conversation', false], ['Second conversation', true]]);
     await shot(page, `two-new-${agent}`);
     // A third one in another repository, from another page.
-    const page2 = await wb.browser.newPage(`${wb.base}/?repo=${encodeURIComponent(other)}&file=a.md`);
+    const page2 = await wb.browser.newPage(pageUrl(wb.base, other, 'a.md'));
     await show(page2, agent);
     await page2.network({ up: SLOW });
     await paste(page2, field(agent), [['three.png', 90, IMAGES.blue]]);

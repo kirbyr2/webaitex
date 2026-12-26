@@ -119,6 +119,13 @@ export function forwardFrameKey(e) {
   window.dispatchEvent(ev);
   if (ev.defaultPrevented) e.preventDefault();
 }
+/** The same for the mouse's Back and Forward buttons, which the desktop app leaves to the page (desktopmenu.js). */
+export function forwardFrameButton(e) {
+  if (e.button !== 3 && e.button !== 4) return;
+  const ev = new MouseEvent('mouseup', { button: e.button, bubbles: true, cancelable: true });
+  window.dispatchEvent(ev);
+  if (ev.defaultPrevented) e.preventDefault();
+}
 
 /**
  * returnSwap in a PDF (or TeX paper) and a Markdown tab: with focus in the

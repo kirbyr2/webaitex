@@ -670,7 +670,7 @@ function ChatReturnButton() {
   const show = useStore((s) => !!(s.chatReturn && s.chatReturn.tabId === s.activeTabId));
   if (!show) return null;
   return (
-    <button class="btn small chat-return" data-action="chat-return" title={t('Back to the message in the chat (mouse Back button or {k})', { k: keyLabel(keyBinding('returnSwap')) })}
+    <button class="btn small chat-return" data-action="chat-return" title={t('Back to the message in the chat ({k})', { k: keyLabel(keyBinding('returnSwap')) })}
       onClick={() => returnToChat()}>
       <IconReturn size={14} /> {t('Back to chat')}
     </button>

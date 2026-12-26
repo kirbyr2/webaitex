@@ -12,7 +12,7 @@ import { parseFileRef, repoRelative } from '../shared/fileref.js';
 import { api } from './api.js';
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
-import { openPath, activateTab, updateTab, toast, openPaperOfPdf } from './actions.js';
+import { openPath, activateTab, updateTab, toast, openPaperOfPdf, isOpen } from './actions.js';
 import { isMac, matchesKey, keyBinding } from './prefs.js';
 import { hasReturn } from './returnpos.js';
 import { renderMarkdownDocument } from './mdrender.js';
@@ -113,6 +113,7 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
   // A file that isn't there says so instead of opening an empty tab.
   if (!open) {
     const there = await api.post('/api/repo/exists', { repo: s.repo.path, paths: [rel] }).catch(() => null);
+    if (!isOpen(s.repo)) return;
     if (there && there.exists && there.exists[rel] === false) { toast(t('{p} does not exist', { p: rel }), 'error'); return; }
   }
   let tab = null;
@@ -178,6 +179,7 @@ export async function openTexRef(ref, { background = false } = {}) {
   const fromTabId = s.activeTabId;
   let r = null;
   try { r = await refLookup(s.repo.path, ref); } catch { r = null; }
+  if (!isOpen(s.repo)) return;
   let tab = s.tabs.find((x) => x.type === 'paper' && x.root === ref.paper) || null;
   if (tab) { if (!background) activateTab(tab.id); } else tab = await openPath(ref.paper, { view: 'pdf', background });
   if (!tab) return;
@@ -393,13 +395,13 @@ if (typeof document !== 'undefined') {
   }, true);
   document.addEventListener('pointerdown', (e) => { if (hover && !(hover.el && hover.el.contains(e.target))) hideExcerpt(); }, true);
   window.addEventListener('blur', hideExcerpt);
-  // Back: the mouse Back button or the reading-position shortcut while the opened tab is shown.
+  // Back to the chat: the reading-position shortcut while the opened tab is shown (Back does it too, address.js).
   // A tab with a return position from an internal link swaps reading positions first (shortcuts.js).
-  const fresh = () => { const r = getState().chatReturn; return r && getState().activeTabId === r.tabId ? r : null; };
-  const keyFresh = () => { const r = fresh(); return r && !hasReturn(r.tabId) ? r : null; };
-  window.addEventListener('mouseup', (e) => { if (e.button === 3 && fresh()) { e.preventDefault(); returnToChat(); } }, true);
   window.addEventListener('keydown', (e) => {
-    if (!keyFresh()) return;
-    if (matchesKey(e, keyBinding('returnSwap')) || (e.altKey && e.key === 'ArrowLeft' && !e.metaKey && !e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); returnToChat(); }
+    const r = getState().chatReturn;
+    if (!r || getState().activeTabId !== r.tabId || hasReturn(r.tabId) || !matchesKey(e, keyBinding('returnSwap'))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    returnToChat();
   }, true);
 }

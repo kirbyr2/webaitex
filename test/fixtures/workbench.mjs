@@ -9,7 +9,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findChrome, launchBrowser } from './browser.mjs';
+import { findChrome, launchBrowser, pageUrl } from './browser.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CHROME = findChrome();
@@ -71,7 +71,7 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
   const wb = {
     tmp, repo, cfg, browser, pages, write, read, get, post: send('POST'), put: send('PUT'),
     get base() { return base; },
-    url: (file = null, from = base) => `${from}/?repo=${encodeURIComponent(repo)}${file ? `&file=${encodeURIComponent(file)}` : ''}`,
+    url: (file = null, from = base) => pageUrl(from, repo, file),
     /** The fake Claude Code's next turns (see fake-claude.mjs). */
     script: (...turns) => fs.writeFileSync(scripts, JSON.stringify(turns)),
     /**

@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { getState, setState, subscribe } from './store.js';
 import { keepLocal, knownAs } from './pictures.jsx';
 import { t } from './i18n.js';
-import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNoteAgent, openPath, toolActionDone, writeStore } from './actions.js';
+import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNoteAgent, openPath, isOpen, toolActionDone, writeStore } from './actions.js';
 import { onFileEdit, holdFile, releaseHold } from './edithistory.js';
 import { loadDocument, renderRegion } from './pdf/pdf.js';
 import { noteBounds, noteColor } from './pdf/PdfViewer.jsx';
@@ -245,10 +245,10 @@ export function followNoteSources() {
 /** Capture a Note's region and store it as an attachment original: { uuid, mime, ext } or null. */
 export async function captureNote(note) {
   const md = isMarkdownRect(note);
-  const dataUrl = md ? await markdownScreenshot(note) : await screenshotNote(note);
-  if (!dataUrl) return null;
   const r = getState().repo;
   if (!r) return null;
+  const dataUrl = md ? await markdownScreenshot(note) : await screenshotNote(note);
+  if (!dataUrl) return null;
   const blob = await (await fetch(dataUrl)).blob();
   const id = uuid();
   const { sha } = await api.attachment({ repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id, mime: 'image/png' }, blob);
@@ -316,7 +316,9 @@ export async function locateNote(note, { keepFocus = false } = {}) {
   let s = getState();
   let tab = s.tabs.find((x) => x.id === note.tabId && (!note.doc || tabKey(x) === note.doc)) || (note.doc ? s.tabs.find((x) => tabKey(x) === note.doc) : null);
   if (!tab && note.doc) {
+    const { repo } = s;
     await openNoteDocument(note.doc);
+    if (!isOpen(repo)) return;
     s = getState();
     tab = s.tabs.find((x) => tabKey(x) === note.doc);
   }

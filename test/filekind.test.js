@@ -54,7 +54,7 @@ const hash = (rel) => crypto.createHash('sha1').update(fs.readFileSync(path.join
 const openFile = async (rel) => {
   const page = await wb.open('refs.bib');
   await page.waitFor(`document.querySelectorAll('.cm-line').length > 1`);
-  await page.eval(`(() => { const u = new URL(location.href); u.searchParams.set('file', ${JSON.stringify(rel)}); location.href = u; })()`);
+  await page.goto(wb.url(rel));
   await page.waitFor(`document.querySelector('[role=tab][data-tab-id][aria-selected=true]')?.textContent.includes(${JSON.stringify(rel.split('/').pop())})`, 15000);
   return page;
 };

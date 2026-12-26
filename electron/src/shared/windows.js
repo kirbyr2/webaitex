@@ -90,4 +90,9 @@ function offsetFrom(prev, area) {
   return { x, y, ...size };
 }
 
-module.exports = { createRegistry, chooseWindow, chooseForActivate, offsetFrom, DEFAULT_SIZE, OFFSET };
+/** Back stops at the first place shown: once a page of the server is there, the server list and the connecting page before it are no places. */
+function forgetAppPages(history, isAppPage) {
+  if (history.getAllEntries().some((e) => isAppPage(e.url))) history.clear();
+}
+
+module.exports = { createRegistry, chooseWindow, chooseForActivate, offsetFrom, DEFAULT_SIZE, OFFSET, forgetAppPages };

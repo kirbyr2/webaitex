@@ -4,12 +4,12 @@ import { texPaperBuilt, texFilesChanged } from './texdisplay.js';
 import { writeClipboard } from './clipboard.js';
 import { newDraftWithText, newBlankDraft, releaseDraft, restoreDraftTab, takeOutDraft, discardDraft, focusInput } from './drafts.js';
 import { filesChanged, everythingChanged, releaseClosedTabs } from './doccache.js';
-import { filesChanged as historyFilesChanged, historyMessage, historyLost, tabSourceFile } from './edithistory.js';
+import { filesChanged as historyFilesChanged, historyMessage, historyLost, leaveUnsaved, saveAll, tabSourceFile } from './edithistory.js';
 import { clearDirectoryCache } from './repository-browser/core.js';
 import { cyclicIndex } from './tabstrip.js';
 import { clearReturn } from './returnpos.js';
-import { rememberRootState, urlRepo } from './links.js';
-import { encodePath, parseDirectLink } from '../shared/links.js';
+import { rememberRootState } from './links.js';
+import { inOnePlace, correctPlace } from './places.js';
 import { api, live } from './api.js';
 import { getState, setState, updateIn, subscribe } from './store.js';
 import { buildFailed, buildSucceeded, forgetBuildPanel } from './buildpanel.js';
@@ -157,104 +157,6 @@ function refusedInUse(agent, sessionId, e, { draftId = null, again = null } = {}
   const key = chatKey(agent, sessionId);
   if (draftId) setDraftInUse(draftId, { key, error: e.message });
   else updateIn('chats', key, (c) => ({ ...(c || {}), inUse: { error: e.message, again } }));
-  return true;
-}
-
-// ---------------------------------------------------------------------------
-// URL state: each browser tab opens one repository independently.
-
-export function repoFromUrl() {
-  return new URLSearchParams(location.search).get('repo');
-}
-
-/**
- * The address bar names the open repository only (a one-time file= goes):
- * relative to the root inside it, as links are written; absolute outside it.
- */
-function setUrlRepo(repo) {
-  const u = new URL(location.href);
-  u.searchParams.delete('file');
-  u.searchParams.delete('repo');
-  const rest = u.searchParams.toString();
-  const where = repo ? urlRepo(repo) : null;
-  history.replaceState(null, '', `${u.pathname}${where ? `?repo=${encodePath(where)}${rest ? `&${rest}` : ''}` : (rest ? `?${rest}` : '')}${u.hash}`);
-}
-
-/** A link's problem, in words (shared/links.js reasons). */
-export function linkProblem(reason, extra = {}) {
-  return {
-    'not-a-link': t('This is not a WebAiTeX link. A direct link looks like https://server/?repo=papers/algebra&file=main.tex.'),
-    'share-link': t('This is a share link: it lets anyone read one file. Open it in a browser.'),
-    'too-long': t('This link is too long.'),
-    'bad-host': t('The server in this link is not a valid host name or address.'),
-    'bad-port': t('The port in this link is not valid (1–65535).'),
-    'unknown-action': t('This link asks for something other than opening a repository; WebAiTeX links only open things.'),
-    'unknown-parameter': t('This link has a parameter WebAiTeX does not know: {p}', { p: extra.parameter || '' }),
-    'no-repo': extra.file ? t('This link names the file {f} but no repository. Choose the repository that contains it.', { f: extra.file }) : t('This link names no repository.'),
-    'bad-repo': t('The repository path in this link is not valid.'),
-    'bad-file': t('The file in a link must be a path relative to the repository.'),
-  }[reason] || t('This link cannot be opened.');
-}
-
-/**
- * Open a link's target on this server: `repo` relative to the root (or
- * absolute, for a repository outside it) and an optional repository-relative file.
- * Direct links, webaitex:// links handed over by a desktop app and the
- * desktop app's File → Open Link… all end here. Unavailable targets show a
- * message.
- */
-export async function openTarget(repo, file = null) {
-  let r;
-  try { r = await api.get('/api/fs/resolve', file ? { repo, file } : { repo }); } catch (e) {
-    const p = e.data && e.data.path;
-    setState({ deepLinkError: e.message, ...(p ? { browserPath: p.slice(0, p.lastIndexOf('/')) || '/' } : {}) });
-    setUrlRepo(null);
-    return false;
-  }
-  rememberRootState(r.repo, r);
-  return openResolved(r);
-}
-
-/**
- * Open the destination of a direct link (this page's address): ?repo=
- * (relative to the root, or absolute for a repository outside it) and an optional
- * repository-relative &file=.
- */
-export async function openFromUrl() {
-  const u = new URLSearchParams(location.search);
-  if (!u.get('repo') && !u.get('file')) return;
-  if (u.has('notify')) return; // a notification's link: handleNotifyLink opens it
-  if (getState().handoff) return; // handed to the desktop app; Stay in the browser opens it here
-  const p = parseDirectLink(location.href);
-  if (!p.ok) { setState({ deepLinkError: linkProblem(p.reason, p) }); setUrlRepo(null); return; }
-  await openTarget(p.repo, p.file || null);
-}
-
-/**
- * Open a resolved target ({ repo, file, fileStatus, paperRoot } from
- * /api/fs/resolve or /api/entry/resolve) with the repository browser's Open
- * action, then its document. A document that is missing or outside the
- * repository leaves the repository open with a message. True when the
- * repository opened.
- */
-export async function openResolved(r) {
-  await openRepo(r.repo);
-  if (!getState().repo || getState().repo.path !== r.repo) return false;
-  if (!r.file) return true;
-  if (r.fileStatus === 'dir') {
-    // A folder's link: the repository with the folder expanded and selected in its tree.
-    const parts = r.file.split('/');
-    const expanded = {};
-    for (let i = 1; i <= parts.length; i++) expanded[parts.slice(0, i).join('/')] = true;
-    setState((s) => ({ expandedDirs: { ...s.expandedDirs, ...expanded }, selectedDir: r.file, activity: 'files' }));
-    return true;
-  }
-  if (r.fileStatus !== 'ok') {
-    setState({ missingFile: r.file, missingFileNote: r.fileStatus === 'outside' ? t('The document {p} is outside this repository, so only the repository was opened.', { p: r.file }) : null });
-    return true;
-  }
-  // A plain open: the view from Settings → Reader defaults.
-  await openPath(r.paperRoot || r.file);
   return true;
 }
 
@@ -420,24 +322,81 @@ export function repoCreationPrompt({ folder, name = '', gitignore = null, latexm
 }
 
 /** Codex or Claude Code in an ordinary folder (no repository); `prompt` seeds a fresh, editable draft once. */
-export async function openDirectoryWorkspace(path, agent, { prompt = null } = {}) {
-  try {
-    const r = await api.post('/api/fs/agent-workspace', { path });
-    closeRepo();
-    clearTimeout(saveTimer);
-    lastSaved = '';
-    savedParts = {};
-    setState({
-      repo: { path: r.path, name: r.path.split('/').pop() || '/', directoryOnly: true },
-      activity: agent, lastAgent: agent, sessionScope: 'repo', treeVersion: 0,
-      chats: noChats(), conversations: {}, agentSettings: {}, reviews: {}, paperStatus: {}, buildPanels: {},
-      draftStore: normalizeStore((r.workspace || {}).draftStore), suggestions: {},
-    });
-    workspaceReady = true;
-    // The repository-creation request: an editable draft of its own, selected.
-    if (prompt) newDraftWithText(prompt);
-    live.subscribe(r.path, true);
-  } catch (e) { errorToast(e); }
+export async function openDirectoryWorkspace(path, agent, { prompt = null, choice = chooseRepo() } = {}) {
+  let r;
+  try { r = await api.post('/api/fs/agent-workspace', { path }); } catch (e) {
+    if (isChosen(choice)) errorToast(e);
+    return e.status ? false : 'later';
+  }
+  if (!isChosen(choice) || !await editsSaved() || !isChosen(choice)) return false;
+  const shown = agent || firstVisibleAgent();
+  leaveRepo(r.path);
+  document.title = 'WebAiTeX';
+  setState({
+    ...nothingOpen(),
+    repo: { path: r.path, name: r.path.split('/').pop() || '/', directoryOnly: true },
+    activity: shown, lastAgent: shown, sessionScope: 'repo', treeVersion: 0,
+    conversations: {}, agentSettings: {}, draftStore: normalizeStore((r.workspace || {}).draftStore), suggestions: {},
+  });
+  workspaceReady = true;
+  // The repository-creation request: an editable draft of its own, selected.
+  if (prompt) newDraftWithText(prompt);
+  live.subscribe(r.path, true);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Which repository is open (update39). The last choice wins, also when an
+// earlier one is answered later; and what is still under way for a repository
+// (an answer, a message from the server) is dropped once another is open.
+
+let choices = 0;
+/** A repository, a folder or the repository list is chosen: an earlier choice that is still opening no longer counts. */
+export const chooseRepo = () => { choices += 1; return choices; };
+export const isChosen = (choice) => choice === choices;
+/** Whether an answer about this repository (state.repo, or its path) still belongs to the open one. */
+export const isOpen = (repo) => { const now = getState().repo; return !!repo && !!now && now.path === (repo.path || repo); };
+
+/** What the store holds of an open repository, empty: nothing of one stays when another is shown. */
+const nothingOpen = () => ({
+  tabs: [], activeTabId: null, docSplit: null, docHidden: false, missingFile: null, missingFileNote: null,
+  chats: noChats(), tasks: {}, reviews: {}, paperStatus: {}, diagnostics: {}, buildOutput: {}, buildPanels: {},
+  markdownRound: null, markdownCounts: null, pdfMargins: null, deletedFiles: {}, dirtyFiles: {}, undoWait: {}, fsChange: null,
+  selectedFile: null, treePicked: [], treeAnchor: null, chatReturn: null, chatTrail: [],
+  elementSelection: null, elementDrag: null, activeNoteId: null, popupNoteId: null, focusNoteId: null, focusCardId: null,
+});
+
+/**
+ * Before the open repository is left: its unsaved edits are saved to it. When
+ * some can't be (the server is away, both sides changed the same place, the
+ * file was deleted), the user decides; false: stay.
+ */
+let leaving = null; // the repository whose unsaved edits the user gives up, once it is left
+async function editsSaved() {
+  const { repo } = getState();
+  if (!repo) return true;
+  const { flushPendingSaves } = await import('./components/TextFilePane.jsx');
+  const left = await saveAll(repo.path, { panes: flushPendingSaves });
+  if (!left.length) return true;
+  const leave = await confirmDialog(t('Leave without saving?'), t('The latest edits of these files could not be saved: {files}. If you leave now, they are lost.', { files: left.join(', ') }), { okLabel: t('Leave without saving'), danger: true });
+  leaving = leave ? repo.path : null;
+  return !!leave;
+}
+
+/** The open repository goes, for `next` (null: the list): its workspace is saved, its images finish uploading into its drafts, its popups close. */
+function leaveRepo(next = null) {
+  flushPosition(null); // the readers' last positions
+  const { repo, tabs } = getState();
+  if (repo && leaving === repo.path) leaveUnsaved(repo.path);
+  leaving = null;
+  if (repo && repo.path !== next) { dismissPopupsOf(repo.path); releaseClosedTabs(repo.path, tabs, []); }
+  if (repo) leaveUploads(repo);
+  flushWorkspaceSave();
+  workspaceReady = false;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  lastSaved = '';
+  savedParts = {};
 }
 
 /** Write a pending workspace change of the current repository now (before switching away). */
@@ -462,7 +421,7 @@ export async function loadMarkdownCounts() {
   if (!repo || repo.directoryOnly) return;
   try {
     const r = await api.get('/api/markdown/counts', { repo: repo.path });
-    if (getState().repo?.path === repo.path) setState({ markdownCounts: r });
+    if (isOpen(repo)) setState({ markdownCounts: r });
   } catch { /* signed out or gone */ }
 }
 /** Trimmed reading: what is set for each PDF (its sides, edges set by hand), per path (server/pdfmargins.js); null until loaded. */
@@ -471,7 +430,7 @@ export async function loadPdfMargins() {
   if (!repo || repo.directoryOnly) return;
   try {
     const r = await api.get('/api/pdf/margins', { repo: repo.path });
-    if (getState().repo?.path === repo.path) setState({ pdfMargins: r.margins || {} });
+    if (isOpen(repo)) setState({ pdfMargins: r.margins || {} });
   } catch { /* signed out or gone */ }
 }
 /** Open a PDF or DjVu tab's navigation panel on its outline (document ⋯ → Outline and pages). Not saved. */
@@ -525,23 +484,28 @@ export function restoredTabs(ws) {
   return { tabs, activeTabId, docSplit: split };
 }
 
-export async function openRepo(repo) {
-  const previous = getState().repo;
-  if (previous && previous.path !== repo) dismissPopupsOf(previous.path);
-  if (previous) leaveUploads(previous);
+/**
+ * Open a repository, with its tabs as they were. then(): what to show in it
+ * (a link's document), as the same step for the address and the history.
+ * failed(e): why it could not be opened; what is open stays. Resolves to
+ * whether it is open now (or what then or failed say).
+ */
+export async function openRepo(repo, { choice = chooseRepo(), then = null, failed = errorToast } = {}) {
   flushWorkspaceSave();
-  try {
-    const r = await api.post('/api/repo/open', { repo });
-    clearTimeout(saveTimer);
-    lastSaved = '';
-    savedParts = Object.fromEntries(WS_KEYS.map((k) => [k, JSON.stringify((r.workspace || {})[k] ?? null)]));
-    rememberRootState(r.repo, r);
-    setUrlRepo(r.repo);
-    setState({ deepLinkError: null, missingFile: null, missingFileNote: null });
-    document.title = `${r.name} — WebAiTeX`;
-    const ws = r.workspace || {};
-    const tabs = getState().mobile ? phoneTabs(r.repo, restoredTabs(ws)) : restoredTabs(ws);
+  if (pendingSave && savingRepo === repo) await pendingSave; // (opened again: with the change just saved)
+  let r;
+  try { r = await api.post('/api/repo/open', { repo }); } catch (e) { return (isChosen(choice) && failed(e)) || false; }
+  if (!isChosen(choice) || !await editsSaved() || !isChosen(choice)) return false;
+  leaveRepo(r.repo);
+  const ws = r.workspace || {};
+  savedParts = Object.fromEntries(WS_KEYS.map((k) => [k, JSON.stringify(ws[k] ?? null)]));
+  rememberRootState(r.repo, r);
+  document.title = `${r.name} — WebAiTeX`;
+  const tabs = getState().mobile ? phoneTabs(r.repo, restoredTabs(ws)) : restoredTabs(ws);
+  return inOnePlace(async () => {
     setState({
+      ...nothingOpen(),
+      deepLinkError: null,
       repo: { path: r.repo, name: r.name, papers: r.papers, settings: r.settings },
       ...tabs,
       layout: { sidebarSize: 400, ...(ws.layout || {}) },
@@ -552,7 +516,7 @@ export async function openRepo(repo) {
       treeVersion: 1,
       expandedDirs: ws.expandedDirs || {},
       selectedDir: ws.selectedDir || '.',
-      draftStore: normalizeStore(ws.draftStore), suggestions: ws.suggestions || {}, chats: noChats(), reviews: {}, paperStatus: {}, buildPanels: {},
+      draftStore: normalizeStore(ws.draftStore), suggestions: ws.suggestions || {},
       readingPositions: ws.readingPositions && typeof ws.readingPositions === 'object' ? ws.readingPositions : {},
     });
     // The drafts as loaded (normalized) are this page's saved state: another page's drafts may replace them.
@@ -562,30 +526,21 @@ export async function openRepo(repo) {
     for (const tab of getState().tabs) if (tab.type === 'paper') refreshPaper(tab.root);
     // Every paper's latest round: the changes button of other tabs counts the latest one.
     api.get('/api/review/rounds', { repo: r.repo }).then((x) => {
-      if (getState().repo?.path === r.repo) setState((st) => ({ reviews: { ...(x.rounds || {}), ...st.reviews } }));
+      if (isOpen(r.repo)) setState((st) => ({ reviews: { ...(x.rounds || {}), ...st.reviews } }));
     }).catch(() => {});
     workspaceReady = true;
-  } catch (e) {
-    errorToast(e);
-    setUrlRepo(null);
-    setState({ repo: null });
-  }
+    return then ? then() : true;
+  });
 }
 
-export function closeRepo() {
-  dismissPopupsOf(getState().repo && getState().repo.path);
-  if (getState().repo) leaveUploads(getState().repo);
-  flushWorkspaceSave();
-  setState({ missingFile: null, missingFileNote: null, docHidden: false });
-  setUrlRepo(null);
+/** Back to the repository list; false when the user stays (unsaved edits). */
+export async function closeRepo({ choice = chooseRepo() } = {}) {
+  if (!await editsSaved() || !isChosen(choice)) return false;
+  leaveRepo();
   document.title = 'WebAiTeX';
-  workspaceReady = false;
-  clearTimeout(saveTimer);
-  lastSaved = '';
-  savedParts = {};
   live.subscribe(null);
-  { const s0 = getState(); if (s0.repo) releaseClosedTabs(s0.repo.path, s0.tabs, []); }
-  setState({ repo: null, tabs: [], activeTabId: null, docSplit: null, activity: 'files' });
+  setState({ ...nothingOpen(), repo: null, activity: 'files' });
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -607,6 +562,7 @@ export function keysToSave(changed) {
   return changed.some((k) => TAB_KEYS.includes(k)) ? [...new Set([...changed, ...TAB_KEYS])] : changed;
 }
 let lastSaved = '';
+let savingRepo = null; // the repository pendingSave is for
 let savedParts = {}; // key -> JSON of the last workspace sent in full
 const KEEPALIVE_BUDGET = 60000;
 
@@ -658,6 +614,7 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   const p = (pendingSave ? pendingSave.then(send) : send()).catch((e) => { savedParts = {}; lastSaved = ''; throw e; });
   const tracked = p.then(() => {}, () => {}).then(() => { if (pendingSave === tracked) pendingSave = null; });
   pendingSave = tracked;
+  savingRepo = s.repo.path;
   return p;
 }
 /**
@@ -667,7 +624,7 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
  */
 function applyRemoteDrafts(msg) {
   const s = getState();
-  if (!s.repo || msg.page === PAGE_ID || msg.repo !== s.repo.path) return;
+  if (!s.repo || msg.page === PAGE_ID) return;
   const mine = JSON.stringify(s.draftStore ?? null);
   if (savedParts.draftStore !== undefined && mine !== savedParts.draftStore) return;
   const store = normalizeStore(msg.draftStore);
@@ -909,13 +866,26 @@ function rememberPosition(id) {
   const old = all[key];
   if (!old && !Object.keys(rec).length) return;
   if (old && POSITION_FIELDS[tab.type].every((f) => JSON.stringify(old[f]) === JSON.stringify(rec[f]))) return;
-  let next = { ...all, [key]: { ...rec, at: Date.now() } };
+  keepReadAt(key, rec);
+}
+function keepReadAt(key, rec) {
+  let next = { ...(getState().readingPositions || {}), [key]: { ...rec, at: Date.now() } };
   const keys = Object.keys(next);
   if (keys.length > MAX_POSITIONS) {
     keys.sort((a, b) => (next[a].at || 0) - (next[b].at || 0));
     next = Object.fromEntries(keys.slice(keys.length - MAX_POSITIONS).map((k) => [k, next[k]]));
   }
   setState({ readingPositions: next });
+}
+
+/** Where a file's source was read (update39): the line in the middle of its editor, { line, frac, at }, or null. */
+export const sourcePosition = (path) => (getState().readingPositions || {})[`source:${path}`] || null;
+export function rememberSource(repo, path, { line, frac }) {
+  if (!isOpen(repo)) return;
+  const old = sourcePosition(path);
+  if (old && old.line === line && Math.abs(old.frac - frac) < 0.01) return;
+  keepReadAt(`source:${path}`, { line, frac });
+  scheduleWorkspaceSave();
 }
 
 /**
@@ -1064,7 +1034,7 @@ async function runDeletedCheck() {
   if (!repo || !paths.length) return;
   let r;
   try { r = await api.post('/api/repo/exists', { repo: repo.path, paths }); } catch { return; }
-  if (getState().repo !== repo) return;
+  if (!isOpen(repo)) return;
   setDeleted(Object.fromEntries(paths.filter((p) => p in r.exists).map((p) => [p, !r.exists[p]])));
 }
 /** Mark files deleted (true) or there again (false). */
@@ -1096,6 +1066,7 @@ export function retargetTabs(map) {
     return p;
   };
   const papers = [];
+  correctPlace();
   setState((s) => {
     const tabs = (s.tabs || []).map((tab) => {
       if (tab.guest || tab.type === 'compare') return tab;
@@ -1121,7 +1092,7 @@ export function retargetTabs(map) {
   const repo = getState().repo;
   for (const file of papers) {
     if (!repo) break;
-    api.post('/api/paper/open', { repo: repo.path, file }).then((r) => applyPaperStatus(r.root, r.status)).catch(() => {});
+    api.post('/api/paper/open', { repo: repo.path, file }).then((r) => { if (isOpen(repo)) applyPaperStatus(r.root, r.status); }).catch(() => {});
   }
 }
 
@@ -1188,26 +1159,33 @@ async function paperOfPdf(rel) {
  * tab (reused when open), showing Preview (Split stays Split); `page` goes
  * to that page, a `line` is a line of the main TeX file (forward SyncTeX).
  */
-async function openPdfAsPaper(root, { line, page, background }) {
+export async function openPdfAsPaper(root, { line, page, background = false } = {}) {
+  const { repo } = getState();
   const before = getState().tabs.find((x) => x.type === 'paper' && x.root === root);
   let tab = before;
   if (before) {
     // Open already: its tab as it is (the source file it shows stays), with the PDF showing.
-    if (before.view === 'tex') updateTab(before.id, { view: 'pdf' });
+    updateTab(before.id, { side: 'pdf', ...(before.view === 'tex' ? { view: 'pdf' } : {}) });
     if (!background) activateTab(before.id);
   } else tab = await openPath(root, { view: 'pdf', background });
-  if (!tab) return null;
+  if (!tab || !isOpen(repo)) return null;
   const cur = () => getState().tabs.find((x) => x.id === tab.id) || tab;
   if (line) {
     const st = getState().paperStatus?.[root];
     if (st && st.pdf) { const { forwardSync } = await import('./components/DocumentArea.jsx'); await forwardSync(cur(), root, line); }
-    else updateTab(tab.id, { view: 'split', texFile: root, reveal: { file: root, line, at: Date.now() } });
+    else updateTab(tab.id, { view: 'split', side: 'src', texFile: root, reveal: { file: root, line, at: Date.now() } });
   } else if (page) updateTab(tab.id, { page, pageFrac: 0, scrollRequest: { page, y: 0, top: true, at: Date.now() } });
   return cur();
 }
 
-export async function openPath(rel, { line, view, anchor = null, page = null, background = false } = {}) {
+/**
+ * Open a file of the open repository in its tab. line (to endLine, or at
+ * column, counted from 1), page and anchor: where to go in it; view: which
+ * view shows it; background: without showing the tab.
+ */
+export async function openPath(rel, { line, endLine = null, column = null, view, anchor = null, page = null, background = false } = {}) {
   const s = getState();
+  const revealAt = () => ({ file: rel, line, ...(endLine ? { endLine } : {}), ...(column ? { column: column - 1 } : {}), at: Date.now() });
   if (s.mobile) background = false; // (a phone shows one document)
   const lower = rel.toLowerCase();
   // DjVu: a desktop reader like the standalone PDF one.
@@ -1224,19 +1202,20 @@ export async function openPath(rel, { line, view, anchor = null, page = null, ba
     const found = s.tabs.find((x) => x.type === 'html' && x.path === rel && !x.independent);
     if (found) {
       const patch = {};
-      if (line) patch.reveal = { file: rel, line, at: Date.now() };
+      if (line) patch.reveal = revealAt();
       if (anchor) patch.previewReveal = { anchor, at: Date.now() };
       if (Object.keys(patch).length) updateTab(found.id, patch);
       if (!background) activateTab(found.id);
       return found;
     }
-    const tab = { id: newId('tab'), type: 'html', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', openAnchor: anchor || null, reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...savedPosition('html', rel, !anchor && !line) };
+    const tab = { id: newId('tab'), type: 'html', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', openAnchor: anchor || null, reveal: line ? revealAt() : null, ...newViewPrefs('markdown'), ...savedPosition('html', rel, !anchor && !line) };
     setState({ tabs: [...getState().tabs, tab] });
     if (!background) activateTab(tab.id);
     return tab;
   }
   if (lower.endsWith('.pdf')) {
     const paper = await paperOfPdf(rel);
+    if (!isOpen(s.repo)) return null;
     if (paper) return openPdfAsPaper(paper, { line, page, background });
     // A plain PDF; `page` (a link's #page=N) goes to that page (also its starting place, should its view mount now).
     const go = page ? { page, pageFrac: 0, scrollRequest: { page, y: 0, top: true, at: Date.now() } } : {};
@@ -1250,14 +1229,15 @@ export async function openPath(rel, { line, view, anchor = null, page = null, ba
   if (lower.endsWith('.tex')) {
     try {
       const r = await api.post('/api/paper/open', { repo: s.repo.path, file: rel });
+      if (!isOpen(s.repo)) return null;
       applyPaperStatus(r.root, r.status);
       // (one that became ready while the paper was closed here is still unseen: its comparison opens, update39)
       if (r.review) updateIn('reviews', r.root, (cur) => ({ ...r.review, unseen: !!cur && cur.id === r.review.id && !!cur.unseen }));
       const st = getState();
       let tab = st.tabs.find((x) => x.type === 'paper' && x.root === r.root);
       if (tab) {
-        const patch = { texFile: rel };
-        if (line) patch.reveal = { file: rel, line, at: Date.now() };
+        const patch = { texFile: rel, side: 'src' };
+        if (line) patch.reveal = revealAt();
         if (view) patch.view = view;
         else if (rel !== r.root || line) patch.view = tab.view === 'pdf' ? 'tex' : tab.view;
         updateTab(tab.id, patch);
@@ -1268,31 +1248,31 @@ export async function openPath(rel, { line, view, anchor = null, page = null, ba
       tab = {
         id: newId('tab'), type: 'paper', root: r.root, title: basename(r.root), texFile: rel,
         view: newTabView('paper', { view, line, hasPdf, isRoot: rel === r.root }), page: 1, tool: 'normal', pinnedTool: 'normal', changesOpen: false, ...newViewPrefs('paper'),
-        reveal: line ? { file: rel, line, at: Date.now() } : null, ...savedPosition('paper', r.root),
+        reveal: line ? revealAt() : null, ...savedPosition('paper', r.root),
       };
       setState({ tabs: [...getState().tabs, tab] });
       if (!background) activateTab(tab.id);
       return tab;
-    } catch (e) { errorToast(e); return null; }
+    } catch (e) { if (isOpen(s.repo)) errorToast(e); return null; }
   }
   if (/\.(md|markdown)$/.test(lower)) {
     const found = s.tabs.find((x) => x.type === 'markdown' && x.path === rel && !x.independent);
     if (found) {
       const patch = {};
-      if (line) patch.reveal = { file: rel, line, at: Date.now() };
+      if (line) patch.reveal = revealAt();
       if (anchor) patch.previewReveal = { anchor, at: Date.now() };
       if (Object.keys(patch).length) updateTab(found.id, patch);
       if (!background) activateTab(found.id);
       return found;
     }
-    const tab = { id: newId('tab'), type: 'markdown', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('markdown'), ...savedPosition('markdown', rel, !line && !anchor), previewReveal: anchor ? { anchor, at: Date.now() } : null };
+    const tab = { id: newId('tab'), type: 'markdown', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', reveal: line ? revealAt() : null, ...newViewPrefs('markdown'), ...savedPosition('markdown', rel, !line && !anchor), previewReveal: anchor ? { anchor, at: Date.now() } : null };
     setState({ tabs: [...s.tabs, tab] });
     if (!background) activateTab(tab.id);
     return tab;
   }
   const existing = s.tabs.find((x) => x.type === 'file' && x.path === rel);
-  if (existing) { if (line) updateTab(existing.id, { reveal: { file: rel, line, at: Date.now() } }); if (!background) activateTab(existing.id); return existing; }
-  const tab = { id: newId('tab'), type: 'file', path: rel, title: basename(rel), reveal: line ? { file: rel, line, at: Date.now() } : null, ...newViewPrefs('file') };
+  if (existing) { if (line) updateTab(existing.id, { reveal: revealAt() }); if (!background) activateTab(existing.id); return existing; }
+  const tab = { id: newId('tab'), type: 'file', path: rel, title: basename(rel), reveal: line ? revealAt() : null, ...newViewPrefs('file') };
   setState({ tabs: [...s.tabs, tab] });
   if (!background) activateTab(tab.id);
   return tab;
@@ -1353,9 +1333,10 @@ export function applyPaperStatus(root, status) {
 }
 
 export async function refreshPaper(root) {
-  const s = getState();
+  const { repo } = getState();
   try {
-    const r = await api.get('/api/paper/status', { repo: s.repo.path, root });
+    const r = await api.get('/api/paper/status', { repo: repo.path, root });
+    if (!isOpen(repo)) return;
     applyPaperStatus(root, r.status);
     updateIn('diagnostics', root, () => r.diagnostics || []);
     updateIn('reviews', root, () => r.review);
@@ -1369,9 +1350,9 @@ export async function setDocMode(root, patch) {
   if (before) updateIn('paperStatus', root, patch); // the switch moves at once
   try {
     const r = await api.post('/api/paper/mode', { repo: s.repo.path, root, ...patch });
-    applyPaperStatus(root, r.status);
+    if (isOpen(s.repo)) applyPaperStatus(root, r.status);
   } catch (e) {
-    if (before) updateIn('paperStatus', root, () => before);
+    if (before && isOpen(s.repo)) updateIn('paperStatus', root, () => before);
     errorToast(e);
   }
 }
@@ -1390,7 +1371,7 @@ export async function buildPaper(root, { force = false } = {}) {
   const s = getState();
   try {
     const r = await api.post('/api/paper/build', { repo: s.repo.path, root, force });
-    applyPaperStatus(root, r.status);
+    if (isOpen(s.repo)) applyPaperStatus(root, r.status);
   } catch (e) { errorToast(e); }
 }
 
@@ -1399,7 +1380,7 @@ export async function deletePaperPdf(root) {
   const s = getState();
   try {
     const r = await api.post('/api/paper/delete-pdf', { repo: s.repo.path, root });
-    applyPaperStatus(root, r.status);
+    if (isOpen(s.repo)) applyPaperStatus(root, r.status);
   } catch (e) { errorToast(e); }
 }
 
@@ -1407,7 +1388,9 @@ export async function deletePaperPdf(root) {
 // Live events.
 
 export function handleLive(msg) {
-  if (msg.type === 'repo-state-reset') { const r = getState().repo; if (r && r.path === msg.repo && workspaceReady) applyStateReset(msg.repo); return; }
+  // A message about a repository names it: one that is no longer open here has nothing to change (update39).
+  if (msg.repo && !isOpen(msg.repo)) return;
+  if (msg.type === 'repo-state-reset') { if (workspaceReady) applyStateReset(msg.repo); return; }
   const s = getState();
   switch (msg.type) {
     case 'paper':
@@ -1491,7 +1474,7 @@ export function handleLive(msg) {
       setState({ caps: msg.capabilities });
       break;
     case 'repo-settings':
-      if (s.repo?.path === msg.repo) updateIn('repo', 'settings', () => msg.settings);
+      updateIn('repo', 'settings', () => msg.settings);
       break;
     case 'settings':
       // The interface language stays this browser's own; the server root goes to the desktop app's cache.
@@ -2038,10 +2021,12 @@ export async function loadOlder(agent, sessionId) {
   const key = chatKey(agent, sessionId);
   const c = getState().chats[key];
   if (!c || !(c.start > 0) || c.loadingOlder) return;
+  const here = chatsHere();
   updateIn('chats', key, { loadingOlder: true, olderError: null });
   let hidden = false;
   try {
     const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'before', before: c.start, limit: CHAT_BATCH, ...railHave(agent, sessionId) });
+    if (!here()) return;
     updateIn('chats', key, (cur) => {
       if (!cur || cur.start !== c.start) return { ...(cur || {}), loadingOlder: false };
       let messages = [...withDetails(r.messages, cur.details || {}), ...historyPart(cur)];
@@ -2062,7 +2047,7 @@ export async function loadOlder(agent, sessionId) {
     });
     if (hidden) await loadOlder(agent, sessionId);
   } catch (e) {
-    updateIn('chats', key, { loadingOlder: false, olderError: e.message });
+    if (here()) updateIn('chats', key, { loadingOlder: false, olderError: e.message });
   }
 }
 
@@ -2071,9 +2056,11 @@ export async function loadNewer(agent, sessionId) {
   const key = chatKey(agent, sessionId);
   const c = getState().chats[key];
   if (!c || !c.bottomCollapsed || c.loadingNewer) return;
+  const here = chatsHere();
   updateIn('chats', key, { loadingNewer: true, newerError: null });
   try {
     const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'after', after: c.end, limit: CHAT_BATCH, ...railHave(agent, sessionId) });
+    if (!here()) return;
     updateIn('chats', key, (cur) => {
       if (!cur || cur.end !== c.end) return { ...(cur || {}), loadingNewer: false };
       let messages = [...historyPart(cur), ...withDetails(r.messages, cur.details || {})];
@@ -2086,15 +2073,16 @@ export async function loadNewer(agent, sessionId) {
       return { ...cur, loadingNewer: false, messages, start, end: r.end, total: r.total, ...railOf(r, cur), bottomCollapsed: collapsed };
     });
   } catch (e) {
-    updateIn('chats', key, { loadingNewer: false, newerError: e.message });
+    if (here()) updateIn('chats', key, { loadingNewer: false, newerError: e.message });
   }
 }
 
 /** A window around a message (a native id) or a position: the target and a few messages on either side. */
 export async function loadAround(agent, sessionId, { target = null, seq = null } = {}) {
   const key = chatKey(agent, sessionId);
+  const here = chatsHere();
   const r = await api.get('/api/agents/session', { agent, id: sessionId, page: 'around', ...(target ? { target } : {}), ...(seq != null ? { seq } : {}), ...railHave(agent, sessionId) });
-  updateIn('chats', key, (cur) => ({
+  if (here()) updateIn('chats', key, (cur) => ({
     ...(cur || {}), loading: false, loaded: true, error: null, cwd: r.cwd || (cur && cur.cwd) || null,
     messages: withTurn(withDetails(r.messages, (cur && cur.details) || {}), cur, { apart: r.end < r.total }), start: r.start, end: r.end, total: r.total, ...railOf(r, cur),
     bottomCollapsed: r.end < r.total, olderError: null, newerError: null, jumpVersion: ((cur && cur.jumpVersion) || 0) + 1,
@@ -2178,9 +2166,10 @@ function setChatContext(key, agent, context) {
 /** The context usage a live conversation last reported (none: no reminder). */
 export async function refreshChatContext(agent, sessionId) {
   if (!sessionId) return;
+  const here = chatsHere();
   try {
     const r = await api.get('/api/agents/context', { agent, sessionId });
-    if (r.context) setChatContext(chatKey(agent, sessionId), agent, r.context);
+    if (r.context && here()) setChatContext(chatKey(agent, sessionId), agent, r.context);
   } catch { /* unavailable */ }
 }
 
@@ -2205,15 +2194,18 @@ export function remindContextAt(agent, sessionId, at) {
 export async function compactConversation(agent, sessionId) {
   const key = chatKey(agent, sessionId);
   const s = getState();
+  const here = chatsHere();
   updateIn('chats', key, (c) => ({ ...(c || {}), compacting: true, compactError: null }));
   try {
     const r = await api.post('/api/agents/compact', { agent, sessionId, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, settings: agentSettingsFor(agent, sessionId) });
+    if (!here()) return;
     updateIn('chats', key, (c) => ({ ...(c || {}), compacting: false, ctxPanel: false, ctxRemind: null }));
     if (r.context) setChatContext(key, agent, r.context);
     toast(t('Conversation compacted'), 'success');
     // The record gains the compaction; earlier messages stay readable.
     loadChat(agent, sessionId, { silent: true });
   } catch (e) {
+    if (!here()) return;
     const inUse = refusedInUse(agent, sessionId, e, { again: () => compactConversation(agent, sessionId) });
     updateIn('chats', key, (c) => ({ ...(c || {}), compacting: false, compactError: inUse ? null : e.message }));
     if (!inUse) errorToast(e);
@@ -2229,6 +2221,8 @@ export async function compactConversation(agent, sessionId) {
 
 let chatEpoch = 0; // another repository was opened: answers for the previous one are dropped
 const noChats = () => { chatEpoch += 1; historyLoads.clear(); return {}; };
+/** Whether the repository whose conversations are here now is still the one open, asked after an answer has come. */
+const chatsHere = () => { const e = chatEpoch; return () => e === chatEpoch; };
 const historyLoads = new Map(); // chat key -> the read in progress { epoch, again }
 let wasDropped = false; // the connection was lost since the last subscription
 const HISTORY_TIMEOUT_MS = 30_000;
@@ -3046,10 +3040,11 @@ export async function steerQueued(agent, key, id) {
   if (!sessionId) { patchQueued(key, id, { status: 'steerFailed', error: t('Steering is available once the conversation has started.') }); return; }
   patchQueued(key, id, { status: 'steering', error: null });
   const s = getState();
+  const here = chatsHere();
   try {
     await saveWorkspaceAwait();
     await api.post('/api/agents/steer', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, draftId: item.draftId, clientId: id });
-    updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1 }));
+    if (here()) updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1 }));
   } catch (e) {
     const k = chatKey(agent, sessionId);
     const still = ((getState().chats[k] || {}).queue || []).some((q) => q.id === id);
@@ -3086,7 +3081,9 @@ async function nativeMessage(agent, sessionId, msg) {
  */
 export async function editSentMessage({ agent, sessionId, msg }) {
   let found;
+  const here = chatsHere();
   try { found = await nativeMessage(agent, sessionId, msg); } catch (e) { errorToast(e); return; }
+  if (!here()) return;
   const m = found.msg;
   const target = m && nativeUserId(agent, m);
   if (!target) { toast(t('This message cannot be edited: its native id is not in the conversation history.'), 'error', 6000); return; }
@@ -3107,7 +3104,9 @@ export async function editSentMessage({ agent, sessionId, msg }) {
   for (const img of [...(m.images || []), ...(m.parts || []).filter((x) => x.type === 'image')].filter((x) => x.url && !x.data)) {
     try { const b = await (await fetch(pictureSrc(img))).blob(); files.push(new File([b], img.name || 'image.png', { type: b.type || img.mime || 'image/png' })); } catch { /* unavailable */ }
   }
+  if (!here()) return;
   if (files.length) await addImages({ draftId: did }, { files });
+  if (!here()) return;
   setDraftBinding(did, { agent, sessionId, target, withinTurn, msgId: m.id });
   writeStore((st) => ({ ...st, active: did }));
   setState({ activity: agent, lastAgent: agent });
@@ -3153,6 +3152,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
   labelReplies(did, { agent, sessionId: binding.sessionId });
   const preview = draftMessagePreview(did);
   const clientTaskId = newId('task');
+  const here = chatsHere();
   const pos = takeOutDraft(did);
   taskChats.set(clientTaskId, { key, agent });
   updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: true })); // (what is sent meanwhile waits behind it)
@@ -3167,6 +3167,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
     }, sendOpts(clientTaskId));
   } catch (e) {
     taskChats.delete(clientTaskId);
+    if (!here()) { errorToast(e); return false; }
     updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: false }));
     const stage = (e.data && e.data.stage) || (e.status ? 'rewind' : 'unknown');
     restoreDraftTab(did, pos);
@@ -3175,7 +3176,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
       truncateChat(key, binding.target.turnId || binding.msgId);
       toast(t('Conversation rewound. Revision not sent.'), 'error', 8000);
       // Claude Code records the rewind just after answering: read history a moment later.
-      setTimeout(() => loadChat(agent, binding.sessionId, { silent: true }), 1000);
+      setTimeout(() => here() && loadChat(agent, binding.sessionId, { silent: true }), 1000);
     } else if (stage === 'unknown') {
       // The outcome is uncertain: compare with native history before anything is repeated.
       await reconcileRewrite(agent, did, binding, preview.text);
@@ -3183,6 +3184,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
     return false;
   }
   releaseDraft(did);
+  if (!here()) { taskChats.delete(clientTaskId); return true; }
   const userMsg = { id: newId('u'), role: 'user', text: preview.text || '', images: preview.images, pending: false, at: new Date().toISOString(), details: res.details };
   truncateChat(key, binding.target.turnId || binding.msgId);
   updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), userMsg], running: true, rewriting: false, suggestion: null }));
@@ -3193,8 +3195,10 @@ async function sendRewrite({ agent, tab, did, binding }) {
 
 /** After a lost connection: decide from native history whether the rewind and the submission happened. */
 async function reconcileRewrite(agent, did, binding, text) {
+  const here = chatsHere();
   try {
     const r = await api.get('/api/agents/session', { agent, id: binding.sessionId });
+    if (!here()) return;
     const msgs = r.messages || [];
     const stillThere = msgs.some((m) => m.role === 'user' && (agent === 'codex' ? m.turnId === binding.target.turnId : m.id === binding.target.messageUuid));
     if (stillThere) { toast(t('The connection was lost before the rewind; nothing changed. Send again to retry.'), 'error', 8000); return; }
@@ -3217,7 +3221,9 @@ export async function retryReply({ agent, sessionId, msgId, settings }) {
   const userLive = i > 0 ? [...msgs.slice(0, i)].reverse().find((m) => m.role === 'user' && !m.steered) : null;
   if (!userLive) { toast(t('The message of this reply is not available'), 'error'); return; }
   let found;
+  const here = chatsHere();
   try { found = await nativeMessage(agent, sessionId, userLive); } catch (e) { errorToast(e); return; }
+  if (!here()) return;
   const target = found.msg && nativeUserId(agent, found.msg);
   if (!target) { toast(t('This reply cannot be retried: its turn has no native id.'), 'error', 6000); return; }
   const merged = { ...agentSettingsFor(agent, sessionId), ...Object.fromEntries(Object.entries(settings).filter(([, v]) => v)) };
@@ -3225,12 +3231,14 @@ export async function retryReply({ agent, sessionId, msgId, settings }) {
   taskChats.set(clientTaskId, { key, agent });
   try {
     const r = await api.post('/api/agents/rewind-send', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, target, settings: merged, clientTaskId }, sendOpts(clientTaskId));
+    if (!here()) { taskChats.delete(clientTaskId); return; }
     truncateChat(key, userLive.id);
     updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), { ...userLive, pending: false, at: new Date().toISOString() }], running: true }));
     if (r.task) { taskChats.set(r.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
   } catch (e) {
     taskChats.delete(clientTaskId);
-    if (e.data && e.data.stage === 'send') { loadChat(agent, sessionId); toast(t('Conversation rewound. The reply was not regenerated: {e}', { e: e.message }), 'error', 8000); }
+    if (!here()) errorToast(e);
+    else if (e.data && e.data.stage === 'send') { loadChat(agent, sessionId); toast(t('Conversation rewound. The reply was not regenerated: {e}', { e: e.message }), 'error', 8000); }
     else if (!refusedInUse(agent, sessionId, e, { again: () => retryReply({ agent, sessionId, msgId, settings }) })) errorToast(e);
   }
 }
@@ -3239,6 +3247,7 @@ export async function retryReply({ agent, sessionId, msgId, settings }) {
 export async function branchAtReply({ agent, sessionId, msg }) {
   const s = getState();
   const key = chatKey(agent, sessionId);
+  const here = chatsHere();
   const msgs = ((s.chats[key] || {}).messages) || [];
   let at = null;
   let hist = msgs;
@@ -3263,9 +3272,11 @@ export async function branchAtReply({ agent, sessionId, msg }) {
     }
     if (uuid) at = { uuid };
   }
+  if (!here()) return;
   if (!at) { toast(t('This reply cannot be branched: its native id is not known.'), 'error', 6000); return; }
   try {
     const r = await api.post('/api/agents/branch', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, at });
+    if (!here()) return;
     const tab = activeTab();
     if (r.sessionId) { selectConversation(agent, tab, r.sessionId); toast(t('Branched into a new conversation')); return; }
     // Claude Code: the branch starts with its first message; its history shows the copy through this reply.
@@ -3280,15 +3291,18 @@ export async function branchAtReply({ agent, sessionId, msg }) {
 export async function askSideQuestion(agent, sessionId, question, { draftId = null } = {}) {
   const key = chatKey(agent, sessionId);
   updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'asking', at: Date.now() } }));
+  const here = chatsHere();
   let pos = null;
   if (draftId) pos = takeOutDraft(draftId);
   try {
     const r = await api.post('/api/agents/btw', { agent, sessionId, question });
     if (draftId) releaseDraft(draftId);
+    if (!here()) return;
     const a = r.answer || {};
     const text = typeof a === 'string' ? a : a.answer || a.text || a.response || a.result || JSON.stringify(a);
     updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'answered', answer: text } }));
   } catch (e) {
+    if (!here()) { errorToast(e); return; }
     if (draftId) restoreDraftTab(draftId, pos);
     updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'error', error: e.message } }));
   }
@@ -3298,12 +3312,13 @@ export const dismissSideQuestion = (agent, sessionId) => updateIn('chats', chatK
 
 /** Answer one request. Returns null, or why it could not be sent (it still waits). */
 export async function respondApproval(agent, sessionId, requestId, decision, answers) {
+  const here = chatsHere();
   try {
     const r = await api.post('/api/agents/approval', { agent, sessionId, requestId, decision, answers });
     // Answered elsewhere, or its turn ended.
     if (r && r.ok === false) toast(t('This request is no longer waiting.'));
   } catch (e) { return e.message; }
-  updateIn('chats', keyNow(chatKey(agent, sessionId)), (c) => ({ ...(c || {}), approvals: ((c && c.approvals) || []).filter((a) => a.requestId !== requestId) }));
+  if (here()) updateIn('chats', keyNow(chatKey(agent, sessionId)), (c) => ({ ...(c || {}), approvals: ((c && c.approvals) || []).filter((a) => a.requestId !== requestId) }));
   return null;
 }
 
@@ -3316,6 +3331,7 @@ export async function respondApproval(agent, sessionId, requestId, decision, ans
 export async function stopAgent(agent, sessionId) {
   const key = chatKey(agent, sessionId);
   if ((getState().chats[key] || {}).stopping) return;
+  const here = chatsHere();
   updateIn('chats', key, (c) => ({ ...(c || {}), stopping: true }));
   try {
     // (After the message that is just being sent: before it, there is nothing to stop yet.)
@@ -3327,16 +3343,17 @@ export async function stopAgent(agent, sessionId) {
   } catch (e) {
     toast(t('Could not stop {a}: {e}', { a: agentName(agent), e: e.message }), 'error', 10000);
   } finally {
-    updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), stopping: false }));
+    if (here()) updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), stopping: false }));
   }
 }
 
 /** Read the conversation's goal from its native record. */
 export async function refreshGoal(agent, sessionId) {
   if (!sessionId) return null;
+  const here = chatsHere();
   try {
     const r = await api.get('/api/agents/goal', { agent, sessionId });
-    updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), goal: r.goal || null }));
+    if (here()) updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), goal: r.goal || null }));
     return r.goal;
   } catch (e) { errorToast(e); return null; }
 }
@@ -3351,18 +3368,20 @@ export async function goalAction(agent, action, objective = '') {
   const shown = shownConversation(agent);
   const sessionId = startedId(shown);
   const tab = activeTab();
+  const here = chatsHere();
   try {
     const r = await api.post('/api/agents/goal', {
       agent, action, objective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, fresh: sessionId ? null : shown, settings: agentSettingsFor(agent, shown),
       paper: tab && tab.type === 'paper' ? tab.root : null,
     });
+    if (!here()) return r.goal;
     const sid = r.sessionId || sessionId;
     if (sid && !sessionId && shown) nameConversation({ key: chatKey(agent, shown) }, agent, sid);
     else if (sid && !sessionId) selectConversation(agent, tab, sid);
     if (sid) updateIn('chats', chatKey(agent, sid), (c) => ({ ...(c || {}), goal: r.goal || null }));
     if (action === 'clear') toast(t('Goal cleared'), 'info');
     return r.goal;
-  } catch (e) { if (!refusedInUse(agent, sessionId, e, { again: () => goalAction(agent, action, objective) })) errorToast(e); return undefined; }
+  } catch (e) { if (!here() || !refusedInUse(agent, sessionId, e, { again: () => goalAction(agent, action, objective) })) errorToast(e); return undefined; }
 }
 
 /** Claude Code: set or replace the goal with its /goal message (it starts working at once). */

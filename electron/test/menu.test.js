@@ -47,6 +47,7 @@ test('every page action has its place: File, Edit, View, Window', () => {
       const sub = (i) => m[i].submenu.map((x) => x.id).filter(Boolean);
       assert.ok(sub(fileIdx).includes('page-save'), `${p} ${e} save`);
       assert.ok(sub(fileIdx + 1).includes('page-find'), `${p} ${e} find`);
+      assert.deepEqual(sub(fileIdx + 2).slice(0, 2), ['page-goBack', 'page-goForward'], 'Back and Forward at the top of View');
       for (const id of ['viewSource', 'viewPreview', 'viewSplit', 'sync', 'returnSwap']) assert.ok(sub(fileIdx + 2).includes(`page-${id}`), `${p} ${e} ${id}`);
       for (const id of ['toggleSidebar', 'docFullscreen', 'focusMode', 'prevTab', 'nextTab', 'prevPromptTab', 'nextPromptTab', 'newPromptTab', 'reopenPromptTab', 'prevConvTab', 'nextConvTab']) assert.ok(sub(fileIdx + 3).includes(`page-${id}`), `${p} ${e} ${id}`);
       // Each page action appears exactly once.

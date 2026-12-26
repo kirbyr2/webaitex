@@ -9,7 +9,7 @@ import { t, uiLocale } from '../i18n.js';
 import {
   shownConversation, keyNow, underWay, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, selectConversation, loadChat, ensureHistory, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, stopAgent, promptText, errorToast, toast, openTaskSettings,
-  dismissSuggestion, currentSuggestion, setConversationMeta, copyText, openRepo, openDirectoryWorkspace, activeTab,
+  dismissSuggestion, currentSuggestion, setConversationMeta, copyText, chooseRepo, isChosen, openRepo, openDirectoryWorkspace, activeTab,
   forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, confirmDialog, sendButtonState, holdLineState, openContextPanel,
   chatTool, selectChatTool, pinChatTool, togglePinChatTool, chatToolActionDone,
 } from '../actions.js';
@@ -925,9 +925,10 @@ export function AgentPanel({ agent }) {
     const dir = s0.cwd;
     if (!dir) return;
     try {
+      const choice = chooseRepo();
       const info = await api.get('/api/fs/init-info', { path: dir });
-      if (info.isRepo) await openRepo(info.path || dir);
-      else await openDirectoryWorkspace(dir, agent);
+      if (!isChosen(choice)) return;
+      if (!await (info.isRepo ? openRepo(info.path || dir, { choice }) : openDirectoryWorkspace(dir, agent, { choice }))) return;
       setState({ activity: agent, lastAgent: agent });
       selectConversation(agent, activeTab(), s0.id);
     } catch (e) { errorToast(e); }

@@ -368,7 +368,8 @@ export function PdfViewer({
   const docUrlRef = useRef(null);
   const programmatic = useRef(0); // scroll events before this time were caused by WebAiTeX
   const applied = useRef({ at: null, scale: 0, userScrolled: false });
-  const setScrollTop = (el, top) => { programmatic.current = performance.now() + 200; el.scrollTop = top; };
+  const ourTop = useRef(null); // the offset last set here: its scroll event may come late (a slow phone), and is not the reader's
+  const setScrollTop = (el, top) => { programmatic.current = performance.now() + 200; el.scrollTop = top; ourTop.current = el.scrollTop; };
 
   // Load (or reload) the document, preserving the reading position.
   useEffect(() => {
@@ -677,10 +678,14 @@ export function PdfViewer({
     if (scrollRef.current) laidOut.current.top = scrollRef.current.scrollTop;
     updateVisible();
     lastPos.current = captureAnchor();
-    if (performance.now() > midRef.current.until) Object.assign(midRef.current, { pos: onPhone() ? captureMid() : null, turned: false });
+    // The view's new size, not yet laid out here, may have moved it as well.
+    const el = scrollRef.current;
+    const ours = !!el && (Math.abs(el.scrollTop - (ourTop.current ?? -9)) < 1 || el.clientWidth !== sizeRef.current.w || el.clientHeight !== sizeRef.current.h);
+    if (!ours) ourTop.current = null;
+    if (!ours && performance.now() > midRef.current.until) Object.assign(midRef.current, { pos: onPhone() ? captureMid() : null, turned: false });
     clearTimeout(posTimer.current);
     posTimer.current = setTimeout(() => { posTimer.current = null; const a = captureAnchor(); if (a && onPosition) onPosition(a.page, Math.round(a.frac * 10000) / 10000); }, 150);
-    if (performance.now() <= programmatic.current) return;
+    if (ours || performance.now() <= programmatic.current) return;
     anchorRef.current = null; // the reader moved: a pending anchor is out of date
     revealTarget.current = null;
     applied.current.userScrolled = true;

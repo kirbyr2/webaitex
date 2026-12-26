@@ -15,7 +15,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
 import { t, fmtOpened, uiLocale } from '../i18n.js';
-import { openRepo, openResolved, openTarget, openDirectoryWorkspace, closeRepo, flushWorkspaceSave, errorToast, toast } from '../actions.js';
+import { openRepo, openDirectoryWorkspace, chooseRepo, isChosen, closeRepo, errorToast, toast } from '../actions.js';
+import { openResolved, openTarget } from '../address.js';
 import { MoveDialog } from '../repository-browser/transfer.jsx';
 import { NewRepoScreen } from '../repository-browser/NewRepo.jsx';
 import { refreshBrowser } from '../repository-browser/core.js';
@@ -84,8 +85,8 @@ const entryReasons = () => ({
 });
 
 /** The repository browser, at a folder of the server. */
-function browseServer(dir) {
-  if (getState().repo) closeRepo();
+async function browseServer(dir) {
+  if (getState().repo && !await closeRepo()) return;
   setState({ browserPath: dir, activity: 'files' });
 }
 
@@ -94,10 +95,12 @@ function browseServer(dir) {
 
 /** Open a .webaitex file of the server: its repository, then its document. */
 export async function openEntryFile(entryPath) {
+  const choice = chooseRepo();
   let r;
   try { r = await api.get('/api/entry/resolve', { path: entryPath }); } catch (e) {
     const d = e.data || {};
     const reason = entryReasons()[d.reason];
+    if (!isChosen(choice)) return false;
     showProblem({
       title: t('This project entry cannot be opened'),
       body: reason || (d.reason === 'missing' ? t('The repository it names does not exist.') : d.reason === 'not-repo' ? t('The folder it names is not a Git repository.') : e.message),
@@ -106,7 +109,7 @@ export async function openEntryFile(entryPath) {
     });
     return false;
   }
-  return openResolved(r);
+  return isChosen(choice) && openResolved(r, { choice });
 }
 
 // ---------------------------------------------------------------------------
@@ -226,23 +229,17 @@ function EntryForm({ d }) {
 // The desktop app: folders chosen on its computer, as the server resolved them.
 
 /** A folder from the system: check it with the server, then open it. */
-async function openLocalFolder({ path, native }) {
+async function openLocalFolder({ path, native, choice = chooseRepo() }) {
   let info;
   try { info = await api.get('/api/fs/dir-info', { path }); } catch (e) {
     showProblem({ title: t('This folder cannot be opened'), body: e.message, paths: [[t('Folder'), native || path]] });
     return;
   }
-  if (info.isRepo) { await openRepo(info.path); return; }
+  if (!isChosen(choice)) return;
+  if (info.isRepo) { await openRepo(info.path, { choice }); return; }
   if (info.repoRoot) {
     // A folder inside a repository: open the repository with that folder selected.
-    await openRepo(info.repoRoot);
-    const rel = info.path.slice(info.repoRoot.length + 1);
-    if (getState().repo && getState().repo.path === info.repoRoot && rel) {
-      const parts = rel.split('/');
-      const expanded = {};
-      for (let i = 1; i <= parts.length; i++) expanded[parts.slice(0, i).join('/')] = true;
-      setState((s) => ({ expandedDirs: { ...s.expandedDirs, ...expanded }, selectedDir: rel, activity: 'files' }));
-    }
+    await openResolved({ repo: info.repoRoot, file: info.path.slice(info.repoRoot.length + 1), fileStatus: 'dir' }, { choice });
     return;
   }
   showProblem({
@@ -306,8 +303,9 @@ async function removeRecent(p) {
 
 /** Open Recent: a repository that was moved or deleted is reported and can leave the list. */
 async function openRecent(p) {
+  const choice = chooseRepo();
   try { await api.get('/api/fs/resolve', { repo: p }); } catch (e) {
-    showProblem({
+    if (isChosen(choice)) showProblem({
       title: t('This repository was moved or deleted'),
       body: e.message,
       paths: [[t('Repository'), p]],
@@ -315,7 +313,7 @@ async function openRecent(p) {
     });
     return;
   }
-  await openRepo(p);
+  if (isChosen(choice)) await openRepo(p, { choice });
 }
 
 /** The desktop app's home screen: the system's folder dialogs instead of the repository browser. */
@@ -375,9 +373,11 @@ export function DesktopHome() {
 async function openUnresolved(req) {
   // The kind of this window's server (the app says it: same files, or the server's).
   const remote = !!desktop && desktop.files === 'server';
+  const choice = chooseRepo();
   let r;
   try { r = await api.post('/api/desktop/resolve', { native: req.native || null, rel: req.rel || null, isEntry: !!req.isEntry, entry: req.entry ?? null, kind: remote ? 'remote' : 'local' }); } catch (e) { errorToast(e); return; }
-  if (r.ok && r.kind === 'folder') { await openLocalFolder({ path: r.path, native: req.native }); return; }
+  if (!isChosen(choice)) return;
+  if (r.ok && r.kind === 'folder') { await openLocalFolder({ path: r.path, native: req.native, choice }); return; }
   if (r.ok) { await openTarget(r.repo, r.open || null); return; }
   showProblem({
     title: t('This folder is not on this server'),
@@ -393,10 +393,8 @@ async function openUnresolved(req) {
 // inside it (the repository browser's move dialog); its link items then
 // become available.
 
-export function moveIntoRoot(repoPath) {
-  flushWorkspaceSave();
-  closeRepo();
-  setState({ rootMove: { repo: repoPath, at: Date.now() } });
+export async function moveIntoRoot(repoPath) {
+  if (await closeRepo()) setState({ rootMove: { repo: repoPath, at: Date.now() } });
 }
 
 function RootMoveDialog() {
@@ -432,7 +430,7 @@ async function handleRequest(req) {
   if (req.kind === 'error') systemProblem(req);
   else if (req.kind === 'folder') await openLocalFolder(req);
   else if (req.kind === 'resolve') await openUnresolved(req);
-  else if (req.kind === 'target') await openTarget(req.repo, req.file || null);
+  else if (req.kind === 'target') await openTarget(req.repo, req.file || null, req.place || null);
 }
 
 async function handleMenu(m) {

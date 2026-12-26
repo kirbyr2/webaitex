@@ -375,7 +375,7 @@ export async function openNotificationTarget(ev) {
     setState({ activity: 'settings', settingsPage: 'login', settingsAnchor: { id: 'sessions', at: Date.now() }, highlightSession: ev.sessionRecord || null });
     return;
   }
-  if (ev.repo && (!s.repo || s.repo.path !== ev.repo)) await openRepo(ev.repo);
+  if (ev.repo && (!s.repo || s.repo.path !== ev.repo) && !await openRepo(ev.repo)) return;
   if (!ev.agent) return;
   setState({ activity: ev.agent, lastAgent: ev.agent, ...(getState().mobile ? { mobileDrawer: true, mobilePane: 'agent', mobileSheet: null } : {}) });
   if (ev.sessionId) selectConversation(ev.agent, activeTab(), ev.sessionId);
@@ -553,22 +553,20 @@ export function NotificationPopups() {
 // ---------------------------------------------------------------------------
 // Links in Telegram and email messages: ?notify=open|pause|settings&type=…
 
+/** Follow such a link, when the page was opened with one: whether it was; then the address is the one of what is shown. */
 export async function handleNotifyLink() {
-  const u = new URL(location.href);
-  const action = u.searchParams.get('notify');
-  const type = u.searchParams.get('type');
-  if (!action || !EVENT_LABELS[type]) return;
-  const q = u.searchParams;
+  const q = new URLSearchParams(location.search);
+  const action = q.get('notify');
+  const type = q.get('type');
+  if (!action || !EVENT_LABELS[type]) return !!action;
   // The repository is written relative to the server root (absolute outside it).
   let repo = q.get('repo') || null;
   if (repo && !repo.startsWith('/')) {
     try { repo = (await api.get('/api/fs/resolve', { repo })).repo; } catch { repo = null; }
   }
   const ev = { type, repo, agent: q.get('agent'), sessionId: q.get('session'), requestId: q.get('request'), itemId: q.get('item'), sessionRecord: q.get('device') };
-  // Leave the address bar as it would be without the link parameters (the repository stays).
-  for (const k of ['notify', 'type', 'agent', 'session', 'request', 'item', 'id', 'device']) q.delete(k);
-  history.replaceState(null, '', u);
-  if (action === 'settings') { openNotificationSettings(type); return; }
-  if (action === 'open') { openNotificationTarget(ev); return; }
-  if (action === 'pause') setState({ pauseLink: { type, at: Date.now() } });
+  if (action === 'settings') openNotificationSettings(type);
+  else if (action === 'open') await openNotificationTarget(ev);
+  else if (action === 'pause') setState({ pauseLink: { type, at: Date.now() } });
+  return true;
 }

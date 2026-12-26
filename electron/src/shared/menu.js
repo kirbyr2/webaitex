@@ -16,6 +16,7 @@
 
 /** The page's actions in the menu: id → label key (the menu that shows each is fixed below). */
 const PAGE_ACTIONS = {
+  goBack: 'back', goForward: 'forward',
   viewSource: 'showSource', viewPreview: 'showPreview', viewSplit: 'showSplit', sync: 'syncJump', returnSwap: 'returnSwap',
   toggleSidebar: 'toggleSidebar', docFullscreen: 'docFullscreen', focusMode: 'focusMode', prevTab: 'prevTab', nextTab: 'nextTab',
   prevPromptTab: 'prevPromptTab', nextPromptTab: 'nextPromptTab', newPromptTab: 'newPromptTab', reopenPromptTab: 'reopenPromptTab', prevConvTab: 'prevConvTab', nextConvTab: 'nextConvTab',
@@ -198,6 +199,10 @@ function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInB
   ];
 
   const viewItems = [
+    // As a browser's buttons: the page's own history, one place after another (update39).
+    pageItem('goBack'),
+    pageItem('goForward'),
+    sep,
     pageItem('viewSource'),
     pageItem('viewPreview'),
     pageItem('viewSplit'),

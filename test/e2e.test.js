@@ -30,7 +30,7 @@ import zlib from 'node:zlib';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findChrome, launchBrowser } from './fixtures/browser.mjs';
+import { findChrome, launchBrowser, pageUrl } from './fixtures/browser.mjs';
 import { PNG } from 'pngjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -129,7 +129,7 @@ afterEach(async () => {
   assert.fail('the drafts did not stay cleared');
 });
 
-const workbench = () => `${base}/?repo=${encodeURIComponent(repo)}`;
+const workbench = (file = '') => pageUrl(base, repo, file);
 const q = JSON.stringify;
 /** Wait until fn() is true (8 s at most). */
 const waitUntil = async (fn, ms = 8000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) assert.fail('timed out'); await new Promise((r) => setTimeout(r, 100)); } };
@@ -551,7 +551,7 @@ test('switches are the accent blue, 2 × 1.1429 em with a 12/14 em knob, no tall
 
 /** Open a PDF from a direct link and wait until it is trimmed. */
 async function openPdf(file, opts) {
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent(file)}`, opts);
+  const page = await newPage(workbench(file), opts);
   await page.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2', 20000);
   // Settled: a two-sided PDF opened for the first time is aligned just after it shows (0.3.4).
   let last = null;
@@ -802,7 +802,7 @@ test('dragging edges: oneside moves every page, twoside mirrors facing pages; ke
   // Another page, and a reload.
   const other = await openPdf('book.pdf');
   await other.waitFor(`document.querySelector('.pdf-page[data-page="3"]').dataset.box === ${q(Object.values(after[2]).slice(0, 4).join(','))}`);
-  await page.goto(`${workbench()}&file=book.pdf`);
+  await page.goto(workbench('book.pdf'));
   await page.waitFor(`document.querySelector('.pdf-page[data-page="3"]')?.dataset.box === ${q(Object.values(after[2]).slice(0, 4).join(','))}`, 20000);
   // A rebuild (a new version of the file): the same margins.
   const loads = () => page.eval(`performance.getEntriesByType('resource').filter((e) => /\\/api\\/raw\\?.*book\\.pdf/.test(e.name)).map((e) => e.name)`);
@@ -1154,7 +1154,7 @@ test('a server update: a visible page shows "WebAiTeX was updated to X · Reload
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(path.join(cfg, 'config.json'), path.join(dir, 'config.json'));
   const port = await freePort();
-  const url = `http://127.0.0.1:${port}/?repo=${encodeURIComponent(repo)}`;
+  const url = pageUrl(`http://127.0.0.1:${port}`, repo);
   let srv = await versionServer(port, '9.9.1', dir);
   try {
     const open = async () => {
@@ -1467,7 +1467,7 @@ const popupLoc = (page) => page.eval(`(document.querySelector('.note-popup .note
 /** Open the paper in PDF view with the text tool (or rect) ready. */
 async function openNotePaper(tool = 'text') {
   await buildPaper('notepaper/paper.tex', NOTE_PAPER);
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('notepaper/paper.tex')}`);
+  const page = await newPage(workbench('notepaper/paper.pdf'));
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('charlie'))`, 20000);
   await pdfToolbar(page);
   await page.click(`[data-pdf-toolbar] [data-tool=${tool}]`);
@@ -1624,7 +1624,7 @@ test('the handles: a tooltip on hover; dragging inward sends less (the rest grey
   // The context is the snapshot: the file changes, the box does not.
   const texFile = path.join(repo, 'notepaper', 'paper.tex');
   fs.writeFileSync(texFile, NOTE_PAPER.replace('Alpha bravo', 'Changed words'));
-  await page.goto(`${workbench()}&file=${encodeURIComponent('notepaper/paper.tex')}`);
+  await page.goto(workbench('notepaper/paper.pdf'));
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('charlie'))`, 20000);
   await showClaudePanel(page);
   await page.waitFor(`!!document.querySelector('.agent-panel .note-card')`);
@@ -1774,7 +1774,7 @@ Target sentence ends the paragraph right here.
 test('the quote box shows what is sent from its top when the popup opens, with many excluded lines before it (0.4.0 §7)', { skip: paperSkip }, async () => {
   await buildPaper('longpaper/paper.tex', LONG_PAPER);
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('longpaper/paper.tex')}`);
+  const page = await newPage(workbench('longpaper/paper.tex'));
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Target'))`, 20000);
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] [data-tool=rect]');
@@ -1988,7 +1988,7 @@ test('a damaged compiled PDF: after one retry the message with Delete PDF and Co
   const good = fs.readFileSync(pdf);
   // Damaged and left so: a retry, then the message.
   fs.writeFileSync(pdf, GARBAGE);
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('dmg/main.tex')}`);
+  const page = await newPage(workbench('dmg/main.tex'));
   await page.waitFor('!!document.querySelector("[data-pdf-damaged]")', 20000);
   const msg = await page.eval(`document.querySelector('[data-pdf-damaged]').textContent`);
   assert.match(msg, /The PDF is damaged, maybe because two builds wrote it at the same time\./);
@@ -2007,7 +2007,7 @@ test('a damaged compiled PDF: after one retry the message with Delete PDF and Co
   await page.close();
   // Damaged only briefly: fixed while the viewer waits, it opens without the message.
   fs.writeFileSync(pdf, GARBAGE);
-  const page2 = await newPage(`${workbench()}&file=${encodeURIComponent('dmg/main.tex')}`);
+  const page2 = await newPage(workbench('dmg/main.tex'));
   await page2.waitFor('!!document.querySelector("[data-pdf-waiting]")', 20000);
   fs.writeFileSync(pdf, good);
   await page2.waitFor('!document.querySelector("[data-pdf-waiting]") && document.querySelectorAll(".pdf-page .textLayer span").length > 0', 20000);
@@ -2019,7 +2019,7 @@ test('a damaged compiled PDF: after one retry the message with Delete PDF and Co
 
 test('a damaged standalone PDF shows the error only, with no Delete PDF', { skip }, async () => {
   fs.writeFileSync(path.join(repo, 'broken.pdf'), GARBAGE);
-  const page = await newPage(`${workbench()}&file=broken.pdf`);
+  const page = await newPage(workbench('broken.pdf'));
   await page.waitFor('!!document.querySelector(".pdf-error")', 20000);
   await new Promise((r) => setTimeout(r, 3500));
   assert.equal(await page.eval('!!document.querySelector("[data-pdf-damaged]")'), false);
@@ -2521,7 +2521,7 @@ async function openCitePaper() {
     if (lookup.held) await new Promise((r) => lookup.waiters.push(r));
     return null;
   };
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('citepaper/paper.tex')}`, { intercept });
+  const page = await newPage(workbench('citepaper/paper.tex'), { intercept });
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Results'))`, 20000);
   await pdfToolbar(page);
   return { page, lookup };
@@ -2894,7 +2894,7 @@ test('Cmd/Ctrl+click on the PDF: the split view before the source lookup returns
     if (lookup.fail) return { status: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ found: false, reason: 'No source location at this point' }) };
     return null;
   };
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('citepaper/paper.tex')}`, { intercept });
+  const page = await newPage(workbench('citepaper/paper.tex'), { intercept });
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Results'))`, 20000);
   // The code is prepared while the PDF is read, hidden.
   await page.waitFor(`!!document.querySelector('.split-a.split-prepared .cm-editor')`, 15000);
@@ -2946,7 +2946,7 @@ const codeRect = (page, text) => page.waitFor(`(() => {
 const codeSelection = (page) => page.eval(`(() => { const s = window.getSelection(); return s && document.querySelector('.split-a:not(.split-prepared) .cm-content').contains(s.anchorNode) ? s.toString() : null; })()`);
 test('after Cmd/Ctrl+click on the PDF, the line jumped to can be drag-selected right away and after the flash; search marks stay; no second jump', { skip: paperSkip }, async () => {
   await buildPaper('citepaper/paper.tex', CITE_PAPER);
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('citepaper/paper.tex')}`);
+  const page = await newPage(workbench('citepaper/paper.tex'));
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Results'))`, 20000);
   await scrollToPage(page, 1, 0);
   const jump = async () => {
@@ -3053,7 +3053,7 @@ const near = (a, b, d = 1.5) => Math.abs(a - b) <= d;
 test('Note popups: above a Note in the lower half, below one in the upper half, right-aligned on the right, beside the selection without room; anchored and scrolling inside', { skip: paperSkip }, async () => {
   await buildPaper('popuppaper/paper.tex', POPUP_PAPER);
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
-  let page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`);
+  let page = await newPage(workbench('popuppaper/paper.tex'));
   await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Pivotword'))`, 20000);
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] [data-tool=text]');
@@ -3105,7 +3105,7 @@ test('Note popups: above a Note in the lower half, below one in the upper half, 
   await page.close();
 
   // A short window: no room above or below; beside the selection (the wider side), its top level with it; the rest scrolls inside.
-  page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`, { height: 400 });
+  page = await newPage(workbench('popuppaper/paper.tex'), { height: 400 });
   await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Sideword'))`, 20000);
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] [data-tool=text]');
@@ -3237,7 +3237,7 @@ test('Settings home: Reset WebAiTeX state for this repository…, with the confi
   const marker = path.join(other, '.webaitex-local', 'marker.txt');
   fs.writeFileSync(marker, 'old state\n');
   const openSettings = (p) => p.eval(`(() => { const b = document.querySelector('[data-activity="settings"], [aria-label="Settings"]'); if (b) b.click(); return !!b; })()`);
-  let page = await newPage(`${base}/?repo=${encodeURIComponent(other)}`);
+  let page = await newPage(pageUrl(base, other));
   await page.waitFor('!!document.querySelector("[data-activity=files]")');
   await openSettings(page);
   const btn = '.settings-reset [data-action=reset-repo-state]';
@@ -3633,7 +3633,7 @@ test('Settings → Shortcuts: a browser on Linux edits the Windows and Linux set
 test('a Note popup sits next to its selection in the PDF view; inside a tall rectangle, above Note marks, in a Markdown preview', { skip: paperSkip }, async () => {
   await buildPaper('popuppaper/paper.tex', POPUP_PAPER);
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`, { height: 560 });
+  const page = await newPage(workbench('popuppaper/paper.tex'), { height: 560 });
   await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Pivotword'))`, 20000);
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] [data-tool=text]');
@@ -3672,7 +3672,7 @@ test('a Note popup sits next to its selection in the PDF view; inside a tall rec
 test('a resized Note popup gives its extra height to the quote box: 200 px taller, the input at the bottom; one not resized keeps the six-line box (update23 §1)', { skip: paperSkip }, async () => {
   await buildPaper('longpaper/paper.tex', LONG_PAPER);
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('longpaper/paper.tex')}`, { height: 900 });
+  const page = await newPage(workbench('longpaper/paper.tex'), { height: 900 });
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Target'))`, 20000);
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] [data-tool=rect]');
@@ -3721,7 +3721,7 @@ const selAndPopup = (page) => page.eval(`(() => {
 test('a popup that covers its selection slides off it step by step as the PDF scrolls, ends 10 px below it, and does not come back over it; a moved popup stays where it was put (update23 §2)', { skip: paperSkip }, async () => {
   await buildPaper('popuppaper/paper.tex', POPUP_PAPER);
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`, { height: 430 });
+  const page = await newPage(workbench('popuppaper/paper.tex'), { height: 430 });
   await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Pivotword'))`, 20000);
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] [data-tool=text]');
@@ -3855,7 +3855,7 @@ test('margins: sides whole at first; Trim all sides narrows the pages, Trim top 
   await again.waitFor(`document.querySelector('.pdf-page[data-page="2"]').dataset.box.split(',')[2] >= 594.5`);
   await new Promise((r) => setTimeout(r, 300));
   assert.deepEqual(savedMargins()['book.pdf'], { sides: 'whole', fixed: [] });
-  await again.goto(`${workbench()}&file=book.pdf`);
+  await again.goto(workbench('book.pdf'));
   await again.waitFor('document.querySelectorAll(".pdf-page.trimmed").length > 2', 20000);
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(await again.eval(`!!document.querySelector('[data-notice=align]')`), false, 'not again');
@@ -4260,7 +4260,7 @@ test('compact file links: names only, hover with the full path and range, the so
   for (const d of ['cl-a', 'cl-b']) { fs.mkdirSync(path.join(repo, d), { recursive: true }); fs.writeFileSync(path.join(repo, d, '!!!引言 x.js'), Array.from({ length: 300 }, (_, i) => `const ${d.replace('-', '')}${i + 1} = 1;`).join('\n')); }
   await buildPaper('clpaper/paper.tex', NOTE_PAPER.replace('\\end{document}', '\\newpage\nSecond page.\n\\end{document}'));
   await post('/api/repo/workspace/patch', { repo, patch: { tabs: [], activeTabId: null } }); // (other tests' papers are paper.tex too)
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('clpaper/paper.tex')}`);
+  const page = await newPage(workbench('clpaper/paper.tex'));
   await page.waitFor(`!!document.querySelector('.pdf-page[data-page="1"] .textLayer span')`, 20000);
   await sendToClaude(page, '[clpaper/paper.tex:5-7](<clpaper/paper.tex:5-7>) · [clpaper/paper.pdf#page=2](<clpaper/paper.pdf#page=2>) [cl-a/!!!引言 x.js:150](<cl-a/!!!引言 x.js:150>) [cl-b/!!!引言 x.js:250](<cl-b/!!!引言 x.js:250>) [in words](<cl-a/!!!引言 x.js:9>)');
   const sel = (t) => `.msg.user .user-md a.file-ref[data-file-ref=${q(t)}]`;
@@ -4325,7 +4325,7 @@ test('hovering a reply link to the paper\'s PDF shows the page as an image, neve
 test('a Note popup resized by its grip and moved by its header keeps that size and place when reopened; another Note\'s is placed automatically; header and marker drags never start a move to another prompt tab', { skip: paperSkip }, async () => {
   await buildPaper('popuppaper/paper.tex', POPUP_PAPER);
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('popuppaper/paper.tex')}`);
+  const page = await newPage(workbench('popuppaper/paper.tex'));
   await page.waitFor(`[...document.querySelectorAll('.textLayer span')].some((s) => s.textContent.includes('Pivotword'))`, 20000);
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] [data-tool=text]');
@@ -4455,7 +4455,7 @@ Third page.
 `;
 test('Document ⋯ → Outline and pages: the menu closes, the chapters show at once and jump; thumbnails as the other view; closed, the reading area is whole; no corner icon or Reader default', { skip: paperSkip }, async () => {
   await buildPaper('outlinepaper/paper.tex', OUTLINE_PAPER);
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('outlinepaper/paper.tex')}`);
+  const page = await newPage(workbench('outlinepaper/paper.tex'));
   await page.waitFor(`document.querySelectorAll('.pdf-page').length === 3`, 20000);
   await pdfToolbar(page);
   const whole = () => page.eval(`(() => { const a = document.querySelector('.pdf-reading-area').getBoundingClientRect(); const v = document.querySelector('.pdf-reading-area > .pdf-viewer').getBoundingClientRect(); return Math.abs(a.left - v.left) < 1 && Math.abs(a.width - v.width) < 1; })()`);
@@ -4512,7 +4512,7 @@ test('hiding Codex for repository A (Set for repository) leaves it in repository
     assert.deepEqual(own().activityIcons, all.filter((a) => a !== 'codex'));
     assert.deepEqual((await (await fetch(`${base}/api/settings`)).json()).settings.activityIcons, all, 'the global layout is unchanged');
     // Repository B follows global.
-    const b = await newPage(`${base}/?repo=${encodeURIComponent(other)}`);
+    const b = await newPage(pageUrl(base, other));
     await b.waitFor('!!document.querySelector("[data-activity=files]")');
     assert.ok((await icons(b)).includes('codex'), 'B still has Codex');
     // Back in A: still hidden; its blue dot (↺) follows global again.
@@ -4810,7 +4810,7 @@ test('Default trim for new PDFs: not in the ⋯ menu; set to No trim in Settings
   const lit = (page) => page.eval(`[...document.querySelectorAll('.trim-row button')].filter((b) => b.dataset.lit === 'true').map((b) => b.dataset.action)`);
   const openMenu = async (page) => { await pdfToolbar(page); await page.click('[data-pdf-toolbar] .menu-toggle'); await page.waitFor(`!!document.querySelector('.trim-row')`); };
   // Nothing saved: the whole page, No trim lit, nothing saved by opening it (not even the two-sided alignment).
-  const art = await newPage(`${workbench()}&file=${encodeURIComponent('article.pdf')}`);
+  const art = await newPage(workbench('article.pdf'));
   await art.waitFor('document.querySelectorAll(".pdf-page").length > 2', 20000);
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(await art.eval('document.querySelectorAll(".pdf-page.trimmed").length'), 0, 'the whole page');
@@ -5749,7 +5749,7 @@ test('Beamer: Notes use only PDF and Screenshot; Code is grayed out with its rea
 \end{document}
 `;
   await buildPaper('beamerdeck/deck.tex', BEAMER);
-  const page = await newPage(`${workbench()}&file=${encodeURIComponent('beamerdeck/deck.tex')}`);
+  const page = await newPage(workbench('beamerdeck/deck.tex'));
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('pears'))`, 20000);
   await pdfToolbar(page);
   await page.click('[data-pdf-toolbar] [data-tool=text]');

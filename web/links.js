@@ -8,7 +8,8 @@ import { api } from './api.js';
 import { getState } from './store.js';
 import { t } from './i18n.js';
 import { copyText, toast } from './actions.js';
-import { writeDirectLink, writeWebaitexLink, serverFromUrl, markdownLink, normalizePosix } from '../shared/links.js';
+import { writeAddress, writeDirectLink, writePlace, writeWebaitexLink, serverFromUrl, markdownLink, normalizePosix } from '../shared/links.js';
+import { cursorPlace } from './edithistory.js';
 
 export const outsideTip = () => t('Outside the root: links and entries are not available');
 
@@ -53,29 +54,46 @@ const joinPath = (repo, file) => (file ? `${repo}/${file}` : repo);
 
 /**
  * Both links of a target: { direct, webaitex } (null each outside the root).
- * `repo`: absolute on the server; `file`: relative to the repository.
+ * `repo`: absolute on the server; `file`: relative to the repository;
+ * `place`: a line or page of the file, for the direct link.
  */
-export function linksFor(repo, file = null) {
+export function linksFor(repo, file = null, place = null) {
   const st = rootState(repo);
   if (!st || !st.inRoot) return { direct: null, webaitex: null };
   const server = pageServer();
   if (!server) return { direct: null, webaitex: null };
   const target = { server, repo, file: file || '', rel: st.rel };
-  return { direct: writeDirectLink(target, null), webaitex: writeWebaitexLink(target, null) };
+  return { direct: writeDirectLink({ ...target, place }, null), webaitex: writeWebaitexLink(target, null) };
 }
 
-/** The repository path in the address bar: relative inside the root, else absolute. */
+/** The repository path in an address of this page: relative inside the root, else absolute. */
 export function urlRepo(repo) {
   const st = rootState(repo);
   return st && st.inRoot ? st.rel : repo;
 }
 
+// A window this page opens is no link opened from outside: it isn't offered to the desktop app (OpenInApp.jsx).
+const OWN_WINDOW = 'webaitex-own-window';
+/** Open a repository in a new window of the browser (or of the desktop app). */
+export function openInNewWindow(repo) {
+  try { localStorage.setItem(OWN_WINDOW, String(Date.now())); } catch { /* storage blocked */ }
+  window.open(`${location.origin}/${writeAddress({ repo: urlRepo(repo) })}`, '_blank', 'noopener');
+}
+/** Whether this window was opened that way (asked once, as it starts). */
+export function openedByUs() {
+  try {
+    const at = Number(localStorage.getItem(OWN_WINDOW));
+    localStorage.removeItem(OWN_WINDOW);
+    return Date.now() - at < 15000;
+  } catch { return false; }
+}
+
 const labelOf = (repo, file) => (file ? file.split('/').pop() : repo.split('/').filter(Boolean).pop() || repo);
 
-/** Copy a link: kind 'direct' or 'webaitex', plain or as Markdown. */
-export async function copyLink(kind, repo, file = null, { markdown = false } = {}) {
+/** Copy a link: kind 'direct' (to a place in the file, too) or 'webaitex', plain or as Markdown. */
+export async function copyLink(kind, repo, file = null, { markdown = false, place = null } = {}) {
   await rootCheck([repo]);
-  const l = linksFor(repo, file);
+  const l = linksFor(repo, file, place);
   const url = kind === 'webaitex' ? l.webaitex : l.direct;
   if (!url) { toast(outsideTip()); return false; }
   let text = url;
@@ -90,15 +108,17 @@ export async function copyLink(kind, repo, file = null, { markdown = false } = {
 /**
  * The link items of a context menu for a repository or one of its files
  * (call rootCheck first). With `entry`, also Share file… (not in local mode)
- * and Create WebAiTeX Entry for This File… for a file. Outside the root they
- * are disabled.
+ * and Create WebAiTeX Entry for This File… for a file; with its source open,
+ * a link to the cursor's line. Outside the root they are disabled.
  */
 export function linkItems(repo, file = null, { share = null, entry = null } = {}) {
   const st = rootState(repo);
   const inRoot = !!(st && st.inRoot);
   const off = inRoot ? {} : { disabled: true, title: outsideTip() };
+  const line = file ? cursorPlace(repo, file) : null;
   const items = [
     { label: t('Copy direct link'), action: 'copy-direct-link', ...off, onClick: () => copyLink('direct', repo, file) },
+    ...(line ? [{ label: t('Copy link to this line'), action: 'copy-line-link', title: `${labelOf(repo, file)}${writePlace(line)}`, ...off, onClick: () => copyLink('direct', repo, file, { place: line }) }] : []),
     { label: t('Copy direct link as Markdown'), action: 'copy-direct-link-md', ...off, onClick: () => copyLink('direct', repo, file, { markdown: true }) },
     { label: t('Copy WebAiTeX link'), action: 'copy-webaitex-link', ...off, onClick: () => copyLink('webaitex', repo, file) },
     { label: t('Copy WebAiTeX link as Markdown'), action: 'copy-webaitex-link-md', ...off, onClick: () => copyLink('webaitex', repo, file, { markdown: true }) },

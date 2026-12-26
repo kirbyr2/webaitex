@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import gifenc from 'gifenc';
 import { findChrome, launchBrowser } from '../test/fixtures/browser.mjs';
+import { writeAddress } from '../shared/links.js';
 
 const { GIFEncoder, quantize, applyPalette } = gifenc;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -532,7 +533,7 @@ function assemble(frames, file, hold = 1200) {
 let lastPage = null;
 // No "Open with the WebAiTeX app" prompt in the recordings.
 const INIT = `try { localStorage.setItem('webaitex-open-in-app', 'never'); } catch {}`;
-const paperUrl = (srv) => `${srv.base}/?repo=${encodeURIComponent(srv.repo)}&file=${encodeURIComponent('paper/paper.tex')}`;
+const paperUrl = (srv) => `${srv.base}/${writeAddress({ repo: srv.repo, file: 'paper/paper.tex' })}`;
 async function openPaper(browser, srv, view = 'pdf') {
   const page = lastPage = await browser.newPage(paperUrl(srv), { width: W, height: H, init: INIT });
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => /Harmonic/.test(s.textContent))`, 30000);

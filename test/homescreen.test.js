@@ -1,13 +1,10 @@
 // Add to Home Screen after a sign-in by hand on a phone (update38 §17).
 import './fixtures/pageaddress.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { skip, sleep, ROOT } from './fixtures/workbench.mjs';
-import { launchBrowser, findChrome } from './fixtures/browser.mjs';
+import { skip, sleep } from './fixtures/workbench.mjs';
+import { startSite } from './fixtures/site.mjs';
 import { phoneBrowser } from '../web/homescreen.js';
 
 const UA = {
@@ -30,32 +27,9 @@ test('the browsers whose steps are known; tablets, computers and apps\' own web 
   assert.equal(phoneBrowser(UA.mac), null);
 });
 
-const CLI = path.join(ROOT, 'bin', 'webaitex.js');
-let tmp; let server; let base; let browser;
-before(async () => {
-  if (skip) return;
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-home-'));
-  const root = path.join(tmp, 'root');
-  fs.mkdirSync(root);
-  const fake = (a) => path.join(ROOT, 'test', 'fixtures', `fake-${a}.mjs`);
-  // HTTPS on a domain name, as passkeys need: a certificate of its own, the name mapped to this computer.
-  const [key, cert] = ['key.pem', 'cert.pem'].map((f) => path.join(tmp, f));
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '2', '-subj', '/CN=tex.example.test'], { stdio: 'ignore' });
-  fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify({ fileBrowserRoot: root, claudePath: fake('claude'), codexPath: fake('codex'), antigravityPath: fake('agy'), sandbox: 'off', tlsCert: cert, tlsKey: key }));
-  server = spawn(process.execPath, [CLI, 'serve', '--port', '0'], { env: { ...process.env, WEBAITEX_CONFIG_DIR: tmp, WEBAITEX_MODE: '', CLAUDE_CONFIG_DIR: path.join(tmp, 'claude') }, stdio: ['ignore', 'pipe', 'pipe'] });
-  base = await new Promise((resolve, reject) => {
-    let out = '';
-    const timer = setTimeout(() => reject(new Error(out)), 15000);
-    const on = (d) => { out += d; const m = /listening on https:\/\/[^\s]+:(\d+)/.exec(out); if (m) { clearTimeout(timer); resolve(`https://tex.example.test:${m[1]}`); } };
-    server.stdout.on('data', on); server.stderr.on('data', on);
-  });
-  browser = await launchBrowser(findChrome(), { args: ['--ignore-certificate-errors', '--host-resolver-rules=MAP tex.example.test 127.0.0.1'] });
-});
-after(async () => {
-  if (browser) await browser.close();
-  if (server) { const gone = new Promise((r) => server.once('exit', r)); server.kill('SIGKILL'); await gone; }
-  if (tmp) fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-});
+let site; let browser;
+before(async () => { if (!skip) { site = await startSite(); ({ browser } = site); } });
+after(async () => { if (site) await site.close(); });
 
 const json = (body) => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const SHOWN = 'data-home-screen';
@@ -64,7 +38,7 @@ const offer = (page) => page.eval(`document.querySelector('[${SHOWN}]')?.getAttr
 async function device({ ua = UA.safari, phone = true, init = '' } = {}) {
   const context = await browser.newContext();
   const due = { reminder: false, notices: [] };
-  const page = await browser.newPage(base, {
+  const page = await browser.newPage(site.base, {
     phone, context,
     init: `Object.defineProperty(navigator, 'userAgent', { get: () => ${JSON.stringify(ua)} }); ${init}`,
     intercept: async (url) => {
@@ -77,17 +51,7 @@ async function device({ ua = UA.safari, phone = true, init = '' } = {}) {
   page.due = due;
   return page;
 }
-async function signIn(page) {
-  await page.waitFor(`!!document.querySelector('.copy-command code')`);
-  const id = (await page.eval(`document.querySelector('.copy-command code').textContent`)).split(' ').pop();
-  const r = spawnSync(process.execPath, [CLI, 'login', id], { input: 'y\n', env: { ...process.env, WEBAITEX_CONFIG_DIR: tmp }, encoding: 'utf8' });
-  const code = r.stdout.trim();
-  assert.match(code, /^[A-Za-z0-9]{10}$/, r.stderr);
-  await page.eval(`document.querySelector('.code-input').focus()`);
-  await page.type(code);
-  await page.click('.ssh-approval button[type=submit]');
-  await page.waitFor(`!document.querySelector('.login')`);
-}
+const signIn = (page) => site.signIn(page);
 const signOut = async (page) => { await page.eval(`fetch('/api/logout', { method: 'POST' })`); await page.eval('location.reload()'); };
 
 test('iPhone Safari: the steps once, after the first sign-in by hand; not on a reload, nor after signing in again', { skip }, async () => {

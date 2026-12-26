@@ -174,7 +174,9 @@ test('This computer opens folders by their native path; Another server sends a f
 
     // Links: a target in a window of its server, relative to the server root.
     p.openTarget('v', { repo: 'Math/Algebra', file: 'main.tex' });
-    assert.deepEqual(wv.sent.at(-1).request, { kind: 'target', repo: 'Math/Algebra', file: 'main.tex' });
+    assert.deepEqual(wv.sent.at(-1).request, { kind: 'target', repo: 'Math/Algebra', file: 'main.tex', place: null });
+    p.openTarget('v', { repo: 'Math/Algebra', file: 'main.tex', place: { line: 12 } });
+    assert.deepEqual(wv.sent.at(-1).request.place, { line: 12 }, 'a direct link to a line');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 

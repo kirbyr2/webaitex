@@ -1,10 +1,10 @@
 // One open target, three ways to write it.
 //
-// A direct link (https://server/?repo=…&file=…), a webaitex:// link
-// (webaitex://host:port/open?repo=…&file=…) and a project entry (.webaitex)
-// all name the same thing once their paths are completed: a server, a
-// repository as an absolute path on that server, and optionally a file
-// relative to the repository:
+// A direct link (https://server/#/papers/algebra//main.tex), a webaitex://
+// link (webaitex://host:port/open?repo=…&file=…) and a project entry
+// (.webaitex) all name the same thing once their paths are completed: a
+// server, a repository as an absolute path on that server, and optionally a
+// file relative to the repository:
 //
 //   { server: { protocol: 'https' | 'http', host, port }, repo, file }
 //
@@ -12,7 +12,7 @@
 // entry stores it relative to the folder that contains the entry. Only
 // programs work with absolute paths: each completes a stored path for its own
 // machine, and writes a relative one back. A target outside the root cannot
-// be written as a link.
+// be written as a link. (The page's own address names it by its absolute path.)
 //
 // No imports: the web app, the server and (as a generated CommonJS copy,
 // electron/src/shared/links.js, compared by a test) the desktop apps use this
@@ -139,7 +139,7 @@ function query(target, extra = '') {
 //   bad-port          an invalid port
 //   unknown-action    a webaitex:// link whose action is not "open"
 //   unknown-parameter a parameter other than repo, file (and tls)
-//   no-repo           no repository named
+//   no-repo           no repository named (webaitex:// links)
 //   bad-repo          an invalid repository path
 //   bad-file          an absolute or invalid file path, or one leaving the repository
 
@@ -158,14 +158,84 @@ function checkPaths(params, allowed) {
   let file = '';
   if (fileRaw) {
     const f = fileRaw.replace(/\\/g, '/');
-    if (isAbsoluteAnywhere(f) || badChars(f)) return fail('bad-file');
+    // (a:L12 is a name here, C:/x a path of Windows)
+    if (f.startsWith('/') || /^[A-Za-z]:(\/|$)/.test(f) || badChars(f)) return fail('bad-file');
     file = normalizePosix(f);
     if (!file || file === '.' || file === '..' || file.startsWith('../')) return fail('bad-file');
   }
   return { ok: true, repo, file };
 }
 
-/** A direct link: https://server/?repo=…&file=… */
+// ---------------------------------------------------------------------------
+// Addresses: what follows # in the page's address and in a direct link.
+//
+//   #/papers/algebra                        a repository, relative to the root
+//   #/papers/algebra//sections/intro.tex    a file or folder in it
+//   …//main.tex:L128   :L214-218   :L128:24   a line, lines, a line's column (from 1)
+//   …//main.pdf:P12                         a page
+//   #//srv/papers/algebra//main.tex         a repository outside the root
+//   #/.//main.tex                           the root itself
+//
+// `//` is unambiguous: repositories nest to any depth, but no path has an
+// empty part. Names are percent-encoded (encodePath, which leaves only `/`),
+// and the separators and the :L / :P ending are read before decoding, so a
+// file called a:L12 stays one (a%3AL12). Only the form is read here: whether
+// the paths exist, and whether they may be opened, is the server's to say.
+
+const PLACE = /:(?:L(\d{1,9})(?:-(\d{1,9})|:(\d{1,9}))?|P(\d{1,9}))$/;
+
+/** A line, lines, a column or a page, as an address ends with it: { line, endLine, column } or { page }. */
+export function writePlace(place) {
+  if (!place) return '';
+  if (place.page) return `:P${place.page}`;
+  if (!place.line) return '';
+  if (place.endLine && place.endLine !== place.line) return `:L${place.line}-${place.endLine}`;
+  return `:L${place.line}${place.column ? `:${place.column}` : ''}`;
+}
+
+/** The address of `repo` (as links store it: relative to the root, or absolute outside it), a file in it and a place in that. */
+export function writeAddress({ repo, file = '', place = null }) {
+  return `#/${encodePath(repo)}${file ? `//${encodePath(file)}${writePlace(place)}` : ''}`;
+}
+
+/**
+ * Read an address: { ok: true, repo, file, place }, with repo '' for the
+ * repository list (`#/`), or { ok: false, reason }. null: not an address (a
+ * fragment that doesn't start with #/, or none).
+ */
+export function parseAddress(hash) {
+  const s = String(hash || '');
+  if (!s.startsWith('#/')) return null;
+  if (s.length > MAX_LINK) return fail('too-long');
+  let rest = s.slice(2);
+  if (!rest) return { ok: true, repo: '', file: '', place: null };
+  const outside = rest.startsWith('/'); // (its absolute path)
+  if (outside) rest = rest.slice(1);
+  const at = rest.indexOf('//');
+  let repo;
+  try { repo = decodeURIComponent(at < 0 ? rest : rest.slice(0, at)); } catch { return fail('bad-repo'); }
+  if (badChars(repo)) return fail('bad-repo');
+  if (repo.length > MAX_PATH) return fail('too-long');
+  repo = outside ? normalizePosix(`/${repo}`) || '/' : normalizePosix(repo.replace(/^\/+/, '')) || '.';
+  let raw = at < 0 ? '' : rest.slice(at + 2);
+  let place = null;
+  const m = PLACE.exec(raw);
+  if (m) {
+    raw = raw.slice(0, m.index);
+    const n = m.slice(1).map((x) => (x === undefined ? 0 : Math.max(1, Number(x))));
+    place = n[3] ? { page: n[3] } : n[1] && n[1] !== n[0] ? { line: Math.min(n[0], n[1]), endLine: Math.max(n[0], n[1]) } : { line: n[0], ...(n[2] ? { column: n[2] } : {}) };
+  }
+  if (!raw) return { ok: true, repo, file: '', place: null };
+  let file;
+  try { file = decodeURIComponent(raw); } catch { return fail('bad-file'); }
+  if (badChars(file) || file.startsWith('/')) return fail('bad-file');
+  if (file.length > MAX_PATH) return fail('too-long');
+  file = normalizePosix(file);
+  if (!file || file === '..' || file.startsWith('../')) return fail('bad-file');
+  return { ok: true, repo, file, place };
+}
+
+/** A direct link: https://server/ and an address. */
 export function parseDirectLink(text) {
   const s = String(text || '').trim();
   if (s.length > MAX_LINK) return fail('too-long');
@@ -173,14 +243,12 @@ export function parseDirectLink(text) {
   try { u = new URL(s); } catch { return fail('not-a-link'); }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return fail('not-a-link');
   if (/^\/s\/[0-9a-fA-F-]{36}\/?$/.test(u.pathname)) return fail('share-link');
-  if (u.pathname !== '/' || u.username || u.password) return fail('not-a-link');
-  // A literal + stays a + (writers encode it as %2B), as in webaitex:// links.
-  const params = new URLSearchParams(u.search.replace(/^\?/, '').replace(/\+/g, '%2B'));
-  if (!params.has('repo') && !params.has('file')) return fail('not-a-link');
+  if (u.pathname !== '/' || u.search || u.username || u.password) return fail('not-a-link');
+  const a = parseAddress(u.hash);
+  if (!a || a.repo === '') return fail('not-a-link');
   const server = makeServer(u.protocol, u.hostname, u.port || undefined);
   if (!server) return fail('bad-host');
-  const p = checkPaths(params, ['repo', 'file']);
-  return p.ok ? { ok: true, server, repo: p.repo, file: p.file } : { ...p, server };
+  return { ...a, server };
 }
 
 /** A webaitex:// link: webaitex://host:port/open?repo=…&file=…[&tls=1] */
@@ -197,6 +265,7 @@ export function parseWebaitexLink(text) {
   const port = rawPort === undefined ? 443 : Number(rawPort);
   if (port < 1 || port > 65535) return fail('bad-port');
   if (rawPath.replace(/\/+$/, '') !== '/open') return fail('unknown-action', { action: rawPath.replace(/^\/+|\/+$/g, '') });
+  // A literal + stays a + (writers encode it as %2B).
   const params = new URLSearchParams(rawQuery.replace(/^\?/, '').replace(/\+/g, '%2B'));
   const tls = params.get('tls');
   if (tls !== null && tls !== '1') return fail('unknown-parameter', { parameter: 'tls' });
@@ -217,10 +286,10 @@ export function parseLink(text) {
 }
 
 // ---------------------------------------------------------------------------
-// Writing links. `target`: { server, repo (absolute on the server), file };
-// `root`: the server root. Returns null when the repository is outside the
-// root (`rel` may be given instead, from the server's check that resolves
-// symbolic links).
+// Writing links. `target`: { server, repo (absolute on the server), file },
+// for a direct link also a `place` in the file; `root`: the server root.
+// Returns null when the repository is outside the root (`rel` may be given
+// instead, from the server's check that resolves symbolic links).
 
 function withRel(target, root) {
   const repoRel = target.rel !== undefined && target.rel !== null ? target.rel : relativeTo(root, target.repo);
@@ -229,7 +298,7 @@ function withRel(target, root) {
 
 export function writeDirectLink(target, root) {
   const t = withRel(target, root);
-  return t && `${serverOrigin(t.server)}/?${query(t)}`;
+  return t && `${serverOrigin(t.server)}/${writeAddress({ repo: t.repoRel, file: t.file, place: t.place })}`;
 }
 
 export function writeWebaitexLink(target, root) {
@@ -240,18 +309,17 @@ export function writeWebaitexLink(target, root) {
   return `webaitex://${t.server.host}:${t.server.port}/open?${query(t, tls)}`;
 }
 
-/** The other form of a link, one to one (no root needed). */
+/** The other form of a link (no root needed), without a line or page, which only direct links have. */
 export function convertLink(text) {
   const p = parseLink(text);
   if (!p.ok) return p;
   const target = { server: p.server, repo: p.repo, file: p.file, rel: p.repo.startsWith('/') ? null : p.repo };
   if (target.rel === null) {
     // A repository outside the root (absolute): written back as it is (both forms accept an absolute repo).
-    const q = `repo=${encodePath(p.repo)}${p.file ? `&file=${encodePath(p.file)}` : ''}`;
     const loop = isLoopbackHost(p.server.host);
     return /^webaitex:/i.test(String(text).trim())
-      ? { ok: true, link: `${serverOrigin(p.server)}/?${q}` }
-      : { ok: true, link: `webaitex://${p.server.host}:${p.server.port}/open?${q}${loop && p.server.protocol === 'https' ? '&tls=1' : ''}` };
+      ? { ok: true, link: `${serverOrigin(p.server)}/${writeAddress({ repo: p.repo, file: p.file })}` }
+      : { ok: true, link: `webaitex://${p.server.host}:${p.server.port}/open?${query({ repoRel: p.repo, file: p.file }, loop && p.server.protocol === 'https' ? 'tls=1' : '')}` };
   }
   return { ok: true, link: /^webaitex:/i.test(String(text).trim()) ? writeDirectLink(target, '/') : writeWebaitexLink(target, '/') };
 }

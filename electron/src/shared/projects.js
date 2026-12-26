@@ -82,7 +82,7 @@ function setupProjects(electron, shell) {
 
   function deliver(q, item) {
     if (item.request) q.ready.send('desktop:projects', { type: 'open', request: item.request });
-    else if (item.target) q.ready.send('desktop:projects', { type: 'open', request: { kind: 'target', repo: item.target.repo, file: item.target.file || null } });
+    else if (item.target) q.ready.send('desktop:projects', { type: 'open', request: { kind: 'target', repo: item.target.repo, file: item.target.file || null, place: item.target.place || null } });
     else q.ready.send('desktop:projects', { type: 'menu', ...item.menu });
   }
   function flush(id) {
@@ -357,7 +357,7 @@ function setupProjects(electron, shell) {
     openNative,
     openRootSetting,
     copyLinkFromArgv,
-    /** A link's target ({ repo relative to the server root or absolute, file }) in a window of its server. */
+    /** A link's target ({ repo relative to the server root or absolute, file, place in it }) in a window of its server. */
     openTarget(serverId, target, { entry = null } = {}) {
       const root = shell.serverRoot(serverId);
       const repo = target.repo.startsWith('/') ? completeRepo(target.repo, '/') : root ? completeRepo(target.repo, root) : null;

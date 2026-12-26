@@ -10,8 +10,8 @@ import { t, fmtOpened, uiLocale } from '../i18n.js';
 import { resetRepoState, copyText, errorToast } from '../actions.js';
 import { pathsText } from '../copypath.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
-import { openGesture, directLink, crumbs, refreshBrowser } from './core.js';
-import { rootCheck, linkItems } from '../links.js';
+import { openGesture, crumbs, refreshBrowser } from './core.js';
+import { rootCheck, linkItems, openInNewWindow } from '../links.js';
 import { dropTargetProps } from './dragmove.js';
 import { IconRepo, IconFolder, IconChevronRight, IconChevronDown, IconMore } from '../components/icons.jsx';
 import { hint } from '../hint.js';
@@ -25,7 +25,7 @@ async function recentMenu(ev, r) {
   await rootCheck([r]);
   openContextMenu(ev, [
     { label: t('Open'), onClick: () => openGesture(r).onClick({ button: 0, stopPropagation() {}, preventDefault() {} }) },
-    { label: t('Open in new window'), onClick: () => window.open(directLink(r), '_blank', 'noopener') },
+    { label: t('Open in new window'), onClick: () => openInNewWindow(r) },
     ...(nativeProjects ? [] : [{ label: t('Show in file browser'), onClick: () => browse(r) }]),
     { sep: true },
     ...linkItems(r, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: r }) } }),

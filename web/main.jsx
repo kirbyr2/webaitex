@@ -11,7 +11,8 @@ import { api, live, setUnauthorizedHandler } from './api.js';
 import { initState, useStore, setState, getState } from './store.js';
 import { applyLanguage, watchLanguage } from './i18n.js';
 import { watchScheme } from './colorscheme.js';
-import { loadSettings, loadCapabilities, openFromUrl, handleLive, scheduleWorkspaceSave } from './actions.js';
+import { loadSettings, loadCapabilities, handleLive, isOpen, scheduleWorkspaceSave } from './actions.js';
+import { followPageAddress } from './address.js';
 import { Workbench } from './components/Workbench.jsx';
 import { Login, Dialog, Toasts, Lightbox, pageOutboundIp } from './components/Chrome.jsx';
 import { CodeViewer } from './components/ChatMessages.jsx';
@@ -68,11 +69,10 @@ async function boot({ manual = false } = {}) {
   live.connect();
   loadCapabilities();
   loadNotifications();
-  await openFromUrl();
-  // A link from a Telegram or email notification (after sign-in, if it was needed).
-  handleNotifyLink();
-  // The desktop app's Add a passkey opens /?settings=passkeys in the browser; then the reminder after a sign-in.
-  openPasskeySettingsFromUrl();
+  // The link the page was opened with (after sign-in, if it was needed): its address, or one from a Telegram or
+  // email notification. The desktop app's Add a passkey opens /?settings=passkeys in the browser.
+  await followPageAddress(() => { openPasskeySettingsFromUrl(); return handleNotifyLink(); });
+  // The reminder after a sign-in.
   afterSignIn({ local: mode.mode === 'local', manual });
   // Desktop apps: folders and project entries opened from the system (pending ones arrive now).
   startDesktopProjects().catch((e) => console.error(e));
@@ -110,6 +110,7 @@ live.on(handleLive);
 window.addEventListener('pagehide', () => live.leaving());
 window.addEventListener('pageshow', (e) => { if (e.persisted) live.sendDocs(); });
 live.on((msg) => {
+  if (msg.repo && !isOpen(msg.repo)) return;
   if (msg.type === 'notification') handleNotification(msg.event);
   if (msg.type === 'notifications') setState({ notifications: msg.view });
 });

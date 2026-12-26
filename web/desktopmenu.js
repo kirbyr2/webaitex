@@ -30,7 +30,7 @@ const extra = new Map();
 extra.set('save', saveFromMenu);
 // File → Open Link…: the link is asked for here, then opened by the app (one path for every link).
 extra.set('openLink', async () => {
-  const url = await promptText(t('Open Link'), '', { placeholder: 'https://…/?repo=…  or  webaitex://…' });
+  const url = await promptText(t('Open Link'), '', { placeholder: 'https://…/#/…  or  webaitex://…' });
   if (url && url.trim() && desktop) desktop.openLink(url.trim());
 });
 // Root… and Change Server Address… → Open the server root setting: web Settings at that field.
@@ -82,6 +82,16 @@ export function startDesktopMenu() {
   // Focus moves between windows: the menu follows the focused one.
   window.addEventListener('focus', () => report(true));
   report(true);
+  // Back and Forward come and go with the history alone.
+  if (window.navigation) window.navigation.addEventListener('currententrychange', () => report());
+  // The mouse's Back and Forward buttons (a browser has them itself).
+  window.addEventListener('mouseup', (e) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    const id = e.button === 3 ? 'goBack' : 'goForward';
+    noteKeyAction(id);
+    runKeyAction(id);
+  }, true);
   if (desktop) {
     desktop.onMenuAction((id) => {
       if (typeof id !== 'string') return;

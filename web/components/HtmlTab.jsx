@@ -31,7 +31,7 @@ import { DocFind } from './DocFind.jsx';
 import { lastZone } from '../focuszone.js';
 import { openContextMenu } from './ContextMenu.jsx';
 import { keyBinding, matchesKey, isMac, keyLabel } from '../prefs.js';
-import { forwardFrameKey } from '../shortcuts.js';
+import { forwardFrameButton, forwardFrameKey } from '../shortcuts.js';
 import { toggleElementSelection } from '../drafts.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
 import { ReturnControl } from './ReturnControl.jsx';
@@ -598,6 +598,7 @@ export function HtmlPreview({ tab, text }) {
       if (matchesKey(e, keyBinding('sync'))) { e.preventDefault(); const l = api0.selectionLine() || api0.centerLine(); if (l) revealSource(l); return; }
       forwardFrameKey(e);
     });
+    d.addEventListener('mouseup', forwardFrameButton);
     setLoaded((x) => x + 1);
   };
   const getToolRef = useRef(() => tool);

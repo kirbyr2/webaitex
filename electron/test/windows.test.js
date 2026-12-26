@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { createRegistry, chooseWindow, chooseForActivate, offsetFrom, OFFSET } = require('../src/shared/windows');
+const { createRegistry, chooseWindow, chooseForActivate, offsetFrom, OFFSET, forgetAppPages } = require('../src/shared/windows');
 const { routeLink, sameServerHere, resolveOrder } = require('../src/shared/linkroute');
 const { parseLink } = require('../src/shared/links');
 const { createBrowserPasskey, cookieDetails } = require('../src/shared/browserpasskey');
@@ -66,8 +66,8 @@ test('which window opens a link: a window on its server, a new window on a saved
   const servers = [vps, here];
   const link = (url) => { const p = parseLink(url); assert.ok(p.ok, url); return { server: p.server, repo: p.repo, file: p.file }; };
   const toVps = link('webaitex://tex.example.org/open?repo=papers%2Falgebra&file=main.tex');
-  const toHere = link('http://localhost:9328/?repo=papers%2Falgebra&file=main.tex');
-  const unknown = link('https://other.example.net:8443/?repo=a');
+  const toHere = link('http://localhost:9328/#/papers/algebra//main.tex:L12');
+  const unknown = link('https://other.example.net:8443/#/a');
   const windows = [{ id: 1, serverId: 'v', lastUsed: 3 }, { id: 2, serverId: 'v', lastUsed: 7 }];
   assert.deepEqual(routeLink({ target: toVps, servers, windows }), { action: 'window', id: 2, serverId: 'v' }, 'the most recently used window on it');
   assert.deepEqual(routeLink({ target: toHere, servers, windows }), { action: 'new', serverId: 'h' }, '127.0.0.1 and localhost are one server');
@@ -182,4 +182,16 @@ test('the page’s menu report is checked before it reaches the menu', () => {
   assert.deepEqual(r.repo, { path: '/p/a', name: 'a', directoryOnly: false });
   assert.equal(r.serverRoot, null);
   assert.equal(cleanReport(null), null);
+});
+
+test('Back stops at the first place shown in a window: the app\'s own pages before it leave the history; a reload or another place keeps it (update39)', () => {
+  const list = 'file:///app/servers.html';
+  const isAppPage = (url) => url === list;
+  const history = (entries) => ({ entries, getAllEntries() { return this.entries.map((url) => ({ url })); }, clear() { this.entries = this.entries.slice(-1); } });
+  const h = history([list, 'https://tex.example.org/']);
+  forgetAppPages(h, isAppPage);
+  assert.deepEqual(h.entries, ['https://tex.example.org/']);
+  h.entries.push('https://tex.example.org/#/papers/algebra//main.tex', 'https://tex.example.org/#/papers/algebra//b.tex');
+  forgetAppPages(h, isAppPage);
+  assert.equal(h.entries.length, 3);
 });

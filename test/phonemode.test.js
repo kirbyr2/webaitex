@@ -22,6 +22,8 @@ afterEach(async () => { if (wb) await wb.reset(); });
 const phone = async (file, opts = {}) => {
   const page = await wb.open(file, { phone: true, ...opts });
   if (/pdf$/.test(file || '')) await page.waitFor(`document.querySelectorAll('.pdf-page').length > 2 && !!document.querySelector('.pdf-page canvas')`);
+  // (Its trimmed layout comes a moment after its pages: the places compared are those after it.)
+  if (/pdf$/.test(file || '')) for (let same = 0, was = 0; same < 8;) { const h = await page.eval(`document.querySelector('.pdf-pages').scrollHeight`); same = h === was ? same + 1 : 0; was = h; await sleep(100); }
   return page;
 };
 const turned = async (page, w, h) => { await page.screen(w, h); await page.waitFor(`innerWidth === ${w} && innerHeight === ${h}`); await sleep(700); };
@@ -30,7 +32,12 @@ const LAND = [844, 390]; const PORT = [390, 844];
 const middle = (page) => page.eval(`(() => { const s = document.querySelector('.pdf-scroll').getBoundingClientRect(); const y = s.top + s.height / 2; for (const p of document.querySelectorAll('.pdf-page')) { const r = p.getBoundingClientRect(); if (r.bottom + 12 >= y) return Number(p.dataset.page) + Math.min(1, Math.max(0, (y - r.top) / r.height)); } return null; })()`);
 /** The paragraph in the middle of a preview. */
 const passage = (page, html = false) => page.eval(`(() => { const s = document.querySelector('.md-scroll').getBoundingClientRect(); const y = s.top + s.height / 2; const f = ${html} ? document.querySelector('.html-scroll iframe') : null; const d = f ? f.contentDocument : document.querySelector('.md-scroll'); const o = f ? f.getBoundingClientRect().top : 0; for (const p of d.querySelectorAll('p')) if (p.getBoundingClientRect().bottom + o >= y) return Number(/\\d+/.exec(p.textContent)[0]); return null; })()`);
-const near = (a, b, d, what) => assert.ok(Math.abs(a - b) <= d, `${what}: ${a} and ${b}`);
+/** The place read() gives is `b` once the new layout is there (on a busy machine a moment after the turn). */
+const near = async (read, b, d, what) => {
+  let a = await read();
+  for (let i = 0; i < 30 && !(Math.abs(a - b) <= d); i += 1) { await sleep(100); a = await read(); }
+  assert.ok(Math.abs(a - b) <= d, `${what}: ${a} and ${b}`);
+};
 
 test('a phone by the shorter side of its screen, up to 500 px, unless this browser has its own choice', () => {
   for (const [w, h, want] of [[390, 844, true], [844, 390, true], [500, 900, true], [501, 900, false], [744, 1133, false], [1400, 900, false]]) {
@@ -126,14 +133,14 @@ test('the chat or the document, never both, before and after a turn; Back return
   for (const s of [LAND, PORT, LAND]) { await turned(page, ...s); assert.deepEqual(await page.eval(over), [0, 0]); }
   await page.eval('history.back()');
   await page.waitFor(`!document.querySelector('.m-drawer')`);
-  near(await middle(page), at, 0.03, 'the place in landscape');
+  await near(() => middle(page), at, 0.03, 'the place in landscape');
   await turned(page, ...PORT);
   assert.equal(await page.eval(over), null, 'the document stays');
-  near(await middle(page), at, 0.03, 'the place');
+  await near(() => middle(page), at, 0.03, 'the place');
   // Closed with its button: no entry left behind; opened again and again, one at a time.
   for (let i = 0; i < 3; i += 1) {
     await page.click('[data-action=open-agent]'); await page.waitFor(`!!document.querySelector('.m-drawer')`);
-    await page.click('[data-action=close-drawer]'); await page.waitFor(`!document.querySelector('.m-drawer') && history.state == null`);
+    await page.click('[data-action=close-drawer]'); await page.waitFor(`!document.querySelector('.m-drawer') && history.state.webaitex.over === 0`);
   }
   assert.ok(await page.eval('history.length') <= len + 1);
   // Settings over the chat: Back closes one after the other.
@@ -141,7 +148,7 @@ test('the chat or the document, never both, before and after a turn; Back return
   await page.click('.m-drawer-foot [aria-label=Settings]'); await page.waitFor(`!!document.querySelector('.m-sheet')`);
   await page.eval('history.back()'); await page.waitFor(`!document.querySelector('.m-sheet') && !!document.querySelector('.m-drawer')`);
   await page.eval('history.back()'); await page.waitFor(`!document.querySelector('.m-drawer')`);
-  assert.match(await page.eval('location.href'), /repo=/);
+  assert.equal(await page.eval('location.hash'), '#/project//book.pdf');
   assert.deepEqual(page.errors, []);
 });
 
@@ -151,7 +158,7 @@ test('turning the phone keeps the middle of the document: a PDF page, a passage 
     await page.eval(`document.querySelector('.pdf-scroll').scrollTop = ${top}`);
     await sleep(400);
     const at = await middle(page);
-    for (const s of [LAND, PORT, LAND, PORT]) { await turned(page, ...s); near(await middle(page), at, 0.02, `${top}, ${s}`); }
+    for (const s of [LAND, PORT, LAND, PORT]) { await turned(page, ...s); await near(() => middle(page), at, 0.02, `${top}, ${s}`); }
   }
   assert.deepEqual(page.errors, []);
   for (const [f, html] of [['notes.md', false], ['page.html', true]]) {
@@ -163,7 +170,7 @@ test('turning the phone keeps the middle of the document: a PDF page, a passage 
     await sleep(400);
     const at = await passage(page, html);
     assert.ok(at > 5, `${f}: ${at}`);
-    for (const s of [LAND, PORT, LAND, PORT]) { await turned(page, ...s); near(await passage(page, html), at, 1, `${f}, ${s}`); }
+    for (const s of [LAND, PORT, LAND, PORT]) { await turned(page, ...s); await near(() => passage(page, html), at, 1, `${f}, ${s}`); }
     assert.deepEqual(page.errors, []);
   }
 });
@@ -212,7 +219,7 @@ test('a rectangle Note in both orientations: a large Send; once sent its convers
     await wb.idle(page);
     await page.eval('history.back()');
     await page.waitFor(`!document.querySelector('.m-drawer')`);
-    near(await middle(page), at, 0.03, 'the place');
+    await near(() => middle(page), at, 0.03, 'the place');
   }
   assert.deepEqual(page.errors, []);
 });

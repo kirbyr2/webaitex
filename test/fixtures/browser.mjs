@@ -8,8 +8,12 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import WebSocket from 'ws';
+import { writeAddress } from '../../shared/links.js';
 
 /** The Chrome executable, or null. */
+/** The address of a repository, or of a file in it, on a server (/#/…//…). */
+export const pageUrl = (base, repo, file = '') => `${base}/${writeAddress({ repo, file: file || '' })}`;
+
 export function findChrome() {
   const names = [process.env.CHROME, 'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].filter(Boolean);
   for (const n of names) {
@@ -107,9 +111,15 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
       /** This page in front of the others (behind them it draws no frames). */
       front: toFront,
       async close() { await send('Target.closeTarget', { targetId }).catch(() => {}); },
+      /** Load an address anew (also one that differs from the page's only after #, which a browser wouldn't load again). */
       async goto(u) {
-        await call('Page.navigate', { url: u });
-        await page.waitFor('document.readyState === "complete"');
+        const { loaderId } = await call('Page.navigate', { url: u });
+        if (!loaderId) await page.reload(); else await page.waitFor('document.readyState === "complete"');
+      },
+      async reload() {
+        await page.eval('void (window.beforeReload = true)');
+        await call('Page.reload');
+        await page.waitFor('!window.beforeReload && document.readyState === "complete"');
       },
       async eval(expression) {
         const r = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });

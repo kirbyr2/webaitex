@@ -104,6 +104,17 @@ const markSearch = Decoration.mark({ class: 'cm-search-hit' });
 const markCurrent = Decoration.mark({ class: 'cm-search-current' });
 const lineFlash = Decoration.line({ class: 'cm-flash-line' });
 
+/**
+ * CodeMirror's keys, without those that go Back and Forward (update39): they
+ * would change the indentation (⌘[ and ⌘]) or move the cursor (Alt+← and
+ * Alt+→) when nothing else takes them. Tab and Shift+Tab indent.
+ */
+export const editorKeys = defaultKeymap.flatMap((k) => {
+  if (isMac) return k.key === 'Mod-[' || k.key === 'Mod-]' ? [] : [k];
+  if (k.key !== 'Alt-ArrowLeft' && k.key !== 'Alt-ArrowRight') return [k];
+  return k.shift ? [{ key: `Shift-${k.key}`, run: k.shift, preventDefault: k.preventDefault }] : [];
+});
+
 export function languageFor(path) {
   const ext = (path.split('.').pop() || '').toLowerCase();
   if (['tex', 'sty', 'cls', 'ltx', 'dtx', 'bib', 'bbx', 'cbx', 'def', 'clo'].includes(ext)) return StreamLanguage.define(stex);
@@ -173,12 +184,12 @@ const keepOuterScroll = EditorView.scrollHandler.of((view) => {
   return false;
 });
 
-export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onChange, onServerText, onSave, fontSize = 14, onFontSize, apiRef, onCursor, extraKeys = EMPTY_KEYS, showNumbers = true, wordWrap = true, onSourceNote, sourceAnchor, sourceNotes = null, onUserScroll,
+export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onChange, onServerText, onSave, fontSize = 14, onFontSize, apiRef, onCursor, extraKeys = EMPTY_KEYS, showNumbers = true, wordWrap = true, onSourceNote, sourceAnchor, sourceNotes = null, onUserScroll, onScrolled, onReady,
   tabWidth = 4, indentWithTabs = false, assist = null, onGestureNote = null, history }) {
   const host = useRef();
   const view = useRef(null);
   const cbs = useRef({});
-  cbs.current = { onChange, onServerText, onSave, onCursor, onFontSize, fontSize, onSourceNote, onUserScroll, assist, onGestureNote };
+  cbs.current = { onChange, onServerText, onSave, onCursor, onFontSize, fontSize, onSourceNote, onUserScroll, onScrolled, onReady, assist, onGestureNote };
   const indent = useRef(new Compartment());
   const numbers = useRef(new Compartment());
   const wrap = useRef(new Compartment());
@@ -217,7 +228,7 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
         ...(assist && assist.kind === 'tex' ? [texCompletion(() => cbs.current.assist), texHover(() => cbs.current.assist)] : []),
         ...(assist && assist.kind === 'markdown' ? [markdownHover(() => cbs.current.assist)] : []),
         keys.current.of(keymap.of(p.extraKeys)),
-        keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => { if (cbs.current.onSave) cbs.current.onSave(); return true; } }, ...historyKeys, indentWithTab, ...defaultKeymap]),
+        keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => { if (cbs.current.onSave) cbs.current.onSave(); return true; } }, ...historyKeys, indentWithTab, ...editorKeys]),
         ro.current.of(EditorState.readOnly.of(p.readOnly)),
         lang.current.of(languageFor(p.path || '')),
         theme.current.of(EditorView.theme({ '&': { fontSize: `${p.fontSize}px` } })),
@@ -389,8 +400,12 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
     };
     host.current.addEventListener('wheel', onWheel, { passive: false });
     // Scrolling the user did (not scrolling WebAiTeX did for synchronisation).
-    const onScroll = () => { if (performance.now() > programmatic.current && cbs.current.onUserScroll) cbs.current.onUserScroll(); };
+    const onScroll = () => {
+      if (cbs.current.onScrolled) cbs.current.onScrolled();
+      if (performance.now() > programmatic.current && cbs.current.onUserScroll) cbs.current.onUserScroll();
+    };
     v.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
+    if (cbs.current.onReady) cbs.current.onReady();
     return () => {
       clearTimeout(pending);
       v.scrollDOM.removeEventListener('scroll', onScroll);
@@ -464,15 +479,17 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
       /** Its handle in edithistory.js, for saving. */
       file: () => handle.current,
       focus: () => view.current && view.current.focus(),
-      /** Show a line; false while the editor isn't created yet. */
-      gotoLine(line, col = 0, { flash = true, length = 0 } = {}) {
+      /** Show a line (highlighted for a moment, to endLine); false while the editor isn't created yet. */
+      gotoLine(line, col = 0, { flash = true, length = 0, endLine = null } = {}) {
         const v = view.current;
         if (!v) return false;
         const ln = v.state.doc.line(Math.min(Math.max(1, line), v.state.doc.lines));
         const from = Math.min(ln.from + Math.max(0, col), ln.to);
         v.dispatch({ selection: { anchor: from, head: Math.min(from + length, ln.to) }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
         if (flash) {
-          v.dispatch({ effects: setFlash.of(Decoration.set([lineFlash.range(ln.from)])) });
+          const lines = [];
+          for (let n = ln.number; n <= Math.min(v.state.doc.lines, Math.max(ln.number, endLine || 0), ln.number + 999); n++) lines.push(lineFlash.range(v.state.doc.line(n).from));
+          v.dispatch({ effects: setFlash.of(Decoration.set(lines)) });
           clearTimeout(flashTimer.current);
           flashTimer.current = setTimeout(() => { if (view.current) view.current.dispatch({ effects: setFlash.of(Decoration.none) }); }, 1500);
         }
@@ -502,7 +519,7 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
       /** Source line (and fraction within it) at the vertical centre of the viewport. */
       centerLine() {
         const v = view.current;
-        if (!v) return null;
+        if (!v || !v.scrollDOM.clientHeight) return null; // (hidden: nothing is at its centre)
         const rect = v.scrollDOM.getBoundingClientRect();
         const y = rect.top + v.scrollDOM.clientHeight / 2 - v.documentTop;
         const block = v.lineBlockAtHeight(Math.max(0, y));
@@ -512,13 +529,23 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
       /** Scroll a line to the centre without moving the cursor, the selection or focus. */
       scrollToLine(line, frac = 0) {
         const v = view.current;
-        if (!v) return;
+        if (!v) return false;
         const ln = v.state.doc.line(Math.min(Math.max(1, line), v.state.doc.lines));
         const block = v.lineBlockAt(ln.from);
         const dom = v.scrollDOM;
         const center = dom.getBoundingClientRect().top + dom.clientHeight / 2 - v.documentTop;
         programmatic.current = performance.now() + 250;
         dom.scrollTop = Math.max(0, dom.scrollTop + block.top + block.height * frac - center);
+        return true;
+      },
+      /** The same for an editor just created, whose lines' heights are only estimated yet: right once they are measured. */
+      openAtLine(line, frac = 0) {
+        const v = view.current;
+        if (!v) return false;
+        const ln = v.state.doc.line(Math.min(Math.max(1, line), v.state.doc.lines));
+        programmatic.current = performance.now() + 250;
+        v.dispatch({ effects: EditorView.scrollIntoView(ln.from + Math.floor(ln.length * Math.min(1, Math.max(0, frac))), { y: 'center' }) });
+        return true;
       },
     };
   }

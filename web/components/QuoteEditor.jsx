@@ -12,10 +12,9 @@
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { EditorState, EditorSelection, StateEffect, StateField, Annotation, Compartment, Transaction } from '@codemirror/state';
 import { EditorView, Decoration, keymap, drawSelection } from '@codemirror/view';
-import { defaultKeymap } from '@codemirror/commands';
 import { syntaxHighlighting } from '@codemirror/language';
 import { holdFile, releaseHold, fileDoc, changeFile, onFileEdit, undoFile, redoFile, minimalChange } from '../edithistory.js';
-import { languageFor, highlightStyle, schemeTheme } from './CodeEditor.jsx';
+import { editorKeys, languageFor, highlightStyle, schemeTheme } from './CodeEditor.jsx';
 import { isDark, onSchemeChange } from '../colorscheme.js';
 import { sentRange, refreshSourceQuote } from '../../shared/texquote.js';
 import { getState, setState } from '../store.js';
@@ -131,7 +130,7 @@ export function QuoteEditor({ note, caret = null, onClose }) {
               { key: 'Mod-z', preventDefault: true, run: () => { undoFile(repo, file); return true; } },
               { key: 'Mod-Shift-z', preventDefault: true, run: () => { redoFile(repo, file); return true; } },
               { key: 'Mod-y', preventDefault: true, run: () => { redoFile(repo, file); return true; } },
-              ...defaultKeymap,
+              ...editorKeys,
             ]),
             EditorView.updateListener.of((u) => {
               if (u.docChanged && !u.transactions.some((tr) => tr.annotation(mirror))) {
