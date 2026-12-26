@@ -6,6 +6,7 @@
 // are replaced by their dimensions and an address that serves them on demand.
 // Search runs on the server over every message of the conversation.
 
+import crypto from 'node:crypto';
 import { messageWeight } from '../shared/chatweight.js';
 import { namedReply } from './agents/replynames.js';
 
@@ -60,21 +61,33 @@ export function imageSize(b64) {
   return null;
 }
 
+/** What an image's content is called (update39): its SHA-256. Its address has it, so a different picture always has a different one. */
+export const contentName = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const names = new WeakMap(); // an image of a parsed history → its name
+function nameOf(image) {
+  let n = names.get(image);
+  if (!n) { n = contentName(Buffer.from(image.data, 'base64')); names.set(image, n); }
+  return n;
+}
+const isImage = (v) => typeof v.data === 'string' && (v.type === 'image' || v.kind === 'image' || /^image\//.test(v.mime || ''));
+
 const LAZY_MIN = 2048; // inline images smaller than this stay inline
 /**
- * A copy of a message for a batch: each large inline image (an object with
- * base64 `data` and an image mime or kind) becomes { url, w, h } (its data
- * is served by imageAt). path: the property path, to find it again.
+ * A copy of a message for a batch: each inline image (an object with base64
+ * `data` and an image mime or kind) has its content's name, `sha`; a large one
+ * becomes { sha, url, w, h } (its data is served by imageAt).
+ * urlFor(path, sha): its address; path: the property path, to find it again.
  */
 export function lazyImages(msg, urlFor) {
   const walk = (v, path) => {
     if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}.${i}`));
     if (!v || typeof v !== 'object') return v;
-    const isImage = typeof v.data === 'string' && v.data.length >= LAZY_MIN && (v.type === 'image' || v.kind === 'image' || /^image\//.test(v.mime || ''));
-    if (isImage) {
+    if (isImage(v)) {
       const { data, ...rest } = v;
+      const sha = nameOf(v);
+      if (data.length < LAZY_MIN) return { ...v, sha };
       const size = imageSize(data);
-      return { ...rest, url: urlFor(path.slice(1)), lazy: true, ...(size ? { w: size.w, h: size.h } : {}) };
+      return { ...rest, sha, url: urlFor(path.slice(1), sha), lazy: true, ...(size ? { w: size.w, h: size.h } : {}) };
     }
     const out = {};
     for (const [k, x] of Object.entries(v)) out[k] = walk(x, `${path}.${k}`);
@@ -83,11 +96,19 @@ export function lazyImages(msg, urlFor) {
   return walk(msg, '');
 }
 
-/** The image data at a property path of a message ({ mime, data } or null). */
-export function imageAt(msg, path) {
-  let v = msg;
-  for (const k of String(path || '').split('.').filter(Boolean)) { if (v == null) return null; v = v[k]; }
-  return v && typeof v.data === 'string' ? { mime: v.mime || 'image/png', data: v.data } : null;
+/** The image named `sha` in a conversation's messages: at that place, else (the messages before it changed) wherever it is now. { mime, data } or null. */
+export function imageAt(messages, seq, path, sha) {
+  let v = messages[seq];
+  for (const k of String(path || '').split('.').filter(Boolean)) v = v == null ? null : v[k];
+  const found = v && typeof v === 'object' && isImage(v) && nameOf(v) === sha ? v : null;
+  const walk = (x) => {
+    if (!x || typeof x !== 'object') return null;
+    if (!Array.isArray(x) && isImage(x)) return nameOf(x) === sha ? x : null;
+    for (const y of Object.values(x)) { const r = walk(y); if (r) return r; }
+    return null;
+  };
+  const im = found || walk(messages);
+  return im ? { mime: im.mime || 'image/png', data: im.data } : null;
 }
 
 // The navigation rail's index (update30, update31): every user message's

@@ -11,7 +11,8 @@ import { IconClose, IconImage } from './icons.jsx';
 import { storeOf, activeDraftId, attachmentUrl, deleteElements, deleteElementsSaved, confirmDialog, draftView } from '../actions.js';
 import { toggleElementSelection, currentSelection, effectiveSelection, moveElements, tabTitle, MAX_DRAFTS, locate } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
-import { uploadsIn, placeByOrder, imageSrc, dropPreview, cancelUpload, retryUpload } from '../imageuploads.js';
+import { uploadsIn, placeByOrder, cancelUpload, retryUpload } from '../imageuploads.js';
+import { Picture, dropLocal } from '../pictures.jsx';
 
 const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey);
 
@@ -124,7 +125,7 @@ function UploadChip({ up }) {
     <span class={`attach-chip uploading ${up.phase}`} data-upload={up.id} data-phase={up.phase} title={failed ? up.error : up.name}
       onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       <span class="upload-thumb">
-        {broken ? <IconImage size={22} /> : <img class="attachment-thumbnail" src={up.preview} alt={up.name} draggable={false} onError={() => { dropPreview(up.id); setBroken(true); }} />}
+        {broken ? <IconImage size={22} /> : <img class="attachment-thumbnail" src={up.preview} alt={up.name} draggable={false} onError={() => { dropLocal(up.id); setBroken(true); }} />}
         {!failed && <span class="upload-bar" role="progressbar" aria-label={up.name || t('Image')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={processing ? undefined : percent}><span class="upload-fill" style={processing ? undefined : { width: `${percent}%` }} /></span>}
       </span>
       {failed ? (
@@ -145,14 +146,15 @@ export function AttachmentChips({ images, owner, className = '' }) {
   const ups = uploadsIn(useStore((s) => s.uploads), owner);
   const list = images || [];
   if (!list.length && !ups.length) return null;
-  const gallery = () => list.map((x) => ({ src: attachmentUrl(x.id), name: x.name }));
+  const pic = (x) => ({ id: x.id, sha: x.sha, url: attachmentUrl(x.id) });
+  const gallery = () => list.map((x) => ({ pic: pic(x), name: x.name }));
   const rows = ups.reduce((all, up) => placeByOrder(all, { id: up.id, up }), list.map((img, i) => ({ id: img.id, img, i })));
   return (
     <div class={`attach-chips ${className}`}>
       {rows.map(({ up, img, i }) => (up ? <UploadChip key={up.id} up={up} /> : (
         <span class={`attach-chip ${sel && sel.ids.includes(img.id) ? 'el-selected' : ''} ${sel ? 'el-selectable' : ''}`} key={img.id} {...elementProps(img.id, 'image')} title={img.name}>
           <button class="chip-open" data-drag-ok title={t('View image')} onClick={(e) => { e.stopPropagation(); openLightbox(gallery(), i); }}>
-            <img class="attachment-thumbnail" src={repo ? imageSrc(img.id) : ''} alt={img.name} draggable={false} />
+            {repo && <Picture class="attachment-thumbnail" pic={pic(img)} alt={img.name} draggable={false} />}
           </button>
           <button class="chip-x" title={t('Remove')} aria-label={t('Remove')} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); deleteElements([img.id]); }}><IconClose size={12} /></button>
         </span>

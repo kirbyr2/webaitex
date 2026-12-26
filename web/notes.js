@@ -1,6 +1,7 @@
 // Creating, locating and capturing PDF notes.
 import { api } from './api.js';
 import { getState, setState, subscribe } from './store.js';
+import { keepLocal, knownAs } from './pictures.jsx';
 import { t } from './i18n.js';
 import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNoteAgent, openPath, toolActionDone, writeStore } from './actions.js';
 import { onFileEdit, holdFile, releaseHold } from './edithistory.js';
@@ -250,8 +251,10 @@ export async function captureNote(note) {
   if (!r) return null;
   const blob = await (await fetch(dataUrl)).blob();
   const id = uuid();
-  await api.attachment({ repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id, mime: 'image/png' }, blob);
-  return { uuid: id, mime: 'image/png', ext: 'png', name: md ? 'preview-selection.png' : `page-${note.page}-selection.png` };
+  const { sha } = await api.attachment({ repo: r.path, directoryOnly: r.directoryOnly ? 'true' : '', id, mime: 'image/png' }, blob);
+  keepLocal(id, blob);
+  knownAs(id, sha);
+  return { uuid: id, sha, mime: 'image/png', ext: 'png', name: md ? 'preview-selection.png' : `page-${note.page}-selection.png` };
 }
 
 /** A Markdown preview's box as rendered (update25), from the open preview of its document; null when none is open. */

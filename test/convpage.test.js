@@ -2,7 +2,7 @@
 // around a message, server-side search, and images served on demand.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { slice, search, lazyImages, imageAt, imageSize, fullHistory, invalidate } from '../server/convpage.js';
+import { slice, search, lazyImages, imageAt, imageSize, contentName, fullHistory, invalidate } from '../server/convpage.js';
 
 const msgs = Array.from({ length: 100 }, (_, i) => ({ id: `m${i}`, seq: i, role: i % 2 ? 'assistant' : 'user', text: i % 2 ? undefined : `question ${i}`, items: i % 2 ? [{ id: `it${i}`, kind: 'assistant', text: i === 33 ? 'needle here and Needle there' : `answer ${i}` }] : undefined }));
 
@@ -30,12 +30,19 @@ test('large inline images become an address with their size; the data is found a
   const data = png.toString('base64');
   assert.deepEqual(imageSize(data), { w: 3, h: 2 });
   const m = { id: 'u', role: 'user', parts: [{ type: 'text', text: 'see' }, { type: 'image', mime: 'image/png', data }] };
-  const lazy = lazyImages(m, (p) => `/img?path=${p}`);
+  const lazy = lazyImages(m, (p, sha) => `/img?path=${p}&sha=${sha.slice(0, 8)}`);
+  const { sha } = lazy.parts[1];
+  assert.equal(sha, contentName(png));
   assert.equal(lazy.parts[1].data, undefined);
-  assert.deepEqual([lazy.parts[1].url, lazy.parts[1].w, lazy.parts[1].h, lazy.parts[1].lazy], ['/img?path=parts.1', 3, 2, true]);
-  assert.equal(imageAt(m, 'parts.1').data, data);
+  assert.deepEqual([lazy.parts[1].url, lazy.parts[1].w, lazy.parts[1].h, lazy.parts[1].lazy], [`/img?path=parts.1&sha=${sha.slice(0, 8)}`, 3, 2, true]);
+  assert.equal(imageAt([m], 0, 'parts.1', sha).data, data);
+  // The messages before it changed: found where it is now; another picture at its place is not it (update39).
+  const other = { ...m, parts: [{ type: 'image', mime: 'image/png', data: Buffer.alloc(3000, 7).toString('base64') }] };
+  assert.equal(imageAt([other, other, m], 0, 'parts.1', sha).data, data);
+  assert.equal(imageAt([other], 0, 'parts.0', sha), null);
+  assert.equal(imageAt([m], 0, 'parts.1', undefined), null);
   // Small images stay inline.
-  assert.equal(lazyImages({ parts: [{ type: 'image', data: 'abcd' }] }, () => 'x').parts[0].data, 'abcd');
+  assert.deepEqual(lazyImages({ parts: [{ type: 'image', data: 'abcd' }] }, () => 'x').parts[0], { type: 'image', data: 'abcd', sha: contentName(Buffer.from('abcd', 'base64')) });
 });
 
 test('a parsed history is kept until the conversation changes', async () => {

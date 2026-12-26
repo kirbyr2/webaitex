@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
 import { holdToast, dismissToast } from '../actions.js';
 import { ImageZoom } from './ImageZoom.jsx';
+import { pictureSrc, pictureLost } from '../pictures.jsx';
 import { t } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
 import { PasskeyChoice } from './Passkeys.jsx';
@@ -377,14 +378,15 @@ export function Toasts() {
   );
 }
 
-/** Open the in-app image viewer on images[index] ({ src, name, download? }). */
+/** Open the in-app image viewer on images[index] ({ src | pic (pictures.jsx), name, download? }). */
 export function openLightbox(images, index = 0) {
-  const list = (images || []).filter((x) => x && x.src);
+  const list = (images || []).filter((x) => x && (x.src || x.pic));
   if (list.length) setState({ lightbox: { images: list, index: Math.max(0, Math.min(index, list.length - 1)) } });
 }
 
 export function Lightbox() {
   const lb = useStore((s) => s.lightbox);
+  useStore((s) => s.pictures); // a picture's local file was given up
   const gallery = lb == null ? null : typeof lb === 'string' ? { images: [{ src: lb }], index: 0 } : lb;
   const count = gallery ? gallery.images.length : 0;
   const go = (d) => setState((s) => (s.lightbox && typeof s.lightbox === 'object' ? { lightbox: { ...s.lightbox, index: (s.lightbox.index + d + count) % count } } : null));
@@ -400,10 +402,11 @@ export function Lightbox() {
   }, [!!gallery, count]);
   if (!gallery) return null;
   const cur = gallery.images[gallery.index] || gallery.images[0];
+  const src = cur.pic ? pictureSrc(cur.pic) : cur.src;
   const close = () => setState({ lightbox: null });
   return (
     <div class="lightbox" role="dialog" aria-modal="true" aria-label={t('Image viewer')}>
-      <ImageZoom key={gallery.index} src={cur.src} alt={cur.name || ''} onOutside={close}
+      <ImageZoom key={gallery.index} src={src} alt={cur.name || ''} onOutside={close} onError={cur.pic ? () => pictureLost(cur.pic, src) : undefined}
         before={<>
           {count > 1 && <button class="btn small" title={t('Previous image')} aria-label={t('Previous image')} onClick={() => go(-1)}>‹</button>}
           {count > 1 && <span class="lightbox-count">{gallery.index + 1} / {count}</span>}

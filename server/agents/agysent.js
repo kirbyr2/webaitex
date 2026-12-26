@@ -11,7 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_DIR, writeJsonAtomic } from '../config.js';
-import { imageSize } from '../convpage.js';
+import { imageSize, contentName } from '../convpage.js';
 
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
@@ -39,7 +39,7 @@ function prune(maxBytes) {
 function storeImage(p, maxBytes) {
   const ext = EXT[p.mime] || 'png';
   const buf = Buffer.from(p.data, 'base64');
-  const copy = `${crypto.createHash('sha256').update(buf).digest('hex')}.${ext}`;
+  const copy = `${contentName(buf)}.${ext}`;
   const f = path.join(imagesDir(), copy);
   fs.mkdirSync(imagesDir(), { recursive: true, mode: 0o700 });
   if (fs.existsSync(f)) { const now = new Date(); fs.utimesSync(f, now, now); } else { fs.writeFileSync(f, buf, { mode: 0o600 }); prune(maxBytes); }
@@ -92,7 +92,7 @@ function ownFile(uri) {
 const urlOf = (id, copy) => `/api/agents/session/image?${new URLSearchParams({ agent: 'antigravity', id, copy })}`;
 /** A record's images as message parts; `replayed`: what the history itself has, for a copy that is gone. */
 const partsOf = (id, rec, replayed) => rec.images.map((im, i) => {
-  if (copyFile(im.copy)) return { type: 'image', mime: im.mime, url: urlOf(id, im.copy), lazy: true, w: im.w, h: im.h };
+  if (copyFile(im.copy)) return { type: 'image', mime: im.mime, sha: im.copy.split('.')[0], url: urlOf(id, im.copy), lazy: true, w: im.w, h: im.h };
   return replayed.length === rec.images.length ? resolve(replayed[i]) : { type: 'image', mime: im.mime, unavailable: true };
 });
 const resolve = (p) => {

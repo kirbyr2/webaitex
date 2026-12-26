@@ -24,6 +24,7 @@ import { newConversationSettings, conversationSettings, withSettingsPatch, merge
 import { holdWaiting } from './holdui.js';
 import { sendQueues, sendButtonState, holdLineState, btwAvailable, uploadBlockText } from './sendstate.js';
 import { addImages, draftUploads, uploadBlock, imageMimeOf } from './imageuploads.js';
+import { pictureSrc, namesFromHistory } from './pictures.jsx';
 import { agentName } from './agentnames.js';
 import { MAX_CONV_TABS } from './convtabs.js';
 import { turnPart, joinTurn, withSnapshot } from '../shared/liveturn.js';
@@ -2199,6 +2200,7 @@ async function readHistory(agent, sessionId, key, load, current) {
     let batch = r.messages;
     let first = r.start;
     const had = getState().chats[key];
+    if (had) namesFromHistory(had.messages || [], batch);
     if (had && had.loaded && !had.bottomCollapsed && had.end != null && historyPart(had).length) {
       for (let i = 0; i < GAP_BATCHES && first > had.end; i += 1) {
         const more = await timed(api.get('/api/agents/session', { agent, id: sessionId, page: 'before', before: first, limit: CHAT_BATCH, railHave: r.total }));
@@ -2629,7 +2631,7 @@ export function targetAgent(s = getState()) {
 export function draftMessagePreview(draftId, { to = null, s = getState() } = {}) {
   const view = draftView(s, draftId);
   const m = buildMessage(to ? { ...view, notes: view.notes.map((n) => (n.reply ? { ...n, reply: { ...n.reply, label: replyLabel(n.reply, to, s) } } : n)) } : view);
-  return { text: m.text, images: m.images.map((img) => ({ id: img.id, name: img.name, mime: img.mime, url: attachmentUrl(img.id, s) })) };
+  return { text: m.text, images: m.images.map((img) => ({ id: img.id, name: img.name, mime: img.mime, sha: img.sha, url: attachmentUrl(img.id, s) })) };
 }
 
 /** A draft is being sent: the labels of its links to agent replies are the ones of this moment (the server builds the message from them). */
@@ -2937,7 +2939,7 @@ export async function editSentMessage({ agent, sessionId, msg }) {
     files.push(new File([bin], p.name || `image.${(p.mime || 'image/png').split('/')[1]}`, { type: p.mime || 'image/png' }));
   }
   for (const img of [...(m.images || []), ...(m.parts || []).filter((x) => x.type === 'image')].filter((x) => x.url && !x.data)) {
-    try { const b = await (await fetch(img.url)).blob(); files.push(new File([b], img.name || 'image.png', { type: b.type || img.mime || 'image/png' })); } catch { /* unavailable */ }
+    try { const b = await (await fetch(pictureSrc(img))).blob(); files.push(new File([b], img.name || 'image.png', { type: b.type || img.mime || 'image/png' })); } catch { /* unavailable */ }
   }
   if (files.length) await addImages({ draftId: did }, { files });
   setDraftBinding(did, { agent, sessionId, target, withinTurn, msgId: m.id });

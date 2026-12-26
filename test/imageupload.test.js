@@ -111,6 +111,9 @@ test('phone: three photos picked, one HEIC: thumbnails and progress at once, the
   assert.deepEqual((await chips(page, G)).map((x) => x[0]), ['a.png', 'IMG_1.jpg', 'b.png']);
   const heic = await page.eval(`Object.values(window.__seen).find((s) => s.filter((x) => x === 'processing Processing').length && s.length > 2)`);
   assert.ok(heic, 'uploading, then Processing');
+  // Shown from the local files; the HEIC, which Chrome can't show, from the server's copy (update39).
+  await page.waitFor(`[...document.querySelectorAll('${G} .attach-chip img')].filter((i) => i.complete && i.naturalWidth > 0).length === 3`);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('${G} .attach-chip img')].map((i) => /^blob:/.test(i.src))`), [true, false, true]);
   assert.deepEqual(await send(page), ['Send', false]);
   assert.deepEqual(page.errors, []);
 });

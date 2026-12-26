@@ -14,6 +14,7 @@ import { can } from '../../shared/agentfeatures.js';
 import { copyMathSource } from '../math.js';
 import { redact } from '../../shared/message.js';
 import { openLightbox } from './Chrome.jsx';
+import { Picture } from '../pictures.jsx';
 import { renderMarkdown, codeBlockText, toggleQuoteFold } from '../markdown.js';
 import { fileRefClick, chatLinkDown } from '../filerefs.js';
 import { isMac } from '../prefs.js';
@@ -53,8 +54,6 @@ function ReplyMark({ agent, model }) {
   }
   return <span class={`reply-mark agent-${agent}`} title={title} aria-hidden="true"><AgentIcon agent={agent} size={11} /></span>;
 }
-
-const imageSrc = (im) => (im.url ? im.url : im.data ? `data:${im.mime || 'image/png'};base64,${im.data}` : null);
 
 /** The images of a user message: live (attachment URLs) or from native history (inline data). */
 export function messageImages(msg) {
@@ -98,18 +97,19 @@ export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, fo
  * shows just the images, with no text container).
  */
 export function UserMessageBody({ text, images, cwd = null, foldKey = null }) {
-  const [broken, setBroken] = useState({}); // addresses that failed to load
-  const gallery = images.map((im) => ({ src: imageSrc(im), name: im.name })).filter((x) => x.src);
+  const [broken, setBroken] = useState({}); // those that cannot be shown
+  const shown = images.filter((im) => im.url || im.data);
+  const gallery = shown.map((im) => ({ pic: im, name: im.name }));
   return (
     <>
       {(text || '').trim() && <FileRefMarkdown className="md user-md" text={text} cwd={cwd} foldKey={foldKey} />}
       {images.length > 0 && (
         <div class="msg-images">
           {images.map((im, i) => {
-            const src = imageSrc(im);
+            const at = shown.indexOf(im);
             // A reopened conversation's images load as they come into view, in space reserved by their size (update28).
-            if (im.unavailable || broken[src]) return <span key={i} class="agent-image unavailable"><IconImage size={15} /> {t('Image preview unavailable')}{im.name ? <code>{im.name}</code> : null}</span>;
-            return src ? <img key={i} src={src} onError={() => setBroken((b) => ({ ...b, [src]: true }))} alt={im.name || ''} loading={im.lazy ? 'lazy' : undefined} width={im.w || undefined} height={im.h || undefined} style={im.w && im.h ? { aspectRatio: `${im.w} / ${im.h}` } : undefined} onClick={() => openLightbox(gallery, gallery.findIndex((g) => g.src === src))} /> : <span key={i} class="attach-chip">{im.name || im.path || t('image')}</span>;
+            if (im.unavailable || broken[i]) return <span key={i} class="agent-image unavailable"><IconImage size={15} /> {t('Image preview unavailable')}{im.name ? <code>{im.name}</code> : null}</span>;
+            return at >= 0 ? <Picture key={i} pic={im} onError={() => setBroken((b) => ({ ...b, [i]: true }))} alt={im.name || ''} loading={im.lazy ? 'lazy' : undefined} width={im.w || undefined} height={im.h || undefined} style={im.w && im.h ? { aspectRatio: `${im.w} / ${im.h}` } : undefined} onClick={() => openLightbox(gallery, at)} /> : <span key={i} class="attach-chip">{im.name || im.path || t('image')}</span>;
           })}
         </div>
       )}
@@ -197,15 +197,17 @@ function ToolItem({ item }) {
 /** An image the agent output as native image content: inline data, or a file it generated on the VPS. */
 function AgentImage({ agent, sessionId, cwd, item }) {
   const [failed, setFailed] = useState(false);
-  const src = item.data || (item.lazy && item.url) ? imageSrc(item) : (item.path && !item.unavailable ? api.url('/api/agents/image', { agent, sessionId, cwd, path: item.path }) : null);
+  const file = item.path && !item.unavailable && !item.data && !item.lazy ? api.url('/api/agents/image', { agent, sessionId, cwd, path: item.path }) : null;
+  const src = item.data ? `data:${item.mime || 'image/png'};base64,${item.data}` : (item.lazy && item.url) || file;
+  const pic = { sha: item.sha, mime: item.mime, data: item.data, url: src };
   const name = item.path ? item.path.split('/').pop() : 'image.png';
-  const download = item.data || item.lazy ? src : (src ? `${src}&download=1` : null);
+  const download = file ? `${file}&download=1` : src;
   if (!src || failed) {
     return <div class="agent-image unavailable"><IconImage size={15} /> {t('Image preview unavailable')}{item.path ? <code>{item.path}</code> : null}</div>;
   }
   return (
     <figure class="agent-image">
-      <img src={src} alt={name} loading="lazy" width={item.w || undefined} height={item.h || undefined} style={item.w && item.h ? { aspectRatio: `${item.w} / ${item.h}` } : undefined} onError={() => setFailed(true)} onClick={() => openLightbox([{ src, name, download }])} title={t('Click to enlarge')} />
+      <Picture pic={pic} alt={name} loading="lazy" width={item.w || undefined} height={item.h || undefined} style={item.w && item.h ? { aspectRatio: `${item.w} / ${item.h}` } : undefined} onError={() => setFailed(true)} onClick={() => openLightbox([{ pic, name, download }])} title={t('Click to enlarge')} />
       <figcaption>
         <span class="ellipsis">{item.path || name}</span>
         <a class="btn tiny" href={download} download={name}>{t('Download')}</a>

@@ -6,7 +6,8 @@
 // a reply: the next entry of the JSON list in $FAKE_CODEX_SCRIPT
 // ({ text, pause: ms between words }), else "Codex reply to: <message>".
 // A thread whose id is in the JSON list $FAKE_CODEX_DIR/in-use is another
-// program's: resuming it fails as in Codex. $FAKE_CODEX_LOG: each turn's input,
+// program's: resuming it fails as in Codex. thread/revert drops a turn and
+// those after it. $FAKE_CODEX_LOG: each turn's input,
 // a JSON line ({ threadId, text, images: their data URLs' lengths }).
 // `--version` prints a version. Anything else it doesn't know is an error.
 import fs from 'node:fs';
@@ -99,6 +100,7 @@ const handlers = {
     setImmediate(() => runTurn(t, turnId, text, images));
     return { turn: { id: turnId, status: 'inProgress' } };
   },
+  'thread/revert': (p) => { const t = mustLoad(p.threadId); const i = t.turns.findIndex((x) => x.id === p.beforeTurnId); if (i < 0) throw new Error('turn not found'); t.turns = t.turns.slice(0, i); save(t); return {}; },
   'turn/interrupt': (p) => { const st = running.get(p.threadId); if (st) st.interrupted = true; return {}; },
 };
 

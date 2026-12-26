@@ -7,7 +7,8 @@
 import { getState, setState } from './store.js';
 import { api } from './api.js';
 import { t } from './i18n.js';
-import { storeOf, writeStore, activeDraftId, attachmentUrl, toast } from './actions.js';
+import { storeOf, writeStore, activeDraftId, toast } from './actions.js';
+import { keepLocal, knownAs, dropLocal } from './pictures.jsx';
 import { uuid } from '../shared/draftmodel.js';
 
 /** Image formats agents read (update29); HEIC/HEIF is converted to JPEG by the server; others are refused. */
@@ -40,16 +41,10 @@ const jobs = new Map(); // id → { repo, file | rel, mime, body, abort, settle 
 const waiting = []; // ids to start
 let active = 0;
 const order = new Map(); // id → its place among all images added in this page
-const previews = new Map(); // id → object URL of the local file, also after the upload (nothing to fetch back)
 
 const uploadOf = (id) => (getState().uploads || {})[id] || null;
 const patch = (id, p) => setState((s) => (s.uploads && s.uploads[id] ? { uploads: { ...s.uploads, [id]: { ...s.uploads[id], ...p } } } : null));
 const forget = (id) => { jobs.delete(id); setState((s) => { const { [id]: _gone, ...uploads } = s.uploads || {}; return { uploads }; }); };
-
-/** The image to show for an attachment: the local file's, else the server's. */
-export const imageSrc = (id) => previews.get(id) || attachmentUrl(id);
-/** A local file this browser cannot show (HEIC in Chrome): the server's from now on. */
-export function dropPreview(id) { const u = previews.get(id); if (u) { URL.revokeObjectURL(u); previews.delete(id); } }
 
 /** The uploads that belong to a draft, its Notes' included. */
 export function draftUploads(draftId, s = getState()) {
@@ -82,7 +77,7 @@ export function moveUploads(from, to) {
 export function cancelUpload(id) {
   const job = jobs.get(id);
   forget(id);
-  dropPreview(id);
+  dropLocal(id);
   if (job) { job.abort.abort(); job.settle(null); }
 }
 
@@ -161,11 +156,12 @@ async function run(id) {
     if (gone()) return;
     const { owner, name } = uploadOf(id);
     // A converted HEIC is a JPEG: its name says so.
-    const el = { type: 'image', name: job.rel ? res.name : name ? (res.ext === 'jpg' ? name.replace(HEIC_NAME, '.jpg') : name) : `pasted-image.${res.ext}`, mime: res.mime || mime, ext: res.ext };
+    const el = { type: 'image', name: job.rel ? res.name : name ? (res.ext === 'jpg' ? name.replace(HEIC_NAME, '.jpg') : name) : `pasted-image.${res.ext}`, mime: res.mime || mime, ext: res.ext, sha: res.sha };
     const same = getState().repo && getState().repo.path === r.path;
+    knownAs(id, res.sha);
     const ok = same && attach(id, owner, el);
     forget(id);
-    if (!ok) dropPreview(id);
+    if (!ok) dropLocal(id);
     job.settle(ok ? id : null);
   } catch (e) {
     if (gone()) return;
@@ -192,14 +188,12 @@ function next() {
 export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
   const r = getState().repo;
   if (!r) return [];
-  const st = storeOf();
-  for (const id of [...previews.keys()]) if (!st.elements[id] && !uploadOf(id)) dropPreview(id);
   const to = owner.noteId ? { noteId: owner.noteId } : { draftId: owner.draftId || activeDraftId() };
   let refused = false;
   const uploads = {};
-  const add = (job, name, preview) => {
+  const add = (job, name, address) => {
     const id = uuid();
-    if (job.file) previews.set(id, preview);
+    const preview = job.file ? keepLocal(id, job.file) : address;
     order.set(id, order.size);
     const done = new Promise((settle) => { jobs.set(id, { ...job, repo: r, abort: new AbortController(), settle }); });
     uploads[id] = { id, owner: to, name, preview, phase: 'uploading', share: 0, error: null };
@@ -211,7 +205,7 @@ export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
     const mime = imageMimeOf(f);
     if (!mime) continue;
     if (!attachableImage(mime)) { refused = true; continue; }
-    all.push(add({ file: f, mime }, f.name || '', URL.createObjectURL(f)));
+    all.push(add({ file: f, mime }, f.name || ''));
   }
   for (const rel of repoPaths) {
     if (!REPO_IMAGE.test(rel)) { if (OTHER_IMAGE.test(rel)) refused = true; continue; }

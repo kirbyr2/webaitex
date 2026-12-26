@@ -20,7 +20,7 @@ import { matchesKey, keyBinding, keyLabel, isMac } from '../prefs.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
 import { IconCamera, IconImage, IconMinus, IconClose, IconCode, IconChevronDown, IconChevronRight, IconFile, IconEdit, IconLocate, IconWarning, IconSend, IconCopy } from './icons.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
-import { openLightbox } from './Chrome.jsx';
+import { Picture } from '../pictures.jsx';
 import { AGENT_NAMES, agentName } from '../agentnames.js';
 import { hint } from '../hint.js';
 import { sendFromPromptBox } from '../promptsend.js';
@@ -128,6 +128,9 @@ export function noteLocation(note) {
   return b > a ? t('Lines {a}–{b}', { a, b }) : t('Line {n}', { n: a });
 }
 
+/** The screenshot a Note sends. */
+const Shot = ({ capture }) => <Picture class="note-shot" pic={{ id: capture.uuid, sha: capture.sha, url: attachmentUrl(capture.uuid) }} alt={t('Screenshot of the selected area')} draggable={false} />;
+
 /**
  * A Note card's preview (update24): what the Note sends now, in the mode
  * chosen in its popup (Code: the source between the handles; PDF or Preview:
@@ -140,7 +143,7 @@ function CardPreview({ note, code, usingCapture }) {
   if (usingCapture) {
     return (
       <div class="note-preview shot" data-preview="screenshot">
-        <img class="note-shot" src={attachmentUrl(note.capture.uuid)} alt={t('Screenshot of the selected area')} draggable={false} />
+        <Shot capture={note.capture} />
       </div>
     );
   }
@@ -511,7 +514,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
 
   const quoteView = () => {
     if (note.quoteDeleted && note.kind === 'point' && pointCode) return <span class="quote-deleted">{t('(The quoted text was deleted)')}</span>;
-    if (usingCapture) return <img class="note-shot" src={attachmentUrl(note.capture.uuid)} alt={t('Screenshot of the selected area')} draggable={false} />;
+    if (usingCapture) return <Shot capture={note.capture} />;
     if (note.kind === 'rect' && !(note.quote && note.quote.trim())) return <span>{t('Selected region')}</span>;
     const q = note.quote || '';
     const words = (text, base) => <QuoteWords text={text} base={base} active={wordFocus != null ? wordFocus : firstWordOffset} onFocusWord={setWordFocus} />;

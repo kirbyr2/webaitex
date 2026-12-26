@@ -15,6 +15,7 @@ import { readStateFile } from './localstate.js';
 import { HttpError, LOCAL_DIR, ensureLocalDir, repoPath, agentDirectory } from './files.js';
 import { isUuid, extForMime, normalizeStore, recoverPending, pruneElements, referencedFiles, resolveDraft } from '../shared/draftmodel.js';
 import { buildMessage } from '../shared/message.js';
+import { contentName } from './convpage.js';
 import { imageClass, heicToJpeg, unsupportedImage, HEIC_EXTS, AGENT_IMAGE_EXT } from './heic.js';
 
 const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
@@ -133,10 +134,11 @@ function attachmentFile(local, id, ext) {
   return path.join(attachDir(local), `${id}.${ext}`);
 }
 
-/** Save an uploaded image (the request body) as attachment `id`. */
 /**
- * Save an uploaded image attachment: PNG, JPEG, GIF and WebP as they are;
- * HEIC/HEIF converted to JPEG first (update29); anything else refused.
+ * Save an uploaded image (the request body) as attachment `id`: PNG, JPEG, GIF
+ * and WebP as they are; HEIC/HEIF converted to JPEG first (update29); anything
+ * else refused. Each of these answers with the content's name, `sha`, by which
+ * the conversation's history knows the image (convpage.js, update39).
  */
 export async function saveAttachment(local, id, mime, req, { convert = null } = {}) {
   const cls = imageClass(mime);
@@ -157,21 +159,22 @@ export async function saveAttachment(local, id, mime, req, { convert = null } = 
   fs.mkdirSync(attachDir(local), { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   let size = 0;
+  const sum = crypto.createHash('sha256');
   await new Promise((resolve, reject) => {
     const out = fs.createWriteStream(tmp, { mode: 0o644 });
-    req.on('data', (c) => { size += c.length; if (size > MAX_IMAGE_BYTES) { req.destroy(); out.destroy(); reject(new HttpError(413, 'The image is too large')); } });
+    req.on('data', (c) => { size += c.length; if (size > MAX_IMAGE_BYTES) { req.destroy(); out.destroy(); reject(new HttpError(413, 'The image is too large')); } else sum.update(c); });
     req.pipe(out);
     out.on('finish', resolve);
     out.on('error', reject);
     req.on('error', reject);
   }).catch(async (e) => { await fsp.rm(tmp, { force: true }); throw e; });
   await fsp.rename(tmp, file);
-  return { id, ext, mime, size };
+  return { id, ext, mime, size, sha: sum.digest('hex') };
 }
 
 const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 
-/** Write bytes as an attachment (atomically): { id, ext, mime, size }. */
+/** Write bytes as an attachment (atomically): { id, ext, mime, size, sha }. */
 async function writeAttachment(local, id, buf, mime) {
   const ext = extForMime(mime);
   const file = attachmentFile(local, id, ext);
@@ -179,7 +182,7 @@ async function writeAttachment(local, id, buf, mime) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   await fsp.writeFile(tmp, buf, { mode: 0o644 });
   await fsp.rename(tmp, file);
-  return { id, ext, mime, size: buf.length };
+  return { id, ext, mime, size: buf.length, sha: contentName(buf) };
 }
 
 /**
@@ -205,7 +208,7 @@ export async function copyRepoImage(local, repo, rel, id, { convert = null } = {
   const file = attachmentFile(local, id, ext);
   fs.mkdirSync(attachDir(local), { recursive: true });
   await fsp.copyFile(abs, file);
-  return { id, ext, mime, name: path.basename(abs), size: st.size };
+  return { id, ext, mime, name: path.basename(abs), size: st.size, sha: contentName(await fsp.readFile(file)) };
 }
 
 /** The file of an attachment, for thumbnails and previews. */

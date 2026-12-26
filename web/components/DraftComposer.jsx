@@ -6,12 +6,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useStore, getState, setState } from '../store.js';
 import { t } from '../i18n.js';
 import { isMac } from '../prefs.js';
-import { getDraft, activeDraftId, setPromptText, draftMessagePreview, draftBinding, setDraftBinding, attachmentUrl, currentConversation } from '../actions.js';
+import { getDraft, activeDraftId, setPromptText, draftMessagePreview, draftBinding, setDraftBinding, currentConversation } from '../actions.js';
 import { currentSelection, clearElementSelection, effectiveSelection } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 import { NoteEditor, sendKeyHandler, imageDropProps, pasteImagesInto } from './NoteEditor.jsx';
 import { AttachmentChips, selectionClick, elementContextMenu, confirmDeleteElements } from './DraftElements.jsx';
 import { openLightbox } from './Chrome.jsx';
+import { Picture } from '../pictures.jsx';
 import { FileRefMarkdown, SuggestionText } from './ChatMessages.jsx';
 import { restoreNoteSelection, locateNote, screenshotNote } from '../notes.js';
 import { openReplyAnnotation } from '../replynotes.jsx';
@@ -261,7 +262,7 @@ export function PreviewDialog({ agent, title = null, cwd = null, onClose, onSend
   const previewRef = useRef();
   const notesNow = useStore((s) => getDraft(s)).notes;
   useLayoutEffect(() => { if (view === 'preview') markSourceQuotes(previewRef.current, notesNow); });
-  const gallery = msg ? msg.images.map((x) => ({ src: x.url, name: x.name })) : [];
+  const gallery = msg ? msg.images.map((x) => ({ pic: x, name: x.name })) : [];
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div class="modal wide preview-dialog" role="dialog" aria-label={title || t('Preview & edit message')}>
@@ -277,7 +278,7 @@ export function PreviewDialog({ agent, title = null, cwd = null, onClose, onSend
             {msg.text != null && <FileRefMarkdown text={msg.text} cwd={cwd} onOpen={onClose} />}
             {msg.images.length > 0 && (
               <div class="msg-images">
-                {msg.images.map((img, i) => <img key={img.id} src={img.url || attachmentUrl(img.id)} alt={img.name} title={img.name} onClick={() => openLightbox(gallery, i)} />)}
+                {msg.images.map((img, i) => <Picture key={img.id} pic={img} alt={img.name} title={img.name} onClick={() => openLightbox(gallery, i)} />)}
               </div>
             )}
             {msg.text == null && !msg.images.length && <div class="muted">{t('(empty message)')}</div>}

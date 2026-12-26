@@ -26,10 +26,13 @@
 // With $CLAUDE_CONFIG_DIR set (never the real ~/.claude), each user message is
 // also appended to the session's transcript there, as Claude Code does, so the
 // conversation reloads with it. FAKE_CLAUDE_SESSION=unique: each new
-// conversation gets its own id.
+// conversation gets its own id. rewind_conversation goes back to before a
+// message of the transcript, as in Claude Code. A message with "resized" keeps
+// its images there as other files than it was sent (large photos are scaled).
 // Context usage: $FAKE_CLAUDE_CONTEXT names a JSON file { used, max }; while
 // it exists, get_context_usage answers from it (else: unsupported), and a
 // /compact message brings `used` down to a tenth of `max`.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -66,10 +69,20 @@ function record(entry) {
   if (!process.env.CLAUDE_CONFIG_DIR) return;
   const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
   fs.mkdirSync(dir, { recursive: true });
-  const uuid = `${sessionId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const uuid = crypto.randomUUID();
   fs.appendFileSync(path.join(dir, `${sessionId}.jsonl`), `${JSON.stringify({ ...entry, uuid, parentUuid: lastUuid, sessionId, cwd: process.cwd(), timestamp: new Date().toISOString() })}\n`);
   lastUuid = uuid;
 }
+/** The next message follows the one before `uuid`: whether the transcript has that message. */
+function rewind(uuid) {
+  const f = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+  const at = fs.readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((e) => e.uuid === uuid);
+  if (!at) return false;
+  lastUuid = at.parentUuid;
+  fs.appendFileSync(f, `${JSON.stringify({ type: 'last-prompt', rewound: true, leafUuid: lastUuid, sessionId })}\n`);
+  return true;
+}
+const resized = (c) => (c.type === 'image' ? { ...c, source: { ...c.source, data: Buffer.concat([Buffer.from(c.source.data, 'base64'), Buffer.from('smaller')]).toString('base64') } } : c);
 const open = new Map(); // request id -> tool
 const contextFile = () => { try { return process.env.FAKE_CLAUDE_CONTEXT ? JSON.parse(fs.readFileSync(process.env.FAKE_CLAUDE_CONTEXT, 'utf8')) : null; } catch { return null; } };
 let turn = 0;
@@ -176,7 +189,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       } else if (process.env.FAKE_CLAUDE_REFUSE === r.mode) {
         out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: `refused ${r.mode}` } });
       } else { mode = r.mode; ok({ mode }); }
-    } else if (r.subtype === 'interrupt') { open.clear(); answered.clear(); ok({}); endTurnIfDone(); }
+    } else if (r.subtype === 'rewind_conversation') ok({ rewound: rewind(r.target_message_uuid) });
+    else if (r.subtype === 'interrupt') { open.clear(); answered.clear(); ok({}); endTurnIfDone(); }
     else out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'unsupported' } });
     return;
   }
@@ -197,7 +211,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       out({ type: 'result', subtype: 'success', is_error: false, result: '', session_id: sessionId });
       return;
     }
-    record({ type: 'user', message: { role: 'user', content: m.message.content } });
+    record({ type: 'user', message: { role: 'user', content: /resized/.test(text) ? m.message.content.map(resized) : m.message.content } });
     const script = nextScript();
     if (script && script.waitFile && !fs.existsSync(script.waitFile)) {
       const timer = setInterval(() => { if (fs.existsSync(script.waitFile)) { clearInterval(timer); runScript(script, text); } }, 100);

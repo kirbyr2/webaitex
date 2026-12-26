@@ -193,12 +193,18 @@ function logMismatch(m) {
     : `Cross-origin request rejected: Origin ${m.origin}, Host ${m.host || '(none)'}. The reverse proxy must forward the public host name and port unchanged.`);
 }
 
-async function streamFile(req, res, abs, { contentType, download = false } = {}) {
+const KEPT = 'private, max-age=31536000, immutable';
+/** keep: 'always', for an address whose content never changes (the browser keeps it); 'check', to ask each time whether it still is the same. */
+async function streamFile(req, res, abs, { contentType, download = false, keep = null } = {}) {
   let st;
   try { st = await fsp.stat(abs); } catch { throw new HttpError(404, 'File not found'); }
   if (!st.isFile()) throw new HttpError(400, 'Not a file');
   const type = contentType || MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
-  const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'Last-Modified': st.mtime.toUTCString(), 'X-Content-Type-Options': 'nosniff' };
+  const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': keep === 'always' ? KEPT : keep ? 'private, no-cache' : 'no-store', 'Last-Modified': st.mtime.toUTCString(), 'X-Content-Type-Options': 'nosniff' };
+  if (keep === 'check') {
+    headers.ETag = `"${st.size}-${Math.round(st.mtimeMs * 1000)}"`;
+    if (req.headers['if-none-match'] === headers.ETag) { res.writeHead(304, headers); res.end(); return; }
+  }
   if (download) {
     // The original file name, including non-ASCII names (RFC 6266 / 5987).
     const name = path.basename(abs);
@@ -1329,7 +1335,7 @@ route('GET', '/api/drafts/message', async ({ url }) => {
 });
 route('GET', '/api/drafts/attachment', async ({ url, req, res }) => {
   const { dir, directoryOnly } = workspaceDir({ repo: q(url, 'repo'), directoryOnly: q(url, 'directoryOnly') });
-  await streamFile(req, res, attachmentPath(localDir(dir, directoryOnly), q(url, 'id')));
+  await streamFile(req, res, attachmentPath(localDir(dir, directoryOnly), q(url, 'id')), { keep: 'always' });
   return undefined;
 });
 // Reset WebAiTeX state for a repository: delete its whole .webaitex-local/
@@ -1684,7 +1690,7 @@ route('GET', '/api/agents/session', async ({ url }) => {
     aroundSeq: page === 'around' && q(url, 'seq') ? q(url, 'seq') : null,
     limit: q(url, 'limit') || convpage.BATCH,
   });
-  const imageUrl = (seq) => (p) => `/api/agents/session/image?${new URLSearchParams({ agent, id, seq: String(seq), path: p })}`;
+  const imageUrl = (seq) => (p, sha) => `/api/agents/session/image?${new URLSearchParams({ agent, id, seq: String(seq), path: p, sha })}`;
   // The navigation rail's index (update31): sent unless the page already has it for this many messages (railHave).
   const index = convpage.userIndex(full);
   const count = (full.messages || []).length;
@@ -1692,21 +1698,20 @@ route('GET', '/api/agents/session', async ({ url }) => {
   const { messages: _all, userIndex: _u, userIndexOf: _o, ...rest } = full;
   return { ...rest, ...sl, ...rail, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
 });
-// An image of a batch, on demand (cached by the browser).
+// An image of a batch, on demand. Its address names its content (update39), so the browser keeps it for good.
 route('GET', '/api/agents/session/image', async ({ url, req, res }) => {
   if (q(url, 'copy')) {
     // WebAiTeX's own copy of an image sent to Antigravity (agysent.js).
     const c = agyImageCopy(q(url, 'copy'));
     if (!c) throw new HttpError(404, 'The image is no longer in this conversation');
-    await streamFile(req, res, c.file, { contentType: c.mime });
+    await streamFile(req, res, c.file, { contentType: c.mime, keep: 'always' });
     return undefined;
   }
   const full = await conversation(q(url, 'agent'), q(url, 'id'));
-  const m = (full.messages || [])[Number(q(url, 'seq'))];
-  const img = m && convpage.imageAt(m, q(url, 'path'));
+  const img = convpage.imageAt(full.messages || [], Number(q(url, 'seq')), q(url, 'path'), q(url, 'sha'));
   if (!img || !/^image\/[\w.+-]+$/.test(img.mime)) throw new HttpError(404, 'The image is no longer in this conversation');
   const data = Buffer.from(img.data, 'base64');
-  res.writeHead(200, { 'Content-Type': img.mime, 'Content-Length': data.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(200, { 'Content-Type': img.mime, 'Content-Length': data.length, 'Cache-Control': KEPT, 'X-Content-Type-Options': 'nosniff' });
   res.end(data);
   return undefined;
 });
@@ -1747,7 +1752,7 @@ route('GET', '/api/agents/image', async ({ url, req, res }) => {
   let st;
   try { st = await fsp.stat(abs); } catch { throw new HttpError(404, 'The image file is no longer available'); }
   if (!st.isFile() || st.size > 50 * 1024 * 1024) throw new HttpError(404, 'The image file is not readable');
-  await streamFile(req, res, abs, { download: q(url, 'download') === '1' });
+  await streamFile(req, res, abs, { download: q(url, 'download') === '1', keep: 'check' }); // (the file at this path may be another one later)
   return undefined;
 });
 route('POST', '/api/terminal/check', async ({ body }) => ({ cwd: terminalDirectory(body.cwd) }));
