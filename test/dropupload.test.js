@@ -114,7 +114,9 @@ test('the tree: a folder goes in whole and is asked about name by name; the Uplo
   await page.click('[data-activity=files]');
   await page.waitFor(`!!document.querySelector(${q(row('sections'))})`);
   const drop = async (files, dir) => {
-    const p = await at(page, row(dir));
+    // (The rows still move while what was dropped before comes in.)
+    let p = await at(page, row(dir));
+    for (let still = 0; still < 5; await sleep(60)) { const n = await at(page, row(dir)); still = n.y === p.y ? still + 1 : 0; p = n; }
     await over(page, files, p);
     await until(async () => (await box(page))?.dir, dir);
     await page.dragFiles('drop', files, p);

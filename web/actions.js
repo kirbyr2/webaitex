@@ -704,9 +704,19 @@ function applyRemoteDrafts(msg) {
   if (savedParts.draftStore !== undefined && mine !== savedParts.draftStore) return;
   const store = normalizeStore(msg.draftStore);
   const json = JSON.stringify(store);
-  if (json === mine) return;
-  savedParts = { ...savedParts, draftStore: json };
-  setState({ draftStore: store });
+  savedParts = { ...savedParts, draftStore: json }; // (also when it is what this page has: nothing of it is unsaved now)
+  if (json !== mine) setState({ draftStore: store });
+}
+/**
+ * The agent has a queued message: its draft goes, here as in the saved drafts,
+ * which the server took it out of. No edit of this page: counted as one, this
+ * page would save its drafts over those written on another meanwhile.
+ */
+function releaseSentDraft(id) {
+  const now = () => JSON.stringify(getState().draftStore ?? null);
+  const saved = now() === savedParts.draftStore;
+  releaseDraft(id);
+  if (saved) savedParts = { ...savedParts, draftStore: now() };
 }
 let pendingSave = null;
 
@@ -2631,7 +2641,7 @@ function onAgentEvent(msg) {
         const last = msgs[msgs.length - 1];
         if (last && last.role === 'assistant' && last.live) msgs[msgs.length - 1] = { ...last, live: false, items: last.items.map((i) => ({ ...i, streaming: false })) };
         msgs.push({ id: newId('u'), role: 'user', text: item ? item.text || '' : msg.text || '', images: item ? item.images || [] : [], at: new Date().toISOString(), steered: msg.mode });
-        if (item) setTimeout(() => releaseDraft(item.draftId), 0); // the agent took it
+        if (item) setTimeout(() => releaseSentDraft(item.draftId), 0); // the agent took it
         return { ...(cur || {}), messages: msgs, queue: queue.filter((q) => q.id !== msg.clientId), running: true, suggestion: null, typedSince: true };
       });
       if (msg.mode === 'next') toast(t('The reply finished before {a} took the message; it was sent as the next message.', { a: agentName(msg.agent) }));
@@ -3104,7 +3114,7 @@ function applyQueueSent(msg) {
     running: true, starting: false, suggestion: null, typedSince: true,
   }));
   imagesIn((it.images || []).map((x) => x.id));
-  if (it.draftId) setTimeout(() => releaseDraft(it.draftId), 0);
+  if (it.draftId) setTimeout(() => releaseSentDraft(it.draftId), 0);
 }
 
 /**

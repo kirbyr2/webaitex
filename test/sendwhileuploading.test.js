@@ -381,6 +381,51 @@ test('the page reloaded while uploading: it asks first; the text and the images 
   assert.deepEqual([...page.errors, ...device.errors], []);
 });
 
+test('a queued message goes out while another device has the same conversation: what is written right after it is not saved over by that device, also when it saves late', { skip, timeout: 90000 }, async () => {
+  const page = await wb.open('a.md');
+  await show(page, 'claude');
+  // The other device's timers run late, as in a tab in the background.
+  const device = await wb.open('a.md', { init: '{ const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms === 500 ? 2500 : ms, ...a); }' });
+  await show(device, 'claude');
+  await sleep(3000); // (what opening it changed is saved)
+  await page.front();
+  wb.script({ blocks: [{ type: 'sleep', ms: 1500 }, { type: 'text', text: 'First reply.' }] });
+  await type(page, 'claude', 'First');
+  await enter(page);
+  await page.waitFor(`!!document.querySelector('${panel('claude')} .running-line')`);
+  await type(page, 'claude', 'Second');
+  await enter(page);
+  await queued(page, 'claude', 1);
+  await gotAll('claude', 2); // (the queue has sent it)
+  await type(page, 'claude', 'Written right after it');
+  await sleep(4500);
+  assert.equal(await page.eval(`document.querySelector('${field('claude')}').value`), 'Written right after it');
+  const texts = async () => Object.values((await wb.get('/api/repo/workspace', { repo: wb.repo })).workspace.draftStore.elements).map((x) => x.text);
+  assert.deepEqual(await texts(), ['Written right after it']);
+  await page.goto(wb.url('a.md'));
+  await show(page, 'claude');
+  await page.waitFor(`document.querySelector('${field('claude')}').value === 'Written right after it'`);
+  // The other device has it too, and nothing of the messages that were sent.
+  assert.equal(await device.eval(`document.querySelector('${field('claude')}').value`), 'Written right after it');
+  // The same when a message is steered into the running reply.
+  await wb.idle(page);
+  wb.script({ blocks: [{ type: 'sleep', ms: 5000 }, { type: 'text', text: 'Third reply.' }] });
+  await page.eval(`document.querySelector('${field('claude')}').focus()`);
+  await enter(page);
+  await page.waitFor(`!!document.querySelector('${panel('claude')} .running-line')`);
+  await type(page, 'claude', 'Steered');
+  await enter(page);
+  await queued(page, 'claude', 1);
+  await page.click(`${panel('claude')} [data-queue-id] .steer-btn`);
+  await page.waitFor(`!document.querySelector('${panel('claude')} [data-queue-id]')`);
+  await type(page, 'claude', 'After steering');
+  await sleep(4500);
+  assert.equal(await page.eval(`document.querySelector('${field('claude')}').value`), 'After steering');
+  assert.deepEqual(await texts(), ['After steering']);
+  assert.equal(await device.eval(`document.querySelector('${field('claude')}').value`), 'After steering');
+  assert.deepEqual([...page.errors, ...device.errors], []);
+});
+
 test('reloaded while the workspace is still being saved (a slow connection): the text and the image are kept, as typed and just sent', { skip, timeout: 60000 }, async () => {
   // With window.slow, nothing reaches the server but what is made to outlive the page.
   const page = await wb.open('a.md', { init: `{ const real = window.fetch; window.fetch = (u, o) => (window.slow && o && o.method !== 'GET' && !o.keepalive ? new Promise(() => {}) : real(u, o)); }` });

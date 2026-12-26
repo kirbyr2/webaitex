@@ -101,15 +101,16 @@ export function withoutDrafts(store, ids) {
   return pruneElements(normalizeStore({ ...store, drafts, order: (store.order || []).filter((id) => !gone.has(id)) }));
 }
 
-/** The server's queue sent a draft: it leaves the saved workspace (its attachments with it). */
+/** The server's queue sent a draft: it leaves the saved workspace (its attachments with it). Returns the saved drafts, or null when it was not among them. */
 export function releaseSavedDraft(local, draftId) {
   const ws = readWorkspace(local);
-  if (!ws || !ws.draftStore) return;
+  if (!ws || !ws.draftStore) return null;
   const store = normalizeStore(ws.draftStore);
-  if (!store.drafts[draftId]) return;
+  if (!store.drafts[draftId]) return null;
   const next = withoutDrafts(store, [draftId]);
   writeWorkspace(local, { ...ws, draftStore: next });
   gcAttachments(local, next);
+  return next;
 }
 
 // Attachments an operation is still reading (a send between resolution and

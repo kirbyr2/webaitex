@@ -1253,6 +1253,8 @@ test('Restore in the deleted bar: the trash item, the text the tab holds, Git (R
   git('commit', '-q', '-m', 'restore fixtures');
   const page = await openPage(['r-trash.md']);
   const bar = () => page.eval(`(() => { const b = document.querySelector('[data-deleted-bar]'); if (!b) return null; const r = b.querySelector('[data-action=restore-deleted]'); return { restore: b.dataset.restore, label: r ? r.textContent : null }; })()`);
+  // The PDF is there in full: deleted while it is loading, pdf.js reports the part it can't get.
+  const drawn = async () => { await page.waitFor(`[...document.querySelectorAll('.pdf-page canvas')].some((c) => c.width > 0 && c.getBoundingClientRect().height > 0)`); await new Promise((r) => setTimeout(r, 500)); };
   const show = async (f) => {
     await clickEl(page, `[...document.querySelectorAll('[role=tab][data-tab-id]')].find((e) => e.textContent.includes(${q(f)}))`);
   };
@@ -1274,6 +1276,7 @@ test('Restore in the deleted bar: the trash item, the text the tab holds, Git (R
   // Case 4, Git: a PDF (no text held) tracked at HEAD.
   await page.click(`.panel-body.tree .tree-row[data-path="r-git.pdf"]`);
   await page.waitFor(`[...document.querySelectorAll('[role=tab][data-tab-id]')].some((e) => e.getAttribute('aria-selected') === 'true' && e.textContent.includes('r-git.pdf'))`);
+  await drawn();
   fs.rmSync(path.join(repo, 'r-git.pdf'));
   await page.waitFor(`(document.querySelector('[data-deleted-bar]') || {}).dataset?.restore === 'git'`, 8000);
   assert.equal((await bar()).label, 'Restore from Git');
@@ -1283,6 +1286,7 @@ test('Restore in the deleted bar: the trash item, the text the tab holds, Git (R
   // Case 5, none: an untracked PDF deleted outside WebAiTeX: only Close.
   await page.click(`.panel-body.tree .tree-row[data-path="r-none.pdf"]`);
   await page.waitFor(`[...document.querySelectorAll('[role=tab][data-tab-id]')].some((e) => e.getAttribute('aria-selected') === 'true' && e.textContent.includes('r-none.pdf'))`);
+  await drawn();
   fs.rmSync(path.join(repo, 'r-none.pdf'));
   await page.waitFor(`(document.querySelector('[data-deleted-bar]') || {}).dataset?.restore === 'none'`, 8000);
   assert.equal((await bar()).label, null, 'no Restore');

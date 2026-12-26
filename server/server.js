@@ -1859,7 +1859,8 @@ route('POST', '/api/agents/steer', async ({ body, session, req }) => {
   queues.setStatus(key, clientId, 'steering');
   try {
     const r = await agents.steer({ agent: body.agent, sessionId: body.sessionId, parts: msg.parts, clientId });
-    releaseSent(dir, directoryOnly, body.draftId);
+    try { releaseQueued(dir, directoryOnly, body.draftId); } catch (e) { console.error('release draft', e.message); }
+    queues.markSent(dir, body.draftId);
     return r;
   } catch (e) {
     queues.setStatus(key, clientId, 'steerFailed', e.message);
@@ -2086,6 +2087,11 @@ function releaseSent(dir, directoryOnly, draftId) {
   try { releaseSavedDraft(localDir(dir, directoryOnly), draftId); } catch (e) { console.error('release draft', e.message); }
   queues.markSent(dir, draftId);
 }
+/** A queued draft the agent has: out of the saved drafts, and every page takes them so (no page saves this as an edit of its own, web/actions.js releaseSentDraft). */
+function releaseQueued(dir, directoryOnly, draftId) {
+  const store = releaseSavedDraft(localDir(dir, directoryOnly), draftId);
+  if (store) broadcastDrafts(dir, store, null);
+}
 async function sendQueued(conv, item) {
   const { repo, directoryOnly, agent } = conv;
   let msg = null;
@@ -2098,7 +2104,7 @@ async function sendQueued(conv, item) {
       agent, repo, sessionId: conv.sessionId || null, fresh: conv.fresh, pendingKey: conv.pendingKey || null, paper, parts, settings: queueSettings(conv), clientTaskId: item.id,
       onStart: taskRounds({ repo, directoryOnly, paper, agent, sessionId: conv.sessionId }),
     });
-    if (item.draftId) releaseSavedDraft(localDir(repo, directoryOnly), item.draftId);
+    if (item.draftId) releaseQueued(repo, directoryOnly, item.draftId);
     return r;
   } finally { if (msg) msg.release(); }
 }
