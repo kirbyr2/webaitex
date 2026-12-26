@@ -5675,9 +5675,9 @@ test('context reminder: Compact conversation… in the Send menu and the draft t
 });
 
 test('Settings → Agents: Type in the Terminal types a missing CLI\'s install command at the prompt without running it; Enter runs it (update34)', { skip }, async () => {
-  const page = await openPage([]);
-  // The server reports Antigravity as not installed, with a harmless command in place of its installer.
-  await page.eval(`(() => {
+  // The server reports Antigravity as not installed, with a harmless command in place of its installer
+  // (from the page's first request on: an answer to an earlier one may come last).
+  const page = await openPage([], { init: `(() => {
     const real = window.fetch;
     window.fetch = async (url, init) => {
       const r = await real(url, init);
@@ -5686,7 +5686,7 @@ test('Settings → Agents: Type in the Terminal types a missing CLI\'s install c
       j.auth.antigravity = { ...j.auth.antigravity, installed: false, signedIn: false, installCommand: 'echo typed-$((40+2))' };
       return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
     };
-  })()`);
+  })()` });
   await openAgentList(page);
   await page.eval(`document.querySelector('.settings-cat.agent-entry[data-agent=antigravity]').click()`);
   await page.waitFor(`!!document.querySelector('[data-installed=false] [data-action=install-cli]')`);

@@ -166,7 +166,7 @@ test('while the agent is replying, from a Note, and with Force send now during a
   await enter(page);
   await page.waitFor(`!!document.querySelector('${panel(agent)} [data-queue-id]')`, 20000);
   await act(page, agent, 'unqueue'); // (the continuation)
-  await page.waitFor(`document.querySelectorAll('${panel(agent)} [data-queue-id]').length === 0`);
+  await page.waitFor(`document.querySelectorAll('${panel(agent)} [data-queue-id]').length === 0 && /usage limit has reset/.test(document.querySelector('${field(agent)}').value)`);
   await page.eval(`(() => { const f = document.querySelector('${field(agent)}'); f.focus(); f.select(); })()`);
   await page.network({ up: SLOW });
   await type(page, agent, 'Held and forced');

@@ -82,7 +82,8 @@ async function openSection(page) {
   await page.waitFor(`!!document.querySelector('.settings-cat, ${SECTION}')`);
   if (await page.eval(`!!document.querySelector('.settings-cat[data-page=agents]')`)) { await page.click('.settings-cat[data-page=agents]'); await page.waitFor(`!!document.querySelector('.settings-cat[data-agent=claude]')`); }
   if (!(await page.eval(`!!document.querySelector('${SECTION}')`))) await page.eval(`document.querySelector('.settings-cat[data-agent=claude]').click()`);
-  await page.waitFor(`!!document.querySelector('${SECTION} .cli-version')`);
+  // Complete, the sign-in above it too: that moves this section down when it comes.
+  await page.waitFor(`!!document.querySelector('${SECTION} .cli-version') && !!document.querySelector('.agent-signin .agent-status')`);
 }
 
 test('from the notice and the model list to the section; the command typed once, not run; not while a program runs; Reload after an update', { skip }, async () => {
@@ -185,9 +186,10 @@ const watchCopies = (page) => page.eval(`(() => { window.__copied = []; Object.d
 test('Copy beside the update command: the whole command, "Copied" for a moment, nothing typed into the Terminal', { skip }, async () => {
   const page = await wb.open('a.md');
   await watchCopies(page);
-  // Each CLI's own command, long and with sudo too, as it is shown.
+  // Each CLI's own command, long and with sudo too, as it is shown (every answer has the present one, also one asked for earlier).
+  await page.eval(`(() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if (!String(u).includes('/api/updates/cli')) return r; const v = await r.json(); v.status = { ...v.status, installed: '2.0.0', running: '2.0.0', latest: '2.1.0', update: true, reload: false, how: { method: 'npm', command: window.__command } }; return new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } }); }; })()`);
   for (const command of [CMD, 'sudo npm install -g @openai/codex@latest', 'brew upgrade --cask antigravity-cli']) {
-    await page.eval(`(() => { const real = window.__fetch || (window.__fetch = window.fetch); window.fetch = async (u, o) => { const r = await real(u, o); if (!String(u).includes('/api/updates/cli')) return r; const v = await r.json(); v.status = { ...v.status, installed: '2.0.0', running: '2.0.0', latest: '2.1.0', update: true, reload: false, how: { method: 'npm', command: ${q(command)} } }; return new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } }); }; window.dispatchEvent(new Event('focus')); })()`);
+    await page.eval(`window.__command = ${q(command)}; window.dispatchEvent(new Event('focus'))`);
     await openSection(page);
     await page.eval(`window.dispatchEvent(new Event('focus'))`);
     await page.waitFor(`document.querySelector('${SECTION} [data-update-command]')?.textContent === ${q(command)}`);
