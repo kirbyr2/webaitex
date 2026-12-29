@@ -209,7 +209,11 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
           c = now;
           await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x + (still ? (i % 2 ? -1 : 1) : 0), y: c.y, modifiers }); // (a row that opens on hover needs a mouse that moves)
         }
-        if (button === 'left') await page.eval(`(() => { const el = document.querySelector(${sel}); window.__missed = false; document.addEventListener('click', (e) => { window.__missed = !!el && el.isConnected && e.target !== el && e.target.contains(el); }, { capture: true, once: true }); })()`);
+        // (Where it is at the release is seen before the page answers it.)
+        if (button === 'left') await page.eval(`(() => { const el = document.querySelector(${sel}); window.__missed = false; if (!el) return;
+          const at = () => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }; const a = at(); let moved = false; const once = { capture: true, once: true };
+          window.addEventListener('pointerup', () => { const b = at(); moved = el.isConnected && Math.hypot(a[0] - b[0], a[1] - b[1]) > 2; }, once);
+          window.addEventListener('click', (e) => { window.__missed = moved && e.target !== el && e.target.contains(el); }, once); })()`);
         await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: c.x, y: c.y, button, buttons: { left: 1, right: 2, middle: 4 }[button], clickCount: 1, modifiers });
         await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c.x, y: c.y, button, buttons: 0, clickCount: 1, modifiers });
         // It moved between press and release: the click went to what is around it, and is made again.

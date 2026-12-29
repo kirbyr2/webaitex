@@ -44,6 +44,7 @@ const openChat = async (page) => {
 /** A phone with a document in front and the reply in the chat over it. */
 async function replied(file, { suggestion } = {}) {
   const page = await wb.open(file, { phone: true });
+  await page.waitFor(`!!document.querySelector('.pdf-page .textLayer span, .md-doc p')`, 20000); // (a document that comes to the front closes the chat)
   await openChat(page);
   wb.script({ blocks: [{ type: 'text', text: REPLY }], suggestion });
   await page.eval(`document.querySelector('${BOX}').focus()`);
