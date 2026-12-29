@@ -33,6 +33,13 @@ function notHere(id, message, source) {
 /** For a preview that found nothing at a link's lines (HtmlTab). */
 export const notInPreview = (tab, req) => notHere(tab.id, t('This place is not shown in the preview.'), { file: tab.path, line: req.line, endLine: req.endLine });
 
+/** For an entry of the document's navigation rail that the last build didn't have. */
+export const notInPdf = (id, source) => {
+  const tab = tabOf(id);
+  const status = tab && (getState().paperStatus || {})[tab.root];
+  notHere(id, status && !status.pdf ? t('There is no PDF yet.') : t('This place is not in the PDF.'), source);
+};
+
 const asked = new Map(); // tab id → the last link followed in it: a slower answer to an earlier one is dropped
 /** What is still on its way is no longer wanted (a phone's reader went back meanwhile). */
 export const forgetPlaces = () => asked.clear();

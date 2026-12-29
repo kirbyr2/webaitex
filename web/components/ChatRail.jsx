@@ -4,7 +4,7 @@
 import { t, fmtOpened } from '../i18n.js';
 import { useMemo } from 'preact/hooks';
 import { positionOf } from '../chatrail.js';
-import { edgeBody, railAt, scrollBarWidth, setRailBeside, RAIL_W } from '../rails.js';
+import { edgeBody, railAt, scrollBarWidth, RAIL_W } from '../rails.js';
 import { mathLine } from '../math.js';
 import { Rail } from './Rail.jsx';
 
@@ -51,7 +51,6 @@ export function ChatRail({ turns, leaving, listRef, reading, isLoaded, onGo, onD
   const text = (s) => <span dangerouslySetInnerHTML={{ __html: mathLine(s || '…') }} />;
   return (
     <Rail which="chat" n={n} placeOf={() => placeOf(listRef.current)} position={position} leaving={leaving} isLoaded={isLoaded} onGo={onGo} onDrag={onDrag} control={control} tips={tips}
-      onShown={(on) => setRailBeside('chat', on)}
       line={(i) => text(String(turns[i].text || '').split('\n')[0])}
       preview={(i) => (
         <>

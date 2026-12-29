@@ -31,7 +31,7 @@ export function floatLines(text, declared = []) {
 const declaredFloats = (text) => [...String(text || '').matchAll(/\\(?:newfloat|DeclareFloatingEnvironment)\s*(?:\[[^\]]*\])?\s*\{([A-Za-z]+)\}/g)].map((m) => m[1]);
 
 /** The head and foot of a sheet: the boxes above and below its body, or none. */
-function edgesOf(sheet) {
+export function edgesOf(sheet) {
   for (let n = sheet; n;) {
     const boxes = (n.kids || []).filter((b) => isBox(b) && b.W > 0 && b.H + b.D > 0);
     const big = boxes.reduce((a, b) => (!a || b.H + b.D > a.H + a.D ? b : a), null);

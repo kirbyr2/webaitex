@@ -52,6 +52,7 @@ import { watchAgents } from './notify-agents.js';
 import { startMarkdownRound, endMarkdownRound, markdownChange, markdownSources, markdownCounts, markMarkdownSeen } from './mdrounds.js';
 import { refPreview, linePreview } from './texrefpreview.js';
 import { pageLayout } from './pagelayout.js';
+import { paperOutline } from './outline.js';
 import { displayTable, noteTables } from './texdisplay.js';
 import { texIndexActivity } from './texindex.js';
 import { lockOwner, releaseLock } from './codexlock.js';
@@ -1498,6 +1499,11 @@ route('POST', '/api/paper/reverse', async ({ body }) => {
 route('POST', '/api/paper/page-layout', async ({ body }) => {
   const { p } = await paperOf(body);
   return { layout: await pageLayout(p, body.page), version: p.pdfVersion() };
+});
+// The entries of the document's navigation rail: sections, theorems and numbered formulas.
+route('POST', '/api/paper/outline', async ({ body }) => {
+  const { repo, p } = await paperOf(body);
+  return paperOutline(getRepoContext(repo).texIndex, p, { places: !!body.places, have: body.have || null });
 });
 route('POST', '/api/paper/sources', async ({ body }) => {
   const { repo, p } = await paperOf(body);

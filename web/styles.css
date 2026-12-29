@@ -2972,7 +2972,8 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .nav-rail-preview { position: fixed; transform: translateY(-50%); text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font: inherit; font-size: 12.5px; cursor: pointer; }
 .nav-rail-meta { color: var(--muted); font-size: 11.5px; }
 /* Pressing the rail (update33): every prompt's first line beside its mark, on the document side. */
-.nav-rail-column { position: fixed; pointer-events: none; border-radius: 8px; background: color-mix(in srgb, var(--bg) 82%, transparent); box-shadow: 0 1px 8px var(--c-chat-arrow-shadow); backdrop-filter: blur(2px); animation: nav-rail-in .12s ease; transition: opacity .16s ease; }
+.nav-rail-column { position: fixed; pointer-events: none; animation: nav-rail-in .12s ease; transition: opacity .16s ease; }
+.nav-rail-column::before { content: ''; position: absolute; z-index: -1; inset: -9px 0; border-radius: 8px; background: color-mix(in srgb, var(--bg) 82%, transparent); box-shadow: 0 1px 8px var(--c-chat-arrow-shadow); backdrop-filter: blur(2px); } /* (the first and the last line stand half over the ends) */
 .nav-rail-column.leaving { opacity: 0; }
 .nav-rail-line { position: absolute; left: 8px; right: 8px; height: 16px; line-height: 16px; transform: translateY(-50%); font-size: 11.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .8; }
 .nav-rail-column.toward-left .nav-rail-line { text-align: right; }
@@ -3010,3 +3011,24 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .http-warning-text { flex: 1; min-width: 0; }
 .http-warning-actions { display: flex; gap: 6px; flex-shrink: 0; }
 @media (max-width: 600px) { .http-warning { flex-direction: column; align-items: stretch; top: max(6px, env(safe-area-inset-top)); } .http-warning-actions { justify-content: flex-end; } }
+.tex-pane { position: relative; }
+.tex-pane > .return-corner { bottom: 44px; }
+.nav-rail-name, .nav-rail-title { font-weight: 600; }
+.nav-rail-line.kind-section .nav-rail-name { font-weight: inherit; }
+.nav-rail-line.kind-section[style*="--level: 0"] .nav-rail-name { font-weight: 600; }
+.nav-rail-text.kind-formula { display: block; max-height: 180px; }
+.nav-rail-text .math-display, .nav-rail-text .katex-display { margin: 0; text-align: left; }
+.nav-rail-text .katex-display > .katex { text-align: left; }
+
+/* A navigation rail beside a document (rails.js sets --rail-l or --rail-r where one stands): the page
+   stays as it is; Note numbers stand between the rail and the text (--gap: from the edge to the page
+   or its text), narrower if need be; a source's lines begin after the rail or end before it. */
+.code-editor[data-rail-l] { padding-left: var(--rail-l); background: var(--bg-soft); }
+.code-editor[data-rail-r] .cm-content { padding-right: var(--rail-r); }
+.toolbar.level-6 { flex-wrap: wrap; padding: 6px 8px; }
+.toolbar.level-6 > * { order: 1; }
+.toolbar.level-6 > .seg { order: 0; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 32px); }
+.toolbar.level-6 > .seg button { padding: 6px 8px; }
+.toolbar.level-6 > .rail-btn { order: 0; margin-left: auto; }
+.toolbar.level-6 > .rail-btn:first-child { margin-left: 0; }
+.toolbar.level-6 > .spacer { flex: 0 0 100%; height: 0; }

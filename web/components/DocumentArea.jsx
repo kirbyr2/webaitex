@@ -20,7 +20,10 @@ import { trimmed, marginsWithDefault } from '../pdf/trim.js';
 import { toggleDocFullscreen, toggleFocus, setDocHidden } from '../layoutmodes.js';
 import { IconReturn } from './icons.jsx';
 import { ReturnControl } from './ReturnControl.jsx';
-import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
+import { useReturn, getReturn, setReturn, useSwapper, useOffered } from '../returnpos.js';
+import { sourcePlace, toSourcePlace } from '../sourceplace.js';
+import { SourceReturn } from './SourceReturn.jsx';
+import { useDocRail } from './DocRail.jsx';
 import { backToTopOffered, explicitNavigation } from '../readpos.js';
 import { returnToChat } from '../filerefs.js';
 import { PdfViewer } from '../pdf/PdfViewer.jsx';
@@ -256,12 +259,15 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
     const api = apiRef.current;
     if (!r || !api || !api.numPages() || !paneRef.current || !paneRef.current.offsetParent) return false;
     const cur = api.capturePosition();
-    api.restorePosition(r.pos);
-    if (cur) setReturn(tab.id, cur, { show: false });
+    const src = tab.view === 'split' ? sourcePlace(tab.id) : null;
+    if (r.pos.page) api.restorePosition(r.pos); // (a place left in the source alone has none)
+    if (src && r.pos.source) toSourcePlace(tab.id, r.pos.source);
+    if (cur) setReturn(tab.id, { ...cur, ...(src ? { source: src } : {}) }, { show: false });
     setBtnAt(Date.now());
     return true;
   };
   useSwapper(tab.id, swapRef);
+  useOffered(saved, setBtnAt);
   // Back to top: offered once when the reader restores a saved position away from the top.
   const [topAt, setTopAt] = useState(() => {
     if (backToTopOffered.has(tab.id) || explicitNavigation(tab)) return null;
@@ -410,6 +416,7 @@ function TexPane({ tab, sources, searchMarks, onUserScroll }) {
         <NoteEditor note={{ ...current, num: notes.indexOf(current) + 1 }} mode="popup"
           onLocate={(n, opts) => locateNote(n, opts)} />
       </div>}
+      {tab.view === 'tex' && <SourceReturn tab={tab} />}
     </div>
   );
 }
@@ -493,18 +500,21 @@ function PaperTab({ tab }) {
     if (target) updateTab(tab.id, { scrollRequest: { ...target, at: Date.now() } });
   };
 
-  const pdf = <PdfPane tab={tab} url={url} version={version} pdfPath={status && status.pdfRel} round={round} status={status} emptyMessage={emptyMessage} findHighlights={findHl} onUserScroll={() => follow('rendered')} />;
-  const tex = <TexPane tab={tab} sources={sources} searchMarks={texMarks && texMarks.file === file ? texMarks : null} onUserScroll={() => follow('source')} />;
+  const pdf = <PdfPane tab={tab} url={url} version={version} pdfPath={status && status.pdfRel} round={round} status={status} emptyMessage={emptyMessage} findHighlights={findHl} onUserScroll={() => { rail.moved(); follow('rendered'); }} />;
+  const tex = <TexPane tab={tab} sources={sources} searchMarks={texMarks && texMarks.file === file ? texMarks : null} onUserScroll={() => { rail.moved(); follow('source'); }} />;
   const view = tab.view || 'pdf';
   const prepared = usePreparedSource(tab, view, url);
+  const paneRef = useRef(null);
+  const rail = useDocRail(tab, { kind: 'paper', find: !!find, url, paneRef });
 
   return (
-    <div class="paper-tab" data-tab-pane={tab.id}>
-      <Toolbar tab={tab} kind="paper" status={status} pdfUrl={url} pageInfo={pageInfo} round={round} onFind={() => setFind({ at: Date.now() })} />
+    <div class="paper-tab" data-tab-pane={tab.id} ref={paneRef}>
+      <Toolbar tab={tab} kind="paper" rail={rail.button} status={status} pdfUrl={url} pageInfo={pageInfo} round={round} onFind={() => setFind({ at: Date.now() })} />
       {find && <FindBar tab={tab} hasSource viewerApi={viewerApis.get(tab.id) || { current: null }} focusAt={find.at} onClose={() => { setFind(null); setFindHl([]); setTexMarks(null); }} onTexMatch={onTexMatch} onPdfHighlights={onPdfHighlights} />}
       {status && status.ok === false && status.pdf && <div class="file-banner warn small">{t('The last build failed; showing the last readable PDF.')} <button class="linkish" onClick={() => openBuildPanel(tab.root)}>{t('Show diagnostics')}</button></div>}
       <SplitBody tab={tab} source={tex} rendered={pdf} showSource={view !== 'pdf'} keepSource={prepared} showRendered={view !== 'tex'} below={<ReviewPanel tab={tab} round={round} />} />
       <BuildPanel tab={tab} />
+      {rail.rail}
     </div>
   );
 }

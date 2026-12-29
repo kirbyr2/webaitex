@@ -13,7 +13,10 @@ import { useStore, setState, getState } from '../store.js';
 import { t, uiLocale } from '../i18n.js';
 import { updateTab, openPath, openIndependentPreview, updateNote, getDraft, markMarkdownSeen } from '../actions.js';
 import { ReturnControl } from './ReturnControl.jsx';
-import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
+import { useReturn, getReturn, setReturn, useOffered, useSwapper } from '../returnpos.js';
+import { sourcePlace, toSourcePlace } from '../sourceplace.js';
+import { SourceReturn } from './SourceReturn.jsx';
+import { useDocRail } from './DocRail.jsx';
 import { editorApis, previewApis } from '../panes.js';
 import { renderMarkdownDocument, resolveRelative, toggleTaskAt } from '../mdrender.js';
 import { rectangleHandle, dragRectangle } from '../pdf/rectangle.js';
@@ -96,12 +99,15 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     if (!r || !el || !el.offsetParent) return false;
     const cur = el.scrollTop;
     programmatic.current = performance.now() + 300;
-    el.scrollTop = r.pos.top;
-    setReturn(tab.id, { top: cur }, { show: false });
+    if (r.pos.top != null) el.scrollTop = r.pos.top; // (a place left in the source alone has none)
+    const src = tab.view === 'preview' ? null : sourcePlace(tab.id);
+    if (src && r.pos.source) toSourcePlace(tab.id, r.pos.source);
+    setReturn(tab.id, { top: cur, ...(src ? { source: src } : {}) }, { show: false });
     setBtnAt(Date.now());
     return true;
   };
   useSwapper(tab.id, swapRef);
+  useOffered(saved, setBtnAt);
   // Two factors: the text size breaks the lines anew, the page zoom draws the page larger (update39).
   // `zoom`, both: from the content coordinates Notes are kept in to pixels on screen.
   const textZoom = tab.mdZoom || 1;
@@ -408,7 +414,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
         const l = el && Number((el.closest('[data-line]') || el).dataset.line);
         if (l) { api0.scrollToLine(l, 0, { flash: req.flash !== false }); return; }
       }
-      if (req.line) api0.scrollToLine(req.line, 0, { flash: req.flash !== false, endLine: req.endLine });
+      if (req.line) api0.scrollToLine(req.line, 0, { flash: req.flash !== false, endLine: req.endLine, top: req.top });
     }, 30);
     return () => clearTimeout(id);
   }, [tab.previewReveal && tab.previewReveal.at, geom]);
@@ -431,7 +437,16 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       const pos = g.start + frac * (g.end - g.start + 1);
       return { line: Math.floor(pos), frac: pos - Math.floor(pos) };
     },
-    scrollToLine(line, frac = 0, { flash: doFlash = false, endLine = null } = {}) {
+    /** Where the reader is, for the return control. */
+    position: () => (scrollRef.current ? { top: scrollRef.current.scrollTop } : null),
+    /** How far down in the view's content the headings at these lines are (null: none there). */
+    tops(lines) {
+      const at = new Map();
+      if (docRef.current) for (const h of docRef.current.querySelectorAll('h1, h2, h3, h4, h5, h6')) at.set(Number((h.closest('[data-line]') || h).dataset.line), h);
+      return lines.map((l) => (at.has(l) ? blockTop(at.get(l)) : null));
+    },
+    /** top: near the top of the view instead of its middle. */
+    scrollToLine(line, frac = 0, { flash: doFlash = false, endLine = null, top = false } = {}) {
       if (!docRef.current) return;
       const blocks = leafBlocks(docRef.current);
       let target = blocks.find((el) => { const g = range(el); return line >= g.start && line <= g.end; });
@@ -441,7 +456,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       const o = docRef.current.getBoundingClientRect();
       const b = target.getBoundingClientRect();
       const within = Math.min(1, Math.max(0, (line - g.start + frac) / (g.end - g.start + 1)));
-      scrollToY((b.top - o.top + b.height * within) / zoom);
+      scrollToY((b.top - o.top + b.height * within) / zoom, !top);
       const last = (endLine > line && blocks.filter((el) => { const x = range(el); return x.start > g.start && x.start <= endLine; }).pop()) || target;
       if (doFlash) { setFlash({ y: (b.top - o.top) / zoom, h: (last.getBoundingClientRect().bottom - b.top) / zoom, at: Date.now() }); setTimeout(() => setFlash(null), 1600); }
     },
@@ -873,6 +888,7 @@ function MdSource({ tab, onText, onUserScroll }) {
         <NoteEditor note={{ ...current, num: notes.indexOf(current) + 1 }} mode="popup"
           onLocate={(n, opts) => locateNote(n, opts)} />
       </div>}
+      {tab.view === 'source' && <SourceReturn tab={tab} />}
     </div>
   );
 }
@@ -913,6 +929,8 @@ export function MarkdownTab({ tab }) {
 
   // Find: the source in Source, the rendered text in Preview, the last clicked pane in Split.
   const [find, setFind] = useState(null);
+  const paneRef = useRef(null);
+  const rail = useDocRail(tab, { kind: 'markdown', find: !!find, text, paneRef });
   const findPane = () => {
     if (!showPreview) return 'source';
     if (!showSource) return 'preview';
@@ -930,15 +948,16 @@ export function MarkdownTab({ tab }) {
   useEffect(() => { if (find && ((find.pane === 'source' && !showSource) || (find.pane === 'preview' && !showPreview))) setFind({ ...find, pane: showSource ? 'source' : 'preview' }); }, [view]);
 
   return (
-    <div class="paper-tab md-tab" data-tab-pane={tab.id}>
-      <Toolbar tab={tab} kind="markdown" pageInfo={{}} onFind={openFind} count={count} />
+    <div class="paper-tab md-tab" data-tab-pane={tab.id} ref={paneRef}>
+      <Toolbar tab={tab} kind="markdown" rail={rail.button} pageInfo={{}} onFind={openFind} count={count} />
       {find && <DocFind pane={find.pane} focusAt={find.at} version={text} onClose={() => setFind(null)}
         source={{ editor: () => editorApis.get(tab.id)?.current?.editor?.() }}
         preview={{ root: () => previewApis.get(tab.id)?.current?.findRoot(), scroller: () => previewApis.get(tab.id)?.current?.scroller(), win: () => window }} />}
       <SplitBody tab={tab} showSource={showSource} showRendered={showPreview}
-        source={<MdSource tab={tab} onText={setText} onUserScroll={() => follow('source')} />}
-        rendered={text == null ? <div class={`pane-message ${error ? 'error' : ''}`}>{error || t('Loading…')}</div> : <MarkdownPreview tab={tab} text={text} onUserScroll={() => follow('preview')} />} />
+        source={<MdSource tab={tab} onText={setText} onUserScroll={() => { rail.moved(); follow('source'); }} />}
+        rendered={text == null ? <div class={`pane-message ${error ? 'error' : ''}`}>{error || t('Loading…')}</div> : <MarkdownPreview tab={tab} text={text} onUserScroll={() => { rail.moved(); follow('preview'); }} />} />
       {tab.changesOpen && <MarkdownChanges tab={tab} />}
+      {rail.rail}
     </div>
   );
 }

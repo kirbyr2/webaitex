@@ -178,9 +178,33 @@ function contextOf(list, key, make) {
   return c;
 }
 
-/** The current context: the Note's being rendered, or the reader's (memoized on the tables' versions). */
+let paper = null; // the paper whose entries are being rendered: its own table only
+/** Render something of a paper with its macros and numbers: fn(context). */
+export function forPaper(root, fn) {
+  const was = paper;
+  paper = root;
+  try { return fn(texContext()); } finally { paper = was; }
+}
+/** A paper's macros by name, for its text outside formulas: { '\\foo': { n, opt, body } }. */
+export function textMacros(root) {
+  const s = getState();
+  const tb = s.repo && tables.get(keyOf(s.repo.path, root));
+  if (!tb) return {};
+  tb.byName ||= Object.fromEntries((tb.defs || []).filter((d) => d.type !== 'paired').map((d) => [d.name, d]));
+  return tb.byName;
+}
+
+/** The current context: the paper's or Note's being rendered, or the reader's (memoized on the tables' versions). */
 export function texContext() {
   if (override) return override(current);
+  if (paper != null) {
+    const s = getState();
+    const repo = s.repo && s.repo.path;
+    if (repo) loadTable(repo, paper);
+    const tb = repo && tables.get(keyOf(repo, paper));
+    const key = `${repo}\npaper|${paper}${tb ? `:${tb.macrosVersion}:${tb.auxVersion}` : ''}`;
+    return contextOf(null, key, () => Object.assign(buildContext(tb ? [tb] : [], key), { repo, roots: [paper], more: false }));
+  }
   const { repo, roots: all } = paperOrder(getState());
   const found = extras.get(repo);
   const ahead = all.filter((r, i) => i < FIRST || (found && found.has(r)));

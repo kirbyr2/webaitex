@@ -12,6 +12,7 @@ import { LOCAL_DIR, ensureLocalDir, relPath, writeText, walkFiles } from './file
 import { loadConfig, writeJsonAtomic } from './config.js';
 import { indexChanged } from './fileindex.js';
 import { TexIndex } from './texindex.js';
+import { outlineAfterBuild } from './outline.js';
 import { readStateFile } from './localstate.js';
 import { cleanRepoSettings, changeRepoSettings } from './reposettings.js';
 import { REPO_SETTING_KEYS, mergeSettings } from '../shared/reposettings.js';
@@ -178,6 +179,7 @@ export class RepoContext extends EventEmitter {
     this.paperInits.set(root, init);
     p.on('state', () => this.emit('broadcast', { type: 'paper', root, status: p.status() }));
     p.on('built', () => this.texIndex.built(root));
+    p.on('built', () => outlineAfterBuild(this.texIndex, p));
     p.on('built', () => this.undo.built().catch(() => {}));
     p.on('built', (res) => this.emit('broadcast', { type: 'built', root, status: p.status(), ok: res.ok, diagnostics: res.diagnostics }));
     p.on('output', (chunk) => this.emit('broadcast', { type: 'build-output', root, chunk }));

@@ -1567,6 +1567,17 @@ export function PdfViewer({
     apiRef.current = {
       doc: () => doc,
       scale: () => scale,
+      scroller: () => scrollRef.current,
+      /** How far down in the view's content a place of a page is, or null. */
+      topOf: (page, x, y) => (sizes[page - 1] ? pageTops[page - 1] + disp(page, x, y).y * scale : null),
+      /** A place near the top of the view, without user-scroll side effects. */
+      scrollToPlace({ page, x, y }) {
+        const el = scrollRef.current;
+        if (!el || !sizes[page - 1]) return;
+        anchorRef.current = null;
+        setScrollTop(el, Math.max(0, pageTops[page - 1] + disp(page, x, y).y * scale - 40));
+        updateVisible();
+      },
       numPages: () => sizes.length,
       pageSize: (p) => sizes[p - 1],
       rotation: () => rot,

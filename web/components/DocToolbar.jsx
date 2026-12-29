@@ -30,6 +30,7 @@ import { writePlace } from '../../shared/links.js';
 import { readerDefaults, editorDefaults, clickTip, pointerTooltip, editingTooltip, isMac, keyLabel, keyBinding, settingsInUse } from '../prefs.js';
 import { pendingCount } from '../reviews.js';
 import { hint } from '../hint.js';
+import { sidebarRight } from '../rails.js';
 
 export function Menu({ open, onClose, children }) {
   const ref = useRef();
@@ -153,8 +154,10 @@ export function SplitBody({ tab, source, rendered, showSource, showRendered, kee
  * When the toolbar is too narrow, groups go into the "…" menu one level at a
  * time (update21 §5): 1 Find, 2 the Note selection tools (one row in the
  * menu), 3 Zoom, 4 Changes and the build status, 5 Undo/Redo and the pager.
+ * 6: what is left stands in two rows, the views and the navigation rail's
+ * button in the first (update41).
  */
-const MAX_LEVEL = 5;
+const MAX_LEVEL = 6;
 
 /**
  * Undo and Redo for the file the tab edits (edithistory.js), in every view;
@@ -329,7 +332,8 @@ function BuildButton({ tab, status }) {
  * kind: 'paper' | 'pdf' | 'markdown'. Views: paper tex/pdf/split, markdown
  * source/preview/split.
  */
-export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, count = null }) {
+export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, count = null, rail = null }) {
+  const railLeft = useStore(sidebarRight); // the navigation rail's button: at the end away from the chat
   const swapped = useStore((s) => splitSwapped(tab, s));
   const reader = useStore((s) => readerDefaults(s));
   const ref = useRef();
@@ -352,7 +356,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const showRendered = kind === 'pdf' || kind === 'djvu' || (kind === 'paper' ? view !== 'tex' : view !== 'source');
   const sourceOnly = showSource && !showRendered;
   const split = showSource && showRendered;
-  const level = useOverflowLevel(ref, [kind, view, isPaper && !!(status && status.pending)]);
+  const level = useOverflowLevel(ref, [kind, view, isPaper && !!(status && status.pending), !!rail]);
   // A paper counts its round's pending items; a Markdown tab passes its file's count.
   const pending = count != null ? count : pendingCount(round);
   const goPage = (p) => updateTab(tab.id, { scrollRequest: { page: p, y: 0, top: true, at: Date.now() } });
@@ -528,6 +532,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   }
   return (
     <div class={`toolbar level-${level}`} ref={ref} data-level={level}>
+      {railLeft && rail}
       {views && (
         <div class="seg" role="tablist" aria-label={t('View')}>
           {views.map(([v, label, tip]) => {
@@ -600,6 +605,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
           <FileMenu tab={tab} kind={kind} status={status} close={() => setMenu(false)} />
         </Menu>
       </div>
+      {!railLeft && rail}
     </div>
   );
 }

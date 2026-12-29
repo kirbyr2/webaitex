@@ -42,22 +42,23 @@ export function edgeBody(area, side) {
     const r = el.getBoundingClientRect();
     if (!shown(r) || r.height < 60) continue;
     const off = side === 'left' ? r.left - a.left : a.right - r.right;
-    if (!best || off < best.off - 1) best = { off, r };
+    if (!best || off < best.off - 1) best = { off, r, el };
   }
   const r = best ? best.r : a;
   let { top } = r;
   // Document full screen: the bars laid over the document while the pointer is at the top.
   const bars = area.closest('.doc-area.revealed');
   if (bars) for (const b of bars.querySelectorAll('.toolbar')) { const x = b.getBoundingClientRect(); if (shown(x) && x.right > r.left && x.left < r.right) top = Math.max(top, x.bottom); }
-  return { left: r.left, right: r.right, top, bottom: r.bottom };
+  return { el: best && best.el, left: r.left, right: r.right, top, bottom: r.bottom };
 }
 
-/** Where a rail stands at that side of a body: { x, top, height, toward }. */
+/** Where a rail stands at that side of a body: { x, top, height, toward, beside }. */
 export function railAt(body, side) {
   const top = body.top + EDGE;
   const height = Math.min(body.bottom, window.innerHeight) - EDGE - top;
-  return side === 'left' ? { x: body.left + GAP, top, height, toward: 'right' }
-    : { x: body.right - scrollBarWidth() - BAR_GAP - RAIL_W, top, height, toward: 'left' };
+  const beside = { el: body.el || null, side };
+  return side === 'left' ? { x: body.left + GAP, top, height, toward: 'right', beside }
+    : { x: body.right - scrollBarWidth() - BAR_GAP - RAIL_W, top, height, toward: 'left', beside };
 }
 
 // ---- the rails on screen
@@ -78,11 +79,28 @@ export function roomBeside(id, place) {
   return Math.max(0, (place.toward === 'right' ? end - (place.x + RAIL_W) : place.x - end) - 12);
 }
 
-/** A rail stands beside a document (key: 'chat' or the tab): the document leaves room (DocPane). */
-export function setRailBeside(key, on) {
-  const now = getState().railsBeside || {};
-  if (!!now[key] === !!on) return;
-  setState({ railsBeside: { ...now, [key]: !!on } });
+const rooms = new Map(); // id → { el, side } the body that leaves room for the rail
+/** The part of the page a body is in (a side of Split); at the right edge of the document area also that ("Back to chat"). */
+function holders(el, at) {
+  const pane = el.closest('.doc-pane');
+  const area = at === 'r' && pane && pane.parentElement.querySelector(':scope > .doc-pane:last-of-type') === pane ? pane.parentElement : null;
+  return [[el.closest('.split-a, .split-b') || el, '--rail'], [area, '--area-rail']];
+}
+/**
+ * The body beside a rail leaves room for it: --rail-l or --rail-r on its part
+ * of the page, --area-rail-r on the document area (styles.css). A source view
+ * keeps the line being read in place meanwhile (CodeEditor). null: no rail.
+ */
+export function keepRoom(id, el, side) {
+  const was = rooms.get(id);
+  if (was ? was.el === el && was.side === side && (!el || el.isConnected) : !el) return;
+  const change = (body, at, px) => {
+    const set = () => { for (const [h, name] of holders(body, at)) if (h) { if (px) h.style.setProperty(`${name}-${at}`, `${px}px`); else h.style.removeProperty(`${name}-${at}`); } if (body.dataset) body.toggleAttribute(`data-rail-${at}`, !!px); };
+    if (body.dispatchEvent(new CustomEvent('railroom', { detail: set, cancelable: true }))) set();
+  };
+  // (Another rail may have come to the same place already: two documents swapped.)
+  if (was && ![...rooms].some(([k, r]) => k !== id && r.el === was.el && r.side === was.side)) change(was.el, was.side === 'left' ? 'l' : 'r', 0);
+  if (el) { rooms.set(id, { el, side }); change(el, side === 'left' ? 'l' : 'r', side === 'left' ? GAP + RAIL_W + 2 : BAR_GAP + RAIL_W + 2); } else rooms.delete(id);
 }
 
 // ---- this device's choices

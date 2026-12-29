@@ -11,7 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { railLayout, turnAt, railMarks, isDense, labelledTurns, ranked, REST_MS, LINE_PX, MIN_GAP } from '../chatrail.js';
-import { RAIL_W, quietOthers, registerRail, roomBeside } from '../rails.js';
+import { RAIL_W, keepRoom, quietOthers, registerRail, roomBeside } from '../rails.js';
 import { IconOutline } from './icons.jsx';
 
 const ARROW = 18; // a step arrow
@@ -75,7 +75,7 @@ export function RailButton({ which, expanded, onToggle, control, title, class: c
  * isLoaded(i); onGo(i, { flash, drag }) goes to entry i; onDrag(bool) while
  * the pointer holds the rail; head: what stands on its top, headH px high.
  */
-export function Rail({ which, id = which, n, placeOf, onFrame, position, line, preview, look, isLoaded, onGo, onDrag, leaving = false, control, head = null, headH = 0, tips, onShown }) {
+export function Rail({ which, id = which, n, placeOf, onFrame, position, line, preview, look, isLoaded, onGo, onDrag, leaving = false, control, head = null, headH = 0, tips }) {
   const [place, setPlace] = useState(null);
   const [hover, setHover] = useState(null); // { i, y } the entry previewed and where
   const [column, setColumn] = useState(null); // pressing (update33): 'on', then 'leaving' while it fades
@@ -86,7 +86,7 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
   const trackRef = useRef(null);
   const wrapRef = useRef(null);
   const live = useRef({});
-  live.current = { placeOf, onFrame };
+  live.current = { placeOf, onFrame, leaving };
   // Follow what it stands beside (resizing, sliding in, swapping) frame by frame.
   useLayoutEffect(() => {
     let raf = 0;
@@ -95,17 +95,16 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
       const p = live.current.placeOf();
       const k = p ? `${Math.round(p.x)},${Math.round(p.top)},${Math.round(p.height)},${p.toward}` : '';
       if (k !== last) { last = k; setPlace(p); }
+      const b = p && !live.current.leaving && p.beside;
+      keepRoom(id, b ? b.el : null, b ? b.side : null);
       if (p) live.current.onFrame?.();
       raf = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(raf);
+    return () => { cancelAnimationFrame(raf); keepRoom(id, null); };
   }, []);
   const quiet = () => { if (!drag.current) { clearTimeout(leaveT.current); setHover(null); } };
   useEffect(() => registerRail(id, { rect: () => wrapRef.current && wrapRef.current.getBoundingClientRect(), quiet }), [id]);
-  const visible = !!place && !leaving;
-  useEffect(() => { onShown?.(visible); }, [visible]);
-  useEffect(() => () => onShown?.(false), []);
 
   const dense = isDense(n, place ? place.height - headH - 2 * ARROW : 0);
   const px = place ? Math.max(0, place.height - headH - (dense ? 2 * ARROW : 0)) : 0;

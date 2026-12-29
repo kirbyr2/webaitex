@@ -7,18 +7,33 @@
 import { useEffect, useState } from 'preact/hooks';
 
 const positions = new Map(); // tabId → { pos, at }
-const swappers = new Map(); // tabId → () => boolean (swap in the mounted reader; false when not ready)
+const swappers = new Map(); // tabId → [() => boolean] (swap in a mounted reader; false when it isn't shown or ready)
 const listeners = new Set();
 const notify = (id) => listeners.forEach((f) => f(id));
 
 export const getReturn = (tabId) => positions.get(tabId) || null;
 export const hasReturn = (tabId) => positions.has(tabId);
 
+/** True while what the rail saved last is the position to return to: no swap and no other jump since. */
+export const stillOffered = (tabId) => !!(positions.get(tabId) || {}).offer;
+
 /** Save the position to return to (a successful internal-link jump, or the other side of a swap). */
 export function setReturn(tabId, pos, { show = true } = {}) {
   if (!tabId || pos == null) return;
   positions.set(tabId, { pos, at: show ? Date.now() : (positions.get(tabId) || {}).at || 0 });
   notify(tabId);
+}
+
+/** The same from outside the reader (the document's navigation rail): its return control shows (useOffered). null: the position already saved, again. */
+export function offerReturn(tabId, pos) {
+  const p = pos || (positions.get(tabId) || {}).pos;
+  if (!p) return;
+  positions.set(tabId, { pos: p, at: Date.now(), offer: Date.now() });
+  notify(tabId);
+}
+export function useOffered(saved, show) {
+  const offer = saved && saved.offer;
+  useEffect(() => { if (offer && Date.now() - offer < 1000) show(offer); }, [offer]);
 }
 
 export function clearReturn(tabId) {
@@ -40,8 +55,9 @@ export function useReturn(tabId) {
 /** A mounted reader registers how it swaps (see swapReturn). */
 export function useSwapper(tabId, fn) {
   useEffect(() => {
-    swappers.set(tabId, () => fn.current());
-    return () => { if (swappers.get(tabId)) swappers.delete(tabId); };
+    const run = () => fn.current();
+    swappers.set(tabId, [...(swappers.get(tabId) || []), run]);
+    return () => { swappers.set(tabId, (swappers.get(tabId) || []).filter((x) => x !== run)); };
   }, [tabId]);
 }
 
@@ -52,13 +68,12 @@ export function useSwapper(tabId, fn) {
  */
 export function swapReturn(tabId, show = null) {
   if (!positions.has(tabId)) return false;
-  const run = swappers.get(tabId);
-  if (run && run()) return true;
+  const run = () => (swappers.get(tabId) || []).some((f) => f());
+  if (run()) return true;
   if (show) show();
   const t0 = Date.now();
   const retry = () => {
-    const f = swappers.get(tabId);
-    if (f && f()) return;
+    if (run()) return;
     if (Date.now() - t0 < 4000 && positions.has(tabId)) setTimeout(retry, 100);
   };
   setTimeout(retry, 60);

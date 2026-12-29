@@ -550,5 +550,24 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
     };
   }
 
+  // A navigation rail comes or goes beside the source: the lines wrap anew, the one being read stays where it is.
+  useEffect(() => {
+    const el = host.current;
+    const on = (e) => {
+      const v = view.current;
+      if (!v || !v.scrollDOM.clientHeight) return;
+      e.preventDefault();
+      const r = v.scrollDOM.getBoundingClientRect();
+      const pos = v.scrollDOM.scrollTop < 2 ? null : v.posAtCoords({ x: v.contentDOM.getBoundingClientRect().left + 8, y: r.top + r.height / 2 }, false);
+      const at = pos == null ? null : v.coordsAtPos(pos);
+      e.detail();
+      if (!at) { v.requestMeasure(); return; }
+      programmatic.current = performance.now() + 250;
+      v.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: at.top - r.top }) });
+    };
+    el.addEventListener('railroom', on);
+    return () => el.removeEventListener('railroom', on);
+  }, []);
+
   return <div class="code-editor" ref={host} />;
 }
