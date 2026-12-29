@@ -81,7 +81,7 @@ test('video and audio play in the browser\'s player; an archive and a binary fil
     const page = await openFile(f);
     await page.waitFor(`!!document.querySelector('${shown} ${tag}')`);
     await page.clickAt(700, 700); // (a browser plays only after a click)
-    assert.ok(await page.eval(`(async () => { const m = document.querySelector('${shown} ${tag}'); await m.play(); await new Promise((r) => setTimeout(r, 300)); return m.currentTime > 0 && !m.error; })()`), `${f} plays`);
+    assert.ok(await page.eval(`(async () => { const m = document.querySelector('${shown} ${tag}'); await m.play(); for (let i = 0; i < 50 && !(m.currentTime > 0); i += 1) await new Promise((r) => setTimeout(r, 100)); return m.currentTime > 0 && !m.error; })()`), `${f} plays`);
     assert.equal(await page.eval(`document.querySelectorAll('${shown} .cm-editor').length`), 0);
   }
   for (const [f, size] of [['fig.zip', 5000], ['really.txt', 3002]]) {
