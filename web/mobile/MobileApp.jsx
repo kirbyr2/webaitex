@@ -14,7 +14,8 @@ import { t } from '../i18n.js';
 import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace, firstVisibleAgent } from '../actions.js';
 import { visibleAgents, AGENT_IDS, activityLayout } from '../../shared/activity.js';
 import { isEntryName, openEntryFile } from '../components/Projects.jsx';
-import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf } from '../repository-browser/core.js';
+import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf, useSortRule, sortEntries, sortLabel, openSortMenu } from '../repository-browser/core.js';
+import { isSystemFile } from '../../shared/sysfiles.js';
 import { rootCheck, linkable, outsideTip, copyLink, sharingAvailable } from '../links.js';
 import { FilePreview } from '../repository-browser/preview.jsx';
 import { openContextMenu, ContextMenuHost } from '../components/ContextMenu.jsx';
@@ -22,7 +23,7 @@ import { ShareDialog, openShareDialog } from '../components/ShareDialog.jsx';
 import { AgentPanel } from '../components/AgentPanel.jsx';
 import { SettingsPanel } from '../components/Settings.jsx';
 import { TabContent } from '../components/DocumentArea.jsx';
-import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconGpt, IconClaude, IconSettings, IconHome } from '../components/icons.jsx';
+import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconGpt, IconClaude, IconSettings, IconHome, IconSort } from '../components/icons.jsx';
 import { ServerVersion } from '../components/Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
 import { mediaKind } from '../../shared/filekind.js';
@@ -53,6 +54,12 @@ export function MobileApp() {
       <ShareDialog />
     </div>
   );
+}
+
+/** The sort button of a file list ('picker' or 'tree'): the computer's four choices, each list with its own on this device. */
+function SortButton({ which }) {
+  const label = `${t('Sort')}: ${sortLabel(useSortRule(which))}`;
+  return <button class="btn icon" data-action="sort" aria-haspopup="menu" aria-label={label} title={label} onClick={(ev) => openSortMenu(ev.currentTarget, which, openContextMenu)}><IconSort size={18} /></button>;
 }
 
 // ---------------------------------------------------------------------------
@@ -93,10 +100,12 @@ function MobilePicker() {
   const preview = useStore((s) => s.mobilePreview || null);
   const deepLinkError = useStore((s) => s.deepLinkError);
   const scroller = useRef();
+  const rule = useSortRule('picker');
   useDirScroll(scroller, listing && listing.path);
   if (!listing) return <div class="m-picker"><div class="m-bar"><b>WebAiTeX</b></div><div class="pad muted">{error || t('Loading…')}</div></div>;
-  const dirs = listing.entries.filter((e) => e.isDir);
-  const files = listing.entries.filter((e) => !e.isDir);
+  const entries = sortEntries(listing.entries, rule);
+  const dirs = entries.filter((e) => e.isDir);
+  const files = entries.filter((e) => !e.isDir);
   const recent = recentOf(listing);
   return (
     <div class="m-picker" data-browser-path={listing.path}>
@@ -104,6 +113,7 @@ function MobilePicker() {
         <button class="btn icon" disabled={!listing.parent} aria-label={t('Go to the parent folder')} title={t('Go to the parent folder')} onClick={() => load(listing.parent)}><IconChevronLeft size={18} /></button>
         <b class="m-title" title={listing.path}>{listing.path === '/' ? '/' : listing.path.split('/').pop()}</b>
         <span class="spacer" />
+        <SortButton which="picker" />
         <button class="btn icon" aria-label={t('Settings')} title={t('Settings')} onClick={() => setState({ mobileSheet: 'settings' })}><IconSettings size={18} /></button>
       </div>
       <nav class="m-crumbs browser-path" aria-label={t('Path')}>
@@ -282,6 +292,7 @@ function MobileFiles({ repo, onOpened }) {
   const { listing, error, load } = useDirectory({ initialPath: start, fixed: true });
   const scroller = useRef();
   useDirScroll(scroller, listing && listing.path);
+  const entries = sortEntries(listing && listing.entries.filter((e) => !isSystemFile(e.name)), useSortRule('tree')); // (as the tree on the computer)
   useEffect(() => { if (listing) setState({ mobileFilesDir: listing.path }); }, [listing && listing.path]);
   const relOf = (p) => (p === repo.path ? '.' : p.slice(repo.path.length + 1));
   const openFile = async (e) => {
@@ -317,15 +328,17 @@ function MobileFiles({ repo, onOpened }) {
           <div class="m-dir-head">
             <button class="btn icon" disabled={listing.path === repo.path} aria-label={t('Go to the parent folder')} onClick={() => load(listing.parent)}><IconChevronLeft size={16} /></button>
             <code class="small">{listing.path === repo.path ? repo.name : `${repo.name}/${relOf(listing.path)}`}</code>
+            <span class="spacer" />
+            <SortButton which="tree" />
           </div>
-          {listing.entries.filter((e) => e.isDir && e.name !== '.git' && e.name !== '.webaitex-local').map((e) => (
+          {entries.filter((e) => e.isDir && e.name !== '.git' && e.name !== '.webaitex-local').map((e) => (
             <div key={e.path} class="m-row" data-path={e.path}>
               <button class="m-main" onClick={() => load(e.path)}><IconFolder size={16} class="folder-icon" /><span class="m-name">{e.name}</span></button>
             </div>
           ))}
-          {listing.entries.filter((e) => !e.isDir).map((e) => (
+          {entries.filter((e) => !e.isDir).map((e) => (
             <div key={e.path} class="m-row is-file" data-path={e.path} data-rel={relOf(e.path)}>
-              <button class="m-main" onClick={(ev) => (readable(e.name) ? openFile(e) : menu(ev, e))}><IconFile size={16} /><span class="m-name">{e.name}</span><span class="m-sub muted small">{fmtSize(e.size)}</span></button>
+              <button class="m-main" onClick={(ev) => (readable(e.name) ? openFile(e) : menu(ev, e))}><IconFile size={16} /><span class="m-name">{e.name}</span><span class="m-sub muted small">{fmtSize(e.size)} · {fmtTime(e.mtime)}</span></button>
               <button class="btn icon" data-action="download" aria-label={t('Download {n}', { n: e.name })} onClick={() => downloadPaths([e.path])}><IconDownload size={15} /></button>
               <button class="btn icon" aria-label={t('More actions for {n}', { n: e.name })} onClick={(ev) => menu(ev, e)}><IconMore size={15} /></button>
             </div>
