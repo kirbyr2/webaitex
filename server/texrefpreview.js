@@ -130,6 +130,9 @@ export async function linePreview(repo, p, fileAbs, line, endLine = null) {
   const a = last ? n : Math.max(1, n - 2);
   const b = last ? Math.max(n, Math.min(last, n + MAX_LINES - 1)) : Math.min(lines.length, n + 2);
   const source = { file: toRepoRelOrAbs(repo, fileAbs), line: n, begin: a, text: lines.slice(a - 1, b).join('\n') };
-  const region = fs.existsSync(p.pdfPath) ? await regionFor(p, fileAbs, range(a, b)) : null;
+  // The preamble has no place in the PDF (update40): SyncTeX would name the nearest line of the text instead.
+  const begin = lines.findIndex((l) => /^(?:[^%\\]|\\.)*\\begin\s*\{document\}/.test(l)) + 1;
+  const from = Math.max(a, begin);
+  const region = from <= b && n >= begin && fs.existsSync(p.pdfPath) ? await regionFor(p, fileAbs, range(from, b)) : null;
   return { found: true, source, pdf: region ? { ...region, version: p.pdfVersion() } : null };
 }

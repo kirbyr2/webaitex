@@ -220,18 +220,21 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, onScreen, children
 
   // Near the view, a page is drawn. At another scale (the view got narrower or
   // wider) its canvas and text are scaled with CSS at once, and only a page on
-  // the screen is drawn again; the others when they are scrolled to.
+  // the screen is drawn again; the others when they are scrolled to. What was
+  // stopped halfway (the page came on the screen meanwhile) goes on from there:
+  // the canvas, the text, the links.
   useEffect(() => {
     if (!visible || !doc) return undefined;
-    if (rendered.current.doc === doc && rendered.current.scale === scale) return undefined;
-    if (rendered.current.doc === doc && !onScreen) return undefined;
+    const drawn = rendered.current.doc === doc;
+    const same = drawn && rendered.current.scale === scale;
+    if (same ? rendered.current.done : drawn && !onScreen) return undefined;
     let cancelled = false;
     let wait = null;
     (async () => {
       // A page shown at another scale is drawn again a moment later, when the
       // browser is idle: what caused the change (a split view and the jump
       // to its code) goes first. pdf.js paints on this thread.
-      if (rendered.current.doc === doc) {
+      if (drawn && !same) {
         await new Promise((r) => { wait = { timer: setTimeout(r, REDRAW_DELAY) }; });
         if (cancelled) return;
         await new Promise((r) => { wait = { idle: typeof requestIdleCallback === 'function' ? requestIdleCallback(r, { timeout: 600 }) : setTimeout(r, 0) }; });
@@ -243,8 +246,8 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, onScreen, children
       const viewport = page.getViewport({ scale });
       const dpr = window.devicePixelRatio || 1;
       // A page rendered before (this document, scale and resolution) comes from memory.
-      let canvas = cachedPage(doc, num, scale, dpr, rotation);
-      if (!canvas) {
+      let canvas = same ? null : cachedPage(doc, num, scale, dpr, rotation);
+      if (!canvas && !same) {
         canvas = document.createElement('canvas');
         canvas.width = Math.floor(viewport.width * dpr);
         canvas.height = Math.floor(viewport.height * dpr);
@@ -256,26 +259,31 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, onScreen, children
         storePage(doc, num, scale, dpr, rotation, canvas);
       }
       if (cancelled || !hostRef.current) return;
-      hostRef.current.replaceChildren(canvas);
-      rendered.current = { doc, scale };
+      if (canvas) {
+        hostRef.current.replaceChildren(canvas);
+        rendered.current = { doc, scale };
+      }
       // Text layer.
-      const content = await getTextContent(doc, num);
-      if (cancelled || !textRef.current) return;
-      // Not under a selection being dragged: the text it started on would go.
-      if (pressedLayer === textRef.current) await new Promise((r) => { onRelease.add(r); });
-      if (cancelled || !textRef.current) return;
-      textLayers.delete(textRef.current);
-      textRef.current.replaceChildren();
-      // The text is laid out at this scale; at another, it is stretched (below).
-      textRef.current.style.setProperty('--total-scale-factor', scale);
-      textRef.current.style.setProperty('--scale-factor', scale);
-      rendered.current.textScale = scale;
-      textRef.current.style.transform = shownScale.current !== scale ? `scale(${shownScale.current / scale})` : '';
-      const tl = new pdfjsLib.TextLayer({ textContentSource: content, container: textRef.current, viewport });
-      await tl.render().catch(() => {});
-      if (cancelled || !textRef.current) return;
-      bindTextLayer(textRef.current);
-      if (onTextReady) onTextReady(num);
+      if (!rendered.current.text) {
+        const content = await getTextContent(doc, num);
+        if (cancelled || !textRef.current) return;
+        // Not under a selection being dragged: the text it started on would go.
+        if (pressedLayer === textRef.current) await new Promise((r) => { onRelease.add(r); });
+        if (cancelled || !textRef.current) return;
+        textLayers.delete(textRef.current);
+        textRef.current.replaceChildren();
+        // The text is laid out at this scale; at another, it is stretched (below).
+        textRef.current.style.setProperty('--total-scale-factor', scale);
+        textRef.current.style.setProperty('--scale-factor', scale);
+        rendered.current.textScale = scale;
+        textRef.current.style.transform = shownScale.current !== scale ? `scale(${shownScale.current / scale})` : '';
+        const tl = new pdfjsLib.TextLayer({ textContentSource: content, container: textRef.current, viewport });
+        await tl.render().catch(() => {});
+        if (cancelled || !textRef.current) return;
+        bindTextLayer(textRef.current);
+        rendered.current.text = true;
+        if (onTextReady) onTextReady(num);
+      }
       if (onLinks) {
         try {
           const annots = await page.getAnnotations({ intent: 'display' });
@@ -291,6 +299,7 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, onScreen, children
           if (!cancelled) onLinks(num, links);
         } catch { /* no annotations */ }
       }
+      if (!cancelled) rendered.current.done = true;
     })();
     return () => {
       cancelled = true;
@@ -628,7 +637,9 @@ export function PdfViewer({
   // A viewer that has just mounted (for example TeX → Split for a forward
   // search) settles its width and zoom over several renders; the request is
   // applied again whenever the scale or the layout (trimmed reading's boxes
-  // arriving) changes until the user scrolls.
+  // arriving) changes until the user scrolls. One that waits (a link of the
+  // agent panel followed while the PDF isn't shown) is applied whenever the
+  // PDF is shown next.
   useLayoutEffect(() => {
     if (!scrollRequest || !sizes.length || !scrollRef.current) return;
     const el = scrollRef.current;
@@ -637,14 +648,14 @@ export function PdfViewer({
     const st = applied.current;
     const fresh = st.at !== scrollRequest.at;
     const revealing = pendingReveal.current === scrollRequest.at;
-    if (fresh && st.at == null && !revealing && (handledRequests.has(scrollRequest) || Date.now() - scrollRequest.at > 5000)) { applied.current = { at: scrollRequest.at, scale, userScrolled: false }; return; }
+    if (fresh && st.at == null && !revealing && (handledRequests.has(scrollRequest) || (scrollRequest.waits ? scrollRequest.at < performance.timeOrigin : Date.now() - scrollRequest.at > 5000))) { applied.current = { at: scrollRequest.at, scale, userScrolled: false }; return; }
     handledRequests.add(scrollRequest);
-    if (!fresh && (st.userScrolled || (st.scale === scale && st.layoutKey === layoutKey) || Date.now() - scrollRequest.at > 3000)) return;
+    if (!fresh && (st.userScrolled || (st.scale === scale && st.layoutKey === layoutKey) || Date.now() - (st.since || scrollRequest.at) > 3000)) return;
     const p = Math.min(Math.max(1, scrollRequest.page), sizes.length);
     // A page's start (page navigation) is the start of the part shown.
     const pageStart = scrollRequest.top && !scrollRequest.y;
     if (!revealing && !pageStart && scrollRequest.y != null && revealFor(p, scrollRequest.x, scrollRequest.y)) { pendingReveal.current = scrollRequest.at; return; }
-    applied.current = { at: scrollRequest.at, scale, layoutKey, userScrolled: false };
+    applied.current = { at: scrollRequest.at, since: fresh ? Date.now() : st.since, scale, layoutKey, userScrolled: false };
     anchorRef.current = null;
     let y = pageTops[p - 1];
     const rq = scrollRequest.y != null ? disp(p, scrollRequest.x ?? 0, scrollRequest.y) : null;
@@ -1707,7 +1718,7 @@ export function PdfViewer({
                     title={l.url || undefined} aria-label={l.url ? l.url : 'Internal link'} data-link-page={p} data-link-index={k} tabIndex={-1} draggable={false}
                     onClick={(e) => e.preventDefault()} />
                 ))}
-                {byPage(p).map((h, k) => <div key={`h${k}`} class={`pdf-hl pdf-hl-${h.kind || 'sync'}`} style={rectStyle(h, scale)} />)}
+                {byPage(p).map((h, k) => <div key={`h${h.at || ''}:${k}`} class={`pdf-hl pdf-hl-${h.kind || 'sync'}`} style={rectStyle(h, scale)} />)}
                 {pageNotes(p).map((n) => {
                   const color = noteColor(n.num);
                   if (n.kind === 'text') return (n.rects || []).filter((r) => r.page === p).map((r, k) => <div key={`${n.id}-${k}`} class="pdf-note-anchor" style={{ ...rectStyle(r, scale), background: `${color}66` }} onClick={() => onNoteClick && onNoteClick(n.id)} />);

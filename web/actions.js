@@ -1246,7 +1246,7 @@ export function openPaperOfPdf(rel, tabs, paperStatus) {
 }
 
 /** The paper (root) whose build output this PDF is, or null: an open paper's pdfRel, else the SyncTeX file beside it. */
-async function paperOfPdf(rel) {
+export async function paperOfPdf(rel) {
   const s = getState();
   const open = openPaperOfPdf(rel, s.tabs, s.paperStatus);
   if (open) return open;
@@ -1281,9 +1281,11 @@ export async function openPdfAsPaper(root, { line, page, background = false } = 
 /**
  * Open a file of the open repository in its tab. line (to endLine, or at
  * column, counted from 1), page and anchor: where to go in it; view: which
- * view shows it; background: without showing the tab.
+ * view shows it; background: without showing the tab; link: for a link in the
+ * agent panel, which goes to its place itself (web/linkplace.js): an open document
+ * keeps its view, another opens in the one of Settings → Reader defaults (update40).
  */
-export async function openPath(rel, { line, endLine = null, column = null, view, anchor = null, page = null, background = false } = {}) {
+export async function openPath(rel, { line, endLine = null, column = null, view, anchor = null, page = null, background = false, link = false } = {}) {
   const s = getState();
   const revealAt = () => ({ file: rel, line, ...(endLine ? { endLine } : {}), ...(column ? { column: column - 1 } : {}), at: Date.now() });
   if (s.mobile) background = false; // (a phone shows one document)
@@ -1336,10 +1338,10 @@ export async function openPath(rel, { line, endLine = null, column = null, view,
       const st = getState();
       let tab = st.tabs.find((x) => x.type === 'paper' && x.root === r.root);
       if (tab) {
-        const patch = { texFile: rel, side: 'src' };
+        const patch = link ? {} : { texFile: rel, side: 'src' };
         if (line) patch.reveal = revealAt();
         if (view) patch.view = view;
-        else if (rel !== r.root || line) patch.view = tab.view === 'pdf' ? 'tex' : tab.view;
+        else if (!link && (rel !== r.root || line)) patch.view = tab.view === 'pdf' ? 'tex' : tab.view;
         updateTab(tab.id, patch);
         if (!background) activateTab(tab.id);
         return tab;
@@ -1347,7 +1349,7 @@ export async function openPath(rel, { line, endLine = null, column = null, view,
       const hasPdf = !!(r.status && r.status.pdf);
       tab = {
         id: newId('tab'), type: 'paper', root: r.root, title: basename(r.root), texFile: rel,
-        view: newTabView('paper', { view, line, hasPdf, isRoot: rel === r.root }), page: 1, tool: 'normal', pinnedTool: 'normal', changesOpen: false, ...newViewPrefs('paper'),
+        view: newTabView('paper', { view, line, hasPdf, isRoot: link || rel === r.root }), page: 1, tool: 'normal', pinnedTool: 'normal', changesOpen: false, ...newViewPrefs('paper'),
         reveal: line ? revealAt() : null, ...savedPosition('paper', r.root),
       };
       setState({ tabs: [...getState().tabs, tab] });

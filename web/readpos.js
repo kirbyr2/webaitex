@@ -47,6 +47,9 @@ export function explicitNavigation(tab, ms = 5000) {
  */
 export const handledRequests = new WeakSet();
 
+/** A request to show lines or a heading that was followed already, or before this page was loaded: the reader has moved on since. */
+export const doneRequest = (req) => handledRequests.has(req) || req.at < performance.timeOrigin;
+
 /**
  * Tabs whose reader already restored a position in this page: Back to top is
  * offered once per tab (reopening a file or reloading the page), not again

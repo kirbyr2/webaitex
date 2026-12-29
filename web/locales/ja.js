@@ -2195,4 +2195,8 @@ export default {
   "Branching…": "分岐中…",
   "The branch could not be made: {e}": "分岐を作成できませんでした：{e}",
   "The branch was made, but the messages could not be sent there: {e}": "分岐は作成されましたが、メッセージをそこへ送信できませんでした：{e}",
+  "Show in Split": "分割表示で見る",
+  "This place is not shown in the preview.": "この箇所はプレビューには表示されません。",
+  "This place is not in the PDF.": "この箇所は PDF にはありません。",
+  "There is no PDF yet.": "PDF はまだありません。",
 };

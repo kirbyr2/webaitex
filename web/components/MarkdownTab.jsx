@@ -38,7 +38,7 @@ import { toggleElementSelection } from '../drafts.js';
 import { NoteMarks, sourceNotesOf } from './NoteMarks.jsx';
 import { markerStacks } from '../notemarks.js';
 import { isMac, keyLabel, keyBinding } from '../prefs.js';
-import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
+import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered, handledRequests, doneRequest } from '../readpos.js';
 import { agentName } from '../agentnames.js';
 import { NotePopup } from './NotePopup.jsx';
 import { useNoTouchPan } from '../touchpan.js';
@@ -388,13 +388,14 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     if (!req || !docRef.current) return;
     const id = setTimeout(() => {
       if (req.noteId && req.noteId === active?.id && geom) { scrollToY(geom.y + geom.h / 2); revealAcross(geom.x, geom.w); return; }
-      if (req.noteId) return; // waits for the Note's geometry
+      if (req.noteId || doneRequest(req)) return; // (a Note's waits for its geometry)
+      handledRequests.add(req);
       if (req.anchor) {
         const el = docRef.current.querySelector(`[id="${String(req.anchor).replace(/"/g, '')}"]`);
         const l = el && Number((el.closest('[data-line]') || el).dataset.line);
         if (l) { api0.scrollToLine(l, 0, { flash: req.flash !== false }); return; }
       }
-      if (req.line) api0.scrollToLine(req.line, 0, { flash: req.flash !== false });
+      if (req.line) api0.scrollToLine(req.line, 0, { flash: req.flash !== false, endLine: req.endLine });
     }, 30);
     return () => clearTimeout(id);
   }, [tab.previewReveal && tab.previewReveal.at, geom]);
@@ -417,7 +418,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       const pos = g.start + frac * (g.end - g.start + 1);
       return { line: Math.floor(pos), frac: pos - Math.floor(pos) };
     },
-    scrollToLine(line, frac = 0, { flash: doFlash = false } = {}) {
+    scrollToLine(line, frac = 0, { flash: doFlash = false, endLine = null } = {}) {
       if (!docRef.current) return;
       const blocks = leafBlocks(docRef.current);
       let target = blocks.find((el) => { const g = range(el); return line >= g.start && line <= g.end; });
@@ -428,7 +429,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       const b = target.getBoundingClientRect();
       const within = Math.min(1, Math.max(0, (line - g.start + frac) / (g.end - g.start + 1)));
       scrollToY((b.top - o.top + b.height * within) / zoom);
-      if (doFlash) { setFlash({ y: (b.top - o.top) / zoom, h: b.height / zoom, at: Date.now() }); setTimeout(() => setFlash(null), 1600); }
+      const last = (endLine > line && blocks.filter((el) => { const x = range(el); return x.start > g.start && x.start <= endLine; }).pop()) || target;
+      if (doFlash) { setFlash({ y: (b.top - o.top) / zoom, h: (last.getBoundingClientRect().bottom - b.top) / zoom, at: Date.now() }); setTimeout(() => setFlash(null), 1600); }
     },
     findRoot: () => docRef.current,
     scroller: () => scrollRef.current,

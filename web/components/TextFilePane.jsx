@@ -174,15 +174,20 @@ export function TextFilePane({ path, apiRef, reveal, extraKeys, header, onCursor
     if (!editorApi.current || file.loading || file.path !== path) return false;
     const read = sourcePosition(path);
     const asked = reveal && reveal.line && (!reveal.file || reveal.file === path) ? reveal : null;
-    if (read && !(asked && asked.at > read.at)) return editorApi.current.openAtLine(read.line, read.frac) !== false;
+    // Near the ends of a file the line asked for is not the one in the middle: it is remembered as it was asked for.
+    const go = (line, frac) => { centre.current = { line, frac, asked: true }; ours.current = performance.now() + 300; };
+    if (read && !(asked && asked.at > read.at)) { go(read.line, read.frac); return editorApi.current.openAtLine(read.line, read.frac) !== false; }
     if (!asked) return false;
+    go(asked.line, 0);
     // false: the editor isn't created yet (a file just loaded).
     return editorApi.current.gotoLine(asked.line, asked.column || 0, { flash: asked.flash !== false, length: asked.length || 0, endLine: asked.endLine || null }) !== false;
   };
   const scrolled = useRef(0);
+  const [editors, setEditors] = useState(0); // (created so far: another file has another)
+  const ours = useRef(0); // until then, scrolling is doReveal's
   const centre = useRef(null); // the line read last (taken as it is scrolled: the pane may be hidden the next moment)
   const onScrolled = () => {
-    centre.current = (editorApi.current && editorApi.current.centerLine()) || centre.current;
+    if (performance.now() > ours.current) centre.current = (editorApi.current && editorApi.current.centerLine()) || centre.current;
     clearTimeout(scrolled.current);
     scrolled.current = setTimeout(() => keepPosition.current(), 400);
   };
@@ -196,9 +201,26 @@ export function TextFilePane({ path, apiRef, reveal, extraKeys, header, onCursor
   useEffect(() => {
     const flush = () => keepPosition.current();
     window.addEventListener('webaitex:flush-position', flush);
-    return () => { window.removeEventListener('webaitex:flush-position', flush); flush(); };
+    return () => { window.removeEventListener('webaitex:flush-position', flush); flush(); centre.current = null; };
   }, [path]);
   useLayoutEffect(() => { doReveal(); }, [reveal && reveal.at, file.loading, file.path]);
+  // A pane made narrower or wider (TeX to Split) wraps its lines anew: the line gone to stays, until the user scrolls.
+  useEffect(() => {
+    const v = editorApi.current && editorApi.current.view && editorApi.current.view();
+    if (!v) return undefined;
+    let width = v.scrollDOM.clientWidth;
+    const watch = new ResizeObserver(() => {
+      const w = v.scrollDOM.clientWidth;
+      if (!w || w === width) return;
+      if (width && centre.current && centre.current.asked && editorApi.current) {
+        ours.current = performance.now() + 300;
+        editorApi.current.openAtLine(centre.current.line, centre.current.frac);
+      }
+      width = w;
+    });
+    watch.observe(v.scrollDOM);
+    return () => watch.disconnect();
+  }, [editors]);
 
   useEffect(() => {
     if (searchMarks && editorApi.current && !file.loading) editorApi.current.setSearchMarks(searchMarks.matches, searchMarks.current);
@@ -264,7 +286,7 @@ export function TextFilePane({ path, apiRef, reveal, extraKeys, header, onCursor
         wordWrap={wordWrap}
         onUserScroll={onUserScroll}
         onScrolled={onScrolled}
-        onReady={doReveal}
+        onReady={() => { doReveal(); setEditors((n) => n + 1); }}
         sourceAnchor={sourceAnchor} sourceNotes={sourceNotes}
         onSourceNote={onSourceNote && ((info) => onSourceNote(info, file.writable))}
         onCursor={(line, column, total) => {

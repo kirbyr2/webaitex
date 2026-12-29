@@ -68,6 +68,7 @@ export function newViewPrefs(kind, s = getState()) {
  * set to PDF without a PDF yet opens in Split.
  */
 export function newTabView(kind, { view = null, line = null, hasPdf = false, isRoot = true } = {}, s = getState()) {
+  if (s.mobile) return kind === 'paper' ? 'pdf' : 'preview'; // (a phone shows no source)
   if (view) return view;
   const r = readerDefaults(s);
   if (kind === 'paper') {

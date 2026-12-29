@@ -2,22 +2,23 @@
 // <a class="file-ref" data-file-ref="path[:line][#L12|#page=N|#anchor]">).
 //
 // Left-click opens and focuses the destination; middle-click or Cmd/Ctrl+click
-// opens it in the background; adding Shift focuses it. TeX files show the
-// line in the source editor (without a line, the paper); Markdown and HTML
-// open their preview at the line or anchor; other files open the editor at
-// the line. An open file reuses its tab and view. Back (mouse button 4) or the
+// opens it in the background; adding Shift focuses it. An open document keeps
+// its view and goes to the place in it (linkplace.js, update40); another opens
+// as from Files; only a page of a paper's PDF shows the PDF when the source
+// alone is shown. Other files open the editor at the line. Back (mouse button 4) or the
 // reading-position shortcut returns to the chat message and its position.
 // Hovering shows an excerpt: the PDF region or rendered preview when possible.
 import { parseFileRef, repoRelative } from '../shared/fileref.js';
 import { api } from './api.js';
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
-import { openPath, activateTab, updateTab, toast, openPaperOfPdf, isOpen } from './actions.js';
+import { openPath, activateTab, toast, openPaperOfPdf, paperOfPdf, isOpen } from './actions.js';
+import { goToLines, goToReference, goInDocument } from './linkplace.js';
 import { isMac, matchesKey, keyBinding } from './prefs.js';
 import { hasReturn } from './returnpos.js';
 import { renderMarkdownDocument } from './mdrender.js';
 import { docVersion } from './doccache.js';
-import { decodeTexRef, labelPage } from './texdisplay.js';
+import { decodeTexRef } from './texdisplay.js';
 import { selectFromLink } from './gestures.js';
 
 export { parseFileRef, repoRelative };
@@ -78,14 +79,11 @@ export function returnToChat() {
   return true;
 }
 
-/** The PDF beside the source (on phones, all there is) goes to a link's lines too, and highlights them briefly (update39). */
-async function showInPdf(tab, file, ref) {
-  const at = Date.now();
-  const r = await api.post('/api/paper/line-preview', { repo: getState().repo.path, root: tab.root, file, line: ref.line, endLine: ref.endLine || ref.line }).catch(() => null);
-  const live = getState().tabs.find((x) => x.id === tab.id);
-  if (!r || !r.pdf || !live || live.view === 'tex' || (live.reveal && live.reveal.at > at)) return;
-  const { page, x, y, w, h } = r.pdf;
-  updateTab(tab.id, { syncHighlight: { boxes: [{ page, x, y, w, h }], at: Date.now() }, scrollRequest: { page, y, x, at: Date.now(), smooth: false } });
+/** The document a link leads to: its tab as it is, or opened as from Files (update40). */
+async function shownTab(open, rel, background) {
+  if (!open) return openPath(rel, { background, link: true });
+  if (!background) activateTab(open.id);
+  return open;
 }
 
 /** Open a file link. background: open without focusing it. */
@@ -116,32 +114,16 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
     if (there && there.exists && there.exists[rel] === false) { toast(t('{p} does not exist', { p: rel }), 'error'); return; }
   }
   let tab = null;
-  const atSourceLine = (x) => {
-    updateTab(x.id, { view: x.view === 'pdf' || !x.view ? 'split' : x.view, texFile: rel, reveal: { file: rel, line: ref.line, at: Date.now() } });
-    showInPdf(x, rel, ref);
-  };
-  if (kind === 'tex') {
-    if (open) {
-      // Reuse its tab; a line shows in the source editor (beside the PDF when only the PDF is shown).
-      tab = open;
-      if (ref.line) atSourceLine(open);
-      if (!background) activateTab(open.id);
-    } else {
-      tab = await openPath(rel, { view: 'pdf', background });
-      if (tab && ref.line) atSourceLine(getState().tabs.find((x) => x.id === tab.id) || tab);
-    }
+  const paper = kind === 'pdf' && ref.line ? await paperOfPdf(rel) : null; // (a line on a paper's PDF is one of its main TeX file)
+  if (!isOpen(s.repo)) return;
+  if (kind === 'tex' || paper) {
+    const file = paper || rel;
+    tab = await shownTab(open, file, background);
+    const line = ref.line || (tab && file !== tab.root ? 1 : null);
+    if (tab && line) goToLines(tab.id, { file, line, endLine: ref.endLine });
   } else if (kind === 'md' || kind === 'html') {
-    if (open) {
-      tab = open;
-      const patch = {};
-      if (ref.line || ref.anchor) patch.previewReveal = { line: ref.line || undefined, anchor: ref.anchor || undefined, at: Date.now() };
-      if (ref.line && open.view !== 'preview') patch.reveal = { file: rel, line: ref.line, at: Date.now() };
-      if (Object.keys(patch).length) updateTab(open.id, patch);
-      if (!background) activateTab(open.id);
-    } else {
-      tab = await openPath(rel, { view: 'preview', anchor: kind === 'html' ? ref.anchor : null, background });
-      if (tab && (ref.line || ref.anchor)) updateTab(tab.id, { previewReveal: { line: ref.line || undefined, anchor: ref.anchor || undefined, at: Date.now() } });
-    }
+    tab = await shownTab(open, rel, background);
+    if (tab) goInDocument(tab.id, ref);
   } else {
     // (A compiled PDF opens as its paper: openPath.)
     tab = await openPath(rel, { line: ref.line || undefined, page: ref.page || undefined, background });
@@ -156,8 +138,8 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
 // ---------------------------------------------------------------------------
 // References into the paper (update35): \ref, \eqref, \cite… shown as the
 // PDF's numbers, in prose (<a class="tex-ref">) or inside a formula (an
-// element with data-texref). Click opens the paper's PDF at the labelled
-// place or the bibliography entry, located like the source editor's hover
+// element with data-texref). Click goes to the labelled place or the
+// bibliography entry in the paper, in the view it has, located like the source editor's hover
 // previews (SyncTeX from the \label or \bibitem line, else the .aux's page).
 
 /** The reference a link stands for: { kind: 'ref' | 'cite', key, paper }, or null. */
@@ -170,30 +152,17 @@ export function texRefOf(el) {
 
 const refLookup = (repo, ref) => api.post('/api/paper/ref-preview', { repo, root: ref.paper, kind: ref.kind, key: ref.key });
 
-/** Open the paper's PDF at the reference's place. */
+/** Go to the reference's place in its paper. */
 export async function openTexRef(ref, { background = false } = {}) {
   const s = getState();
   if (!s.repo || !ref.paper) return;
   const spot = chatSpot(ref.el);
   const fromTabId = s.activeTabId;
-  let r = null;
-  try { r = await refLookup(s.repo.path, ref); } catch { r = null; }
-  if (!isOpen(s.repo)) return;
-  let tab = s.tabs.find((x) => x.type === 'paper' && x.root === ref.paper) || null;
-  if (tab) { if (!background) activateTab(tab.id); } else tab = await openPath(ref.paper, { view: 'pdf', background });
-  if (!tab) return;
-  const cur = getState().tabs.find((x) => x.id === tab.id) || tab;
-  const view = cur.view === 'tex' ? 'split' : cur.view;
-  if (r && r.pdf) {
-    const box = { page: r.pdf.page, x: r.pdf.x, y: r.pdf.y, w: r.pdf.w, h: r.pdf.h };
-    updateTab(tab.id, { view, syncHighlight: { boxes: [box], at: Date.now() }, scrollRequest: { page: box.page, y: box.y, x: box.x, at: Date.now(), smooth: false } });
-  } else {
-    // No SyncTeX region: the page the .aux names.
-    const page = ref.kind === 'ref' ? labelPage(ref.paper, ref.key) : 0;
-    if (page > 0) updateTab(tab.id, { view, scrollRequest: { page, y: 0, x: 0, at: Date.now(), smooth: false } });
-    else if (r && r.found && r.source) updateTab(tab.id, { view: 'split', texFile: r.source.file, reveal: { file: r.source.file, line: r.source.line, at: Date.now() } });
-    else toast(t('No PDF location for this line'), 'error');
-  }
+  const lookup = refLookup(s.repo.path, ref);
+  lookup.catch(() => {});
+  const tab = await shownTab(s.tabs.find((x) => x.type === 'paper' && x.root === ref.paper), ref.paper, background);
+  if (!tab || !isOpen(s.repo)) return;
+  goToReference(tab.id, ref, lookup);
   // Back returns to the message (a link in the chat or in the suggested next message).
   if (!background && ref.el.closest('.msg, .suggestion')) {
     rememberChat(spot, tab.id, fromTabId);

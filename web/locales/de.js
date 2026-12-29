@@ -2195,4 +2195,8 @@ export default {
   "Branching…": "Zweig wird erstellt…",
   "The branch could not be made: {e}": "Der Zweig konnte nicht erstellt werden: {e}",
   "The branch was made, but the messages could not be sent there: {e}": "Der Zweig wurde erstellt, aber die Nachrichten konnten nicht dorthin gesendet werden: {e}",
+  "Show in Split": "Geteilt anzeigen",
+  "This place is not shown in the preview.": "Diese Stelle ist in der Vorschau nicht zu sehen.",
+  "This place is not in the PDF.": "Diese Stelle kommt im PDF nicht vor.",
+  "There is no PDF yet.": "Es gibt noch kein PDF.",
 };

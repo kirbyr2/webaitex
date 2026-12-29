@@ -2194,4 +2194,8 @@ export default {
   "Branching…": "Создание ветки…",
   "The branch could not be made: {e}": "Не удалось создать ветку: {e}",
   "The branch was made, but the messages could not be sent there: {e}": "Ветка создана, но сообщения не удалось отправить туда: {e}",
+  "Show in Split": "Показать в разделённом виде",
+  "This place is not shown in the preview.": "Этого места нет в предпросмотре.",
+  "This place is not in the PDF.": "Этого места нет в PDF.",
+  "There is no PDF yet.": "PDF пока нет.",
 };

@@ -220,7 +220,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
   const sync = tab.syncHighlight && fresh(tab.syncHighlight.at, 5000) ? tab.syncHighlight.boxes : [];
   const highlights = [
     ...(tab.changesOpen ? changeHighlights(round, version, tab.focusItem) : []),
-    ...sync.map((b) => ({ ...b, kind: 'sync' })),
+    ...sync.map((b) => ({ ...b, kind: 'sync', at: tab.syncHighlight.at })),
     ...(findHighlights || []),
     ...extraHighlights,
   ];

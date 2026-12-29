@@ -2195,4 +2195,8 @@ export default {
   "Branching…": "Création de la branche…",
   "The branch could not be made: {e}": "La branche n’a pas pu être créée : {e}",
   "The branch was made, but the messages could not be sent there: {e}": "La branche a été créée, mais les messages n’ont pas pu y être envoyés : {e}",
+  "Show in Split": "Afficher en vue partagée",
+  "This place is not shown in the preview.": "Cet endroit n’apparaît pas dans l’aperçu.",
+  "This place is not in the PDF.": "Cet endroit n’est pas dans le PDF.",
+  "There is no PDF yet.": "Il n’y a pas encore de PDF.",
 };

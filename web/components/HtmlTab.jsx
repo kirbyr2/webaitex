@@ -33,7 +33,8 @@ import { openContextMenu } from './ContextMenu.jsx';
 import { keyBinding, matchesKey, isMac, keyLabel } from '../prefs.js';
 import { forwardFrameButton, forwardFrameKey } from '../shortcuts.js';
 import { toggleElementSelection } from '../drafts.js';
-import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered } from '../readpos.js';
+import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered, handledRequests, doneRequest } from '../readpos.js';
+import { notInPreview } from '../linkplace.js';
 import { ReturnControl } from './ReturnControl.jsx';
 import { IconReturn } from './icons.jsx';
 import { NotePopup } from './NotePopup.jsx';
@@ -278,12 +279,14 @@ export function HtmlPreview({ tab, text }) {
       if (top < s.scrollTop + 20 || bottom > s.scrollTop + s.clientHeight - 20) s.scrollTop = Math.max(0, top - s.clientHeight / 2);
       revealAcross(b.left * zoom, b.right * zoom);
     },
-    scrollToLine(line, { flash: doFlash = true } = {}) {
+    scrollToLine(line, { flash: doFlash = true, endLine = null } = {}) {
       const el = elementForLine(line);
-      if (!el) return;
+      if (!el) return false;
       const b = el.getBoundingClientRect();
+      const bottom = Math.max(b.bottom, endLine > line ? elementForLine(endLine).getBoundingClientRect().bottom : 0);
       scrollToY(b.top + Math.min(b.height, 40) / 2);
-      if (doFlash) { setFlash({ y: b.top, h: Math.max(16, b.height), at: Date.now() }); setTimeout(() => setFlash(null), 1600); }
+      if (doFlash) { setFlash({ y: b.top, h: Math.max(16, bottom - b.top), at: Date.now() }); setTimeout(() => setFlash(null), 1600); }
+      return true;
     },
     selectionLine() {
       const d = doc();
@@ -310,7 +313,12 @@ export function HtmlPreview({ tab, text }) {
     const req = tab.previewReveal;
     if (!req || !loaded) return undefined;
     if (req.noteId) return undefined; // handled with the Note's geometry below
-    const id = setTimeout(() => { if (req.anchor) api0.anchor(req.anchor); else if (req.line) api0.scrollToLine(req.line, { flash: req.flash !== false }); }, 40);
+    if (doneRequest(req)) return undefined;
+    const id = setTimeout(() => {
+      handledRequests.add(req);
+      if (req.anchor) { api0.anchor(req.anchor); return; }
+      if (req.line && !api0.scrollToLine(req.line, { flash: req.flash !== false, endLine: req.endLine }) && req.link && tab.view === 'preview') notInPreview(tab, req);
+    }, 40);
     return () => clearTimeout(id);
   }, [tab.previewReveal && tab.previewReveal.at, loaded]);
   // A Note located from its card: scroll to its annotation once its geometry is known.

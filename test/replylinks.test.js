@@ -434,7 +434,7 @@ async function previewed(page) {
 }
 const noteAt = (page) => page.waitFor(`/Line/.test(document.querySelector('.note-popup .note-head-loc')?.textContent || '')`, 15000);
 
-test('a compiled PDF: the source only, for Code, PDF text and a screenshot; the file name in the label, the path in the target; clicked, the PDF beside the source goes there too', { skip: paperSkip, timeout: 180000 }, async () => {
+test('a compiled PDF: the source only, for Code, PDF text and a screenshot; the file name in the label, the path in the target; clicked, the PDF goes there and stays alone (update40)', { skip: paperSkip, timeout: 180000 }, async () => {
   const page = await pdf('one/main.tex', 'charlie');
   await pdfNote(page, 'bravo', 'delta');
   await noteAt(page);
@@ -454,12 +454,12 @@ test('a compiled PDF: the source only, for Code, PDF text and a screenshot; the 
   await wb.idle(page);
   const got = fs.readFileSync(path.join(wb.tmp, 'claude.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).in).findLast((m) => m && m.type === 'user' && JSON.stringify(m).includes('Is this right?'));
   assert.ok(JSON.stringify(got.message.content).includes(`${link}\\n> bravo charlie delta`), JSON.stringify(got.message.content));
-  // Only the PDF is shown: the source opens beside it; the PDF is elsewhere (its second page) and comes to the passage, marked for a moment.
+  // Only the PDF is shown, elsewhere (its second page): it comes to the passage, marked for a moment, and stays alone.
   await page.eval(`(() => { const s = document.querySelector('.pdf-scroll'); s.scrollTop = s.scrollHeight; })()`);
   await sleep(500);
   await page.click(`${panel('claude')} .msg.user a.file-ref`);
-  await page.waitFor(`!!document.querySelector('.cm-editor') && /Alpha bravo/.test(document.querySelector('.cm-content').textContent)`);
   await page.waitFor(`!!document.querySelector('.pdf-page[data-page="1"] .pdf-hl-sync')`, 5000);
+  assert.equal(await page.eval(`!!document.querySelector('.split-a:not(.split-prepared)')`), false, 'no source opens beside it');
   const seen = await page.eval(`(() => { const s = document.querySelector('.pdf-scroll').getBoundingClientRect(); const w = [...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].find((x) => x.textContent.includes('charlie')).getBoundingClientRect(); return w.top >= s.top && w.bottom <= s.bottom; })()`);
   assert.equal(seen, true, 'the passage is in view');
   await shot(page, 'source-link');

@@ -2195,4 +2195,8 @@ export default {
   "Branching…": "正在分支…",
   "The branch could not be made: {e}": "无法创建分支：{e}",
   "The branch was made, but the messages could not be sent there: {e}": "分支已创建，但消息没能发到那里：{e}",
+  "Show in Split": "用分栏显示",
+  "This place is not shown in the preview.": "预览里没有这个位置。",
+  "This place is not in the PDF.": "PDF 里没有这个位置。",
+  "There is no PDF yet.": "还没有 PDF。",
 };
