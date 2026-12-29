@@ -10,6 +10,7 @@ import { compactLabel } from '../shared/fileref.js';
 import { parseReplyRef, shortReplyLabel } from '../shared/replyref.js';
 import { replyGone } from './replystatus.js';
 import { tableAt } from './mdrender.js';
+import { isDiagram, diagramView, TOGGLE } from './diagramblock.js';
 import { t } from './i18n.js';
 
 const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
@@ -171,7 +172,8 @@ function renderQuote(buf, opts, state) {
  * opts.roots: folders whose absolute paths are linked (the repository, the
  * chat's working folder); opts.foldQuotes: fold long quotes (user messages),
  * opts.foldKey: what remembers their expansion (the message); opts.notes: a
- * message of Notes, each looked up in the paper its first line names.
+ * message of Notes, each looked up in the paper its first line names;
+ * opts.streaming: more of it is coming (a diagram is drawn once its block ends).
  */
 export function renderMarkdown(src, opts = {}) {
   roots = opts.roots || [];
@@ -213,9 +215,11 @@ function renderBlocks(src, opts, state) {
       const buf = [];
       i += 1;
       while (i < lines.length && !close.test(lines[i])) { buf.push(indent ? lines[i].replace(new RegExp(`^ {0,${indent}}`), '') : lines[i]); i += 1; }
+      const open = i >= lines.length && !!opts.streaming; // still being written
       i += 1;
+      const diagram = isDiagram(fence[3]) && buf.some((x) => x.trim()); // (drawn after its code, diagrams.js)
       const lang = fence[3] ? `<span class="code-lang">${esc(fence[3])}</span>` : '';
-      html.push(`<pre class="code-block">${lang}<span class="code-corner" data-ui><button type="button" class="code-wrap" data-wrap-code aria-pressed="true" title="Wrap long lines" aria-label="Wrap long lines">${WRAP_SVG}</button><button type="button" class="code-copy" data-copy-code title="Copy code" aria-label="Copy code">${COPY_SVG}</button><button type="button" class="code-expand" data-expand-code title="Expand code" aria-label="Expand code">${EXPAND_SVG}</button></span><code${fence[3] ? ` data-lang="${esc(fence[3])}"` : ''}>${esc(buf.join('\n'))}</code></pre>`);
+      html.push(`<pre class="code-block${diagram ? ' diagram' : ''}">${lang}<span class="code-corner" data-ui>${diagram && !open ? TOGGLE : ''}<button type="button" class="code-wrap" data-wrap-code aria-pressed="true" title="Wrap long lines" aria-label="Wrap long lines">${WRAP_SVG}</button><button type="button" class="code-copy" data-copy-code title="Copy code" aria-label="Copy code">${COPY_SVG}</button><button type="button" class="code-expand" data-expand-code title="Expand code" aria-label="Expand code">${EXPAND_SVG}</button></span><code${fence[3] ? ` data-lang="${esc(fence[3])}"` : ''}>${esc(buf.join('\n'))}</code>${diagram ? diagramView({ open }) : ''}</pre>`);
       continue;
     }
     const dm = displayBlock(lines, i);

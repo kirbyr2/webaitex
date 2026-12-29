@@ -1,8 +1,13 @@
 // Find in rendered text: matches can span element boundaries (a **short**
 // proof → "a short proof"); runs of whitespace match one space. Matches are
 // shown with the CSS Custom Highlight API, so the DOM is never modified.
+// Of a Mermaid diagram the words shown are searched: the drawing's, or its source's.
+import { DRAWN } from './diagramblock.js';
 
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'BUTTON', 'svg']);
+const NOT_WORDS = `.diagram-error, .diagram-drawing :is(title, desc), pre.diagram:not(.drawn) .diagram-drawing, ${DRAWN} > :is(code, .code-lang)`;
+/** A line of a drawing's text: its own word boundary. */
+const drawnLine = (el) => el.nodeName === 'text' || (el.nodeName === 'tspan' && el.hasAttribute('x'));
 
 /** Text nodes of root in reading order, with a whitespace-collapsed string and an index map. */
 export function textIndex(root, { skip = () => false } = {}) {
@@ -10,7 +15,7 @@ export function textIndex(root, { skip = () => false } = {}) {
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(n) {
       for (let p = n.parentNode; p && p !== root; p = p.parentNode) {
-        if (p.nodeType === 1 && (SKIP.has(p.nodeName) || p.getAttribute('aria-hidden') === 'true' || skip(p))) return NodeFilter.FILTER_REJECT;
+        if (p.nodeType === 1 && ((SKIP.has(p.nodeName) && !p.closest('.diagram-drawing')) || p.getAttribute('aria-hidden') === 'true' || p.matches(NOT_WORDS) || skip(p))) return NodeFilter.FILTER_REJECT;
       }
       return NodeFilter.FILTER_ACCEPT;
     },
@@ -23,6 +28,7 @@ export function textIndex(root, { skip = () => false } = {}) {
   const blockOf = (n) => {
     for (let p = n.parentNode; p && p !== root; p = p.parentNode) {
       if (p.nodeType === 1) {
+        if (drawnLine(p)) return p;
         const d = (doc.defaultView.getComputedStyle(p).display || '');
         if (!d.startsWith('inline') && d !== 'contents') return p;
       }

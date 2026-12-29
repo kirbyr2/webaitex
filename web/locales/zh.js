@@ -2200,4 +2200,10 @@ export default {
   "This place is not in the PDF.": "PDF 里没有这个位置。",
   "There is no PDF yet.": "还没有 PDF。",
   "Pages {a}–{b}": "第 {a}–{b} 页",
+  "Mermaid could not be loaded.": "无法加载 Mermaid。",
+  "The diagram is empty.": "图是空的。",
+  "Line {n}: {reason}": "第 {n} 行：{reason}",
+  "Show the source": "显示源代码",
+  "Show the diagram": "显示图",
+  "Copy the source": "复制源代码",
 };

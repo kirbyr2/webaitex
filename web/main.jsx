@@ -16,6 +16,7 @@ import { followPageAddress } from './address.js';
 import { Workbench } from './components/Workbench.jsx';
 import { Login, Dialog, Toasts, Lightbox, pageOutboundIp } from './components/Chrome.jsx';
 import { CodeViewer } from './components/ChatMessages.jsx';
+import './diagrams.js';
 import { TrashDialog } from './components/TrashDialog.jsx';
 import { rememberLoadedVersion } from './serverupdate.js';
 import { UpdateBar } from './components/UpdateBar.jsx';
@@ -166,7 +167,7 @@ const shareMatch = /^\/s\/([0-9a-fA-F-]{36})\/?$/.exec(location.pathname);
 // The browser page of the desktop app's passkey sign-in (no workbench, no sign-in of its own).
 const handoffId = new URLSearchParams(location.search).get('passkey-handoff');
 if (shareMatch) {
-  render(<><ShareApp id={shareMatch[1].toLowerCase()} /><Toasts /></>, document.getElementById('app'));
+  render(<><ShareApp id={shareMatch[1].toLowerCase()} /><Lightbox /><Toasts /></>, document.getElementById('app'));
 } else if (handoffId && /^[A-Za-z0-9_-]{10,64}$/.test(handoffId)) {
   watchLanguage();
   render(<><PasskeyHandoffPage id={handoffId} /><Toasts /></>, document.getElementById('app'));

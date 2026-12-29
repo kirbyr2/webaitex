@@ -22,8 +22,9 @@ import { createSourceNote, locateNote, restoreNoteSelection, refreshCapture } fr
 import { buildMarkdownQuote, sourceBlock } from '../../shared/mdquote.js';
 import { sentRange } from '../../shared/texquote.js';
 import { isMarkdownRect, isMarkdownText } from '../../shared/draftmodel.js';
-import { lineStart, selectionSource, shownRange, shownText } from '../mdmap.js';
+import { diagramPlace, lineStart, selectionSource, shownRange, shownText } from '../mdmap.js';
 import { captureRegion } from '../domshot.js';
+import { DRAWN, aroundDrawn, diagramSource, drawingOf } from '../diagramblock.js';
 import { TextFilePane, flushPendingSaves } from './TextFilePane.jsx';
 import { useEditHistory, editFile, onFileEdit } from '../edithistory.js';
 import { usePreviewGestures, usePopupDismissOnPress, selectFromLink } from '../gestures.js';
@@ -48,7 +49,7 @@ import { PageZoomBadge } from './PageZoomBadge.jsx';
 
 const BASE_FONT = 15;
 // In the page but not of the document: marks, popups, copy buttons, hidden math.
-const NOT_CONTENT = '.md-marker, .note-popup, .md-overlay, .katex-mathml, .code-corner, .code-copy, .code-wrap, .md-anchor-preview';
+const NOT_CONTENT = '.md-marker, .note-popup, .md-overlay, .katex-mathml, .code-corner, .code-copy, .code-wrap, .md-anchor-preview, diagram-view';
 
 /** Leaf blocks: elements with a source range and no nested block. */
 function leafBlocks(root) {
@@ -65,7 +66,7 @@ function domRange(root, sel) {
     const r = document.createRange();
     r.setStart(a, Math.min(sel.start.offset, a.length ?? a.childNodes.length));
     r.setEnd(b, Math.min(sel.end.offset, b.length ?? b.childNodes.length));
-    return r;
+    return aroundDrawn(r);
   } catch { return null; }
 }
 
@@ -151,6 +152,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const contentSize = () => ({ w: docRef.current.offsetWidth / textZoom, h: docRef.current.offsetHeight / textZoom });
   // The page's own size; a change moves what is on it (images loading, another width).
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const [drawings, setDrawings] = useState(0); // counts the diagrams drawn or turned to their source
   const fitFrame = () => {
     const f = frameRef.current; const p = pageRef.current;
     if (!f || !p) return;
@@ -299,7 +301,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     }
     setGeom(mine && mine.box ? { ...mine.box, first: mine.first } : null);
     setOthers(rest);
-  }, [marksKey, html, textZoom, size.w, size.h]);
+  }, [marksKey, html, textZoom, size.w, size.h, drawings]);
   useEffect(() => () => { if (window.CSS && CSS.highlights) { CSS.highlights.delete('md-note'); CSS.highlights.delete('md-note-dim'); } }, []);
 
   // Reading position: saved about 150 ms after scrolling stops (the workspace
@@ -354,6 +356,16 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     const stop = setTimeout(() => { restore.current.user = true; }, 4000);
     return () => { clearTimeout(stop); imgs.forEach((i) => i.removeEventListener('load', again)); };
   }, [html]);
+
+  // A diagram was drawn (or its source shown): the marks and the restored position follow.
+  useEffect(() => {
+    const el = scrollRef.current;
+    const kept = () => { programmatic.current = performance.now() + 250; };
+    const drawn = () => { applySaved(); setDrawings((n) => n + 1); };
+    el.addEventListener('webaitex:kept', kept);
+    el.addEventListener('webaitex:diagram', drawn);
+    return () => { el.removeEventListener('webaitex:kept', kept); el.removeEventListener('webaitex:diagram', drawn); };
+  });
 
   // Another text size: the passage at the top stays there.
   const sizeShown = useRef(textZoom);
@@ -481,17 +493,19 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     const g = range(block);
     let quote = '';
     let caret = null;
-    if (node && node.nodeType === 3 && block.contains(node)) {
+    // (Of a diagram, its code; the drawing has no place in it.)
+    const body = block.matches('pre.diagram') ? block.querySelector('code') : block;
+    if (node && node.nodeType === 3 && body.contains(node)) {
       const pre = document.createRange();
-      pre.setStart(block, 0); pre.setEnd(node, offset);
-      const all = block.textContent;
+      pre.setStart(body, 0); pre.setEnd(node, offset);
+      const all = body.textContent;
       const at = pre.toString().length;
       quote = `${all.slice(Math.max(0, at - 48), at).replace(/\s+/g, ' ').trimStart()}▏${all.slice(at, at + 48).replace(/\s+/g, ' ').trimEnd()}`;
       caret = { ...caretBox(node, offset), at: { path: nodePath(docRef.current, node), offset } };
     } else {
       const b = block.getBoundingClientRect();
       const o = docRef.current.getBoundingClientRect();
-      quote = `▏${block.textContent.slice(0, 80).replace(/\s+/g, ' ')}`;
+      quote = `▏${body.textContent.slice(0, 80).replace(/\s+/g, ' ')}`;
       caret = { x: (b.left - o.left) / zoom, y: (b.top - o.top) / zoom, h: Math.min(24, b.height / zoom) };
     }
     create({ kind: 'point', quote, startLine: g.start, endLine: g.start, preview: { caret } });
@@ -524,8 +538,17 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     let quote = chars.text;
     let startLine = a ? range(a).start : null;
     let endLine = b ? Math.max(range(b).end, startLine || 0) : null;
+    // A drawn diagram the box touches: its whole block.
+    const touched = (b) => b.right > client.x && b.left < client.x + client.w && b.bottom > client.y && b.top < client.y + client.h;
+    const drawn = inside.filter((el) => el.matches(DRAWN) && touched(drawingOf(el).getBoundingClientRect()));
     const images = inside.flatMap((el) => [...(el.tagName === 'IMG' ? [el] : el.querySelectorAll('img'))]).filter((im) => { const bb = im.getBoundingClientRect(); return bb.right > client.x && bb.left < client.x + client.w && bb.bottom > client.y && bb.top < client.y + client.h; });
     if (images.length) quote = [quote, ...images.map((im) => `[image: ${im.alt || im.dataset.src || im.getAttribute('src') || ''}]`)].filter(Boolean).join('\n');
+    if (drawn.length) {
+      const early = drawn.filter((el) => chars.first && (el.compareDocumentPosition(chars.first.node) & Node.DOCUMENT_POSITION_FOLLOWING));
+      quote = [...early.map(diagramSource), quote, ...drawn.filter((el) => !early.includes(el)).map(diagramSource)].filter(Boolean).join('\n');
+      startLine = Math.min(...drawn.map((el) => range(el).start), startLine || Infinity);
+      endLine = Math.max(...drawn.map((el) => range(el).end), endLine || 0);
+    }
     if (startLine == null) { startLine = Math.min(...inside.map((el) => range(el).start)); endLine = Math.max(...inside.map((el) => range(el).end)); }
     const inMath = (c) => !!(c && c.node.parentElement.closest('.katex'));
     const firstImg = images[0] && images[0].getBoundingClientRect();
@@ -543,6 +566,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       startAt: before >= 0 ? { line: range(startBlock).start, letters: before } : null,
       opaqueAtStart: inMath(chars.first) || (!!firstImg && (!firstText || firstImg.top < firstText.top)),
       opaqueAtEnd: inMath(chars.last) || (!!lastImg && (!lastText || lastImg.bottom > lastText.bottom)),
+      whole: drawn.map((el) => diagramPlace(el, String(text || ''))),
     });
     return { quote, startLine, endLine, md };
   };

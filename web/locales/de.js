@@ -2200,4 +2200,10 @@ export default {
   "This place is not in the PDF.": "Diese Stelle kommt im PDF nicht vor.",
   "There is no PDF yet.": "Es gibt noch kein PDF.",
   "Pages {a}–{b}": "Seiten {a}–{b}",
+  "Mermaid could not be loaded.": "Mermaid konnte nicht geladen werden.",
+  "The diagram is empty.": "Das Diagramm ist leer.",
+  "Line {n}: {reason}": "Zeile {n}: {reason}",
+  "Show the source": "Quelltext anzeigen",
+  "Show the diagram": "Diagramm anzeigen",
+  "Copy the source": "Quelltext kopieren",
 };

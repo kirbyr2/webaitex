@@ -83,7 +83,8 @@ export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, fo
   };
   return (
     <div class={className} data-chat-cwd={cwd || repo || undefined}
-      onClick={(e) => { if (fold(e)) return; if (fileRefClick(e) && onOpen && e.button === 0 && !(isMac ? e.metaKey : e.ctrlKey)) onOpen(); }}
+      onClick={(e) => { if (fold(e)) return; if (!fileRefClick(e)) markdownControls(e); else if (onOpen && e.button === 0 && !(isMac ? e.metaKey : e.ctrlKey)) onOpen(); }}
+      onMouseOver={titleControls}
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
       onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref, a.tex-ref, [data-texref]')) e.preventDefault(); }}
       onPointerDown={chatLinkDown}
@@ -442,7 +443,7 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
           const base = it.streaming ? null : replyBase(agent, sessionId, { ...it, turnId: it.turnId || msg.turnId });
           return (
             <div key={it.id || i} data-item-id={it.id || undefined}>
-              <div class={`md ${it.streaming ? 'streaming' : ''}`} data-reply-ref={base || undefined} dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text, mdOpts) }} />
+              <div class={`md ${it.streaming ? 'streaming' : ''}`} data-reply-ref={base || undefined} dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text, it.streaming ? { ...mdOpts, streaming: true } : mdOpts) }} />
             </div>
           );
         }

@@ -1301,7 +1301,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .md-doc a { color: var(--accent); }
 .md-doc hr { border: 0; border-top: 1px solid var(--border); margin: 1.4em 0; }
 .md-overlay { position: absolute; left: 45px; right: 37px; pointer-events: none; }
-.md-overlay > * { position: absolute; }
+.md-overlay > *, .note-mark-other > * { position: absolute; }
 .md-overlay .md-marker, .md-overlay .note-popup { pointer-events: auto; }
 .md-marker { left: -34px; width: 22px; height: 22px; border-radius: 50%; border: 0; color: var(--c-button-on-text); font-size: 12px; font-weight: 700; cursor: pointer; }
 .md-note-rect { border: 2px solid; border-radius: 3px; }
@@ -2034,6 +2034,37 @@ html.phone .upload-failed .linkish { min-height: 40px; padding: 0 10px; margin-l
    and the corner controls stays put, so Copy and Wrap remain at the top right. */
 .md pre.code-block.nowrap { white-space: pre; overflow: hidden; overflow-wrap: normal; }
 .md pre.code-block.nowrap > code { display: block; white-space: pre; overflow-x: auto; overflow-y: hidden; }
+/* Mermaid diagrams (update40, diagrams.js): the drawing in place of the code, which stays in the page. */
+pre.diagram { position: relative; }
+pre.diagram diagram-view { display: block; font-family: var(--font); white-space: normal; }
+pre.diagram.drawn { background: none; border-color: transparent; padding: 0; min-height: 32px; overflow: visible; white-space: normal; }
+pre.diagram.drawn > :is(code, .code-lang), pre.diagram.drawn .code-corner > :is(.code-wrap, .code-expand), pre.diagram:not(.drawn) .diagram-drawing { display: none; }
+/* A drawing so wide that it would reach under the buttons in the corner begins below them. */
+.diagram-drawing { display: block; padding-top: clamp(0px, (var(--w, 0px) + 2 * var(--corner-w, 62px) - 100%) * 1000, var(--corner-h, 30px)); font-weight: 400; font-style: normal; letter-spacing: normal; }
+html.phone pre.diagram { --corner-w: 86px; --corner-h: 42px; }
+.diagram-drawing > svg { display: block; max-width: 100%; height: auto; margin: 0 auto; cursor: zoom-in; }
+:is(.tool-text, .tool-rect, .chat-tool-text, .chat-tool-rect) .diagram-drawing > svg { cursor: inherit; }
+.diagram-drawing a { cursor: pointer; }
+pre.diagram.waiting { animation: diagram-wait .6s steps(1, end); }
+@keyframes diagram-wait { from { visibility: hidden; } to { visibility: visible; } }
+/* Not drawn: the reason above the source; over the last drawing while its source is being edited. */
+pre.diagram.failed:not(.drawn) { display: flex; flex-direction: column; }
+pre.diagram.failed:not(.drawn) > diagram-view { order: -1; }
+.diagram-error { display: block; margin-bottom: 6px; padding-right: 64px; font-size: 12px; line-height: 1.4; color: var(--red); overflow-wrap: anywhere; }
+.md pre.diagram:not(.drawn) .diagram-error { color: var(--c-cmd-text); }
+pre.diagram.outdated .diagram-error { position: absolute; left: 0; top: 0; z-index: 1; max-width: calc(100% - 70px); margin: 0; padding: 2px 8px; box-sizing: border-box; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); animation: diagram-outdated 1s steps(1, end); }
+@keyframes diagram-outdated { from { visibility: hidden; } to { visibility: visible; } }
+/* Its buttons. */
+.md-doc pre.diagram .code-corner { position: absolute; top: 0; right: 0; display: flex; gap: 3px; padding: 4px; }
+pre.diagram .code-corner { pointer-events: none; }
+pre.diagram .code-corner button { pointer-events: auto; }
+.md-doc pre.diagram .code-copy { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid; border-radius: 5px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.md-doc pre.diagram:hover .code-copy, .md-doc pre.diagram .code-copy:focus-visible { opacity: 1; }
+.md-doc pre.diagram .code-copy, .md pre.diagram.drawn .code-copy { border-color: var(--border-strong); background: var(--bg); color: var(--muted); }
+.md-doc pre.diagram .code-copy:hover, .md pre.diagram.drawn .code-copy:hover { color: var(--text); }
+pre.diagram.drawn .to-drawing, pre.diagram:not(.drawn) .to-source, .md-doc pre.diagram:not(.can-draw) .diagram-toggle, .md pre.diagram:not(.can-draw) .diagram-toggle { display: none; }
+@media (hover: none) { .md-doc pre.diagram .code-corner .code-copy, .md pre.diagram .code-corner .code-copy { opacity: 1; } }
+html.phone :is(.md-doc, .md) pre.diagram .code-corner .code-copy { width: 36px; height: 36px; opacity: 1; }
 .md-copy-float { position: fixed; z-index: 50; width: 22px; height: 22px; display: inline-grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--bg); color: var(--muted); cursor: pointer; padding: 0; }
 .md-copy-float:hover { color: var(--text); border-color: var(--accent); }
 .md-copy-float[hidden] { display: none; }

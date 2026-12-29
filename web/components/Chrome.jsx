@@ -378,7 +378,7 @@ export function Toasts() {
   );
 }
 
-/** Open the in-app image viewer on images[index] ({ src | pic (pictures.js), name, download? }). */
+/** Open the in-app image viewer on images[index] ({ src | pic (pictures.js), name, download?, file? (its name when saved) }). */
 export function openLightbox(images, index = 0) {
   const list = (images || []).filter((x) => x && (x.src || x.pic));
   if (list.length) setState({ lightbox: { images: list, index: Math.max(0, Math.min(index, list.length - 1)) } });
@@ -414,7 +414,7 @@ export function Lightbox() {
           {cur.name && <span class="lightbox-name" title={cur.name}>{cur.name}</span>}
         </>}
         after={<>
-          {cur.download && <a class="btn small" href={cur.download} download>{t('Download')}</a>}
+          {cur.download && <a class="btn small" href={cur.download} download={cur.file || true}>{t('Download')}</a>}
           <button class="btn small" data-action="close-image" onClick={close}>{t('Close')}</button>
         </>} />
     </div>

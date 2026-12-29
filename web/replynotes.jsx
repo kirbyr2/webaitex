@@ -12,7 +12,8 @@
 // interface text (buttons, labels, MathML copies) left out. A typeset formula
 // or a reference shown as the paper's number counts as its source (data-tex),
 // whole: a Note quotes `By \eqref{eq:e}`, never "By (2.3)" (update35). The
-// same mapping captures and resolves offsets.
+// same mapping captures and resolves offsets. So is a Mermaid diagram while it
+// is drawn (update40): its text is its code's, as when its source is shown.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getState, setState, useStore } from './store.js';
 import { t } from './i18n.js';
@@ -25,6 +26,7 @@ import { leaveChat } from './mobile/chattrail.js';
 import { chatList, chatLoaded, frames, settleChat } from './chatplace.js';
 import { usePreviewGestures, caretAt } from './gestures.js';
 import { noteColor } from './pdf/PdfViewer.jsx';
+import { DRAWN, diagramSource, drawingOf } from './diagramblock.js';
 
 const CONTEXT = 40;
 
@@ -60,12 +62,14 @@ export function replyText(blocks) {
         if (n.nodeType === 3) { if (n.nodeValue) { nodes.push({ node: n, start: text.length }); text += n.nodeValue; } continue; }
         if (n.nodeType !== 1 || n.matches(SKIP)) continue;
         if (n.tagName === 'BR') { text += '\n'; continue; }
-        // A formula or a reference: its source, as one unit.
-        if (n.dataset && n.dataset.tex != null) {
+        // A formula, a reference or a drawn diagram: its source, as one unit.
+        const diagram = n.matches(DRAWN);
+        if (diagram || (n.dataset && n.dataset.tex != null)) {
+          const source = diagram ? diagramSource(n) : n.dataset.tex;
           const block = BLOCK.has(n.tagName);
           if (block) brk();
-          nodes.push({ el: n, start: text.length, len: n.dataset.tex.length });
-          text += n.dataset.tex;
+          nodes.push({ el: n, start: text.length, len: source.length });
+          text += source;
           if (block) brk();
           continue;
         }
@@ -248,9 +252,11 @@ export function useReplyGestures(listRef, agent, sessionId) {
       for (const { node, el, start, len } of map.nodes) {
         if (el) {
           // A formula or a reference inside the box: its whole source.
-          const nb = el.getBoundingClientRect();
+          // (A diagram the box touches.)
+          const diagram = el.matches(DRAWN);
+          const nb = (diagram ? drawingOf(el) : el).getBoundingClientRect();
           const cx = (nb.left + nb.right) / 2; const cy = (nb.top + nb.bottom) / 2;
-          if (cx < box.l || cx > box.r || cy < box.t || cy > box.b) continue;
+          if (diagram ? nb.right < box.l || nb.left > box.r || nb.bottom < box.t || nb.top > box.b : cx < box.l || cx > box.r || cy < box.t || cy > box.b) continue;
           const last = ranges[ranges.length - 1];
           if (last && last[1] === start) last[1] = start + len; else ranges.push([start, start + len]);
           continue;
@@ -323,7 +329,9 @@ export function ReplyMarkers({ listRef, agent, sessionId, version }) {
     watch();
     const mo = new MutationObserver(watch);
     mo.observe(el, { childList: true });
-    return () => { ro.disconnect(); mo.disconnect(); };
+    const drawn = () => setTick((x) => x + 1);
+    el.addEventListener('webaitex:diagram', drawn);
+    return () => { ro.disconnect(); mo.disconnect(); el.removeEventListener('webaitex:diagram', drawn); };
   }, [listRef.current, mine.length > 0]);
   useLayoutEffect(() => {
     const el = listRef.current;
@@ -340,7 +348,11 @@ export function ReplyMarkers({ listRef, agent, sessionId, version }) {
         const r = rangeOf(map, a, b);
         if (!r) continue;
         if (a === b) { const c = r.getBoundingClientRect(); rects.push({ l: c.left, t: c.top, w: 2, h: Math.max(14, c.height), caret: true }); continue; }
-        for (const c of r.getClientRects()) if (c.width > 0.5) rects.push({ l: c.left, t: c.top, w: c.width, h: c.height });
+        // A drawn diagram: one area, not one for each of its texts.
+        const drawn = map.nodes.filter((x) => x.el && x.start < b && x.start + x.len > a && x.el.matches(DRAWN)).map((x) => [x.el.getBoundingClientRect(), drawingOf(x.el).getBoundingClientRect()]);
+        for (const c of r.getClientRects()) if (c.width > 0.5 && !drawn.some(([p]) => c.top >= p.top - 1 && c.bottom <= p.bottom + 1)) rects.push({ l: c.left, t: c.top, w: c.width, h: c.height });
+        for (const [, c] of drawn) rects.push({ l: c.left, t: c.top, w: c.width, h: c.height });
+        if (drawn.length) rects.sort((x, y) => x.t - y.t);
       }
       const first = rects[0] || (() => { const c = blocks[0].getBoundingClientRect(); return { l: c.left, t: c.top, w: 0, h: 16 }; })();
       out.push({

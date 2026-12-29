@@ -61,6 +61,11 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
 - **Other documents.**
   - Markdown files open with Source, Preview and Split views and two-way navigation.
   - In a Markdown or HTML preview, **A−** and **A+** change the text size, which breaks the lines anew; a trackpad pinch or Ctrl/⌘ + wheel zooms the page as a whole around the pointer (50–300%, not on phones), and no line breaks elsewhere. Each document remembers both; the **…** menu resets each. A Note's box stays around what it was drawn around, at any size.
+  - **Mermaid diagrams**: a code block marked `mermaid` is drawn in the Markdown preview, in the chat (replies, your own messages and Send preview), in shared pages and in print, in the light or dark theme's colours, with formulas (`$$…$$`) in labels.
+    - The buttons on it switch between the drawing and its source and copy the source. A click enlarges it like an image; Download there saves an SVG. Find finds its words.
+    - A diagram that can't be drawn shows its source, with the reason and the line above it. While you edit in Split, the last good drawing stays; in a reply being written, a diagram is source until its block is complete.
+    - A box Note on it sends the whole block or a screenshot; in a reply it is quoted whole.
+    - Mermaid is part of WebAiTeX, works offline and loads only when a diagram is shown. A diagram can't run scripts or load anything from the internet.
   - Static HTML files open with a sandboxed preview.
   - DjVu files open with their text layer and outline.
   - Plain text files open in the source editor.
@@ -158,7 +163,7 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
 - **Share links** (authenticated mode): give someone read-only access to a file without an account. Links have a lifetime and can be revoked.
 - **Print…** (⌘P on macOS, Ctrl+P elsewhere; fixed, not configurable) in a tab's File menu, the desktop app's File menu and the phone's file menu. The page takes the key, so the browser never prints the workbench.
   - **PDF**: the PDF the tab shows opens on its own (a new browser tab with the browser's PDF viewer; in the desktop app the system's PDF app), to print with all the usual options. During a build, the last built PDF opens.
-  - **Markdown**: the rendered document, with math, images and code, dark on white, titled with the file name.
+  - **Markdown**: the rendered document, with math, images, diagrams and code, dark on white, titled with the file name.
   - **HTML**: the page as authored, from the preview frame (or alone in a new tab, if the frame can't print).
   - DjVu, source files, images and diffs can't be printed (DjVu: download the file to print it).
 - **Project entries**: a small `.webaitex` file opens its repository, and optionally one of its documents, from the repository browser's **Open** button or with a double-click on a desktop that has a WebAiTeX app ([details](#project-entries)).
@@ -674,7 +679,7 @@ Code layout:
 - `INSTALL_AGENT.md`: installation, update and verification steps for coding agents.
 - `server/`: the Node.js HTTP and WebSocket server, builds, SyncTeX, Git, files, sign-in and local mode (`localmode.js`), notifications, and the Codex (`codex app-server`) and Claude Code (`claude -p --input-format stream-json`) drivers.
 - `shared/`: code used by both the server and the client, such as the message format and TeX parsing helpers.
-- `web/`: the Preact client, with pdf.js, CodeMirror 6, xterm.js and KaTeX. `scripts/build.js` bundles it with esbuild.
+- `web/`: the Preact client, with pdf.js, CodeMirror 6, xterm.js, KaTeX and Mermaid. `scripts/build.js` bundles it with esbuild; Mermaid is a bundle of its own in `dist/assets/mermaid/`, loaded with the first diagram.
 - `web/locales/`: interface translations. English strings are the keys.
 - `docs/tutorial/`: the mouse, trackpad and keyboard guide.
 - `docs/install/`: the install guide for people.

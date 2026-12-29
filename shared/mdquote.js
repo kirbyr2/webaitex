@@ -163,11 +163,12 @@ const offsetOfLine = (lines, n) => { let off = 0; for (let k = 1; k < n; k += 1)
  *   startAt: { line, letters }: where the start is, as the number of visible
  *     letters before it from the start of the block beginning on source line
  *     `line` (update26); repeated text is found by it;
- *   opaqueAtStart / opaqueAtEnd: the box starts / ends on a formula or image.
+ *   opaqueAtStart / opaqueAtEnd: the box starts / ends on a formula or image;
+ *   whole: the places [start, end) of the drawn diagrams in the box: their blocks are quoted whole (update40).
  * Returns { texSource, startLine, endLine }, or { error } when the box can't be
  * found in the source exactly (the source quote is then not offered).
  */
-export function buildMarkdownQuote({ file, lines, from, to, quote, startAt = null, opaqueAtStart = false, opaqueAtEnd = false }) {
+export function buildMarkdownQuote({ file, lines, from, to, quote, startAt = null, opaqueAtStart = false, opaqueAtEnd = false, whole = [] }) {
   if (!lines || !lines.length || !(from >= 1) || from > lines.length) return { error: 'nolines' };
   to = Math.min(lines.length, Math.max(from, to || from));
   const text = lines.join('\n');
@@ -180,8 +181,9 @@ export function buildMarkdownQuote({ file, lines, from, to, quote, startAt = nul
   if (!want) {
     // Only a formula or an image in the box: exactly one in these lines.
     const inside = opaque.filter((x) => x.start >= lo && x.end <= hi);
-    if (inside.length !== 1) return { error: 'notext' };
-    [a, b] = [inside[0].start, inside[0].end];
+    if (inside.length !== 1 && !whole.length) return { error: 'notext' };
+    if (inside.length === 1 && (opaqueAtStart || opaqueAtEnd || !whole.length)) [a, b] = [inside[0].start, inside[0].end];
+    else [a, b] = whole[0];
   } else {
     const letters = visibleLetters(text, hidden).filter((x) => x.off >= lo && x.off < hi);
     const hay = letters.map((x) => x.ch).join('');
@@ -210,6 +212,7 @@ export function buildMarkdownQuote({ file, lines, from, to, quote, startAt = nul
       if (after && quiet(b, after.start)) b = after.end;
     }
   }
+  for (const [s, e] of whole) { a = Math.min(a, s); b = Math.max(b, e); }
   return sourceBlock(file, text, ...safeRange(text, a, b, spans));
 }
 

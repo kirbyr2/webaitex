@@ -7,6 +7,7 @@ import { desktop } from './desktop.js';
 import { targetTab } from './shortcuts.js';
 import { printability, lastBuiltOnly, pdfTarget, markdownPrintDocument } from './printdoc.js';
 import { renderMarkdownDocument, resolveRelative } from './mdrender.js';
+import { drawForPrint } from './diagrams.js';
 import { flushPendingSaves } from './components/TextFilePane.jsx';
 import { loadText } from './doccache.js';
 
@@ -94,6 +95,7 @@ async function printMarkdown(tab, repo) {
   document.body.appendChild(frame);
   await new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
   const w = frame.contentWindow;
+  await drawForPrint(w.document);
   // Images and fonts first, so the pages are complete.
   await Promise.all([...w.document.images].map((img) => (img.complete ? null : new Promise((r) => { img.onload = r; img.onerror = r; }))));
   try { await w.document.fonts.ready; } catch { /* no font loading API */ }

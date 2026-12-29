@@ -60,6 +60,10 @@ blockquote { margin-left: 0; padding-left: 12px; border-left: 3px solid #999; co
 table { border-collapse: collapse; }
 th, td { border: 1px solid #999; padding: 4px 8px; text-align: left; }
 hr { border: 0; border-top: 1px solid #999; }
+figure.diagram { margin: 0 0 .8em; text-align: center; }
+figure.diagram svg { max-width: 100%; max-height: 240mm; height: auto; }
+figure.diagram a { text-decoration: none; }
+.diagram-error { margin: 0 0 .2em; font-size: .85em; color: #444; }
 pre, table, figure, img, .katex-display, .math-display, .md-math, blockquote { break-inside: avoid; page-break-inside: avoid; }
 .katex, .katex * { color: #000; }
 `;

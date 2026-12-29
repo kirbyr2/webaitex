@@ -64,6 +64,13 @@ export function DocFind({ pane, source, preview, focusAt, onClose, version }) {
   };
   useEffect(() => { run(false); }, [q, pane]);
   useEffect(() => { if (q) run(true); }, [version]);
+  // A diagram was drawn, or turned to its source: other words are shown.
+  useEffect(() => {
+    if (!q || pane === 'source') return undefined;
+    const again = () => run(true);
+    document.addEventListener('webaitex:diagram', again);
+    return () => document.removeEventListener('webaitex:diagram', again);
+  });
   useEffect(() => clear, [pane]);
   const go = (d) => {
     if (!list.length) return;

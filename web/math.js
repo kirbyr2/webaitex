@@ -5,6 +5,7 @@
 // macros, package and layout commands, numbers and reference links); the
 // source rides along in data-tex, so copying and quoting give it unchanged.
 import katex from 'katex';
+import { DRAWN, drawnAt, diagramSource } from './diagramblock.js';
 import { texContext, prepareTex, missingMacros, TRUST } from './texdisplay.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -165,7 +166,13 @@ export function copyMathSource(e) {
   const link = (at.nodeType === 1 ? at : at.parentElement)?.closest('a.file-ref[data-tex]');
   // A file link shown by its name (update37): all of it selected copies the link.
   if (link && sel.toString().trim() === link.textContent) { e.clipboardData.setData('text/plain', link.dataset.tex); e.preventDefault(); return; }
-  if (!frag.querySelector('.math, .katex, .tex-refs, .file-ref[data-tex]') && !folded.length) return;
+  // A drawn diagram copies its source, whole.
+  const drawnIn = drawnAt(at);
+  if (drawnIn) { e.clipboardData.setData('text/plain', diagramSource(drawnIn)); e.preventDefault(); return; }
+  for (const el of frag.querySelectorAll('diagram-view')) el.remove();
+  const drawn = [...frag.querySelectorAll(DRAWN)];
+  for (const el of drawn) el.classList.remove('drawn');
+  if (!frag.querySelector('.math, .katex, .tex-refs, .file-ref[data-tex]') && !folded.length && !drawn.length) return;
   if (folded.length) {
     for (const q of folded) q.replaceWith(document.createTextNode(`${q.getAttribute('data-quote-src') || q.textContent}\n`));
     for (const m of frag.querySelectorAll('[data-tex]')) m.replaceWith(document.createTextNode(m.getAttribute('data-tex')));

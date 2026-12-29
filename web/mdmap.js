@@ -5,9 +5,10 @@
 // (shared/mdquote.js alignMarkdown). A block is read once: another rendering
 // has other elements.
 import { alignMarkdown, markdownSyntax, selectedSource } from '../shared/mdquote.js';
+import { DRAWN, drawingOf } from './diagramblock.js';
 
 // In the page but not of the document (MarkdownTab.jsx).
-const NOT_SHOWN = '.md-marker, .note-popup, .md-overlay, .katex-mathml, .code-corner, .code-copy, .code-wrap, .md-anchor-preview';
+const NOT_SHOWN = '.md-marker, .note-popup, .md-overlay, .katex-mathml, .code-corner, .code-copy, .code-wrap, .md-anchor-preview, diagram-view';
 const BLOCKS = 'p, li, pre, h1, h2, h3, h4, h5, h6, td, th, blockquote, .md-math, .li-text';
 
 const parsed = { text: null, syntax: null };
@@ -15,13 +16,25 @@ const syntaxOf = (text) => { if (parsed.text !== text) { parsed.text = text; par
 /** Where a line begins in a text. */
 export const lineStart = (text, line) => { let i = 0; for (let k = 1; k < line; k += 1) { i = text.indexOf('\n', i) + 1; if (!i) return text.length; } return i; };
 
-const read = new WeakMap(); // block element → { text, tokens }
+/** The place of a diagram's whole block (its fences too) in the source: [start, end). */
+export function diagramPlace(pre, text) {
+  let a = lineStart(text, Number(pre.dataset.line));
+  let b = lineStart(text, Number(pre.dataset.lineEnd) + 1);
+  a += Math.max(0, text.slice(a, b).search(/[`~]/)); // (after the > of a quote, a list's mark)
+  if (b > a && text[b - 1] === '\n') b -= 1;
+  return [a, b];
+}
+
+const read = new WeakMap(); // block element → { text, drawn, tokens }
 /** What a block shows, in reading order: [{ node, offset } | { el }, with s, e: its place in the source, or -1]. */
 function blockTokens(block, text) {
   const known = read.get(block);
-  if (known && known.text === text) return known.tokens;
+  const drawn = [...(block.matches(DRAWN) ? [block] : block.querySelectorAll(DRAWN))];
+  if (known && known.text === text && known.drawn.length === drawn.length && known.drawn.every((x, i) => x === drawn[i])) return known.tokens;
   const items = [{ line: Number(block.dataset.line) }];
   const tokens = [];
+  // A drawn diagram: its whole block; what follows is read on from the next line.
+  const diagram = (n) => { tokens.push({ el: n, at: items.length, place: diagramPlace(n, text) }); items.push({ line: Number(n.dataset.lineEnd) + 1 }); };
   const walk = (el) => {
     for (let n = el.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === 3) {
@@ -29,16 +42,18 @@ function blockTokens(block, text) {
         continue;
       }
       if (n.nodeType !== 1 || n.matches(NOT_SHOWN)) continue;
+      if (n.matches(DRAWN)) { diagram(n); continue; }
       if (n.dataset.tex != null || n.tagName === 'IMG') { tokens.push({ el: n, at: items.length }); items.push(n.tagName === 'IMG' ? { img: true } : { tex: n.dataset.tex }); continue; }
       if (n.dataset.line) items.push({ line: Number(n.dataset.line) });
       walk(n);
     }
   };
   // (A display formula is a block of its own.)
-  if (block.dataset.tex != null) { tokens.push({ el: block, at: 1 }); items.push({ tex: block.dataset.tex }); } else walk(block);
+  if (block.matches(DRAWN)) diagram(block);
+  else if (block.dataset.tex != null) { tokens.push({ el: block, at: 1 }); items.push({ tex: block.dataset.tex }); } else walk(block);
   const places = alignMarkdown(text, items, syntaxOf(text));
-  for (const x of tokens) { const p = places[x.at]; x.s = p ? p[0] : -1; x.e = p ? p[1] : -1; }
-  read.set(block, { text, tokens });
+  for (const x of tokens) { const p = x.place || places[x.at]; x.s = p ? p[0] : -1; x.e = p ? p[1] : -1; }
+  read.set(block, { text, drawn, tokens });
   return tokens;
 }
 /** The document's outermost blocks. */
@@ -57,7 +72,7 @@ export function selectionSource(root, range, text) {
     if (!range.intersectsNode(x.el)) return false;
     if (x.el.tagName === 'IMG') return true;
     // (An end of the selection at its edge takes nothing of it.)
-    part.selectNodeContents(x.el);
+    part.selectNodeContents(x.place ? drawingOf(x.el) : x.el);
     if (range.comparePoint(part.startContainer, part.startOffset) < 0) part.setStart(range.startContainer, range.startOffset);
     if (range.comparePoint(part.endContainer, part.endOffset) > 0) part.setEnd(range.endContainer, range.endOffset);
     return !!part.toString().trim();

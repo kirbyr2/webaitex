@@ -1,5 +1,6 @@
 // Bundle the browser client into dist/.
 import { build } from 'esbuild';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,18 @@ fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(assets, { recursive: true });
 
 const watch = process.argv.includes('--dev');
+
+// Mermaid (MIT) with its formulas is loaded on demand when a diagram is shown (web/diagrams.js),
+// each diagram type by itself. Its address changes with its content: assets are kept by the browser.
+const mermaidOut = path.join(assets, 'mermaid');
+await build({
+  stdin: { contents: "export { createMermaid } from 'mermaid'; export { math } from '@mermaid-js/plugin-math';", resolveDir: root },
+  bundle: true, format: 'esm', splitting: true, target: ['es2022'], outdir: mermaidOut, entryNames: 'mermaid', chunkNames: '[name]-[hash]', minify: true, logLevel: 'warning',
+});
+for (const [name, dir] of [['mermaid', 'mermaid'], ['plugin-math', '@mermaid-js/plugin-math']]) {
+  for (const f of ['LICENSE', 'THIRD_PARTY_NOTICES']) fs.copyFileSync(path.join(root, 'node_modules', dir, f), path.join(mermaidOut, `${f}.${name}`));
+}
+const mermaidBuild = crypto.createHash('sha256').update(fs.readFileSync(path.join(mermaidOut, 'mermaid.js'))).digest('hex').slice(0, 12);
 
 await build({
   entryPoints: { app: path.join(root, 'web/main.jsx') },
@@ -25,7 +38,7 @@ await build({
   jsxImportSource: 'preact',
   loader: { '.css': 'css', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
   assetNames: 'fonts/[name]-[hash]',
-  define: { 'process.env.NODE_ENV': watch ? '"development"' : '"production"' },
+  define: { 'process.env.NODE_ENV': watch ? '"development"' : '"production"', MERMAID_BUILD: JSON.stringify(mermaidBuild) },
   logLevel: 'info',
 });
 

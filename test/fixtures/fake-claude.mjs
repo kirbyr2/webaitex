@@ -20,7 +20,8 @@
 // block as its own assistant event (one message id), pausing after each;
 // model: the model name recorded with it (default 'fake'). Between them, also
 // { type: 'write', files: { "path": "content" } } (an edit at that moment) and
-// { type: 'sleep', ms }. { type: 'edit', files } edits as Claude Code's Write
+// { type: 'sleep', ms }; { type: 'text', pieces: [...], every: ms } streams its
+// text in those pieces, one each `every` ms. { type: 'edit', files } edits as Claude Code's Write
 // tool does (its call names the file, then the write, then its result), and
 // { type: 'bash', files, command } as a shell command does.
 // With $CLAUDE_CONFIG_DIR set (never the real ~/.claude), each user message is
@@ -147,12 +148,12 @@ async function reply(blocks, pause, model = 'fake') {
       continue;
     }
     const index = place++; // (its number among the message's blocks: the writes, waits and requests between are none)
-    const b = b0.type === 'tool_use' ? { id: `toolu_fake_${turn}_${index}`, input: {}, ...b0 } : b0.type === 'thinking' ? { signature: 'fake', ...b0 } : b0;
+    const b = b0.pieces ? { type: 'text', text: b0.pieces.join('') } : b0.type === 'tool_use' ? { id: `toolu_fake_${turn}_${index}`, input: {}, ...b0 } : b0.type === 'thinking' ? { signature: 'fake', ...b0 } : b0;
     stream({ type: 'content_block_start', index, content_block: b.type === 'text' ? { type: 'text', text: '' } : b.type === 'thinking' ? { type: 'thinking', thinking: '' } : { ...b, input: {} } });
     if (b.type === 'text') {
       // In two pieces, as streamed text arrives.
       const half = Math.ceil(b.text.length / 2);
-      for (const piece of [b.text.slice(0, half), b.text.slice(half)]) stream({ type: 'content_block_delta', index, delta: { type: 'text_delta', text: piece } });
+      for (const piece of b0.pieces || [b.text.slice(0, half), b.text.slice(half)]) { stream({ type: 'content_block_delta', index, delta: { type: 'text_delta', text: piece } }); if (b0.every) await sleep(b0.every); }
     } else if (b.type === 'thinking') stream({ type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking: b.thinking } });
     stream({ type: 'content_block_stop', index });
     if (pause) await sleep(pause / 2);

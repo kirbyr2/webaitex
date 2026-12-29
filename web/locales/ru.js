@@ -2199,4 +2199,10 @@ export default {
   "This place is not in the PDF.": "Этого места нет в PDF.",
   "There is no PDF yet.": "PDF пока нет.",
   "Pages {a}–{b}": "Страницы {a}–{b}",
+  "Mermaid could not be loaded.": "Не удалось загрузить Mermaid.",
+  "The diagram is empty.": "Диаграмма пуста.",
+  "Line {n}: {reason}": "Строка {n}: {reason}",
+  "Show the source": "Показать исходный код",
+  "Show the diagram": "Показать диаграмму",
+  "Copy the source": "Копировать исходный код",
 };

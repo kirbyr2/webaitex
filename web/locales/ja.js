@@ -2200,4 +2200,10 @@ export default {
   "This place is not in the PDF.": "この箇所は PDF にはありません。",
   "There is no PDF yet.": "PDF はまだありません。",
   "Pages {a}–{b}": "{a}～{b} ページ",
+  "Mermaid could not be loaded.": "Mermaid を読み込めませんでした。",
+  "The diagram is empty.": "図が空です。",
+  "Line {n}: {reason}": "{n} 行目: {reason}",
+  "Show the source": "ソースを表示",
+  "Show the diagram": "図を表示",
+  "Copy the source": "ソースをコピー",
 };

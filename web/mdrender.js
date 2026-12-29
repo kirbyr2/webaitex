@@ -6,6 +6,7 @@
 
 import { replaceMath, displayBlock, displayOpenAt } from './math.js';
 import { replaceProseRefs } from './texdisplay.js';
+import { isDiagram, diagramView } from './diagramblock.js';
 import { t } from './i18n.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -106,7 +107,8 @@ function blocks(lines, base, ctx) {
       const end = Math.min(i, lines.length - 1);
       i += 1;
       const lang = fence[2] ? ` data-lang="${esc(fence[2])}"` : '';
-      out.push(`<pre${attrs(lineNo(start), lineNo(end))}><code${lang}>${esc(buf.join('\n'))}</code></pre>`);
+      const diagram = isDiagram(fence[2]) && buf.some((x) => x.trim()); // (drawn after its code, diagrams.js)
+      out.push(`<pre${diagram ? ' class="diagram"' : ''}${attrs(lineNo(start), lineNo(end))}><code${lang}>${esc(buf.join('\n'))}</code>${diagram ? diagramView({ tools: true }) : ''}</pre>`);
       continue;
     }
     const dm = displayBlock(lines, i);

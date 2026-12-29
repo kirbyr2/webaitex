@@ -5,6 +5,7 @@
 // them. Positions are paths of child indexes from `root`; coordinates are the
 // client's of root's window.
 import { quoteInRect } from './rectquote.js';
+import { DRAWN, drawnAt, drawingOf } from './diagramblock.js';
 
 const MAX_RUNS = 80;
 const MAX_MARGIN = 24;
@@ -44,8 +45,8 @@ function measure(root, { runs, els }) {
   let box = null;
   let text = '';
   const add = (b) => { if (!b || (!b.width && !b.height)) return; box = box ? { l: Math.min(box.l, b.left), t: Math.min(box.t, b.top), r: Math.max(box.r, b.right), b: Math.max(box.b, b.bottom) } : { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
-  for (const run of runs) { const r = rangeOf(root, run); if (!r) return null; add(r.getBoundingClientRect()); text += r.toString(); }
-  for (const p of els) { const el = resolvePath(root, p); if (!el || el.nodeType !== 1) return null; add(el.getBoundingClientRect()); }
+  for (const run of runs) { const r = rangeOf(root, run); if (!r) return null; const d = drawnAt(r.startContainer); add((d ? drawingOf(d) : r).getBoundingClientRect()); text += r.toString(); }
+  for (const p of els) { const el = resolvePath(root, p); if (!el || el.nodeType !== 1) return null; add((el.matches(DRAWN) ? drawingOf(el) : el).getBoundingClientRect()); }
   return box && { box, text };
 }
 
@@ -62,9 +63,9 @@ export function anchorContent(root, rect, { scale = 1, skip = () => false } = {}
     const math = r.node.parentElement.closest('.katex');
     if (math) whole.add(math); else runs.push([nodePath(root, r.node), r.from, r.to]);
   }
-  for (const im of top.querySelectorAll('img, svg, video')) {
+  for (const im of top.querySelectorAll(`img, svg, video, ${DRAWN}`)) {
     if (skip(im) || im.closest('.katex')) continue;
-    const b = im.getBoundingClientRect();
+    const b = (im.matches(DRAWN) ? drawingOf(im) : im).getBoundingClientRect();
     const cx = b.left + b.width / 2; const cy = b.top + b.height / 2;
     if (b.width && cx >= rect.x && cx <= rect.x + rect.w && cy >= rect.y && cy <= rect.y + rect.h) whole.add(im);
   }
