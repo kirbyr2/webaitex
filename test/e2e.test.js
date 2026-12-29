@@ -2529,6 +2529,7 @@ async function openCitePaper() {
   };
   const page = await newPage(workbench('citepaper/paper.tex'), { intercept });
   await page.waitFor(`[...document.querySelectorAll('.pdf-page[data-page="1"] .textLayer span')].some((s) => s.textContent.includes('Results'))`, 20000);
+  await page.eval(`document.querySelector('.pdf-scroll').scrollTop = 0`); // (another test may have left it elsewhere)
   await pdfToolbar(page);
   return { page, lookup };
 }
