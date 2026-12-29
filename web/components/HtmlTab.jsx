@@ -44,6 +44,9 @@ import { usePageZoom } from '../pagezoom.js';
 import { onZoomGesture } from '../pinchzoom.js';
 import { anchorContent, anchoredRect, nodePath, resolvePath } from '../rectanchor.js';
 import { PageZoomBadge } from './PageZoomBadge.jsx';
+import { askPeek, closePeek, openPeek } from '../peek.js';
+import { wholeReading } from '../peekread.js';
+import { dropIds, fewBlocks, quietCopy } from '../peekpaper.js';
 
 const PREVIEW_STYLE = `
 html { overflow-y: hidden !important; }
@@ -52,7 +55,10 @@ html { overflow-y: hidden !important; }
 ::highlight(html-note) { background-color: rgba(26, 95, 240, .22); }
 ::highlight(html-note-dim) { background-color: rgba(26, 95, 240, .09); }
 a { -webkit-user-drag: none; }
-[data-webaitex-anchor-preview] { position: absolute; z-index: 2147483647; max-width: 460px; max-height: 260px; overflow: hidden; background: #fff; color: #111; border: 1px solid #c8ccd4; border-radius: 8px; box-shadow: 0 8px 28px rgba(15,23,42,.22); padding: 10px 12px; font-size: 0.9em; pointer-events: none; }
+[data-webaitex-anchor-preview] { position: fixed; z-index: 2147483647; box-sizing: border-box; width: 460px; max-width: 100%; overflow: hidden; background: #fff; color: #111; border: 1px solid #c8ccd4; border-radius: 8px; box-shadow: 0 8px 28px rgba(15,23,42,.22); padding: 10px 12px; font-size: 0.9em; }
+[data-webaitex-anchor-preview] > div { overflow: hidden; }
+[data-webaitex-anchor-preview] > div > div { position: relative; }
+[data-webaitex-anchor-preview].peek-read .peek-mark { background-color: rgba(255, 213, 79, .28); }
 `;
 
 // Resource bases per repository (signed, renewed before they expire).
@@ -508,9 +514,7 @@ export function HtmlPreview({ tab, text }) {
     // A pinch or Ctrl/Cmd + wheel over the frame, at its place in the window.
     onZoomGesture(d, (k, x, y) => { const r = f.getBoundingClientRect(); pageStep.current(k, r.left + x * zoomRef.current, r.top + y * zoomRef.current); });
     let down = null;
-    let hoverTimer = null;
-    let preview = null;
-    const hidePreview = () => { clearTimeout(hoverTimer); if (preview) { preview.remove(); preview = null; } };
+    const hidePreview = () => closePeek(peeks.current);
     // Every press is remembered (also after its release) with the link it started on and
     // whether it crossed the drag threshold: a drag never follows a link.
     let press = null;
@@ -578,28 +582,40 @@ export function HtmlPreview({ tab, text }) {
         { label: t('Show source'), onClick: () => { const l = api0.selectionLine(); if (l) revealSource(l); } },
       ]);
     });
-    // Same-page anchors preview on hover.
+    // Same-page anchors preview on hover, and scrolling there the whole page (update42): in the frame, with the page's own styles.
+    const visible = () => { // what is seen of the frame, in its own pixels
+      const r = f.getBoundingClientRect(); const z = zoomRef.current;
+      const box = (scrollRef.current || f).getBoundingClientRect();
+      return { left: Math.max(0, box.left - r.left) / z, top: Math.max(0, box.top - r.top) / z, right: Math.min(r.width, box.right - r.left) / z, bottom: Math.min(r.height, box.bottom - r.top) / z };
+    };
     d.addEventListener('mouseover', (e) => {
       const a = e.target.closest && e.target.closest('a[href^="#"]');
       if (!a || e.altKey || e.buttons) return;
-      clearTimeout(hoverTimer);
-      hoverTimer = setTimeout(() => {
-        const el = anchorTarget(decodeURIComponent(a.getAttribute('href').slice(1)));
-        if (!el) return;
-        hidePreview();
-        preview = d.createElement('div');
-        preview.setAttribute('data-webaitex-anchor-preview', '');
-        preview.setAttribute('aria-hidden', 'true');
-        let node = el;
-        let size = 0;
-        for (let k = 0; node && k < 6 && size < 700; k += 1) { const c = node.cloneNode(true); c.removeAttribute && c.removeAttribute('id'); preview.appendChild(c); size += (node.textContent || '').length; node = node.nextElementSibling; }
-        const b = a.getBoundingClientRect();
-        preview.style.left = `${Math.max(4, Math.min(b.left, d.documentElement.clientWidth - 470))}px`;
-        preview.style.top = `${b.bottom + 6}px`;
-        d.body.appendChild(preview);
-      }, 350);
+      askPeek({
+        key: a, owner: peeks.current, doc: d, over: (x) => a.contains(x.target), delay: 350, open: (ask) => {
+          const from = anchorTarget(decodeURIComponent(a.getAttribute('href').slice(1)));
+          if (!from) return;
+          const until = fewBlocks(from);
+          from.setAttribute('data-peek-from', ''); until.setAttribute('data-peek-until', '');
+          const doc = quietCopy(d.body, 'script, style, noscript, template, [data-webaitex-anchor-preview]');
+          from.removeAttribute('data-peek-from'); until.removeAttribute('data-peek-until');
+          const page = d.createElement('div');
+          page.append(...doc.childNodes);
+          const target = page.querySelector('[data-peek-from]');
+          const last = page.querySelector('[data-peek-until]') || target;
+          dropIds(page);
+          const el = d.createElement('div');
+          el.setAttribute('data-webaitex-anchor-preview', '');
+          el.setAttribute('aria-hidden', 'true');
+          const view = d.createElement('div');
+          el.append(view);
+          const whole = wholeReading(view, page, target, { height: 238, until: last });
+          const peek = openPeek({ ask, el, view, rects: () => [a.getBoundingClientRect()], room: visible, reading: () => whole });
+          whole.show();
+          peek.ready();
+        },
+      });
     });
-    d.addEventListener('mouseout', (e) => { if (e.target.closest && e.target.closest('a[href^="#"]')) hidePreview(); });
     // Keys inside the frame: Find, the return swap and the sync shortcut.
     d.addEventListener('keydown', (e) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -612,6 +628,8 @@ export function HtmlPreview({ tab, text }) {
     setLoaded((x) => x + 1);
   };
   const getToolRef = useRef(() => tool);
+  const peeks = useRef({});
+  useEffect(() => () => closePeek(peeks.current), []);
   getToolRef.current = () => tool;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;

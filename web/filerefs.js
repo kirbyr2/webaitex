@@ -7,7 +7,8 @@
 // as from Files; only a page of a paper's PDF shows the PDF when the source
 // alone is shown. Other files open the editor at the line. Back (mouse button 4) or the
 // reading-position shortcut returns to the chat message and its position.
-// Hovering shows an excerpt: the PDF region or rendered preview when possible.
+// Hovering shows an excerpt: the PDF region or rendered preview when possible,
+// and scrolling there the document around it (peek.js, update42).
 import { parseFileRef, repoRelative } from '../shared/fileref.js';
 import { api } from './api.js';
 import { getState, setState } from './store.js';
@@ -16,11 +17,13 @@ import { openPath, activateTab, toast, openPaperOfPdf, paperOfPdf, isOpen } from
 import { goToLines, goToReference, goInDocument } from './linkplace.js';
 import { isMac, matchesKey, keyBinding } from './prefs.js';
 import { hasReturn } from './returnpos.js';
-import { renderMarkdownDocument } from './mdrender.js';
 import { docVersion } from './doccache.js';
 import { decodeTexRef } from './texdisplay.js';
 import { selectFromLink } from './gestures.js';
 import { followOnPhone } from './mobile/linktrip.js';
+import { askPeek, closePeek, openPeek } from './peek.js';
+import { passageReading, wholeReading } from './peekread.js';
+import { fileText, htmlTextPart, linesPart, markdownPart, pagePart, regionPart, sourcePart } from './peekpaper.js';
 
 export { parseFileRef, repoRelative };
 
@@ -220,7 +223,7 @@ export function fileRefClick(e) {
   if (!a) return false;
   e.preventDefault();
   e.stopPropagation();
-  if (a.dataset.replyLink) { hideExcerpt(); import('./replynotes.jsx').then((m) => m.openReplyLink(a.dataset.replyLink)); return !a.classList.contains('gone'); }
+  if (a.dataset.replyLink) { closePeek(); import('./replynotes.jsx').then((m) => m.openReplyLink(a.dataset.replyLink)); return !a.classList.contains('gone'); }
   const mod = isMac ? e.metaKey : e.ctrlKey;
   const bg = e.button === 1 || mod;
   openFileRef(a, { background: bg && !e.shiftKey });
@@ -231,143 +234,102 @@ export function fileRefClick(e) {
 // Hover excerpts.
 
 const HOVER_MS = 400;
-let hover = null; // { a, timer, el }
-
-function hideExcerpt() {
-  if (!hover) return;
-  clearTimeout(hover.timer);
-  if (hover.el) hover.el.remove();
-  hover = null;
-}
 
 const escHtml = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-async function excerptHtml(rel, ref) {
-  const s = getState();
+/** What the card of a link to a file shows (peekpaper.js): { node or html, reading } or { whole }, or null. */
+async function excerptOf(rel, ref) {
+  const repo = getState().repo.path;
   const kind = kindOf(rel);
   if (kind === 'tex') {
-    const r = await api.post('/api/paper/line-preview', { repo: s.repo.path, file: rel, line: ref.line || 1, endLine: ref.endLine || undefined });
-    if (r.pdf) {
-      const { loadDocument, renderRegion } = await import('./pdf/pdf.js');
-      const doc = await loadDocument(api.url('/api/paper/pdf', { repo: s.repo.path, root: r.root, v: r.pdf.version }));
-      const src = await renderRegion(doc, r.pdf.page, r.pdf, 2 * Math.min(2, window.devicePixelRatio || 1));
-      return `<img alt="" src="${src}" style="width:${Math.min(540, r.pdf.w * 1.3)}px">`;
-    }
-    return r.source ? `<pre>${escHtml(r.source.text)}</pre>` : null;
+    const r = await api.post('/api/paper/line-preview', { repo, file: rel, line: ref.line || 1, endLine: ref.endLine || undefined });
+    if (r.pdf) return regionPart(repo, r.root, r.pdf, { width: 540 });
+    return r.source ? sourcePart(repo, r.source) : null;
   }
   // A PDF is never read as text: its page (#page=N, else 1) rendered as an image.
   if (kind === 'pdf') {
-    const { loadDocument, renderRegion } = await import('./pdf/pdf.js');
+    const { loadDocument } = await import('./pdf/pdf.js');
     try {
-      const doc = await loadDocument(api.rawUrl({ repo: s.repo.path, path: rel, v: docVersion(s.repo.path, rel) }));
-      const n = Math.min(Math.max(1, ref.page || 1), doc.numPages);
-      const vp = (await doc.getPage(n)).getViewport({ scale: 1 });
-      const w = Math.min(540, vp.width);
-      const src = await renderRegion(doc, n, { x: 0, y: 0, w: vp.width, h: vp.height }, (w / vp.width) * Math.min(2, window.devicePixelRatio || 1));
-      return `<img alt="" src="${src}" style="width:${w}px">`;
+      return await pagePart(await loadDocument(api.rawUrl({ repo, path: rel, v: docVersion(repo, rel) })), ref.page || 1, 540);
     } catch {
-      return `<div class="muted small">${escHtml(t('Preview unavailable'))}</div>`;
+      return { html: `<div class="muted small">${escHtml(t('Preview unavailable'))}</div>` };
     }
   }
-  const f = await api.get('/api/repo/file', { repo: s.repo.path, path: rel });
-  const lines = String(f.text || '').split('\n');
-  let a = 0;
-  if (ref.line) a = Math.max(0, ref.line - 1);
-  else if (ref.anchor) {
-    const needle = ref.anchor.toLowerCase();
-    const k = lines.findIndex((l) => (kind === 'html' ? l.includes(`id="${ref.anchor}"`) || l.includes(`name="${ref.anchor}"`) : /^#{1,6}\s/.test(l) && l.replace(/^#+\s*/, '').toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s+/g, '-') === needle));
-    if (k >= 0) a = k;
-  }
-  const slice = lines.slice(a, a + 14).join('\n');
-  if (kind === 'md') return `<div class="md">${renderMarkdownDocument(slice)}</div>`;
-  if (kind === 'html') {
-    const tmp = new DOMParser().parseFromString(slice, 'text/html');
-    return `<div>${escHtml((tmp.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim()).replace(/\n/g, '<br>')}</div>`;
-  }
-  return `<pre>${escHtml(slice)}</pre>`;
+  const text = await fileText(repo, rel);
+  if (kind === 'md') return markdownPart(repo, rel, text, ref);
+  let line = ref.line || 1;
+  if (!ref.line && ref.anchor && kind === 'html') line = Math.max(0, text.split('\n').findIndex((l) => l.includes(`id="${ref.anchor}"`) || l.includes(`name="${ref.anchor}"`))) + 1;
+  if (kind === 'html') return htmlTextPart(text, line, { mark: !!(ref.line || ref.anchor) });
+  return linesPart(text, line, 14, { mark: ref.line ? [ref.line, ref.endLine || ref.line] : null });
 }
 
 /** A reference's excerpt: the region cropped from the PDF, else its source (as the source editor's hover). */
 async function texRefExcerpt(ref) {
-  const s = getState();
-  const r = await refLookup(s.repo.path, ref);
+  const repo = getState().repo.path;
+  const r = await refLookup(repo, ref);
   if (!r || !r.found) return null;
-  if (r.pdf) {
-    const { loadDocument, renderRegion } = await import('./pdf/pdf.js');
-    const doc = await loadDocument(api.url('/api/paper/pdf', { repo: s.repo.path, root: ref.paper, v: r.pdf.version }));
-    const src = await renderRegion(doc, r.pdf.page, r.pdf, 2 * Math.min(2, window.devicePixelRatio || 1));
-    return `<img alt="" src="${src}" style="width:${Math.min(620, r.pdf.w * 1.3)}px">`;
-  }
-  return r.source ? `<div class="muted small">${escHtml(`${r.source.file}:${r.source.line}`)}</div><pre>${escHtml(r.source.text)}</pre>` : null;
+  if (r.pdf) return regionPart(repo, ref.paper, r.pdf, { width: 620 });
+  return r.source ? { ...await sourcePart(repo, r.source), caption: `${r.source.file}:${r.source.line}` } : null;
 }
 
-/** The card beside a link: its heading, then what `load` gives (HTML, or an element), or "No preview". */
-function showCard(a, head, load, tail = '') {
+const CARD_H = 320; // what a card shows of a document at first
+
+/** The card beside a link: its heading, then what `load` gives, or "No preview". */
+function showCard(ask, a, head, load, tail = '') {
   const el = document.createElement('div');
   el.className = 'file-ref-preview';
   el.setAttribute('role', 'tooltip');
   el.innerHTML = `<div class="frp-head">${escHtml(head)}</div><div class="frp-wait muted small">${escHtml(t('Loading…'))}</div>${tail ? `<div class="frp-ref">${escHtml(tail)}</div>` : ''}`;
-  document.body.appendChild(el);
-  const place = () => {
-    const r = a.getBoundingClientRect();
-    let top = r.top - el.offsetHeight - 6;
-    if (top < 4) top = r.bottom + 6;
-    el.style.left = `${Math.max(4, Math.min(window.innerWidth - el.offsetWidth - 4, r.left))}px`;
-    el.style.top = `${Math.max(4, Math.min(window.innerHeight - el.offsetHeight - 4, top))}px`;
-  };
-  place();
-  hover.el = el;
-  const mine = hover;
   const body = el.children[1];
-  load().catch(() => null).then((got) => {
-    if (hover !== mine) return;
-    if (!got) { body.textContent = t('No preview'); place(); return; }
+  let got = null;
+  const peek = openPeek({ ask, el, view: body, above: true, rects: () => [a.getBoundingClientRect()], reading: () => (got && got.reading ? got.reading(peek) : null) });
+  load().catch(() => null).then((r) => {
+    if (!peek.open) return;
+    got = r;
+    if (!got) { body.textContent = t('No preview'); peek.place(); return; }
     body.className = 'frp-body';
-    if (typeof got === 'string') body.innerHTML = got; else body.replaceChildren(got);
-    const img = body.querySelector('img');
-    if (img) img.addEventListener('load', place);
-    place();
+    if (got.caption) body.before(Object.assign(document.createElement('div'), { className: 'muted small', textContent: got.caption }));
+    if (got.wide) el.classList.add('wide');
+    if (got.whole) {
+      const { el: doc, target, ...how } = got.whole;
+      const w = wholeReading(body, doc, target, { height: CARD_H, ...how });
+      w.show();
+      got.reading = () => w;
+    } else if (got.html) body.innerHTML = got.html; else body.replaceChildren(got.node);
+    peek.ready();
   });
 }
 
-function showExcerpt(a) {
+function showExcerpt(ask, a) {
   const s = getState();
   const roots = [s.repo && s.repo.path, a.closest('[data-chat-cwd]')?.dataset.chatCwd];
   // A reply (update39): the full label, the passage with a few sentences around it, the full reference.
   if (a.dataset.replyLink) {
-    showCard(a, a.dataset.label, async () => {
+    showCard(ask, a, a.dataset.label, async () => {
       const r = await (await import('./replynotes.jsx')).replyPassage(a.dataset.replyLink, { roots });
-      if (r.status !== 'gone') return r.el;
-      const gone = document.createElement('div');
-      gone.className = 'muted small';
-      gone.textContent = t('This reply can no longer be found');
-      return gone;
+      if (r.status === 'gone') return { html: `<div class="muted small">${escHtml(t('This reply can no longer be found'))}</div>` };
+      return r.el && { node: r.el, reading: () => passageReading(r.whole, r.el) };
     }, a.dataset.replyLink);
     return;
   }
   const tref = texRefOf(a);
   if (tref) {
-    if (tref.paper && s.repo) showCard(a, `${tref.kind === 'cite' ? t('Citation') : t('Reference')} ${tref.key}`, () => texRefExcerpt(tref));
+    if (tref.paper && s.repo) showCard(ask, a, `${tref.kind === 'cite' ? t('Citation') : t('Reference')} ${tref.key}`, () => texRefExcerpt(tref));
     return;
   }
   const ref = parseFileRef(a.dataset.fileRef);
   if (!ref || !s.repo) return;
   const rel = repoRelative(ref.path, s.repo.path, roots[1] || s.repo.path);
   if (!rel || rel === '.') return;
-  showCard(a, `${rel}${ref.line ? `:${ref.line}${ref.endLine ? `-${ref.endLine}` : ''}` : ref.page ? `#page=${ref.page}` : ref.anchor ? `#${ref.anchor}` : ''}`, () => excerptHtml(rel, ref));
+  showCard(ask, a, `${rel}${ref.line ? `:${ref.line}${ref.endLine ? `-${ref.endLine}` : ''}` : ref.page ? `#page=${ref.page}` : ref.anchor ? `#${ref.anchor}` : ''}`, () => excerptOf(rel, ref));
 }
 
 if (typeof document !== 'undefined') {
   document.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return;
     const a = e.target.closest && (e.target.closest('a.file-ref[data-file-ref], a.reply-link') || texRefOf(e.target)?.el || null);
-    if (hover && hover.a === a) return;
-    if (hover && hover.el && hover.el.contains(e.target)) return;
-    hideExcerpt();
-    if (!a) return;
-    hover = { a, timer: setTimeout(() => showExcerpt(a), HOVER_MS), el: null };
+    if (a) askPeek({ key: a, over: (x) => a.contains(x.target), delay: HOVER_MS, open: (ask) => showExcerpt(ask, a) });
   }, true);
-  document.addEventListener('pointerdown', (e) => { if (hover && !(hover.el && hover.el.contains(e.target))) hideExcerpt(); }, true);
-  window.addEventListener('blur', hideExcerpt);
   // Back to the chat: the reading-position shortcut while the opened tab is shown (Back does it too, address.js).
   // A tab with a return position from an internal link swaps reading positions first (shortcuts.js).
   window.addEventListener('keydown', (e) => {

@@ -39,9 +39,10 @@ function placeOf(list) {
 /**
  * turns: [{ seq, id, at, text, ws }]; leaving (fading out); listRef: the
  * chat's list; reading: { seq, frac } at the top of the view; isLoaded(i);
- * onGo(i, { flash }) scrolls to turn i's prompt (loading its batch).
+ * onGo(i, { flash }) scrolls to turn i's prompt (loading its batch);
+ * reader(turn, width): the conversation around a prompt, for its preview.
  */
-export function ChatRail({ turns, leaving, listRef, reading, isLoaded, onGo, onDrag, control }) {
+export function ChatRail({ turns, reader, leaving, listRef, reading, isLoaded, onGo, onDrag, control }) {
   const n = turns.length;
   const tips = useMemo(() => ({ nav: t('Prompts in this conversation'), previous: t('Previous prompt'), next: t('Next prompt') }), []);
   const position = (layout) => {
@@ -50,7 +51,7 @@ export function ChatRail({ turns, leaving, listRef, reading, isLoaded, onGo, onD
   };
   const text = (s) => <span dangerouslySetInnerHTML={{ __html: mathLine(s || '…') }} />;
   return (
-    <Rail which="chat" n={n} placeOf={() => placeOf(listRef.current)} position={position} leaving={leaving} isLoaded={isLoaded} onGo={onGo} onDrag={onDrag} control={control} tips={tips}
+    <Rail which="chat" n={n} placeOf={() => placeOf(listRef.current)} position={position} leaving={leaving} isLoaded={isLoaded} onGo={onGo} onDrag={onDrag} control={control} tips={tips} reading={reader && ((i, width) => reader(turns[i], width))}
       line={(i) => text(String(turns[i].text || '').split('\n')[0])}
       preview={(i) => (
         <>

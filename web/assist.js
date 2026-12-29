@@ -1,14 +1,15 @@
 // Source-editor assistance: \ref / \cite completion for the current paper and
 // hover bubbles with the typeset formula or the referenced image.
 import { autocompletion } from '@codemirror/autocomplete';
-import { hoverTooltip } from '@codemirror/view';
+import { ViewPlugin } from '@codemirror/view';
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { pdfjsLib } from './pdf/pdf.js';
 import { refContext, mathAt, graphicAt, markdownImageAt, refKeyAt } from '../shared/texrefs.js';
-import { loadDocument, renderRegion } from './pdf/pdf.js';
 import { renderTex } from './math.js';
 import { resolveRelative } from './mdrender.js';
+import { askPeek, closePeek, openPeek, peekOpen } from './peek.js';
+import { regionPart, sourcePart } from './peekpaper.js';
 
 // ---------------------------------------------------------------------------
 // Completion.
@@ -126,27 +127,69 @@ async function pdfFigure(url) {
 }
 
 /**
- * A hover tooltip whose content is produced asynchronously; content that
- * arrives after the tooltip closed (the pointer moved off) is dropped.
+ * Previews of what the pointer rests on in the text (peek.js): find(view,
+ * pos) → { from, to, open(show) } or null, or a promise of it, open filling
+ * the preview's el and view and giving what scrolling shows. The caret and
+ * the selection stay; typing closes it.
  */
-function asyncTooltip(from, to, produce) {
-  return {
-    pos: from, end: to, above: false,
-    create() {
-      const dom = document.createElement('div');
-      dom.className = 'hover-bubble';
-      dom.textContent = t('Rendering…');
-      let alive = true;
-      produce().then((node) => {
-        if (!alive) return;
-        dom.replaceChildren();
-        if (!node) { dom.textContent = t('Nothing to preview'); return; }
-        dom.appendChild(node);
-      }).catch((e) => { if (alive) { dom.textContent = e.message || String(e); dom.classList.add('error'); } });
-      return { dom, destroy() { alive = false; } };
-    },
-  };
+function hoverPeek(find, delay) {
+  return ViewPlugin.define((view) => {
+    const owner = {};
+    let at = null; let timer = 0; let last = null;
+    const rects = (hit) => {
+      const from = Math.max(hit.from, view.viewport.from); const to = Math.min(hit.to, view.viewport.to);
+      if (from >= to) return [];
+      const a = view.domAtPos(from); const b = view.domAtPos(to);
+      const r = document.createRange();
+      try { r.setStart(a.node, a.offset); r.setEnd(b.node, b.offset); } catch { return []; }
+      return [...r.getClientRects()].filter((x) => x.width > 0);
+    };
+    const on = (hit, e) => rects(hit).some((r) => e.clientX >= r.left - 1 && e.clientX <= r.right + 1 && e.clientY >= r.top - 3 && e.clientY <= r.bottom + 3);
+    const check = async () => {
+      const pos = at && view.posAtCoords(at);
+      const c = pos != null && view.coordsAtPos(pos);
+      const w = view.defaultCharacterWidth;
+      if (!c || at.y < c.top || at.y > c.bottom || at.x < c.left - w || at.x > c.right + w) return;
+      const hit = find(view, pos);
+      if (!hit || (last && last.from === hit.from && last.to === hit.to && peekOpen(last))) return;
+      last = hit;
+      askPeek({
+        key: hit, owner, over: (e) => on(hit, e), open: async (ask) => {
+          const got = await hit.open();
+          if (!got || !ask.on) return;
+          const el = document.createElement('div');
+          el.className = `hover-bubble ${got.className || ''}`;
+          const body = document.createElement('div');
+          if (got.head) el.append(got.head);
+          el.append(body);
+          let part = null;
+          const peek = openPeek({ ask, el, view: body, gap: 2, rects: () => rects(hit).slice(0, 1), reading: () => (part && part.reading ? part.reading(peek) : null) });
+          body.textContent = t('Rendering…');
+          got.fill().then((p) => {
+            if (!peek.open) return;
+            part = p;
+            body.replaceChildren();
+            if (!p) { body.textContent = t('Nothing to preview'); peek.place(); return; }
+            if (p.caption) body.before(p.caption);
+            if (p.wide) el.classList.add('wide');
+            body.append(p.node);
+            peek.ready();
+          }).catch((e) => { if (peek.open) { body.textContent = e.message || String(e); el.classList.add('error'); peek.place(); } });
+        },
+      });
+    };
+    const events = {
+      mousemove: (e) => { clearTimeout(timer); if (e.buttons) return; at = { x: e.clientX, y: e.clientY }; timer = setTimeout(check, delay); },
+      mouseleave: () => { clearTimeout(timer); at = null; },
+    };
+    for (const k of Object.keys(events)) view.contentDOM.addEventListener(k, events[k]);
+    return {
+      update(u) { if (u.docChanged || u.selectionSet) { clearTimeout(timer); closePeek(owner); } },
+      destroy() { clearTimeout(timer); closePeek(owner); for (const k of Object.keys(events)) view.contentDOM.removeEventListener(k, events[k]); },
+    };
+  });
 }
+const nodePreview = (from, to, produce) => ({ from, to, open: () => ({ fill: async () => { const node = await produce(); return node && { node }; } }) });
 
 function errorNode(msg) {
   const d = document.createElement('div');
@@ -157,67 +200,37 @@ function errorNode(msg) {
 
 /**
  * \ref{key} / \cite{key}: the compiled formula, theorem or bibliography entry
- * from the paper's PDF, else its source; no popup when the key is unknown.
- * The lookup happens before the tooltip exists, so nothing shows for an
- * unknown key (hovering never moves the caret or the selection).
+ * from the paper's PDF, else its source; no preview when the key is unknown.
+ * The lookup happens before anything shows (hovering never moves the caret or
+ * the selection).
  */
-async function refTooltip(ctx, rk) {
+async function refPreview(ctx, rk) {
   let r;
   try { r = await api.post('/api/paper/ref-preview', { repo: ctx.repo, root: ctx.root, kind: rk.kind, key: rk.key }); } catch { return null; }
   if (!r || !r.found) return null;
-  return {
-    pos: rk.from, end: rk.to, above: false,
-    create() {
-      const dom = document.createElement('div');
-      dom.className = 'hover-bubble ref-preview';
-      dom.dataset.refKey = rk.key;
-      dom.dataset.refMode = r.pdf ? 'pdf' : 'source';
-      const head = document.createElement('div');
-      head.className = 'ref-preview-head';
-      head.textContent = `${rk.kind === 'cite' ? t('Citation') : t('Reference')} ${rk.key}${r.number ? ` (${rk.kind === 'cite' ? `[${r.number}]` : r.number})` : ''}`;
-      dom.appendChild(head);
-      const showSource = () => {
-        const cap = document.createElement('div');
-        cap.className = 'ref-preview-src muted';
-        cap.textContent = `${r.reason === 'not-in-pdf' ? t('Not in the compiled PDF yet; source') : r.reason === 'no-pdf' ? t('No compiled PDF; source') : t('Source')} · ${r.source.file}:${r.source.line}`;
-        const pre = document.createElement('pre');
-        pre.className = 'ref-preview-code';
-        pre.textContent = r.source.text;
-        dom.append(cap, pre);
-      };
-      let alive = true;
-      if (r.pdf) {
-        const wait = document.createElement('div');
-        wait.className = 'muted';
-        wait.textContent = t('Rendering…');
-        dom.appendChild(wait);
-        (async () => {
-          const doc = await loadDocument(api.url('/api/paper/pdf', { repo: ctx.repo, root: ctx.root, v: r.pdf.version }));
-          const scale = 2 * Math.min(2, window.devicePixelRatio || 1);
-          const src = await renderRegion(doc, r.pdf.page, r.pdf, scale);
-          if (!alive) return;
-          const img = document.createElement('img');
-          img.className = 'ref-preview-img';
-          img.alt = rk.key;
-          img.src = src;
-          img.style.width = `${Math.min(620, r.pdf.w * 1.3)}px`;
-          wait.replaceWith(img);
-        })().catch(() => { if (alive) { wait.remove(); showSource(); } });
-      } else showSource();
-      return { dom, destroy() { alive = false; } };
-    },
+  const head = document.createElement('div');
+  head.className = 'ref-preview-head';
+  head.dataset.refKey = rk.key;
+  head.dataset.refMode = r.pdf ? 'pdf' : 'source';
+  head.textContent = `${rk.kind === 'cite' ? t('Citation') : t('Reference')} ${rk.key}${r.number ? ` (${rk.kind === 'cite' ? `[${r.number}]` : r.number})` : ''}`;
+  const source = async () => {
+    const caption = document.createElement('div');
+    caption.className = 'ref-preview-src muted';
+    caption.textContent = `${r.reason === 'not-in-pdf' ? t('Not in the compiled PDF yet; source') : r.reason === 'no-pdf' ? t('No compiled PDF; source') : t('Source')} · ${r.source.file}:${r.source.line}`;
+    return { ...await sourcePart(ctx.repo, r.source, { className: 'ref-preview-code' }), caption };
   };
+  return { className: 'ref-preview', head, fill: () => (r.pdf ? regionPart(ctx.repo, ctx.root, r.pdf, { width: 620, alt: rk.key, className: 'ref-preview-img' }).catch(source) : source()) };
 }
 
 /** TeX: formulas typeset with the paper's preamble; \includegraphics resolved like the paper. */
 export function texHover(getCtx) {
-  return hoverTooltip((view, pos) => {
+  return hoverPeek((view, pos) => {
     const ctx = getCtx();
     if (!ctx) return null;
     const text = view.state.doc.toString();
     const g = graphicAt(text, pos);
     if (g) {
-      return asyncTooltip(g.from, g.to, async () => {
+      return nodePreview(g.from, g.to, async () => {
         const r = await api.post('/api/paper/graphic', { repo: ctx.repo, root: ctx.root || null, file: ctx.file, name: g.name });
         if (!r.found) return errorNode(r.reason || t('Image not found'));
         if (!r.inRepo) return errorNode(t('The image is outside the repository: {p}', { p: r.path }));
@@ -228,26 +241,26 @@ export function texHover(getCtx) {
       });
     }
     const rk = ctx.root ? refKeyAt(text, pos) : null;
-    if (rk) return refTooltip(ctx, rk);
+    if (rk) return { from: rk.from, to: rk.to, open: () => refPreview(ctx, rk) };
     const m = mathAt(text, pos);
     if (!m) return null;
-    return asyncTooltip(m.from, m.to, async () => {
+    return nodePreview(m.from, m.to, async () => {
       const r = await api.post('/api/paper/math-preview', { repo: ctx.repo, root: ctx.root || null, tex: m.tex, display: m.display });
       if (r.error) return errorNode(r.error);
       return croppedPdf(r.pdf);
     });
-  }, { hideOnChange: true, hoverTime: 350 });
+  }, 350);
 }
 
 /** Markdown: math as in the preview (KaTeX); images resolved relative to the file. */
 export function markdownHover(getCtx) {
-  return hoverTooltip((view, pos) => {
+  return hoverPeek((view, pos) => {
     const ctx = getCtx();
     if (!ctx) return null;
     const text = view.state.doc.toString();
     const img = markdownImageAt(text, pos);
     if (img) {
-      return asyncTooltip(img.from, img.to, async () => {
+      return nodePreview(img.from, img.to, async () => {
         let src = img.url;
         if (!/^https?:\/\//i.test(src)) {
           const rel = src.startsWith('/') ? src : resolveRelative(ctx.file, decodeURI(src)); // as the preview resolves it
@@ -259,7 +272,7 @@ export function markdownHover(getCtx) {
     }
     const m = mathAt(text, pos, { comments: false });
     if (!m) return null;
-    return asyncTooltip(m.from, m.to, async () => {
+    return nodePreview(m.from, m.to, async () => {
       let body = m.tex;
       let display = m.display;
       if (body.startsWith('$$')) body = body.slice(2, -2);
@@ -271,5 +284,5 @@ export function markdownHover(getCtx) {
       d.innerHTML = renderTex(body, display);
       return d;
     });
-  }, { hideOnChange: true, hoverTime: 300 });
+  }, 300);
 }

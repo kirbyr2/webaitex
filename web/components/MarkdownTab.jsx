@@ -18,6 +18,9 @@ import { useReturn, getReturn, setReturn, useOffered, useSwapper } from '../retu
 import { sourcePlace, toSourcePlace } from '../sourceplace.js';
 import { SourceReturn } from './SourceReturn.jsx';
 import { useDocRail } from './DocRail.jsx';
+import { askPeek, closePeek, openPeek } from '../peek.js';
+import { wholeReading } from '../peekread.js';
+import { dropIds, fewBlocks, quietCopy } from '../peekpaper.js';
 import { editorApis, previewApis } from '../panes.js';
 import { renderMarkdownDocument, resolveRelative, toggleTaskAt } from '../mdrender.js';
 import { rectangleHandle, dragRectangle } from '../pdf/rectangle.js';
@@ -717,9 +720,9 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const press = useRef(null);
   const toolRef = useRef(tool);
   toolRef.current = tool;
-  const [linkPreview, setLinkPreview] = useState(null); // { html, left, top }
-  const hoverTimer = useRef(null);
-  const hideLinkPreview = () => { clearTimeout(hoverTimer.current); setLinkPreview(null); };
+  const peeks = useRef({});
+  const hideLinkPreview = () => closePeek(peeks.current);
+  useEffect(() => hideLinkPreview, []);
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return undefined;
@@ -799,26 +802,33 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     if (p && p.dragged) return;
     followLink(a, { newTab: true, background: !e.shiftKey });
   };
-  // Hovering a link to a heading or anchor of this file previews the destination.
+  // Hovering a link to a heading or anchor of this file previews the destination, and scrolling there the whole file (update42).
   const onLinkOver = (e) => {
     const a = e.target.closest && e.target.closest('a');
-    if (!a || e.altKey || e.buttons || (press.current && press.current.dragged && e.buttons)) return;
+    if (!a || e.altKey || e.buttons) return;
     const id = sameFileAnchor(a);
     if (id == null) return;
-    clearTimeout(hoverTimer.current);
-    hoverTimer.current = setTimeout(() => {
-      const el = anchorEl(id);
-      if (!el || !a.isConnected) return;
-      const parts = [];
-      let node = el;
-      let size = 0;
-      for (let k = 0; node && k < 6 && size < 700; k += 1) { const c = node.cloneNode(true); if (c.removeAttribute) c.removeAttribute('id'); parts.push(c.outerHTML); size += (node.textContent || '').length; node = node.nextElementSibling; }
-      const b = a.getBoundingClientRect();
-      const width = Math.min(460, window.innerWidth - 16);
-      setLinkPreview({ html: parts.join(''), left: Math.max(8, Math.min(b.left, window.innerWidth - width - 8)), top: b.bottom + 6 < window.innerHeight - 120 ? b.bottom + 6 : Math.max(8, b.top - 266), width, fontSize: BASE_FONT * textZoom * 0.9 });
-    }, 350);
+    askPeek({
+      key: a, owner: peeks.current, over: (x) => a.contains(x.target), delay: 350, open: (ask) => {
+        if (!anchorEl(id) || !a.isConnected) return;
+        const doc = quietCopy(docRef.current, NOT_CONTENT.replace(' .katex-mathml,', '').replace(', diagram-view', ''));
+        const target = doc.querySelector(`[id="${CSS.escape(id)}"]`);
+        dropIds(doc);
+        doc.removeAttribute('style');
+        const el = document.createElement('div');
+        el.className = 'md-anchor-preview';
+        el.setAttribute('aria-hidden', 'true');
+        el.style.width = `${Math.min(460, window.innerWidth - 16)}px`;
+        el.style.fontSize = `${BASE_FONT * textZoom * 0.9}px`;
+        const view = document.createElement('div');
+        el.append(view);
+        const whole = wholeReading(view, doc, target, { height: 238, until: fewBlocks(target) });
+        const peek = openPeek({ ask, el, view, rects: () => [a.getBoundingClientRect()], reading: () => whole });
+        whole.show();
+        peek.ready();
+      },
+    });
   };
-  const onLinkOut = (e) => { if (e.target.closest && e.target.closest('a')) hideLinkPreview(); };
 
   // Over the document, at its size on screen.
   const overlayPlace = () => {
@@ -832,10 +842,10 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   return (
     <div class={`md-preview tool-${tool}`} data-find-pane="preview">
       <div class="md-scroll" ref={scrollRef} tabIndex={0}
-        onScroll={() => { if (performance.now() > programmatic.current) { restore.current.user = true; onUserScroll?.(); } savePosition(); page.seen(); if (linkPreview) hideLinkPreview(); }}
+        onScroll={() => { if (performance.now() > programmatic.current) { restore.current.user = true; onUserScroll?.(); } savePosition(); page.seen(); hideLinkPreview(); }}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
         onPointerCancel={() => { start.current = null; setDrag(null); }} onClick={onClick} onAuxClick={onAuxClick} onCopy={copyMathSource}
-        onMouseOver={onLinkOver} onMouseOut={onLinkOut}>
+        onMouseOver={onLinkOver}>
         <div class="md-width" ref={widthRef} />
         <div class="md-frame" ref={frameRef}>
           <div class="md-page" ref={pageRef}>
@@ -862,7 +872,6 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
         </div>
       </div>
       <PageZoomBadge percent={page.percent} />
-      {linkPreview && <div class="md-anchor-preview md-doc" aria-hidden="true" style={{ left: `${linkPreview.left}px`, top: `${linkPreview.top}px`, width: `${linkPreview.width}px`, fontSize: `${linkPreview.fontSize}px` }} dangerouslySetInnerHTML={{ __html: linkPreview.html }} />}
       {topAt && !(saved && btnAt) && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmatic.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
       {saved && btnAt && <div class="return-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}
     </div>

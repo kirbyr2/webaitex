@@ -1582,9 +1582,9 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .pdf-page:not(.djvu-page) .pdf-link, .tool-normal .pdf-page:not(.djvu-page) .pdf-link { pointer-events: none; }
 .pdf-page:not(.djvu-page) .pdf-link.hover { background: var(--c-tool-normal-pdf-link-bg); outline: 1px solid var(--c-tool-normal-pdf-link-line); }
 .pdf-scroll.over-link, .pdf-scroll.over-link .pdf-page, .pdf-scroll.over-link .textLayer span { cursor: pointer !important; }
-.link-preview { position: fixed; z-index: 150; background: var(--c-link-preview-bg); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; pointer-events: none; }
+.link-preview { z-index: 9000; background: var(--c-link-preview-bg); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; }
 .link-preview img { display: block; }
-.link-preview-page { position: absolute; right: 8px; bottom: 6px; font-size: 11px; background: var(--c-link-preview-page-bg); color: var(--c-button-on-text); padding: 1px 6px; border-radius: 6px; }
+.peek-page-number { position: absolute; right: 8px; bottom: 6px; pointer-events: none; font-size: 11px; background: var(--c-link-preview-page-bg); color: var(--c-button-on-text); padding: 1px 6px; border-radius: 6px; }
 .pdf-return { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent-fill); color: var(--c-button-on-text); box-shadow: var(--shadow); cursor: pointer; font-size: 13px; transition: opacity .6s ease; }
 .pdf-return:hover { background: var(--c-btn-primary-bg); }
 .pdf-return.fading { opacity: 0; }
@@ -1613,14 +1613,13 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 
 /* ===== Source editor: gestures, hover bubbles, status bar ===== */
 .source-gesture-range { background: var(--c-source-gesture-range-bg); border-radius: 2px; }
-.cm-tooltip.cm-tooltip-hover { border: 0; background: transparent; }
-.hover-bubble { background: var(--c-hover-bubble-bg); color: var(--c-pdf-marker-text); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); padding: 8px; max-width: min(640px, 70vw); max-height: 70vh; overflow: auto; font-size: 13px; }
+.hover-bubble { z-index: 9000; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; background: var(--c-hover-bubble-bg); color: var(--c-pdf-marker-text); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); padding: 8px; max-width: min(658px, 80vw); max-height: 70vh; overflow: hidden; font-size: 13px; }
+.hover-bubble > div { min-height: 0; overflow: hidden; flex: 0 1 auto; }
+.hover-bubble > .ref-preview-head, .hover-bubble > .ref-preview-src { flex: none; }
 .hover-bubble.error, .hover-error { color: var(--red); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-width: 520px; }
 .hover-image { display: block; max-width: min(560px, 60vw); max-height: 60vh; object-fit: contain; }
 .hover-math { padding: 4px 8px; background: var(--c-hover-math-bg); }
 .hover-bubble canvas { display: block; }
-/* Previews never take clicks meant for the text below them; moving onto one closes it. */
-.hover-bubble, .cm-tooltip-hover:has(> .hover-bubble) { pointer-events: none; }
 .tex-editor-status { display: flex; align-items: center; gap: 10px; }
 .encoding-select { font-size: 11.5px; padding: 0 2px; border: 1px solid transparent; background: transparent; border-radius: 4px; color: inherit; cursor: pointer; }
 .encoding-select:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg); }
@@ -1832,11 +1831,10 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .event-table thead th:not(:first-child), .event-table td { width: 15%; }
 .event-table thead th { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .event-table th[scope=row] { overflow-wrap: anywhere; }
-.ref-preview { max-width: min(640px, 80vw); display: flex; flex-direction: column; gap: 4px; }
 .ref-preview-head { font-size: 11.5px; font-weight: 600; color: var(--muted); }
 .ref-preview-img { display: block; max-width: 100%; height: auto; background: var(--c-ref-preview-img-bg); }
 .ref-preview-src { font-size: 11px; }
-.ref-preview-code { margin: 0; max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; background: var(--bg-soft); padding: 6px 8px; border-radius: 6px; }
+.ref-preview-code { margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-soft); padding: 0 8px; }
 
 /* HTML reader. */
 .html-preview { position: relative; }
@@ -1923,14 +1921,16 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .md a.tex-ref:hover, [data-texref]:hover .tex-ref { text-decoration: underline; }
 [data-texref] { cursor: pointer; }
 .tex-ref-unknown { color: var(--muted); font-style: normal; }
-.file-ref-preview { position: fixed; z-index: 9000; max-width: 560px; max-height: 360px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow); font-size: 13px; }
+.file-ref-preview { z-index: 9000; box-sizing: border-box; display: flex; flex-direction: column; max-width: min(560px, 100vw - 16px); max-height: 360px; overflow: hidden; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow); font-size: 13px; }
 .file-ref-preview .frp-head { font: 600 11px/1.4 var(--mono); color: var(--muted); margin-bottom: 6px; }
+.file-ref-preview .frp-body { min-height: 0; overflow: hidden; }
+.file-ref-preview .frp-head, .file-ref-preview .frp-ref { flex: none; }
 .file-ref-preview .frp-ref { margin-top: 6px; font: 11px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .reply-passage > :first-child { margin-top: 0; }
 .reply-passage > :last-child { margin-bottom: 0; }
 .reply-passage mark, .reply-passage .marked { background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; border-radius: 2px; }
 .reply-passage mark.caret { background: none; color: var(--accent); }
-.file-ref-preview pre { margin: 0; font: 12px/1.45 var(--mono); white-space: pre-wrap; }
+.file-ref-preview pre { margin: 0; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .file-ref-preview img { display: block; max-width: 100%; }
 .chat-return { position: absolute; right: calc(14px + var(--area-rail-r, 0px)); bottom: 14px; z-index: 30; }
 
@@ -2399,8 +2399,7 @@ html.phone :is(.md-doc, .md) pre.diagram .code-corner .code-copy { width: 36px; 
 .upload-bar-row .upload-bar { flex: 1; }
 
 /* Markdown preview: the destination of a same-file anchor link under the pointer. */
-.md-anchor-preview { position: fixed; z-index: 150; max-height: 260px; overflow: hidden; background: var(--c-md-anchor-preview-bg); color: var(--c-reply-marker-text); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); padding: 10px 12px; pointer-events: none; }
-.md-anchor-preview > :first-child { margin-top: 0; }
+.md-anchor-preview { z-index: 9000; box-sizing: border-box; overflow: hidden; background: var(--c-md-anchor-preview-bg); color: var(--c-reply-marker-text); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); padding: 10px 12px; }
 /* Links in rendered previews never start a native link drag: a drag selects, quotes or draws. */
 .md-doc a { -webkit-user-drag: none; }
 .file-toolbar { border-bottom: 1px solid var(--border); }
@@ -2663,7 +2662,7 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
    other PDF readers; the hue rotation keeps colored links and plots close to
    their hues. Only the display changes; overlays drawn on top are not
    inverted (their own colors read on the dark page). */
-:root[data-scheme="dark"] .pdf-canvas canvas, :root[data-scheme="dark"] .djvu-canvas, :root[data-scheme="dark"] .pdf-thumb canvas, :root[data-scheme="dark"] .excerpt-inner canvas, :root[data-scheme="dark"] .link-preview img, :root[data-scheme="dark"] .ref-preview-img { filter: invert(1) hue-rotate(180deg); }
+:root[data-scheme="dark"] .pdf-canvas canvas, :root[data-scheme="dark"] .djvu-canvas, :root[data-scheme="dark"] .pdf-thumb canvas, :root[data-scheme="dark"] .excerpt-inner canvas, :root[data-scheme="dark"] .link-preview img, :root[data-scheme="dark"] .file-ref-preview .peek-region, :root[data-scheme="dark"] .peek-page canvas, :root[data-scheme="dark"] .ref-preview-img { filter: invert(1) hue-rotate(180deg); }
 :root[data-scheme="dark"] .excerpt-inner canvas, :root[data-scheme="dark"] .reply-hl { mix-blend-mode: screen; }
 
 /* A server update noticed by an open page (UpdateBar). */
@@ -3051,3 +3050,27 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .draft-strip-wrap.touch .draft-tab-close { align-self: stretch; width: 40px; align-items: center; justify-content: center; }
 .draft-strip-wrap.touch .draft-plus-zone { position: sticky; right: 0; padding: 0 10px 0 6px; background: var(--panel); }
 .draft-strip-wrap.touch .draft-plus { width: 44px; min-height: 40px; border-radius: 9px; }
+
+/* Hover previews as windows onto the document (update42, peek.js). */
+[data-peek] { cursor: default; user-select: none; -webkit-user-select: none; }
+.nav-rail-preview[data-peek] { cursor: pointer; }
+.peek-view { position: relative; overflow: hidden; overflow-anchor: none; }
+.file-ref-preview.wide, .hover-bubble.wide { max-width: min(800px, 100vw - 16px); }
+.file-ref-preview.wide .frp-body > pre, .hover-bubble.wide > div > pre { box-sizing: content-box; width: calc(var(--chars, 0) * 1ch); max-width: 100%; }
+.hover-bubble.wide > div > pre { max-width: calc(100% - 16px); }
+.peek-strip, .peek-whole { position: relative; }
+.peek-text pre { box-sizing: border-box; width: 100%; }
+.peek-mark { border-radius: 3px; }
+.peek-read .peek-mark { background-color: color-mix(in srgb, var(--accent) 13%, transparent); }
+.peek-box { position: absolute; border-radius: 3px; pointer-events: none; }
+.peek-read .peek-box { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.peek-page { position: relative; overflow: hidden; margin: 0 auto; background: var(--c-link-preview-bg); }
+.peek-page + .peek-page { border-top: 1px solid var(--border-strong); }
+.peek-page canvas { position: absolute; left: 0; display: block; }
+.peek-msg { padding-bottom: 10px; }
+.peek-msg.peek-mark { background: none; }
+.peek-read .peek-msg.peek-mark > .msg { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: -1px; }
+.peek-chat { padding: 2px; }
+.nav-rail-preview.reading { transform: none; box-sizing: border-box; z-index: 9000; font-size: 13px; }
+.nav-rail-preview.reading > .peek-view { margin-top: 4px; padding-top: 0; border-top: 1px solid var(--border); background: var(--bg); }
+.nav-rail-preview.reading .nav-rail-text { flex: none; }

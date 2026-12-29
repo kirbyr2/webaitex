@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
-import { useStore, setState } from '../store.js';
+import { getState, useStore, setState } from '../store.js';
 import { updateTab } from '../actions.js';
 import { editorApis, previewApis, viewerApis } from '../panes.js';
 import { offerReturn, stillOffered } from '../returnpos.js';
@@ -21,6 +21,9 @@ import { readNumbers } from '../outlinenumbers.js';
 import { loadDocument } from '../pdf/pdf.js';
 import { renderMarkdownDocument } from '../mdrender.js';
 import { Rail, RailButton } from './Rail.jsx';
+import { pdfReading, pageCorner } from '../pdf/peekpdf.js';
+import { linesPart, fileText, markdownPart } from '../peekpaper.js';
+import { wholeReading } from '../peekread.js';
 
 const TOP = 40; // a jump leaves this much above the entry
 const KINDS = ['section', 'theorem', 'formula'];
@@ -137,12 +140,12 @@ export function useDocRail(tab, { kind, find, text = null, url = null, paneRef }
     : (expanded ? t('Collapse the navigation: the headings of this document') : t('Expand the navigation: the headings of this document'));
   return {
     button: ready ? <RailButton which="doc" expanded={expanded} onToggle={toggle} control={control} title={title} /> : null,
-    rail: ready && expanded ? <DocRail key={tab.id} tab={tab} view={view} kind={kind} entries={entries} control={control} picked={picked} paneRef={paneRef} jumped={jumped} settled={paper.settled} /> : null,
+    rail: ready && expanded ? <DocRail key={tab.id} tab={tab} view={view} kind={kind} entries={entries} control={control} picked={picked} paneRef={paneRef} jumped={jumped} settled={paper.settled} url={url} text={text} /> : null,
     moved: () => { if (jumped.current && Date.now() - jumped.at > 1000) jumped.current = null; }, // (not by the jump itself, still loading its file)
   };
 }
 
-function DocRail({ tab, view, kind, entries, control, picked, paneRef, jumped, settled }) {
+function DocRail({ tab, view, kind, entries, control, picked, paneRef, jumped, settled, url, text }) {
   useStore((s) => s.texDisplayVersion || 0); // the paper's macros and numbers have arrived
   const right = useStore((s) => !sidebarRight(s));
   const paper = kind === 'paper';
@@ -237,6 +240,25 @@ function DocRail({ tab, view, kind, entries, control, picked, paneRef, jumped, s
     arrived();
   };
 
+  /** Scrolling an entry's preview: the PDF around it, or the source where it isn't in the PDF; the Markdown file. */
+  const reading = async (i, width) => {
+    let e = entries[i];
+    if (!paper) {
+      const { whole } = markdownPart(getState().repo.path, tab.path, text || '', { line: e.line });
+      const w = wholeReading(document.createElement('div'), whole.el, whole.target, { height: 0, marks: whole.marks });
+      return Object.assign(w, { width, start: ((s) => () => Math.max(0, s() - 6))(w.start) });
+    }
+    await settled();
+    e = now.current.entries.find((x) => x.line === e.line && x.file === e.file && x.kind === e.kind && x.row === e.row) || e;
+    if (e.pdf && url) {
+      const mark = e.pdf.w && e.pdf.h ? e.pdf : null;
+      return pdfReading(await loadDocument(url), { page: e.pdf.page, y: e.pdf.y, fit: width, mark, label: pageLabel() });
+    }
+    const part = linesPart(await fileText(getState().repo.path, e.file), e.line, 1, { mark: [e.line, e.kind === 'section' ? e.line : Math.max(e.line, e.end || e.line)] });
+    return Object.assign(await part.reading(), { width });
+  };
+  const pageLabel = () => { let say = null; return (n) => { const el = document.querySelector('.nav-rail-preview.reading'); if (!say && el) say = pageCorner(el); say?.(n); }; };
+
   const html = (i, display) => {
     const e = entries[i];
     if (!paper) return { name: e.html, rest: '' };
@@ -268,7 +290,7 @@ function DocRail({ tab, view, kind, entries, control, picked, paneRef, jumped, s
       line={(i) => { const h = html(i, false); return put('span', '', `<span class="nav-rail-name">${h.name}</span> ${h.rest}`); }}
       preview={(i) => { const h = html(i, true); return <>{h.name && put('span', 'nav-rail-title', h.name)}{h.rest && put('span', `nav-rail-text kind-${entries[i].kind}`, h.rest)}</>; }}
       isLoaded={(i) => !paper || view === 'pdf' || entries[i].file === file}
-      onGo={go} onDrag={(v) => { if (v) leave(); else if (left.current) { if (jumped.current) arrived(); else left.current = null; } }}
+      reading={reading} onGo={go} onDrag={(v) => { if (v) leave(); else if (left.current) { if (jumped.current) arrived(); else left.current = null; } }}
       tips={{ nav: t('Outline of this document'), previous: t('Previous entry'), next: t('Next entry') }} />
   );
 }

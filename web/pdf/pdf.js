@@ -179,7 +179,7 @@ export function diffWords(a, b) {
 }
 
 /** Render a page region to a canvas. rect in points, top-left origin. */
-async function regionCanvas(doc, pageNum, rect, scale) {
+export async function regionCanvas(doc, pageNum, rect, scale) {
   const page = await doc.getPage(pageNum);
   const viewport = page.getViewport({ scale });
   const canvas = document.createElement('canvas');

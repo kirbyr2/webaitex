@@ -417,7 +417,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
       {railReady && createPortal(<RailButton which="chat" expanded={railExpanded && !railLeaving} control={railControl} onToggle={railFind.toggle}
         title={railExpanded ? t('Collapse the navigation: your messages in this conversation') : t('Expand the navigation: your messages in this conversation')} />, railSlot)}
       {railReady && railExpanded && (
-        <ChatRail turns={rail} leaving={railLeaving} listRef={listRef} reading={reading} isLoaded={(i) => !!promptEl(i)} onGo={railGo} onDrag={railDragging} control={railControl} />
+        <ChatRail reader={paging.reading} turns={rail} leaving={railLeaving} listRef={listRef} reading={reading} isLoaded={(i) => !!promptEl(i)} onGo={railGo} onDrag={railDragging} control={railControl} />
       )}
       {showUp && (
         <button class={`chat-arrow up ${phase === 'fading' ? 'fading' : ''}`} data-chat-arrow="up" title={t('Back to where you were reading ({k})', { k: key })} aria-label={t('Back to where you were reading')}

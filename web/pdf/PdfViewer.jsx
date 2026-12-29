@@ -12,6 +12,8 @@ import { pdfjsLib, loadDocument, getTextContent, itemBox, lineAcrossColumn, page
 import { rectangleHandle, dragRectangle, framePages, settleFrame } from './rectangle.js';
 import { bindTextLayer, dropTextLayer, released, pageDivs, caretOver, selectedEnds, markBetween, selectFromPress } from './textlayer.js';
 import { readPage, bodySize, taken, pick, flowText, dividedWord } from './reading.js';
+import { pdfReading, passageAt, pageCorner } from './peekpdf.js';
+import { askPeek, closePeek, openPeek } from '../peek.js';
 import { followTrim, pageBox, dragEdge, withMargins, marginsRecord, shouldAutoAlign } from './trim.js';
 import { hintAt, clearHint } from '../hint.js';
 import { t } from '../i18n.js';
@@ -227,8 +229,6 @@ export function PdfViewer({
   const [drag, setDrag] = useState(null);
   const [textTick, setTextTick] = useState(0);
   const [links, setLinks] = useState({}); // page → internal and external link areas
-  const [linkPreview, setLinkPreview] = useState(null);
-  const previewToken = useRef(0);
   const anchorRef = useRef(null); // position to restore after reload / zoom
   const mouseRef = useRef(null);
   const pageRef = useRef(initialPage);
@@ -257,7 +257,7 @@ export function PdfViewer({
       setError(null);
       if (onLoadResult) onLoadResult(url, null);
       setLinks({});
-      setLinkPreview(null);
+      hideLinkPreview();
       setSizes(s);
       setDoc(d);
     }).catch((e) => {
@@ -1151,25 +1151,36 @@ export function PdfViewer({
     updateVisible();
   }
 
-  async function showLinkPreview(link, el) {
-    const token = ++previewToken.current;
-    const box = el.getBoundingClientRect();
+  /** Hovering a link to a place of this PDF: that part of its page, and scrolling there the whole PDF (update42). */
+  const peeks = useRef({});
+  async function showLinkPreview(link, a, ask) {
     try {
       const target = await resolveDest(link.dest);
-      if (!target || token !== previewToken.current) return;
+      if (!target || !ask.on) return;
       const size = sizes[target.page - 1];
       const bandH = Math.min(size.h, Math.max(150, size.h * 0.3));
       const y0 = Math.max(0, Math.min(size.h - bandH, target.y - 24));
       const rect = { x: 0, y: y0, w: size.w, h: bandH };
       const width = Math.min(680, window.innerWidth - 32);
       const src = await renderRegion(doc, target.page, rect, Math.min(4, (width / size.w) * (window.devicePixelRatio || 1)));
-      if (token !== previewToken.current) return; // the pointer left meanwhile
-      const height = (bandH / size.w) * width;
-      const below = box.bottom + 8 + height < window.innerHeight || box.top < window.innerHeight / 2;
-      setLinkPreview({ src, page: target.page, left: Math.max(8, Math.min(box.left, window.innerWidth - width - 8)), top: below ? Math.min(box.bottom + 8, window.innerHeight - height - 8) : Math.max(8, box.top - height - 8), width, height });
+      if (!ask.on) return; // the pointer left meanwhile
+      const el = document.createElement('div');
+      el.className = 'link-preview';
+      el.setAttribute('aria-hidden', 'true');
+      const view = document.createElement('div');
+      const img = Object.assign(new Image(width, (bandH / size.w) * width), { src, alt: '' });
+      view.append(img);
+      el.append(view);
+      const label = pageCorner(el);
+      label(target.page);
+      openPeek({
+        ask, el, view, gap: 8, rects: () => [a.getBoundingClientRect()],
+        reading: () => pdfReading(doc, { page: target.page, y: y0, scale: width / size.w, mark: passageAt(doc, target), label }),
+      }).ready();
     } catch { /* unresolvable destination: no preview */ }
   }
-  function hideLinkPreview() { previewToken.current += 1; setLinkPreview(null); }
+  const hideLinkPreview = () => closePeek(peeks.current);
+  useEffect(() => hideLinkPreview, []);
 
   // Links take no pointer events: the reader hit-tests them, so a press on a
   // link that turns into a drag acts on the PDF content below in every tool
@@ -1191,12 +1202,11 @@ export function PdfViewer({
     if (a === hoverLink.current) return;
     if (hoverLink.current) hoverLink.current.classList.remove('hover');
     hoverLink.current = a;
-    hideLinkPreview();
     scrollRef.current?.classList.toggle('over-link', !!a);
     if (!a) return;
     a.classList.add('hover');
     const l = linkOf(a);
-    if (l && !l.url && !l.file) showLinkPreview(l, a);
+    if (l && !l.url && !l.file) askPeek({ key: a, owner: peeks.current, over: (e) => linkAt(e.clientX, e.clientY) === a, open: (ask) => showLinkPreview(l, a, ask) });
   }
 
   /**
@@ -1795,10 +1805,6 @@ export function PdfViewer({
       {alignNotice && <div class="pdf-notice" role="status" data-notice="align">
         <span>{t('Two-sided layout detected: the sides are trimmed so the text lines up from page to page.')}</span>
         <button class="btn small" data-action="undo-align" onClick={undoAlign}>{t('Undo')}</button>
-      </div>}
-      {linkPreview && <div class="link-preview" style={{ left: `${linkPreview.left}px`, top: `${linkPreview.top}px`, width: `${linkPreview.width}px` }} aria-hidden="true">
-        <img src={linkPreview.src} alt="" style={{ width: `${linkPreview.width}px`, height: `${linkPreview.height}px` }} />
-        <span class="link-preview-page">{linkPreview.page}</span>
       </div>}
     </div>
   );

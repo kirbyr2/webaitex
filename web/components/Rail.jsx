@@ -12,11 +12,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { railLayout, turnAt, railMarks, isDense, labelledTurns, ranked, REST_MS, LINE_PX, MIN_GAP } from '../chatrail.js';
 import { RAIL_W, keepRoom, quietOthers, registerRail, roomBeside } from '../rails.js';
+import { closePeek, leaver, openPeek } from '../peek.js';
 import { IconOutline } from './icons.jsx';
 
 const ARROW = 18; // a step arrow
 const COLUMN_W = 220; // the list while pressing (update33)
 const PREVIEW_W = 300;
+const READ_W = 560; // the preview once it is scrolled
 const HOLD_MS = 400; // holding a step arrow: the first repeat
 const REPEAT_MS = 160;
 const IN_FIND = '.findbar, .doc-find, .chat-find';
@@ -73,16 +75,23 @@ export function RailButton({ which, expanded, onToggle, control, title, class: c
  * line(i), preview(i): what the list and the preview show; look(i): an
  * entry's { level, kind, rank } (rank: kept first when not all fit).
  * isLoaded(i); onGo(i, { flash, drag }) goes to entry i; onDrag(bool) while
- * the pointer holds the rail; head: what stands on its top, headH px high.
+ * the pointer holds the rail; reading(i, width) → a promise of what scrolling
+ * the preview shows (peek.js); head: what stands on its top, headH px high.
  */
-export function Rail({ which, id = which, n, placeOf, onFrame, position, line, preview, look, isLoaded, onGo, onDrag, leaving = false, control, head = null, headH = 0, tips }) {
+export function Rail({ which, id = which, n, placeOf, onFrame, position, line, preview, look, isLoaded, onGo, onDrag, reading = null, leaving = false, control, head = null, headH = 0, tips }) {
   const [place, setPlace] = useState(null);
   const [hover, setHover] = useState(null); // { i, y } the entry previewed and where
   const [column, setColumn] = useState(null); // pressing (update33): 'on', then 'leaving' while it fades
   const columnT = useRef(0);
   const drag = useRef(null);
   const hold = useRef(null);
-  const leaveT = useRef(0);
+  const leave = useRef(null); // the pointer on its way to the preview, or gone
+  if (!leave.current) leave.current = leaver(() => setHover(null));
+  const [read, setRead] = useState(false); // the preview is being scrolled: a window of its own (peek.js)
+  const ready = useRef(null); // { i, promise } what scrolling will show
+  const previewRef = useRef(null);
+  const trail = useRef([]); // where the pointer was in the last moments: heading for the preview, it keeps its entry
+  const restT = useRef(0);
   const trackRef = useRef(null);
   const wrapRef = useRef(null);
   const live = useRef({});
@@ -103,7 +112,8 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
     tick();
     return () => { cancelAnimationFrame(raf); keepRoom(id, null); };
   }, []);
-  const quiet = () => { if (!drag.current) { clearTimeout(leaveT.current); setHover(null); } };
+  const quiet = () => { if (!drag.current) { leave.current.stay(); closePeek(railKey); setHover(null); } };
+  const railKey = useRef({}).current;
   useEffect(() => registerRail(id, { rect: () => wrapRef.current && wrapRef.current.getBoundingClientRect(), quiet }), [id]);
 
   const dense = isDense(n, place ? place.height - headH - 2 * ARROW : 0);
@@ -113,29 +123,79 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
   const cur = pos ? pos.i : -1;
   const midOf = (i) => (layout[i] ? layout[i].top + Math.min(layout[i].h / 2, 10) : 0);
 
-  // ↑ ↓ step one entry while a preview shows, Enter jumps (Esc is left to whatever else uses it; Find's field keeps its keys).
+  // ↑ ↓ step one entry while a preview shows, Enter jumps, Esc closes it (Find's field keeps its keys).
   useEffect(() => {
     if (!hover) return undefined;
     const key = (e) => {
       if (e.target.closest && e.target.closest(IN_FIND)) return;
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault(); e.stopPropagation();
-        setHover((p) => { const i = Math.max(0, Math.min(n - 1, p.i + (e.key === 'ArrowUp' ? -1 : 1))); return { i, y: midOf(i) }; });
+        closePeek(railKey);
+        setHover((p) => { if (!p) return p; const i = Math.max(0, Math.min(n - 1, p.i + (e.key === 'ArrowUp' ? -1 : 1))); return { i, y: midOf(i) }; });
       } else if (e.key === 'Enter') {
         e.preventDefault(); e.stopPropagation();
+        closePeek(railKey);
         onGo(hover.i, { flash: true });
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopPropagation();
+        setHover(null);
       }
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
   }, [hover && hover.i, n, px]);
-  useEffect(() => () => { stopHold(); clearTimeout(leaveT.current); clearTimeout(columnT.current); if (drag.current) { clearTimeout(drag.current.rest); drag.current = null; onDrag?.(false); } }, []);
+  useEffect(() => () => { stopHold(); leave.current.stay(); clearTimeout(restT.current); closePeek(railKey); forget(); clearTimeout(columnT.current); if (drag.current) { clearTimeout(drag.current.rest); drag.current = null; onDrag?.(false); } }, []);
+
+  // The pointer between the rail and the preview: on its way as long as it comes nearer.
+  useEffect(() => {
+    if (!hover || read || column) return undefined;
+    const move = (e) => {
+      const b = previewRef.current && previewRef.current.getBoundingClientRect();
+      if (!b || drag.current || within(trackRef.current && trackRef.current.getBoundingClientRect(), e)) return;
+      if (within(b, e)) leave.current.stay(); else leave.current.at(e.clientX, e.clientY, b);
+    };
+    document.addEventListener('pointermove', move, true);
+    return () => document.removeEventListener('pointermove', move, true);
+  }, [!!hover, read, !!column]);
+
+  // Scrolling the preview (update42): what it names opens below it, prepared since the pointer came onto it.
+  const widthFor = () => Math.min(READ_W, roomBeside(id, place) - 22);
+  const forget = () => { const r = ready.current; ready.current = null; r?.promise.then((x) => x?.close?.()); };
+  const prepare = (i) => {
+    if (!reading || (ready.current && ready.current.i === i)) return;
+    forget();
+    ready.current = { i, promise: Promise.resolve().then(() => reading(i, widthFor())).catch(() => null) };
+  };
+  const scroll = (ev, p) => {
+    const from = previewRef.current;
+    if (!reading || !from || Math.abs(ev.deltaY) < Math.abs(ev.deltaX)) return;
+    prepare(p.i);
+    const { promise } = ready.current;
+    ready.current = null; // (the window closes it)
+    const box = from.getBoundingClientRect();
+    const el = document.createElement('div');
+    el.className = `${from.className} reading`;
+    el.dataset.railPreview = p.i;
+    el.style.width = `${box.width}px`;
+    el.append(...[...from.childNodes].map((c) => c.cloneNode(true)));
+    const side = place.toward === 'right' ? { left: box.left, right: box.left + roomBeside(id, place) } : { left: box.right - roomBeside(id, place), right: box.right };
+    const go = () => { closePeek(railKey); onGo(p.i, { flash: true }); };
+    el.addEventListener('click', go);
+    const peek = openPeek({
+      ask: { key: el, owner: railKey, over: (e) => !!trackRef.current && trackRef.current.contains(e.target) }, el, view: el, below: true, side: place.toward === 'right' ? 'right' : 'left',
+      spot: { left: box.left, top: box.top }, rects: () => [], room: () => ({ ...side, top: 0, bottom: window.innerHeight }),
+      reading: () => promise, onClose: () => { setRead(false); setHover((h) => (h && h.i === p.i ? null : h)); },
+    });
+    setRead(true);
+    leave.current.stay();
+    peek.wheel(ev);
+  };
 
   const yIn = (e) => {
     const r = trackRef.current.getBoundingClientRect();
     return Math.max(0, Math.min(px - 0.01, e.clientY - r.top));
   };
-  const show = (i, y) => { clearTimeout(leaveT.current); quietOthers(id); setHover((p) => (p && p.i === i && Math.abs(p.y - y) < 0.5 ? p : { i, y })); };
+  const show = (i, y) => { leave.current.stay(); quietOthers(id); if (hover && hover.i !== i) closePeek(railKey); setHover((p) => (p && p.i === i && Math.abs(p.y - y) < 0.5 ? p : { i, y })); };
   // Dragging: a loaded entry shows at once; one not loaded waits until the pointer rests on it.
   const scrub = (i) => {
     const d = drag.current;
@@ -178,8 +238,15 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
       if (!trackRef.current || !n) return;
       const y = yIn(e);
       const i = turnAt(y, layout);
-      show(i, y);
       const d = drag.current;
+      clearTimeout(restT.current);
+      // Slantwise towards the preview: across other entries it stays, unless the pointer rests there.
+      const now = performance.now();
+      trail.current = [...trail.current.filter((p) => now - p.t < 250), { t: now, x: e.clientX, y: e.clientY }];
+      const [from] = trail.current;
+      const towards = (e.clientX - from.x) * (place.toward === 'right' ? 1 : -1);
+      if (!d && hover && hover.i !== i && !column && towards >= 3 && towards >= Math.abs(e.clientY - from.y) * 0.6) { leave.current.stay(); restT.current = setTimeout(() => show(i, y), 200); return; }
+      show(i, y);
       if (!d) return;
       if (!d.moved && Math.abs(e.clientY - d.startY) > 3) d.moved = true;
       d.target = i;
@@ -189,7 +256,7 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
     onPointerCancel: (e) => end(e, true),
     onLostPointerCapture: (e) => end(e, false),
     // A moment to reach the preview (a click there jumps too).
-    onPointerLeave: () => { if (!drag.current) { clearTimeout(leaveT.current); leaveT.current = setTimeout(() => setHover(null), 250); } },
+    onPointerLeave: () => { clearTimeout(restT.current); if (!drag.current && !read) leave.current.away(); },
   };
   // A press on the button that opened the rail, dragged onto it, goes on as one begun there.
   if (control) {
@@ -268,10 +335,10 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
       {dense && arrow(1)}
       {/* While pressing, the list stands in for the single preview. */}
       {column && list()}
-      {p && !column && (
-        <button type="button" class={`nav-rail-preview toward-${place.toward}`} data-rail-preview={p.i}
+      {p && !column && !read && (
+        <button type="button" ref={previewRef} class={`nav-rail-preview toward-${place.toward}`} data-rail-preview={p.i}
           style={{ ...beside(Math.max(60, Math.min(PREVIEW_W, room))), top: `${Math.max(8, Math.min(window.innerHeight - 8, place.top + trackTop + p.y))}px` }}
-          onPointerEnter={() => clearTimeout(leaveT.current)} onPointerLeave={() => { if (!drag.current) setHover(null); }}
+          onPointerEnter={() => { leave.current.stay(); prepare(p.i); }} onPointerLeave={() => { if (!drag.current) leave.current.away(); }} onWheel={(ev) => scroll(ev, p)}
           onPointerDown={(ev) => ev.stopPropagation()} onClick={() => onGo(p.i, { flash: true })}>
           {preview(p.i)}
         </button>

@@ -500,7 +500,7 @@ export function openReplyLink(target) {
   return r ? goToReply(r, { kind: r.ranges.length && r.ranges.every(([a, b]) => a === b) ? 'point' : 'text' }) : Promise.resolve('gone');
 }
 
-/** The hover preview of a linked passage: a few sentences of the reply as it shows them, the passage marked; null when it can't be had. */
+/** The hover preview of a linked passage: a few sentences of the reply as it shows them, the passage marked, and the whole reply with it; null when it can't be had. */
 export async function replyPassage(target, opts = {}) {
   const r = parseReplyRef(target);
   const found = r && await findReply(r.base);
@@ -532,5 +532,6 @@ export async function replyPassage(target, opts = {}) {
   if (from > 0) el.append('… ');
   el.append(range.cloneContents());
   if (to < map.text.length) el.append(' …');
-  return { status: 'ok', el };
+  all.className = 'md reply-passage';
+  return { status: 'ok', el, whole: all };
 }

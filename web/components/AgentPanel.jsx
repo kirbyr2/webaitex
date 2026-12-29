@@ -18,6 +18,7 @@ import { clickTip, isMac } from '../prefs.js';
 import { copyMathSource } from '../math.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
 import { renderMarkdown } from '../markdown.js';
+import { chatReading } from './peekchat.jsx';
 import { ChatHistory } from './ChatHistory.jsx';
 import { DraftStrip } from './DraftStrip.jsx';
 import { useTouchOnly } from '../touch.js';
@@ -729,7 +730,7 @@ function SessionRow({ s, agent, selected, detail, editing, onOpen, onEdit, onRen
 }
 
 /** The model of a reply without its own record: the request's model, else the conversation's current one. */
-function replyModel(msgs, k, chat) {
+export function replyModel(msgs, k, chat) {
   for (let i = k - 1; i >= 0; i -= 1) {
     const m = msgs[i];
     if (m.role !== 'user') continue;
@@ -1081,6 +1082,7 @@ export function AgentPanel({ agent }) {
     rail: railTurns(chat.rail, chat.railTotal, msgs), total: Math.max(chat.total || 0, chat.railTotal || 0) + msgs.filter((m) => m.seq == null).length, sentCount: chat.sentCount || 0,
     onOlder: () => loadOlder(agent, sessionId), onNewer: () => loadNewer(agent, sessionId), onLatest: () => jumpToLatest(agent, sessionId),
     onTrim: () => trimChatTop(agent, sessionId),
+    reading: (turn, width) => chatReading(agent, sessionId, turn, { width, cwd: chat.cwd || repo.path }),
     search: (q) => api.get('/api/agents/session/search', { agent, id: sessionId, q }),
     // A match: its message, loaded around it first when it is outside the window.
     goTo: async (m) => {
