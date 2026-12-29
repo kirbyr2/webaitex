@@ -13,6 +13,7 @@ import { useStore, setState, getState } from '../store.js';
 import { t, uiLocale } from '../i18n.js';
 import { updateTab, openPath, openIndependentPreview, updateNote, getDraft, markMarkdownSeen } from '../actions.js';
 import { ReturnControl } from './ReturnControl.jsx';
+import { BackToTop } from './BackToTop.jsx';
 import { useReturn, getReturn, setReturn, useOffered, useSwapper } from '../returnpos.js';
 import { sourcePlace, toSourcePlace } from '../sourceplace.js';
 import { SourceReturn } from './SourceReturn.jsx';
@@ -354,7 +355,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
     applySaved();
     if (!backToTopOffered.has(tab.id) && !tab.guest) {
       backToTopOffered.add(tab.id);
-      if (scrollRef.current && scrollRef.current.scrollTop > 40) setTopAt(Date.now());
+      setTopAt(Date.now());
     }
     const imgs = docRef.current ? [...docRef.current.querySelectorAll('img')] : [];
     const again = () => applySaved();
@@ -862,7 +863,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       </div>
       <PageZoomBadge percent={page.percent} />
       {linkPreview && <div class="md-anchor-preview md-doc" aria-hidden="true" style={{ left: `${linkPreview.left}px`, top: `${linkPreview.top}px`, width: `${linkPreview.width}px`, fontSize: `${linkPreview.fontSize}px` }} dangerouslySetInnerHTML={{ __html: linkPreview.html }} />}
-      {topAt && !(saved && btnAt) && <div class="return-corner"><ReturnControl key={topAt} kind="top" onReturn={() => { restore.current.user = true; programmatic.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onExpire={() => setTopAt(null)} /></div>}
+      {topAt && !(saved && btnAt) && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmatic.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
       {saved && btnAt && <div class="return-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}
     </div>
   );

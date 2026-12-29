@@ -36,6 +36,7 @@ import { toggleElementSelection } from '../drafts.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered, handledRequests, doneRequest } from '../readpos.js';
 import { notInPreview } from '../linkplace.js';
 import { ReturnControl } from './ReturnControl.jsx';
+import { BackToTop } from './BackToTop.jsx';
 import { IconReturn } from './icons.jsx';
 import { NotePopup } from './NotePopup.jsx';
 import { useNoTouchPan } from '../touchpan.js';
@@ -498,7 +499,7 @@ export function HtmlPreview({ tab, text }) {
         // Back to top, once per tab, when the restored position lies away from the top.
         if (!backToTopOffered.has(tab.id) && !tab.guest) {
           backToTopOffered.add(tab.id);
-          setTimeout(() => { if (scrollRef.current && scrollRef.current.scrollTop > 40) setTopAt(Date.now()); }, 120);
+          setTopAt(Date.now());
         }
         for (const img of d.images) img.addEventListener('load', again);
         setTimeout(() => { restore.current.user = true; }, 4000);
@@ -688,7 +689,7 @@ export function HtmlPreview({ tab, text }) {
         </div>
       </div>
       <PageZoomBadge percent={page.percent} />
-      {topAt && returnTo == null && <div class="return-corner"><ReturnControl key={topAt} kind="top" onReturn={() => { restore.current.user = true; programmaticAt.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onExpire={() => setTopAt(null)} /></div>}
+      {topAt && returnTo == null && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmaticAt.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
       {returnTo != null && (
         <button class="pdf-return html-return" title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} aria-label={t('Return to the previous reading position')} onClick={swapReturn}>
           <IconReturn size={14} /> {t('Return')}

@@ -23,6 +23,7 @@ import { ReturnControl } from './ReturnControl.jsx';
 import { useReturn, getReturn, setReturn, useSwapper, useOffered } from '../returnpos.js';
 import { sourcePlace, toSourcePlace } from '../sourceplace.js';
 import { SourceReturn } from './SourceReturn.jsx';
+import { BackToTop } from './BackToTop.jsx';
 import { useDocRail } from './DocRail.jsx';
 import { backToTopOffered, explicitNavigation } from '../readpos.js';
 import { returnToChat } from '../filerefs.js';
@@ -284,7 +285,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
     <div class="pdf-pane" ref={paneRef}>
       <div class="pdf-reading-area">
       <PdfNavigation url={url} page={pageInfo.page} shown={navShown} onClose={() => closePageOutline(tab.id)} onGo={(page) => updateTab(tab.id, { scrollRequest: { page, y: 0, top: true, at: Date.now() } })} />
-      {topAt && !(saved && btnAt) && <div class="pdf-corner pdf-corner-bottom"><ReturnControl key={topAt} kind="top" onReturn={toTop} onExpire={() => setTopAt(null)} /></div>}
+      {topAt && !(saved && btnAt) && <div class="pdf-corner pdf-corner-bottom"><BackToTop key={topAt} scroller={() => paneRef.current?.querySelector('.pdf-scroll')} ready={() => !!paneRef.current?.querySelector('.pdf-page')} onTop={toTop} onDone={() => setTopAt(null)} /></div>}
       {saved && btnAt && <div class="pdf-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}
       <PdfViewer
         url={damaged.viewUrl}
