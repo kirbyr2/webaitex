@@ -106,7 +106,7 @@ for (const file of ['doc.md', 'page.html']) {
     k = await pinchTo(page, x, y, w, 0.1); assert.ok(near(k, 0.5, 0.01), String(k));
     assert.equal(JSON.stringify(await get(page, 'lines()')), lines);
     const p = await get(page, 'page()'); const v = await get(page, `el('.md-scroll')`);
-    const off = file.endsWith('.html') ? 15 : 0;
+    const off = file.endsWith('.html') ? 8 : 0; // (its margins: 44 px for the Note numbers, 28 on the right)
     assert.ok(near((p.left + p.right) / 2 - off, (v.left + v.right) / 2, 12), 'centered');
     // The text size: the lines break elsewhere, the page keeps its width.
     k = await pinchTo(page, ...middle(v), w, 1.5);

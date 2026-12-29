@@ -40,7 +40,7 @@ import { DocFind } from './DocFind.jsx';
 import { lastZone } from '../focuszone.js';
 import { toggleElementSelection } from '../drafts.js';
 import { NoteMarks, sourceNotesOf } from './NoteMarks.jsx';
-import { markerStacks } from '../notemarks.js';
+import { markerOffsets } from '../notemarks.js';
 import { isMac, keyLabel, keyBinding } from '../prefs.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered, handledRequests, doneRequest } from '../readpos.js';
 import { agentName } from '../agentnames.js';
@@ -823,10 +823,11 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
   const overlayPlace = () => {
     const d = docRef.current; const p = pageRef.current;
     if (!d || !p) return {};
-    return { left: `${(d.offsetLeft + p.clientLeft) * page.k}px`, top: `${(d.offsetTop + p.clientTop) * page.k}px`, width: `${d.offsetWidth * page.k}px` };
+    const left = (d.offsetLeft + p.clientLeft) * page.k;
+    return { left: `${left}px`, '--gap': `${(frameRef.current ? frameRef.current.offsetLeft : 0) + left}px`, top: `${(d.offsetTop + p.clientTop) * page.k}px`, width: `${d.offsetWidth * page.k}px` };
   };
   const shown = active && geom;
-  const stacks = markerStacks([...(shown ? [{ id: active.id, y: geom.y * zoom }] : []), ...others.map((o) => ({ id: o.note.id, y: o.box.y * zoom }))]);
+  const offsets = markerOffsets([...(shown ? [{ id: active.id, y: geom.y * zoom }] : []), ...others.map((o) => ({ id: o.note.id, y: o.box.y * zoom }))]);
   return (
     <div class={`md-preview tool-${tool}`} data-find-pane="preview">
       <div class="md-scroll" ref={scrollRef} tabIndex={0}
@@ -844,8 +845,8 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
             {shown && geom.lines && <div class="md-note-lines" style={{ top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num) }} />}
             {shown && active.preview?.rect && <div class="md-note-rect" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, width: `${geom.w * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num), background: `${noteColor(active.num)}22` }} />}
             {shown && active.preview?.caret && <div class="md-note-caret" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, background: noteColor(active.num) }} />}
-            <NoteMarks items={others} zoom={zoom} stacks={stacks} />
-            {shown && <button class="md-marker" data-note-id={active.id} style={{ top: `${geom.y * zoom}px`, background: noteColor(active.num), '--stack': stacks.get(active.id) || 0 }}
+            <NoteMarks items={others} zoom={zoom} offsets={offsets} />
+            {shown && <button class="md-marker" data-note-id={active.id} style={{ top: `${geom.y * zoom}px`, background: noteColor(active.num), ...offsets(active.id) }}
               onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) e.stopPropagation(); }}
               onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { toggleElementSelection(active.id, { enter: true }); return; } setState({ popupNoteId: active.id }); }}>{active.num}</button>}
             {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}

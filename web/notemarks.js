@@ -18,3 +18,16 @@ export function markerStacks(list, gap = 22) {
   }
   return out;
 }
+
+/**
+ * Where to move the numbers so that none covers another: id → the variables
+ * of its style. --stack: one after another to the left; --spread: beside a
+ * navigation rail, where there is no room for that, below each other.
+ */
+export function markerOffsets(list, gap = 22) {
+  const stacks = markerStacks(list, gap);
+  const spread = new Map();
+  let end = -Infinity;
+  for (const m of [...list].sort((a, b) => a.y - b.y)) { const y = Math.max(m.y, end); spread.set(m.id, y - m.y); end = y + gap + 1; }
+  return (id) => ({ '--stack': stacks.get(id) || 0, '--spread': `${spread.get(id) || 0}px` });
+}

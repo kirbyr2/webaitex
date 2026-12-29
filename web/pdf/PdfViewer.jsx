@@ -1762,7 +1762,7 @@ export function PdfViewer({
                   const b = rectView(p, b0);
                   const stale = n.pdfVersion !== version;
                   return (
-                    <button key={`m${n.id}`} data-note-id={n.id} class={`pdf-marker${stale ? ' stale' : ''}${pickedIds.includes(n.id) ? ' picked' : ''}`} title={stale ? 'The PDF has changed since this note was made' : ''} style={{ top: `${b.y * scale}px`, left: `-${GUTTER - 6}px`, background: noteColor(n.num) }}
+                    <button key={`m${n.id}`} data-note-id={n.id} class={`pdf-marker${stale ? ' stale' : ''}${pickedIds.includes(n.id) ? ' picked' : ''}`} title={stale ? 'The PDF has changed since this note was made' : ''} style={{ top: `${b.y * scale}px`, '--gap': `${pageLeft(p)}px`, background: noteColor(n.num) }}
                       onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) e.stopPropagation(); }}
                       onClick={(e) => { if (notesDraggable && (isMac ? e.metaKey : e.ctrlKey)) { e.preventDefault(); toggleElementSelection(n.id, { enter: true }); return; } if (onNoteClick) onNoteClick(n.id); }}>{n.num}</button>
                   );

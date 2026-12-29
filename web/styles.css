@@ -777,7 +777,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .pdf-note-anchor.part { border-radius: 0; mix-blend-mode: normal; }
 .pdf-note-frame { position: absolute; border: 2px dashed; border-radius: 3px; pointer-events: none; }
 .pdf-note-anchor.caret { width: 3px; border-radius: 1px; mix-blend-mode: normal; }
-.pdf-marker { position: absolute; width: 26px; height: 24px; border-radius: 6px; border: 1px solid var(--c-pdf-marker-line); font-weight: 700; font-size: 13px; color: var(--c-pdf-marker-text); cursor: pointer; pointer-events: auto; display: grid; place-items: center; padding: 0; box-shadow: 0 1px 2px var(--c-pdf-marker-shadow); }
+.pdf-marker { position: absolute; padding: 0; width: 26px; height: 24px; border-radius: 6px; border: 1px solid var(--c-pdf-marker-line); font-weight: 700; font-size: 13px; color: var(--c-pdf-marker-text); cursor: pointer; pointer-events: auto; display: grid; place-items: center; padding: 0; box-shadow: 0 1px 2px var(--c-pdf-marker-shadow); }
 .pdf-marker.stale { opacity: .55; }
 .pdf-rubber { position: absolute; border: 1.5px dashed var(--accent); background: var(--c-pdf-rubber-bg); }
 .note-popup { position: absolute; pointer-events: auto; z-index: 20; } /* above Note marks, page breaks and edges in every viewer */
@@ -1303,7 +1303,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .md-overlay { position: absolute; left: 45px; right: 37px; pointer-events: none; }
 .md-overlay > *, .note-mark-other > * { position: absolute; }
 .md-overlay .md-marker, .md-overlay .note-popup { pointer-events: auto; }
-.md-marker { left: -34px; width: 22px; height: 22px; border-radius: 50%; border: 0; color: var(--c-button-on-text); font-size: 12px; font-weight: 700; cursor: pointer; }
+.md-marker { padding: 0; height: 22px; border-radius: 11px; border: 0; color: var(--c-button-on-text); font-size: 12px; font-weight: 700; cursor: pointer; }
 .md-note-rect { border: 2px solid; border-radius: 3px; }
 .md-note-lines { left: -10px; right: -10px; border-left: 3px solid; background: var(--c-md-note-lines-bg); }
 .md-note-caret { width: 2px; }
@@ -1569,11 +1569,11 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 /* ===== PDF: internal links, link preview, return control ===== */
 .pdf-pane { position: relative; }
 .pdf-reading-area > .pdf-viewer { flex: 1; min-height: 0; }
-.pdf-corner { position: absolute; top: 8px; right: 18px; z-index: 30; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+.pdf-corner { position: absolute; top: 8px; right: calc(18px + var(--rail-r, 0px)); z-index: 30; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
 .pdf-corner > * { pointer-events: auto; }
 .pdf-corner.pdf-corner-bottom { top: auto; bottom: 18px; }
 /* Return after an internal-link jump (Markdown, guest PDF): bottom-right. */
-.return-corner { position: absolute !important; right: 20px; bottom: 18px; z-index: 30; flex: none !important; }
+.return-corner { position: absolute !important; right: calc(20px + var(--rail-r, 0px)); bottom: 18px; z-index: 30; flex: none !important; }
 .guest-denied { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 200; padding: 10px 16px; border-radius: 8px; background: var(--c-guest-denied-bg); color: var(--c-button-on-text); box-shadow: var(--shadow); font-size: 14px; }
 .pdf-link { position: absolute; display: block; pointer-events: none; border-radius: 2px; }
 .tool-normal .pdf-link { pointer-events: auto; cursor: pointer; }
@@ -1840,11 +1840,11 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 
 /* HTML reader. */
 .html-preview { position: relative; }
-.html-page, .html-width { position: relative; margin-left: 30px; width: calc(100% - 30px); }
+.html-page, .html-width { position: relative; margin-left: 44px; width: calc(100% - 72px); }
 .html-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: var(--c-html-frame-bg); display: block; }
 .html-capture { position: absolute; inset: 0; z-index: 3; cursor: crosshair; touch-action: none; }
 .md-overlay.html-overlay { left: 0; right: 0; top: 0; height: 0; z-index: 4; }
-.html-overlay .md-marker { left: -27px; }
+.html-overlay { --gap: 44px; }
 .html-return { position: absolute; right: 18px; bottom: 16px; z-index: 6; }
 
 /* DjVu reader. */
@@ -1932,7 +1932,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .reply-passage mark.caret { background: none; color: var(--accent); }
 .file-ref-preview pre { margin: 0; font: 12px/1.45 var(--mono); white-space: pre-wrap; }
 .file-ref-preview img { display: block; max-width: 100%; }
-.chat-return { position: absolute; right: 14px; bottom: 14px; z-index: 30; }
+.chat-return { position: absolute; right: calc(14px + var(--area-rail-r, 0px)); bottom: 14px; z-index: 30; }
 
 /* ---------------------------------------------------------------------------
    Drafts, conversation history and repository browser. */
@@ -3023,8 +3023,13 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 /* A navigation rail beside a document (rails.js sets --rail-l or --rail-r where one stands): the page
    stays as it is; Note numbers stand between the rail and the text (--gap: from the edge to the page
    or its text), narrower if need be; a source's lines begin after the rail or end before it. */
+.pdf-marker, .md-marker { --room: calc(var(--gap, 44px) - var(--rail-l, 0px) - 2px); font-size: clamp(9px, calc(var(--room) * .62), 13px); }
+.pdf-marker { left: calc(-1 * min(38px, var(--room))); width: clamp(14px, calc(var(--room) - 2px), 26px); }
+.md-marker { left: calc(-1 * min(34px, var(--room))); width: clamp(14px, calc(var(--room) - 2px), 22px); }
+[data-rail-l] .md-marker { translate: 0 var(--spread, 0px); }
 .code-editor[data-rail-l] { padding-left: var(--rail-l); background: var(--bg-soft); }
 .code-editor[data-rail-r] .cm-content { padding-right: var(--rail-r); }
+.doc-panes:has(> .chat-return) :is(.pdf-corner-bottom, .return-corner) { bottom: 56px; }
 .toolbar.level-6 { flex-wrap: wrap; padding: 6px 8px; }
 .toolbar.level-6 > * { order: 1; }
 .toolbar.level-6 > .seg { order: 0; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 32px); }

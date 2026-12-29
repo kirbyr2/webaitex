@@ -13,8 +13,8 @@ export function openNoteFromMark(e, id) {
   setState({ activeNoteId: id, popupNoteId: id });
 }
 
-/** items: [{ note, box }] (box in content px), zoom, stacks: Map(id → offset index). */
-export function NoteMarks({ items, zoom, stacks }) {
+/** items: [{ note, box }] (box in content px), zoom, offsets: markerOffsets(). */
+export function NoteMarks({ items, zoom, offsets }) {
   return (
     <>
       {items.map(({ note, box }) => {
@@ -24,7 +24,7 @@ export function NoteMarks({ items, zoom, stacks }) {
             {box.lines && <div class="md-note-lines dim" style={{ top: `${box.y * zoom}px`, height: `${box.h * zoom}px`, borderColor: c }} />}
             {note.preview?.rect && <div class="md-note-rect dim" style={{ left: `${box.x * zoom}px`, top: `${box.y * zoom}px`, width: `${box.w * zoom}px`, height: `${box.h * zoom}px`, borderColor: c, background: `${c}14` }} />}
             {note.preview?.caret && <div class="md-note-caret dim" style={{ left: `${box.x * zoom}px`, top: `${box.y * zoom}px`, height: `${box.h * zoom}px`, background: c }} />}
-            <button class="md-marker" data-note-id={note.id} style={{ top: `${box.y * zoom}px`, background: c, '--stack': stacks.get(note.id) || 0 }}
+            <button class="md-marker" data-note-id={note.id} style={{ top: `${box.y * zoom}px`, background: c, ...offsets(note.id) }}
               onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) e.stopPropagation(); }}
               onClick={(e) => openNoteFromMark(e, note.id)}>{note.num}</button>
           </div>

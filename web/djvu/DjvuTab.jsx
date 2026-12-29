@@ -448,7 +448,7 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
                   if (!b0) return null;
                   const b = rectToDisplay(rot, sz, b0);
                   return (
-                    <button key={`m${n.id}`} data-note-id={n.id} class={`pdf-marker${pickedIds.includes(n.id) ? ' picked' : ''}`} style={{ top: `${b.y * scale}px`, left: `-${GUTTER - 6}px`, background: noteColor(n.num) }}
+                    <button key={`m${n.id}`} data-note-id={n.id} class={`pdf-marker${pickedIds.includes(n.id) ? ' picked' : ''}`} style={{ top: `${b.y * scale}px`, '--gap': `${Math.max(GUTTER, ((scrollRef.current ? scrollRef.current.clientWidth : 0) - (rot % 180 ? sz.h : sz.w) * scale) / 2)}px`, background: noteColor(n.num) }}
                       onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) e.stopPropagation(); }}
                       onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { e.preventDefault(); toggleElementSelection(n.id, { enter: true }); return; } setState({ popupNoteId: n.id, activeNoteId: n.id }); }}>{n.num}</button>
                   );
