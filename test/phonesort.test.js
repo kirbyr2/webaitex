@@ -71,6 +71,7 @@ test('in a repository: newest first below the folders, with the time beside the 
   await page.waitFor('!!document.querySelector(".m-workbench")', 20000);
   await pane(page, 'files');
   await until(page, FILESROOT, '/old /sub aa.md zz.md mm.md');
+  await sort(page, FILESROOT, 'mtime', 'desc'); // (remembered on the device, which the next test uses too)
   assert.deepEqual(page.errors, []);
 });
 

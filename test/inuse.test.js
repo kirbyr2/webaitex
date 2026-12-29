@@ -39,7 +39,7 @@ const shownId = (page) => page.eval(`document.querySelector('${P}').dataset.sess
 const messages = (page) => page.eval(`document.querySelector('${P} .messages').innerText`);
 /** Press Branch conversation; the id of the conversation that opens. */
 async function branch(page, from, w = wb) {
-  await page.click(`${N} [data-action=branch-in-use]`);
+  await page.click(`${N} [data-action=branch-in-use]:not(:disabled)`);
   return w.until(async () => { const id = await shownId(page); return id && id !== from ? id : null; }, 20000);
 }
 /** A Note on the document and an image in the draft. */
@@ -92,12 +92,12 @@ test('the notice: reason, Details, still there after 10 s and after a reload; No
   await wb.put('/api/settings', { uiLanguage: 'en' });
   await page.waitFor(`document.querySelector('${N}')?.textContent.includes('This conversation is in use')`);
   // Still in use: Retry keeps the notice and the message.
-  await page.click(`${N} [data-action=retry-in-use]`);
+  await page.click(`${N} [data-action=retry-in-use]:not(:disabled)`);
   await page.waitFor(`document.querySelector('${N} [data-action=retry-in-use]')?.textContent === 'Retry' && document.querySelector('${P} textarea.general-input').value === 'Second message'`);
   assert.equal(turns(wb).length, before);
   // Free again: sent once, whole, and the notice goes.
   inUse(wb, []);
-  await page.click(`${N} [data-action=retry-in-use]`);
+  await page.click(`${N} [data-action=retry-in-use]:not(:disabled)`);
   await page.waitFor(`document.querySelector('${P} .messages').textContent.includes('Second message') && !document.querySelector('${N}')`);
   await page.waitFor(`!document.querySelector('${P} .running-line') && document.querySelector('${P} textarea.general-input').value === ''`);
   await sleep(500);
@@ -128,7 +128,7 @@ test('a queued message: Not sent, the same notice; Retry sends it once; closed, 
   await page.goto(wb.url('a.md'));
   await page.waitFor(`!!document.querySelector('${N}')`);
   inUse(wb, []);
-  await page.click(`${N} [data-action=retry-in-use]`);
+  await page.click(`${N} [data-action=retry-in-use]:not(:disabled)`);
   await page.waitFor(`!document.querySelector('${N}') && !document.querySelector('${P} .queued-msg') && document.querySelector('${P} .messages').textContent.includes('Codex reply to: Queued message')`, 20000);
   assert.deepEqual(turns(wb).slice(before).filter((x) => x.text === 'Queued message').length, 1);
   assert.deepEqual(page.errors, []);
@@ -192,7 +192,7 @@ test('two waiting messages go to the branch in their order; a branch that fails 
   inUse(wb, [id]);
   await page.waitFor(`!!document.querySelector('${P} .queued-msg.failed') && !!document.querySelector('${N} [data-action=branch-in-use]')`, 30000);
   fs.writeFileSync(path.join(wb.tmp, 'codex', 'no-fork'), 'the disk is full');
-  await page.click(`${N} [data-action=branch-in-use]`);
+  await page.click(`${N} [data-action=branch-in-use]:not(:disabled)`);
   await page.waitFor(`document.querySelector('${N} .in-use-failed')?.textContent === 'The branch could not be made: the disk is full'`);
   await shot(page, 'in-use-failed');
   assert.deepEqual([await shownId(page), await page.eval(`document.querySelectorAll('${P} .queued-msg').length`)], [id, 2]);
@@ -228,6 +228,7 @@ test('a waiting draft and a queue: Retry and Branch keep the order they were sen
   await say(page, 'Refused first');
   await page.waitFor(`!!document.querySelector('${N}')`);
   // Another draft, whose image is still on its way when it is sent: it joins the queue.
+  await page.waitFor(`!document.querySelector('${P} .draft-strip-wrap.multi')`); // (the sent draft's tab has gone)
   await page.click(`${P} .draft-plus`);
   await page.waitFor(`document.querySelector('${P} textarea.general-input').value === ''`);
   await page.network({ up: 60000 });
@@ -237,7 +238,7 @@ test('a waiting draft and a queue: Retry and Branch keep the order they were sen
   await page.network({});
   await page.waitFor(`!!document.querySelector('${P} .queued-msg.failed')`, 20000);
   let n = turns(wb).length;
-  await page.click(`${N} [data-action=retry-in-use]`);
+  await page.click(`${N} [data-action=retry-in-use]:not(:disabled)`);
   await page.waitFor(`document.querySelectorAll('${P} .queued-msg').length === 2 && !!document.querySelector('${P} .queued-msg.failed')`);
   assert.equal(turns(wb).length, n);
   const to = await branch(page, id);
@@ -325,7 +326,7 @@ test('Linux, Codex in a terminal holds it: Release session… ends that process,
     assert.equal(await ended, 'SIGTERM');
     await page.waitFor(`!document.querySelector('.release-dialog') && !!document.querySelector('${N}') && !document.querySelector('${N} [data-action=release-session]')`);
     inUse(wb, []);
-    await page.click(`${N} [data-action=retry-in-use]`);
+    await page.click(`${N} [data-action=retry-in-use]:not(:disabled)`);
     await page.waitFor(`!document.querySelector('${N}') && document.querySelector('${P} .messages').textContent.includes('Codex reply to: After the terminal')`);
   } finally { cli.kill('SIGKILL'); }
   assert.deepEqual(page.errors, []);

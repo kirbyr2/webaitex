@@ -134,6 +134,7 @@ test('an earlier message rewritten with another image shows the new one, also af
     await uploaded(page, 1);
     await press(page, agent);
     await page.waitFor(`!!document.querySelector('${sent(agent)}') && !document.querySelector('.agent-panel .general .attach-chip')`);
+    await wb.until(async () => { const l = await colours(page, agent); return l.length > 0 && near(l[l.length - 1], BLUE); }, 15000, `${agent}: the new image`);
     await wb.idle(page);
     await sleep(1200);
     assert.deepEqual((await colours(page, agent)).map((c) => near(c, BLUE)), [true], `${agent}: rewritten`);
@@ -173,4 +174,35 @@ test('a history that keeps the image in another size: this page goes on showing 
   assert.ok(near((await colours(other, 'claude'))[0], GREEN));
   assert.equal((await got(other)).length, 1);
   assert.deepEqual([...page.errors, ...other.errors], []);
+});
+
+test('the server’s answer to a rewritten or retried message comes after the reply: the message is there once, and nothing goes on running', { skip, timeout: 120000 }, async () => {
+  for (const agent of ['claude', 'codex']) {
+    // (The answer to rewind-send reaches the page when window.__go is set.)
+    const page = await open({ init: `${WATCH}
+(() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if (/rewind-send/.test(String(u))) { window.__held = true; while (!window.__go) await new Promise((f) => setTimeout(f, 50)); window.__go = false; window.__held = false; } return r; }; })();` });
+    await show(page, agent);
+    const P = panel(agent);
+    const users = () => page.eval(`[...document.querySelectorAll('${P} .messages .msg.user')].map((m) => m.textContent.replace(/\\s+/g, ' ').trim().slice(0, 14))`);
+    const state = async (want, what) => { await sleep(1500); assert.deepEqual((await users()).map((t, i) => t.startsWith(want[i])), want.map(() => true), `${agent}: ${what}: ${await users()}`); assert.equal(await page.eval(`!!document.querySelector('${P} .running-line')`), false, `${agent}: ${what}: at rest`); };
+    const late = async () => { await page.waitFor('window.__held === true'); await sleep(3500); await page.eval('window.__go = true'); };
+    if (agent === 'claude') wb.script(...['One', 'Two', 'Three'].map((x) => ({ blocks: [{ type: 'text', text: `${x}: a reply.` }] })));
+    const replies = async (n, what) => assert.equal(await page.eval(`document.querySelectorAll('${P} [data-action=retry]').length`), n, `${agent}: ${what}: its reply`);
+    await say(page, agent, 'Ask this'); await press(page, agent); await wb.idle(page);
+    await sleep(1200);
+    await page.eval(`document.querySelector('${P} .msg.user [data-action=edit-message]').click()`);
+    await page.waitFor(`document.querySelector('${P} textarea.general-input').value === 'Ask this'`);
+    await press(page, agent);
+    await late();
+    await state(['Ask this'], 'rewritten');
+    await replies(1, 'rewritten');
+    await page.eval(`[...document.querySelectorAll('${P} [data-action=retry]')].pop().click()`);
+    await page.click('[data-action=regenerate]');
+    await late();
+    await state(['Ask this'], 'retried');
+    await replies(1, 'retried');
+    if (agent === 'claude') assert.match(await page.eval(`document.querySelector('${P} .messages').textContent`), /Three: a reply/);
+    assert.deepEqual(page.errors, []);
+    await wb.reset();
+  }
 });

@@ -1291,7 +1291,7 @@ export function PdfViewer({
    */
   function edgeAt(clientX, clientY, touch = false) {
     if (!model || !scrollRef.current) return null;
-    const narrow = !touch && tool !== 'normal';
+    const narrow = tool !== 'normal'; // (a finger too: a box begins at the text beside a trimmed edge)
     for (const el of scrollRef.current.querySelectorAll('.pdf-page.trimmed')) {
       const side = edgeHit(el.getBoundingClientRect(), clientX, clientY, { touch, narrow, gap: PAGE_GAP, sides: rot === 0 });
       if (side === undefined) continue;

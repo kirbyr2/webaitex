@@ -4863,7 +4863,7 @@ test('a narrowing document toolbar puts Find, then the Note selection tools, Zoo
     narrowing.push({ w, ...(await shown()) });
   }
   const last = narrowing.at(-1);
-  assert.equal(last.level, 5, JSON.stringify(last));
+  assert.equal(last.level, 6, JSON.stringify(last)); // (at the narrowest it takes two rows, update41)
   assert.deepEqual(order(narrowing, false), ['find', 'tools', 'zoom', 'changes', 'pager+undo']);
   // In ⋯ at level 5: Undo/Redo, the pager, the selection tools on one row, Find, Zoom.
   await page.click('[data-pdf-toolbar] .menu-toggle');

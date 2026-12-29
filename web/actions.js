@@ -3241,6 +3241,23 @@ function truncateChat(key, fromId) {
   });
 }
 
+const turnOf = (m) => m.turnId || m.id;
+/**
+ * The rewound conversation with its new message, once: a quick reply may have
+ * brought the history that holds it before the server's answer came. before:
+ * the turns shown when it was sent; started: the live connection has told of
+ * its turn, and tells when it ends.
+ */
+function showRewritten(key, before, fromId, msg, started) {
+  updateIn('chats', key, (c) => {
+    const messages = (c && c.messages) || [];
+    const i = messages.findIndex((m) => m.id === fromId || m.turnId === fromId);
+    const last = messages.filter((m) => m.role === 'user' && !m.steered).at(-1);
+    const there = i < 0 && !!last && last.seq != null && !before.has(turnOf(last));
+    return { ...(c || {}), messages: there ? messages : [...(i < 0 ? messages : messages.slice(0, i)), msg], running: started ? !!(c && c.running) : true };
+  });
+}
+
 /**
  * Send a bound draft: rewind the conversation before the target message
  * (interrupting a running reply), then submit the revision there. A refusal
@@ -3261,6 +3278,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
   const clientTaskId = newId('task');
   const here = chatsHere();
   const pos = takeOutDraft(did);
+  const before = new Set((((s.chats[key] || {}).messages) || []).map(turnOf));
   taskChats.set(clientTaskId, { key, agent });
   updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: true })); // (what is sent meanwhile waits behind it)
   let res;
@@ -3293,8 +3311,8 @@ async function sendRewrite({ agent, tab, did, binding }) {
   releaseDraft(did);
   if (!here()) { taskChats.delete(clientTaskId); return true; }
   const userMsg = { id: newId('u'), role: 'user', text: preview.text || '', images: preview.images, pending: false, at: new Date().toISOString(), details: res.details };
-  truncateChat(key, binding.target.turnId || binding.msgId);
-  updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), userMsg], running: true, rewriting: false, suggestion: null }));
+  showRewritten(key, before, binding.target.turnId || binding.msgId, userMsg, startedTasks.has(clientTaskId));
+  updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: false, suggestion: null }));
   if (res.task) { taskChats.set(res.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
   setState((st) => ({ conversations: withConversation(st.conversations, agent, binding.sessionId) }));
   return true;
@@ -3334,13 +3352,14 @@ export async function retryReply({ agent, sessionId, msgId, settings }) {
   const target = found.msg && nativeUserId(agent, found.msg);
   if (!target) { toast(t('This reply cannot be retried: its turn has no native id.'), 'error', 6000); return; }
   const merged = { ...agentSettingsFor(agent, sessionId), ...Object.fromEntries(Object.entries(settings).filter(([, v]) => v)) };
+  const before = new Set((((getState().chats[key] || {}).messages) || []).map(turnOf));
   const clientTaskId = newId('task');
   taskChats.set(clientTaskId, { key, agent });
   try {
     const r = await api.post('/api/agents/rewind-send', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, target, settings: merged, clientTaskId }, sendOpts(clientTaskId));
     if (!here()) { taskChats.delete(clientTaskId); return; }
-    truncateChat(key, userLive.id);
-    updateIn('chats', key, (c) => ({ ...(c || {}), messages: [...((c && c.messages) || []), { ...userLive, pending: false, at: new Date().toISOString() }], running: true }));
+    const { seq, ...again } = userLive; // (not of the history read before)
+    showRewritten(key, before, userLive.id, { ...again, pending: false, at: new Date().toISOString() }, startedTasks.has(clientTaskId));
     if (r.task) { taskChats.set(r.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
   } catch (e) {
     taskChats.delete(clientTaskId);

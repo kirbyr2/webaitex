@@ -194,12 +194,26 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
         await call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons: { left: 1, right: 2, middle: 4 }[button], clickCount: 1, modifiers });
         await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, buttons: 0, clickCount: 1, modifiers });
       },
-      async click(selector, { button = 'left', modifiers = 0 } = {}) {
+      async click(selector, { button = 'left', modifiers = 0 } = {}, again = 3) {
         await toFront();
-        const c = await page.waitFor(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el; })()`) && await page.center(selector);
+        const sel = JSON.stringify(selector);
+        let c = await page.waitFor(`!!document.querySelector(${sel})`) && await page.center(selector);
         await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x, y: c.y, modifiers });
+        // It may have moved meanwhile (a row that opens under the mouse, a notice above): pressed once it is drawn under the mouse and stays.
+        for (let i = 0; i < 12; i += 1) {
+          await page.eval('new Promise((f) => { requestAnimationFrame(() => requestAnimationFrame(f)); setTimeout(f, 100); })');
+          const now = await page.center(selector);
+          if (!now) break;
+          const still = Math.abs(now.x - c.x) < 1 && Math.abs(now.y - c.y) < 1;
+          if (still && await page.eval(`(() => { const el = document.querySelector(${sel}), e = document.elementFromPoint(${now.x}, ${now.y}); return !!el && !!e && (el.contains(e) || e.contains(el) && getComputedStyle(el).pointerEvents === 'none'); })()`)) break;
+          c = now;
+          await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x + (still ? (i % 2 ? -1 : 1) : 0), y: c.y, modifiers }); // (a row that opens on hover needs a mouse that moves)
+        }
+        if (button === 'left') await page.eval(`(() => { const el = document.querySelector(${sel}); window.__missed = false; document.addEventListener('click', (e) => { window.__missed = !!el && el.isConnected && e.target !== el && e.target.contains(el); }, { capture: true, once: true }); })()`);
         await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: c.x, y: c.y, button, buttons: { left: 1, right: 2, middle: 4 }[button], clickCount: 1, modifiers });
         await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c.x, y: c.y, button, buttons: 0, clickCount: 1, modifiers });
+        // It moved between press and release: the click went to what is around it, and is made again.
+        if (button === 'left' && again && await page.eval('window.__missed === true').catch(() => false)) await page.click(selector, { button, modifiers }, again - 1);
       },
       /** Press at (x1, y1), move to (x2, y2) in steps and release (a text selection or a box); modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift. */
       async drag(x1, y1, x2, y2, steps = 8, { modifiers = 0 } = {}) {

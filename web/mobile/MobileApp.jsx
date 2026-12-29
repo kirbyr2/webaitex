@@ -8,7 +8,7 @@
 // browser's Back returns to the document (back.js). Opening another document
 // replaces the one shown. No source views, editor, terminal or Git controls:
 // Settings → UI → Desktop mode gives the full desktop workbench.
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace, firstVisibleAgent } from '../actions.js';
@@ -293,7 +293,7 @@ function MobileFiles({ repo, onOpened }) {
   const scroller = useRef();
   useDirScroll(scroller, listing && listing.path);
   const entries = sortEntries(listing && listing.entries.filter((e) => !isSystemFile(e.name)), useSortRule('tree')); // (as the tree on the computer)
-  useEffect(() => { if (listing) setState({ mobileFilesDir: listing.path }); }, [listing && listing.path]);
+  useLayoutEffect(() => { if (listing) setState({ mobileFilesDir: listing.path }); }, [listing && listing.path]); // (at once: the drawer may show something else right after)
   const relOf = (p) => (p === repo.path ? '.' : p.slice(repo.path.length + 1));
   const openFile = async (e) => {
     const tab = await openPath(relOf(e.path));

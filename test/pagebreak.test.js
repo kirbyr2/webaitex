@@ -343,19 +343,24 @@ test('zooming, another Trim, an opened break, a reload and a rebuild: the same w
   }
 });
 
-test('on a phone: a box over the break, one frame, the same text', { skip, timeout: 60000 }, async () => {
-  const page = await open('across', { phone: true });
-  await show(page, FIRST);
-  await page.click('.m-tools [data-tool=rect]');
-  const a = await at(page, 'Marked'); const b = await at(page, LAST);
-  const x0 = (await at(page, 'a while,')).left - 2; const x1 = (await at(page, 'and it goes on')).right + 3;
-  await page.touchDrag(x0, a.top, x1 + 12, b.bottom + 1, { steps: 16 });
-  const n = await settled('across.tex');
-  assert.equal(squeeze(n.quote), squeeze(`${TEXT}.`));
-  assert.match(code(n), /^Marked sentences begin[\s\S]*the final word\.?$/);
-  await sleep(400); await shot(page, 'phone-box');
-  assert.equal((await frames(page)).length, 1);
-  assert.deepEqual(page.errors, []);
+test('on a phone: a box over the break, one frame, the same text, also beside a trimmed edge', { skip, timeout: 90000 }, async () => {
+  for (const sides of [null, 'auto']) {
+    await margins('across', sides);
+    const page = await open('across', { phone: true });
+    await show(page, FIRST);
+    await page.click('.m-tools [data-tool=rect]');
+    const a = await at(page, 'Marked'); const b = await at(page, LAST);
+    const x0 = (await at(page, 'a while,')).left - 2; const x1 = (await at(page, 'and it goes on')).right + 3;
+    await page.touchDrag(x0, a.top, x1 + 12, b.bottom + 1, { steps: 16 });
+    const n = await settled('across.tex');
+    assert.equal(squeeze(n.quote), squeeze(`${TEXT}.`));
+    assert.match(code(n), /^Marked sentences begin[\s\S]*the final word\.?$/);
+    await sleep(400); await shot(page, `phone-box-${sides || 'none'}`);
+    assert.equal((await frames(page)).length, 1);
+    assert.deepEqual(page.errors, []);
+    await wb.reset();
+  }
+  await margins('across', null);
 });
 
 test('sent as Code, PDF and Screenshot; the shortcut for the source goes to the first selected line', { skip, timeout: 60000 }, async () => {
