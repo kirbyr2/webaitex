@@ -316,6 +316,7 @@ export function HtmlPreview({ tab, text }) {
     if (doneRequest(req)) return undefined;
     const id = setTimeout(() => {
       handledRequests.add(req);
+      if (req.block) { restore.current.user = false; applySaved(); restore.current.user = true; return; } // (where it was read before)
       if (req.anchor) { api0.anchor(req.anchor); return; }
       if (req.line && !api0.scrollToLine(req.line, { flash: req.flash !== false, endLine: req.endLine }) && req.link && tab.view === 'preview') notInPreview(tab, req);
     }, 40);

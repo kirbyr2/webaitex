@@ -390,6 +390,7 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
       if (req.noteId && req.noteId === active?.id && geom) { scrollToY(geom.y + geom.h / 2); revealAcross(geom.x, geom.w); return; }
       if (req.noteId || doneRequest(req)) return; // (a Note's waits for its geometry)
       handledRequests.add(req);
+      if (req.block) { restore.current.user = false; applySaved(); restore.current.user = true; return; } // (where it was read before)
       if (req.anchor) {
         const el = docRef.current.querySelector(`[id="${String(req.anchor).replace(/"/g, '')}"]`);
         const l = el && Number((el.closest('[data-line]') || el).dataset.line);

@@ -357,7 +357,7 @@ test('Antigravity: its own references, which lead back after a reload and a serv
 
 test('on a phone: a tap goes to the other conversation, Back returns to the previous one where it was read, then to the document', { skip, timeout: 120000 }, async () => {
   const T = thread(21);
-  codexThread(T, Array.from({ length: 30 }, (_, i) => [`Question ${i}`, `Answer ${i}. The passage number ${i} is here. ${'Words to fill. '.repeat(30)}`]));
+  codexThread(T, Array.from({ length: 30 }, (_, i) => [`Question ${i}`, `Answer ${i}. The passage number ${i} is here. ${'Words to fill. '.repeat(30)} [the paper](one/main.tex)`]));
   const a = 'Answer 4. The '.length;
   claudeSession('claude-2', Array.from({ length: 12 }, (_, i) => [i === 5 ? `See [GPT’s reply · Question 0](<codex/${T}/t4/r4#text=${a}-${a + 16}>)` : `Ask ${i}`, `Reply ${i}. ${'Many words of a reply on a phone. '.repeat(20)}`]));
   await wb.post('/api/repo/workspace/patch', { repo: wb.repo, patch: { conversations: { [`repo`]: { claude: 'claude-2' } }, activity: 'claude' } });
@@ -386,6 +386,24 @@ test('on a phone: a tap goes to the other conversation, Back returns to the prev
   await at(page, 'codex', T, 'passage number 4');
   await page.eval('history.back()');
   await page.waitFor(`document.querySelector('${panel('claude')}')?.dataset.sessionId === 'claude-2'`);
+  await page.eval('history.back()');
+  await page.waitFor(`!document.querySelector('.m-drawer') && document.querySelector('.m-title').textContent.includes('a.md')`);
+  // A link to a file followed in the second conversation (update40): Back leads to it, then to the first, then to the document.
+  await page.eval(`document.querySelector('[data-action=open-agent]').click()`);
+  await page.waitFor(`!!${link}`);
+  await page.eval(`${link}.click()`);
+  await at(page, 'codex', T, 'passage number 4');
+  await sleep(700);
+  await page.eval(`[...document.querySelectorAll('${panel('codex')} .msg.assistant')].find((m) => m.textContent.includes('passage number 4 ')).querySelector('a.file-ref').click()`);
+  await page.waitFor(`!document.querySelector('.m-drawer') && document.querySelector('.m-title').textContent.includes('main.tex')`, 8000);
+  await sleep(400);
+  await page.eval('history.back()');
+  await page.waitFor(`document.querySelector('${panel('codex')}')?.dataset.sessionId === '${T}' && [...document.querySelectorAll('${panel('codex')} .msg.assistant')].some((m) => { const r = m.getBoundingClientRect(); return m.textContent.includes('passage number 4 ') && r.bottom > 60 && r.top < 700; })`, 8000);
+  await page.waitFor(`document.querySelector('.m-title').textContent.includes('a.md')`, 5000);
+  await sleep(400);
+  await page.eval('history.back()');
+  await page.waitFor(`document.querySelector('${panel('claude')}')?.dataset.sessionId === 'claude-2' && !!${link}`);
+  await sleep(400);
   await page.eval('history.back()');
   await page.waitFor(`!document.querySelector('.m-drawer') && document.querySelector('.m-title').textContent.includes('a.md')`);
   // Closed with its button: the entries go with it.

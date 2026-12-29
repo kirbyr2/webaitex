@@ -654,9 +654,17 @@ export function PdfViewer({
     const p = Math.min(Math.max(1, scrollRequest.page), sizes.length);
     // A page's start (page navigation) is the start of the part shown.
     const pageStart = scrollRequest.top && !scrollRequest.y;
-    if (!revealing && !pageStart && scrollRequest.y != null && revealFor(p, scrollRequest.x, scrollRequest.y)) { pendingReveal.current = scrollRequest.at; return; }
+    if (!revealing && !pageStart && scrollRequest.frac == null && scrollRequest.y != null && revealFor(p, scrollRequest.x, scrollRequest.y)) { pendingReveal.current = scrollRequest.at; return; }
     applied.current = { at: scrollRequest.at, since: fresh ? Date.now() : st.since, scale, layoutKey, userScrolled: false };
     anchorRef.current = null;
+    // Where it was read before (Back to the chat on a phone).
+    if (scrollRequest.frac != null) {
+      programmatic.current = performance.now() + 200;
+      el.scrollTop = fracTop(p, scrollRequest.frac);
+      if (scrollRequest.left != null && zoom !== 'fit-width' && zoom !== 'fit-page') el.scrollLeft = scrollRequest.left;
+      setTimeout(updateVisible, 30);
+      return;
+    }
     let y = pageTops[p - 1];
     const rq = scrollRequest.y != null ? disp(p, scrollRequest.x ?? 0, scrollRequest.y) : null;
     if (rq && pageStart) rq.y = Math.max(0, rq.y);
@@ -1660,6 +1668,14 @@ export function PdfViewer({
         return best ? best.r : null;
       },
       pointFromClient,
+      /** Whether a scroll request (or none) is done and every page on the screen drawn; also when there is nothing to draw. */
+      shows(req) {
+        if (!url || error) return true;
+        const el = scrollRef.current;
+        if (!doc || !sizes.length || !el || !el.clientHeight || (trim && !trimRes)) return false;
+        if (req && (applied.current.at !== req.at || applied.current.layoutKey !== undefined && applied.current.layoutKey !== layoutKey)) return false;
+        return pageTops.every((top, i) => top + shown(i + 1).h * scale <= el.scrollTop || top >= el.scrollTop + el.clientHeight || !!el.querySelector(`.pdf-page[data-page="${i + 1}"] .pdf-canvas canvas`));
+      },
       /** Trimmed reading: the margins in use, the automatic ones and each page's part shown (page coordinates). */
       trim: () => ({ model, auto: autoModel, views }),
     };

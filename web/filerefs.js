@@ -20,6 +20,7 @@ import { renderMarkdownDocument } from './mdrender.js';
 import { docVersion } from './doccache.js';
 import { decodeTexRef } from './texdisplay.js';
 import { selectFromLink } from './gestures.js';
+import { followOnPhone } from './mobile/linktrip.js';
 
 export { parseFileRef, repoRelative };
 
@@ -87,40 +88,43 @@ async function shownTab(open, rel, background) {
 }
 
 /** Open a file link. background: open without focusing it. */
-export async function openFileRef(anchorEl, { background = false } = {}) {
+export const openFileRef = (anchorEl, { background = false } = {}) => followOnPhone(anchorEl, (wanted) => goToFile(anchorEl, background, wanted));
+/** Resolves to { tab, went: whether it shows the link's place } or null. */
+async function goToFile(anchorEl, background, wanted) {
   const ref = parseFileRef(anchorEl.dataset.fileRef);
   const s = getState();
   const fromTabId = s.activeTabId;
-  if (!s.repo) return;
-  if (!ref) { toast(t('This link can’t be opened here: {p}', { p: anchorEl.dataset.fileRef }), 'error'); return; }
+  if (!s.repo) return null;
+  if (!ref) { toast(t('This link can’t be opened here: {p}', { p: anchorEl.dataset.fileRef }), 'error'); return null; }
   const spot = chatSpot(anchorEl);
   const chatCwd = anchorEl.closest('[data-chat-cwd]')?.dataset.chatCwd || s.repo.path;
   const rel = repoRelative(ref.path, s.repo.path, chatCwd);
-  if (!rel || rel === '.') { toast(t('{p} is not a file of this repository', { p: ref.path }), 'error'); return; }
+  if (!rel || rel === '.') { toast(t('{p} is not a file of this repository', { p: ref.path }), 'error'); return null; }
   // A folder ([figures/](figures/)): shown in the Files tree.
   if (/\/$/.test(ref.path)) {
     const parts = rel.split('/');
     const dirs = {};
     for (let i = 1; i <= parts.length; i += 1) dirs[parts.slice(0, i).join('/')] = true;
     setState((st) => ({ activity: 'files', expandedDirs: { ...st.expandedDirs, ...dirs }, selectedDir: rel, selectedFile: null }));
-    return;
+    return null;
   }
   const kind = kindOf(rel);
   const open = existingTab(rel);
   // A file that isn't there says so instead of opening an empty tab.
   if (!open) {
     const there = await api.post('/api/repo/exists', { repo: s.repo.path, paths: [rel] }).catch(() => null);
-    if (!isOpen(s.repo)) return;
-    if (there && there.exists && there.exists[rel] === false) { toast(t('{p} does not exist', { p: rel }), 'error'); return; }
+    if (!isOpen(s.repo) || !wanted()) return null;
+    if (there && there.exists && there.exists[rel] === false) { toast(t('{p} does not exist', { p: rel }), 'error'); return null; }
   }
   let tab = null;
+  let went = true;
   const paper = kind === 'pdf' && ref.line ? await paperOfPdf(rel) : null; // (a line on a paper's PDF is one of its main TeX file)
-  if (!isOpen(s.repo)) return;
+  if (!isOpen(s.repo) || !wanted()) return null;
   if (kind === 'tex' || paper) {
     const file = paper || rel;
     tab = await shownTab(open, file, background);
     const line = ref.line || (tab && file !== tab.root ? 1 : null);
-    if (tab && line) goToLines(tab.id, { file, line, endLine: ref.endLine });
+    if (tab && line) went = goToLines(tab.id, { file, line, endLine: ref.endLine });
   } else if (kind === 'md' || kind === 'html') {
     tab = await shownTab(open, rel, background);
     if (tab) goInDocument(tab.id, ref);
@@ -128,11 +132,13 @@ export async function openFileRef(anchorEl, { background = false } = {}) {
     // (A compiled PDF opens as its paper: openPath.)
     tab = await openPath(rel, { line: ref.line || undefined, page: ref.page || undefined, background });
   }
-  if (tab && !background) {
-    rememberChat(spot, tab.id, fromTabId);
-    // Focus moves to the destination (keys go to the reader, not the composer).
-    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.agent-panel')) document.activeElement.blur();
-  }
+  if (tab && !background) arrived(spot, tab.id, fromTabId);
+  return tab && { tab, went: await went };
+}
+/** The way back to the message, and the focus at the destination (keys go to the reader, not the composer). */
+function arrived(spot, tabId, fromTabId) {
+  if (!getState().mobile) rememberChat(spot, tabId, fromTabId); // (a phone goes back through its history: mobile/linktrip.js)
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.agent-panel')) document.activeElement.blur();
 }
 
 // ---------------------------------------------------------------------------
@@ -153,21 +159,20 @@ export function texRefOf(el) {
 const refLookup = (repo, ref) => api.post('/api/paper/ref-preview', { repo, root: ref.paper, kind: ref.kind, key: ref.key });
 
 /** Go to the reference's place in its paper. */
-export async function openTexRef(ref, { background = false } = {}) {
+export const openTexRef = (ref, { background = false } = {}) => followOnPhone(ref.el, () => goToRef(ref, background));
+async function goToRef(ref, background) {
   const s = getState();
-  if (!s.repo || !ref.paper) return;
+  if (!s.repo || !ref.paper) return null;
   const spot = chatSpot(ref.el);
   const fromTabId = s.activeTabId;
   const lookup = refLookup(s.repo.path, ref);
   lookup.catch(() => {});
   const tab = await shownTab(s.tabs.find((x) => x.type === 'paper' && x.root === ref.paper), ref.paper, background);
-  if (!tab || !isOpen(s.repo)) return;
-  goToReference(tab.id, ref, lookup);
+  if (!tab || !isOpen(s.repo)) return null;
+  const went = goToReference(tab.id, ref, lookup);
   // Back returns to the message (a link in the chat or in the suggested next message).
-  if (!background && ref.el.closest('.msg, .suggestion')) {
-    rememberChat(spot, tab.id, fromTabId);
-    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.agent-panel')) document.activeElement.blur();
-  }
+  if (!background && ref.el.closest('.msg, .suggestion')) arrived(spot, tab.id, fromTabId);
+  return { tab, went: await went };
 }
 
 /** Click / middle-click handlers for a container of chat messages. */

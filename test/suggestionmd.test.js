@@ -130,7 +130,7 @@ test('an attachment-only draft stays; on a phone a tap on a link opens it, Space
   await rendered(page, OVER);
   const at = await page.center(`${OVER} a.file-ref`);
   await page.tap(at.x, at.y);
-  await page.waitFor(`document.body.textContent.includes('Estimate number 7') && !document.querySelector('.mobile-drawer.open')`, 10000);
+  await page.waitFor(`document.body.textContent.includes('Estimate number 7') && !document.querySelector('.m-drawer')`, 10000);
   await page.click('[data-action=open-agent]');
   await rendered(page, OVER);
   await page.eval(`document.querySelector('${BOX}').focus()`);

@@ -14,6 +14,7 @@ import {
 import { inOnePlace, pausePlaces, savedPlace, startPlaces } from './places.js';
 import { returnToChat } from './filerefs.js';
 import { backInChat } from './mobile/chattrail.js';
+import { chatAgain, documentPlace, interrupted, putBack } from './mobile/linktrip.js';
 
 // ---------------------------------------------------------------------------
 // What is shown.
@@ -171,17 +172,33 @@ function followAddress(a) {
 // ---------------------------------------------------------------------------
 // Back and Forward.
 
-/** Show an entry's place again; false (or 'later') when that isn't possible, and what is shown stays. */
-function showPlace(p) {
+/**
+ * Show an entry's place again; false (or 'later') when that isn't possible,
+ * and what is shown stays. On a phone, chat: with the chat over it that a link
+ * left; doc: where its document was read then ({ id, pos }).
+ */
+function showPlace(p, chat = null, doc = null) {
+  if (chat && getState().mobile) return withChat(p, chat);
   const choice = chooseRepo();
   if (p.folder) return openDirectoryWorkspace(p.folder, null, { choice });
   if (!p.repo) return closeRepo({ choice });
   const cur = getState().repo;
-  if (cur && !cur.directoryOnly && cur.path === p.repo) return showTab(p).catch(failed);
-  return openRepo(p.repo, { choice, then: () => showTab(p), failed });
+  if (cur && !cur.directoryOnly && cur.path === p.repo) return showTab(p, doc).catch(failed);
+  return openRepo(p.repo, { choice, then: () => showTab(p, doc), failed });
+}
+/** The chat first, so that the document changes behind it. */
+async function withChat(p, chat) {
+  const cur = getState().repo;
+  const here = cur && cur.path === p.repo;
+  if (here) await chatAgain(chat);
+  try {
+    const ok = await showPlace(p, null, chat.doc);
+    if (ok === true && !here) await chatAgain(chat);
+    return ok;
+  } finally { setState({ drawerHeld: false }); }
 }
 
-async function showTab(p) {
+async function showTab(p, doc = null) {
   const s = getState();
   setState({ missingFile: null, missingFileNote: null });
   const chat = s.chatReturn && s.chatReturn.tabId === s.activeTabId ? s.chatReturn : null;
@@ -206,6 +223,7 @@ async function showTab(p) {
       });
     }
     activateTab(tab.id);
+    if (doc && getState().mobile) putBack(tab.id, doc.pos);
   } else setState({ activeTabId: null, docSplit: null });
   // It was left by a link in the chat: the chat is again at that message, too.
   if (chat && (chat.fromTabId || null) === (tab ? tab.id : null)) returnToChat();
@@ -218,7 +236,7 @@ async function showTab(p) {
 const PAGE = {
   // Signed out, or a link handed to the desktop app: the address stays as it is.
   ready: (s = getState()) => !!(s.auth && s.auth.authenticated) && !(s.handoff && !s.repo),
-  shown: shownPlace, address: addressOf, overlays, parse: parseAddress, show: showPlace, follow: followAddress,
+  shown: shownPlace, address: addressOf, overlays, where: () => (getState().mobile ? documentPlace() : null), interrupted, parse: parseAddress, show: showPlace, follow: followAddress,
 };
 
 /**

@@ -34,6 +34,8 @@ function notHere(id, message, source) {
 export const notInPreview = (tab, req) => notHere(tab.id, t('This place is not shown in the preview.'), { file: tab.path, line: req.line, endLine: req.endLine });
 
 const asked = new Map(); // tab id → the last link followed in it: a slower answer to an earlier one is dropped
+/** What is still on its way is no longer wanted (a phone's reader went back meanwhile). */
+export const forgetPlaces = () => asked.clear();
 
 /**
  * Go to a place of an open paper. source: { file, line, endLine } or null

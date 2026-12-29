@@ -1908,6 +1908,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .md .chat-table th, .md .chat-table td { border: 1px solid var(--border); padding: 4px 8px; vertical-align: top; text-align: left; min-width: 5em; overflow-wrap: break-word; }
 .md .chat-table th { background: var(--bg-soft); font-weight: 600; }
 /* Links to repository files in chat replies. */
+.m-drawer .going { background: var(--c-md-flash-bg); border-radius: 3px; }
 .md a.file-ref { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
 /* A link to an agent reply (update39): one line where it can be; grey once the reply is gone. */
 .md a.reply-link { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
@@ -2335,6 +2336,12 @@ html.phone .upload-failed .linkish { min-height: 40px; padding: 0 10px; margin-l
 /* The chat, the files: over the whole document, never beside it. */
 .m-drawer { width: 100%; height: 100%; background: var(--bg); display: flex; flex-direction: column; box-shadow: var(--shadow); animation: m-drawer-in .16s ease-out; }
 @keyframes m-drawer-in { from { transform: translateX(-24px); opacity: .6; } to { transform: none; opacity: 1; } }
+/* A link followed: the chat slides away from the place it led to. */
+.m-drawer-back.leaving { background: none; pointer-events: none; }
+.m-drawer-back.leaving .m-drawer { animation: m-drawer-out .22s ease-in forwards; }
+@keyframes m-drawer-out { to { transform: translateX(-104%); } }
+@media (prefers-reduced-motion: reduce) { .m-drawer-back.leaving .m-drawer { animation-duration: .01s; } }
+.m-doc > .m-loading { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--bg-soft, var(--bg)); color: var(--muted); }
 .m-drawer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .m-drawer-body > * { flex: 1; min-height: 0; }
 .m-drawer-body .panel { height: 100%; }

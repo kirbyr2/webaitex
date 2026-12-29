@@ -1054,7 +1054,7 @@ export function activateTab(id) {
     else if (split.right === id) setState({ docSplit: { ...split, focus: 'right' } });
     else setState({ docSplit: { ...split, [split.focus]: id } });
   }
-  setState(s.mobile ? { activeTabId: id, mobileDrawer: false } : { activeTabId: id });
+  setState(s.mobile && !s.drawerHeld ? { activeTabId: id, mobileDrawer: false } : { activeTabId: id }); // (held: mobile/linktrip.js)
   keepOneTab(id);
   scheduleWorkspaceSave();
 }

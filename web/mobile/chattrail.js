@@ -22,6 +22,11 @@ export async function backInChat() {
   const { agent, sessionId, place } = was;
   setState({ chatTrail: trail.slice(0, -1), activity: agent, lastAgent: agent });
   selectConversation(agent, null, sessionId);
+  await showInChat(agent, sessionId, place);
+}
+
+/** Bring the conversation just shown to a place in it (readChatPlace); none: its end, where it opens. */
+export async function showInChat(agent, sessionId, place) {
   if (!place || !await chatLoaded(agent, sessionId)) return;
   if (!placedMessage(chatList(agent, sessionId), place) && place.seq != null) {
     try { await loadAround(agent, sessionId, { seq: place.seq }); } catch { return; }

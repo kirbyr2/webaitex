@@ -177,6 +177,9 @@ function MobileWorkbench({ repo }) {
   const tabs = useStore((s) => s.tabs);
   const activeId = useStore((s) => s.activeTabId);
   const drawer = useStore((s) => s.mobileDrawer);
+  // A link of the chat was followed (linktrip.js): the chat slides away; its place may still be loading.
+  const leaving = useStore((s) => !!s.drawerLeaving && !s.mobileDrawer);
+  const loading = useStore((s) => !!s.documentLoading);
   const activity = useStore((s) => s.activity);
   const missingFile = useStore((s) => s.missingFile);
   const missingNote = useStore((s) => s.missingFileNote || null);
@@ -217,13 +220,14 @@ function MobileWorkbench({ repo }) {
                 <button class="btn primary" onClick={() => open('files')}>{t('Browse files')}</button>
               </div>
             )}
+        {loading && <div class="m-loading" role="status"><span class="spinner" />{t('Loading…')}</div>}
       </main>
-      {drawer && <MobileDrawer repo={repo} onClose={() => setState({ mobileDrawer: false })} />}
+      {(drawer || leaving) && <MobileDrawer key="drawer" repo={repo} leaving={leaving} onClose={() => setState({ mobileDrawer: false })} />}
     </div>
   );
 }
 
-function MobileDrawer({ repo, onClose }) {
+function MobileDrawer({ repo, leaving, onClose }) {
   const pane = useStore((s) => s.mobilePane || 'files');
   const activity = useStore((s) => s.activity);
   const agent = AGENT_IDS.includes(activity) ? activity : fallbackAgent();
@@ -242,8 +246,10 @@ function MobileDrawer({ repo, onClose }) {
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, []);
+  // (Without the animation's end, as in a page in the background, it goes all the same.)
+  useEffect(() => { if (!leaving) return undefined; const h = setTimeout(() => setState({ drawerLeaving: false }), 400); return () => clearTimeout(h); }, [leaving]);
   return (
-    <div class="m-drawer-back" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div class={`m-drawer-back ${leaving ? 'leaving' : ''}`} onAnimationEnd={(e) => { if (leaving && e.animationName === 'm-drawer-out') setState({ drawerLeaving: false }); }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <aside class="m-drawer" role="dialog" aria-label={t('Files, chat and history')}>
         <div class="m-bar">
           <div class="seg m-panes" role="tablist">
