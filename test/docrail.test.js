@@ -63,7 +63,8 @@ test('every entry of the paper, in order, named and numbered as in the PDF, in a
   await kind(page, 'formula', true);
   await page.waitFor(`document.querySelectorAll('[data-doc-rail] [data-rail-mark]').length === ${OUTLINE_ENTRIES.length}`);
   await shot(page, 'doc-rail-pdf');
-  const got = await entries(page);
+  let got;
+  await wb.until(async () => { got = await entries(page); return /∥f∥=∥/.test(got[2].rest); }, 20000, 'the paper’s own macros'); // (they may come a moment after the rail)
   assert.deepEqual(got.map((e) => [e.level, e.kind, e.name]), OUTLINE_ENTRIES);
   assert.match(got[2].rest, /^For all f∈L2 we have ∥f∥=∥f\^?.*which is used below\.$/);
   assert.equal(got[4].rest, 'An unlabelled lemma about things and R.');
