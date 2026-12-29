@@ -258,6 +258,7 @@ export function PreviewDialog({ agent, title = null, cwd = null, onClose, onSend
   const draftId = useStore((s) => activeDraftId(s));
   useStore((s) => getDraft(s)); // re-render with the draft
   useStore((s) => s.convTitles); // the titles its links to agent replies name
+  useStore((s) => `${s.texDisplayVersion} ${s.replyLinksVersion}`); // (its text is drawn again: the quotations are marked again)
   const msg = view === 'preview' ? draftMessagePreview(draftId, { to: { agent, sessionId: currentConversation(agent) } }) : null;
   const previewRef = useRef();
   const notesNow = useStore((s) => getDraft(s)).notes;

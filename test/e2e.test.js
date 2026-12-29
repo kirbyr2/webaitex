@@ -2625,6 +2625,26 @@ test('Code, PDF, Screenshot on a paper: PDF during the lookup, Code once the sou
   assert.deepEqual(page.errors, []);
 });
 
+test('the message preview keeps a TeX quotation as source when the paper\'s macros arrive while it is open', { skip: paperSkip }, async () => {
+  const { page } = await openCitePaper();
+  await page.eval(`(() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if (/\\/api\\/paper\\/(display|notes)/.test(String(u))) { window.__held = (window.__held || 0) + 1; while (!window.__go) await new Promise((f) => setTimeout(f, 50)); } return r; }; })()`);
+  await citeNote(page);
+  await page.waitFor(`(document.querySelector('.note-popup .quote-as [data-quote-as=code]') || {}).ariaChecked === 'true'`, 15000);
+  await showClaudePanel(page);
+  await page.click('.agent-panel[data-agent=claude] .split-btn .arrow');
+  await page.waitFor(`[...document.querySelectorAll('.send-menu .pop-item')].some((b) => /Preview & edit message/.test(b.textContent))`);
+  await page.eval(`[...document.querySelectorAll('.send-menu .pop-item')].find((b) => /Preview & edit message/.test(b.textContent)).click()`);
+  await page.waitFor(`!!document.querySelector('.preview-dialog')`);
+  await page.eval(`[...document.querySelectorAll('.preview-dialog [role=tab]')].find((b) => /Send preview/.test(b.textContent)).click()`);
+  const quotes = () => page.eval(`[...document.querySelectorAll('.send-preview blockquote.source-q')].map((b) => b.textContent)`);
+  await page.waitFor(`!!document.querySelector('.send-preview blockquote') && window.__held > 0`, 10000);
+  assert.deepEqual(await quotes(), ['Results of \\cite{ahl} show']);
+  await page.eval('window.__go = true');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.deepEqual(await quotes(), ['Results of \\cite{ahl} show'], 'after the macros');
+  assert.deepEqual(page.errors, []);
+});
+
 test('Code, PDF, Screenshot on a standalone PDF: no Code; PDF by default, then Screenshot', { skip }, async () => {
   await post('/api/repo/workspace/patch', { repo, patch: { draftStore: null } });
   const pdf = await openPdf('book.pdf');
