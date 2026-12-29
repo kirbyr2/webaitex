@@ -3037,3 +3037,17 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .toolbar.level-6 > .rail-btn { order: 0; margin-left: auto; }
 .toolbar.level-6 > .rail-btn:first-child { margin-left: 0; }
 .toolbar.level-6 > .spacer { flex: 0 0 100%; height: 0; }
+
+/* The draft tabs on a touch screen (update41): a row of its own above the message box, which stays where
+   it is when the row comes; large enough for a finger; it scrolls sideways under a + that stays. */
+.draft.touch { padding-top: 10px; }
+.draft-strip-wrap.touch { background: var(--panel); border-top: 1px solid var(--border); transition: none; }
+.draft-strip-wrap.touch.collapsed { display: none; }
+.draft-strip-wrap.touch.open + .draft { border-top-color: transparent; }
+.draft-strip-wrap.touch > .draft-strip { gap: 6px; --tab-gap: 6px; padding: 6px 0 0 10px; scrollbar-width: none; }
+.draft-strip-wrap.touch > .draft-strip::-webkit-scrollbar { display: none; }
+.draft-strip-wrap.touch .draft-tab { min-width: 104px; min-height: 40px; padding: 0 0 0 10px; font-size: 14px; border-radius: 9px; touch-action: pan-x; }
+.draft-strip-wrap.touch .draft-tab:not(.active) { padding-right: 10px; }
+.draft-strip-wrap.touch .draft-tab-close { align-self: stretch; width: 40px; align-items: center; justify-content: center; }
+.draft-strip-wrap.touch .draft-plus-zone { position: sticky; right: 0; padding: 0 10px 0 6px; background: var(--panel); }
+.draft-strip-wrap.touch .draft-plus { width: 44px; min-height: 40px; border-radius: 9px; }

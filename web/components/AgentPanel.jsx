@@ -20,6 +20,7 @@ import { noteColor } from '../pdf/PdfViewer.jsx';
 import { renderMarkdown } from '../markdown.js';
 import { ChatHistory } from './ChatHistory.jsx';
 import { DraftStrip } from './DraftStrip.jsx';
+import { useTouchOnly } from '../touch.js';
 import { closeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
 import { UserMessage, AssistantMessage, RetryDialog } from './ChatMessages.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
@@ -835,6 +836,7 @@ export function AgentPanel({ agent }) {
   const [preview, setPreview] = useState(false);
   const panelRef = useRef();
   const draftRef = useRef();
+  const touch = useTouchOnly();
   const [draftHeight, setDraftHeight] = useState(null);
   const resizeDraft = (pointerY) => {
     const panel = panelRef.current.getBoundingClientRect();
@@ -1181,10 +1183,11 @@ export function AgentPanel({ agent }) {
       {agent === 'codex' && sessionId && <InUseNotice agent={agent} sessionId={sessionId} />}
       <div class="compose-resize" role="separator" aria-orientation="horizontal" aria-label={t('Resize message area')} tabIndex={0}
         onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); } }}
-        onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeDraft(e.clientY); }}
+        onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeDraft(e.clientY + (touch ? draftRef.current.previousElementSibling.offsetHeight : 0)); }}
         onKeyDown={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); resizeDraft(draftRef.current.getBoundingClientRect().top + (e.key === 'ArrowUp' ? -18 : 18)); } }} />
-      <div class={`draft ${draftHeight != null ? 'manual-height' : ''} ${numbered.length ? 'with-notes' : ''} ${draftCount > 1 ? 'multi-drafts' : 'single-draft'}`} ref={draftRef} style={draftHeight == null ? undefined : { height: draftHeight }}>
-        <DraftStrip onTabMenu={(e) => openMenuAt(e)} />
+      {touch && <DraftStrip touch onTabMenu={(e) => openMenuAt(e)} />}
+      <div class={`draft ${touch ? 'touch' : ''} ${draftHeight != null ? 'manual-height' : ''} ${numbered.length ? 'with-notes' : ''} ${draftCount > 1 ? 'multi-drafts' : 'single-draft'}`} ref={draftRef} style={draftHeight == null ? undefined : { height: draftHeight }}>
+        {!touch && <DraftStrip onTabMenu={(e) => openMenuAt(e)} />}
         {hold && hold.phase === 'waiting' && <HoldLine agent={agent} cKey={cKey} hold={hold} queued={queue.length} />}
         <QueuedMessages queue={queue} agent={agent} conversation={conversation} chat={chat} running={running} />
         <DraftComposer agent={agent} onSend={onSend} suggestion={suggestion} onUpArrow={recallLastPrompt}

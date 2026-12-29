@@ -33,8 +33,11 @@ export function draftTitle(v, max = 22) {
 }
 export const tabTitle = (v, max) => draftTitle(v, max) || t('Empty draft');
 
+const inputNow = () => document.querySelector('.agent-panel .draft-editor:not(.big) .general-input') || document.querySelector('.general-input');
+/** At once, inside the tap: only then does a phone open its keyboard, or keep it open. */
+export const focusInputNow = () => inputNow()?.focus();
 export const focusInput = () => setTimeout(() => {
-  const el = document.querySelector('.agent-panel .draft-editor:not(.big) .general-input') || document.querySelector('.general-input');
+  const el = inputNow();
   if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
 }, 0);
 

@@ -7,15 +7,18 @@
 // While draft elements are dragged (web/draftdrag.js) a tab under the pointer
 // highlights at once and is selected after 150 ms; + shows a translucent
 // preview tab.
+// A touch screen cannot hover (update41): there the strip stands above the
+// composer as soon as the only draft holds something. Its tabs are larger,
+// only the selected one has a ×, and + stays in view.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
-import { storeOf, activeDraftId, draftView, elementsView } from '../actions.js';
+import { storeOf, activeDraftId, draftView, elementsView, isDraftEmpty } from '../actions.js';
 import { getState } from '../store.js';
 import { hint } from '../hint.js';
 import { clickTip } from '../prefs.js';
-import { tabTitle, selectDraft, stepDraftTab, newBlankDraft, closeDraft, reorderDrafts, MAX_DRAFTS } from '../drafts.js';
+import { tabTitle, selectDraft, stepDraftTab, newBlankDraft, closeDraft, reorderDrafts, focusInputNow, MAX_DRAFTS } from '../drafts.js';
 import { IconClose, IconPlus } from './icons.jsx';
 
 const TAB_MIME = 'application/x-webaitex-draft-tab';
@@ -30,8 +33,12 @@ function useTabs() {
   return { items: order.map(([id, title, full]) => ({ id, title, full })), selected: active };
 }
 
-export function DraftStrip({ onTabMenu }) {
+/** touch: on a touch screen (web/touch.js). */
+export function DraftStrip({ onTabMenu, touch = false }) {
   const d = useTabs();
+  const holds = useStore((s) => touch && !isDraftEmpty(activeDraftId(s), s));
+  const since = useRef(0); // when the selected tab, so its ×, came under the finger
+  useEffect(() => { since.current = Date.now(); }, [d.selected]);
   const drag = useStore((s) => s.elementDrag || null);
   const strip = useRef(null);
   const [hover, setHover] = useState(false);
@@ -47,7 +54,7 @@ export function DraftStrip({ onTabMenu }) {
   const wrap = useRef(null);
   const multiNow = d.items.length >= 2 || busy;
   useEffect(() => {
-    if (multiNow) { setHover(false); return undefined; }
+    if (multiNow || touch) { setHover(false); return undefined; }
     let last = null;
     let entered = null;
     const inside = (r, e) => !!r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
@@ -68,7 +75,7 @@ export function DraftStrip({ onTabMenu }) {
     document.addEventListener('pointermove', move, { passive: true });
     document.documentElement.addEventListener('mouseleave', out);
     return () => { document.removeEventListener('pointermove', move); document.documentElement.removeEventListener('mouseleave', out); };
-  }, [multiNow]);
+  }, [multiNow, touch]);
 
   useStripGestures(strip, stepDraftTab, []);
   useEffect(() => { requestAnimationFrame(() => revealSelected(strip.current)); }, [d.selected, d.items.length]);
@@ -103,7 +110,10 @@ export function DraftStrip({ onTabMenu }) {
   const over = drag ? drag.over : null;
   const atCap = d.items.length >= MAX_DRAFTS;
   const multi = d.items.length >= 2 || busy;
-  const open = multi || hover || !!drag;
+  const open = multi || hover || holds || !!drag;
+  // On a touch screen a tap here leaves the keyboard as it is, open or closed.
+  const keepKeyboard = touch ? (e) => e.preventDefault() : undefined;
+  const typing = () => !!document.activeElement?.matches?.('textarea, input');
 
   const tabEl = (entry, i) => {
     const { item, key } = entry;
@@ -117,7 +127,7 @@ export function DraftStrip({ onTabMenu }) {
         draggable
         onDragStart={(e) => { draggingTab.current = id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(TAB_MIME, id); e.dataTransfer.setData('text/plain', title); }}
         onDragEnd={() => { draggingTab.current = null; setGap(null); }}
-        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+        onMouseDown={(e) => { if (touch || e.button === 1) e.preventDefault(); }}
         onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeDraft(id); } }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -125,16 +135,17 @@ export function DraftStrip({ onTabMenu }) {
           selectDraft(id);
           if (onTabMenu) onTabMenu(e, id);
         }}
-        onClick={() => selectDraft(id, { focus: true })}>
+        onClick={() => { const focus = !touch || typing(); if (touch && focus) focusInputNow(); selectDraft(id, { focus }); }}>
         <span class="draft-tab-title">{title}</span>
-        <button class="draft-tab-close" tabIndex={-1} title={t('Close this draft')} aria-label={t('Close this draft')} onClick={(e) => { e.stopPropagation(); closeDraft(id); }}><IconClose size={11} /></button>
+        {(!touch || sel) && <button class="draft-tab-close" tabIndex={-1} title={t('Close this draft')} aria-label={t('Close this draft')} onMouseDown={keepKeyboard}
+          onClick={(e) => { e.stopPropagation(); if (!touch || Date.now() - since.current > 500) closeDraft(id); }}><IconClose size={touch ? 14 : 11} /></button>}
       </div>
     );
   };
 
   let live = 0;
   return (
-    <div ref={wrap} class={`draft-strip-wrap ${open ? 'open' : 'collapsed'} ${multi ? 'multi' : 'single'} ${drag ? 'el-drag' : ''}`}>
+    <div ref={wrap} class={`draft-strip-wrap ${open ? 'open' : 'collapsed'} ${multi ? 'multi' : 'single'} ${drag ? 'el-drag' : ''} ${touch ? 'touch' : ''}`}>
       <div class="draft-strip" role="tablist" aria-label={t('Prompt drafts')} tabIndex={0} ref={strip}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
@@ -149,8 +160,9 @@ export function DraftStrip({ onTabMenu }) {
           <button class="draft-plus" data-draft-id="+" disabled={atCap}
             title={atCap ? t('Up to {n} drafts', { n: MAX_DRAFTS }) : t('New blank draft')}
             aria-label={t('New blank draft')}
-            onClick={() => newBlankDraft()}>
-            <IconPlus size={13} />
+            onMouseDown={keepKeyboard}
+            onClick={() => { if (touch) focusInputNow(); newBlankDraft(); }}>
+            <IconPlus size={touch ? 16 : 13} />
           </button>
         </div>
       </div>
