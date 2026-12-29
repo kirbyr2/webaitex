@@ -2006,8 +2006,6 @@ export default {
   "Reopen": "重新打开",
   "Retrying for the 2nd time…": "正在第 2 次重试…",
   "{n} requests failed to connect, retrying for the 2nd time…": "{n} 个请求连接失败，正在第 2 次重试…",
-  "Expand the message navigation": "展开消息导航",
-  "Collapse the message navigation": "收起消息导航",
   "Prompts in this conversation": "本对话中的提示",
   "Prompt {i} of {n}": "第 {i} 条提示，共 {n} 条",
   "Previous prompt": "上一条提示",
@@ -2206,4 +2204,6 @@ export default {
   "Show the source": "显示源代码",
   "Show the diagram": "显示图",
   "Copy the source": "复制源代码",
+  "Expand the navigation: your messages in this conversation": "展开导航：本对话中你的消息",
+  "Collapse the navigation: your messages in this conversation": "收起导航：本对话中你的消息",
 };

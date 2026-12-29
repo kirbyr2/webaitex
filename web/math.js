@@ -91,6 +91,13 @@ export function replaceMath(s, hold) {
   return out;
 }
 
+/** A line of plain text with its formulas typeset (the navigation rail's entries): HTML. */
+export function mathLine(s) {
+  const held = [];
+  const out = replaceMath(String(s), (html) => { held.push(html); return `\u0000${held.length - 1}\u0000`; });
+  return esc(out).replace(/\u0000(\d+)\u0000/g, (_, k) => held[k]);
+}
+
 /**
  * A display block starting at lines[i] ($$ or \[ on its own or opening a
  * line, or \begin{equation|align|…}): { html, next, tail } or null when it is

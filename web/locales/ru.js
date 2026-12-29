@@ -2005,8 +2005,6 @@ export default {
   "Reopen": "Открыть снова",
   "Retrying for the 2nd time…": "Вторая повторная попытка…",
   "{n} requests failed to connect, retrying for the 2nd time…": {"one": "{n} запрос не смог подключиться, вторая повторная попытка…", "few": "{n} запроса не смогли подключиться, вторая повторная попытка…", "many": "{n} запросов не смогли подключиться, вторая повторная попытка…", "other": "{n} запроса не смогли подключиться, вторая повторная попытка…"},
-  "Expand the message navigation": "Развернуть навигацию по сообщениям",
-  "Collapse the message navigation": "Свернуть навигацию по сообщениям",
   "Prompts in this conversation": "Запросы в этой беседе",
   "Prompt {i} of {n}": "Запрос {i} из {n}",
   "Previous prompt": "Предыдущий запрос",
@@ -2205,4 +2203,6 @@ export default {
   "Show the source": "Показать исходный код",
   "Show the diagram": "Показать диаграмму",
   "Copy the source": "Копировать исходный код",
+  "Expand the navigation: your messages in this conversation": "Развернуть навигацию: ваши сообщения в этой беседе",
+  "Collapse the navigation: your messages in this conversation": "Свернуть навигацию: ваши сообщения в этой беседе",
 };

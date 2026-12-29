@@ -2006,8 +2006,6 @@ export default {
   "Reopen": "重新開啟",
   "Retrying for the 2nd time…": "正在第 2 次重試…",
   "{n} requests failed to connect, retrying for the 2nd time…": "{n} 個請求連線失敗，正在第 2 次重試…",
-  "Expand the message navigation": "展開訊息導覽",
-  "Collapse the message navigation": "收合訊息導覽",
   "Prompts in this conversation": "本對話中的提示",
   "Prompt {i} of {n}": "第 {i} 則提示，共 {n} 則",
   "Previous prompt": "上一則提示",
@@ -2206,4 +2204,6 @@ export default {
   "Show the source": "顯示原始碼",
   "Show the diagram": "顯示圖",
   "Copy the source": "複製原始碼",
+  "Expand the navigation: your messages in this conversation": "展開導覽：本對話中你的訊息",
+  "Collapse the navigation: your messages in this conversation": "收合導覽：本對話中你的訊息",
 };

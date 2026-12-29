@@ -8,6 +8,7 @@
 
 import crypto from 'node:crypto';
 import { messageWeight } from '../shared/chatweight.js';
+import { promptLines } from '../shared/promptline.js';
 import { namedReply } from './agents/replynames.js';
 
 export const BATCH = 40;
@@ -118,12 +119,11 @@ export function imageAt(messages, seq, path, sha) {
 // conversation. Kept with the parsed history.
 const RAIL_TEXT = 160;
 
-/** The opening text of a user message: its first two non-empty lines, cut to RAIL_TEXT characters. */
+/** The opening text of a user message (shared/promptline.js), cut to RAIL_TEXT characters. */
 export function openingText(m) {
   let text = typeof m.text === 'string' ? m.text : '';
   if (!text && Array.isArray(m.parts)) text = m.parts.filter((p) => p && p.type === 'text' && typeof p.text === 'string').map((p) => p.text).join('\n');
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('\n');
-  return lines.length > RAIL_TEXT ? `${lines.slice(0, RAIL_TEXT - 1)}…` : lines;
+  return promptLines(text, RAIL_TEXT);
 }
 
 /**

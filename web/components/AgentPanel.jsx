@@ -752,7 +752,7 @@ function replyModel(msgs, k, chat) {
  * gestures, the arrow keys and the animations are the draft tabs'
  * (web/tabstrip.js).
  */
-function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu, onNew }) {
+function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu, onNew, railSlot }) {
   const row = useStore((s) => convTabRow(s, agent));
   const info = useStore((s) => JSON.stringify(row.map((id) => (id === 'new'
     ? { title: t('New conversation') }
@@ -809,6 +809,8 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
         })}
       </div>
       <button class="btn icon conv-new" title={t('Start a new conversation')} aria-label={t('Start a new conversation')} onClick={onNew}><IconPlus size={16} /></button>
+      {/* The navigation rail's button (ChatHistory), beside the rail's place. */}
+      {railSlot && <span class="rail-slot" ref={railSlot} />}
     </div>
   );
 }
@@ -953,6 +955,7 @@ export function AgentPanel({ agent }) {
 
   const running = !!(chat && chat.running);
   const phone = useStore((s) => !!s.mobile);
+  const [railSlot, setRailSlot] = useState(null); // where the navigation rail's button goes (the tabs row)
   const approvals = (chat && chat.approvals) || [];
   const permissions = <PermissionsMenu agent={agent} sessionId={conversation} variant="card" />;
   const queue = (chat && chat.queue) || [];
@@ -1108,14 +1111,14 @@ export function AgentPanel({ agent }) {
         onEdit={(id) => setEditing(`tab:${id}`)}
         onRename={(id, v) => renameTo(tabSession(id), v)}
         onMenu={(e, id) => sessionMenu(e, tabSession(id))}
-        onNew={() => newConversation(agent, tab)} />
+        onNew={() => newConversation(agent, tab)} railSlot={phone ? null : setRailSlot} />
       {auth && !auth.signedIn && (
         <div class="signin-banner">
           <b>{t('{a} is not signed in.', { a: NATIVE_NAMES[agent] })}</b> {t('Sign in on the VPS over SSH:')} <code>{auth.signInCommand}</code>
           <button class="btn small" onClick={async () => { const r = await api.get('/api/agents/capabilities'); setState({ caps: r.capabilities, agentAuth: r.auth }); }}>{t('Check again')}</button>
         </div>
       )}
-      <ChatHistory agent={agent} chatId={cKey} listRef={listRef} toolClass={toolClass} version={historyVersion} onCopy={copyMathSource} paging={paging}>
+      <ChatHistory agent={agent} chatId={cKey} listRef={listRef} toolClass={toolClass} version={historyVersion} onCopy={copyMathSource} paging={paging} railSlot={railSlot}>
         {chat && !chat.loaded && historyState}
         {!conversation && !(chat && chat.messages && chat.messages.length) && (
           <div class="empty-chat">

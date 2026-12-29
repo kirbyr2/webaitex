@@ -2006,8 +2006,6 @@ export default {
   "Reopen": "開き直す",
   "Retrying for the 2nd time…": "2 回目の再試行中…",
   "{n} requests failed to connect, retrying for the 2nd time…": "{n} 件のリクエストが接続に失敗しました。2 回目の再試行中…",
-  "Expand the message navigation": "メッセージナビゲーションを展開",
-  "Collapse the message navigation": "メッセージナビゲーションを折りたたむ",
   "Prompts in this conversation": "この会話のプロンプト",
   "Prompt {i} of {n}": "プロンプト {i} / {n}",
   "Previous prompt": "前のプロンプト",
@@ -2206,4 +2204,6 @@ export default {
   "Show the source": "ソースを表示",
   "Show the diagram": "図を表示",
   "Copy the source": "ソースをコピー",
+  "Expand the navigation: your messages in this conversation": "ナビゲーションを展開：この会話での自分のメッセージ",
+  "Collapse the navigation: your messages in this conversation": "ナビゲーションを折りたたむ：この会話での自分のメッセージ",
 };

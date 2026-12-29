@@ -7,17 +7,16 @@
 // stays reachable by the pointer). The pointer's position stands for the turn
 // under it, like scrubbing a video timeline.
 import { messageWeight } from '../shared/chatweight.js';
+import { promptLines } from '../shared/promptline.js';
 
-export const RAIL_MIN_MESSAGES = 8; // it appears only above this many messages in all
-export const APPEAR_SCREENS = 2; // scrolled up this many screens from the bottom
+export const MIN_ENTRIES = 2; // fewer prompts, or entries of a document: no button
 export const MIN_GAP = 8;
 export const REST_MS = 250; // dragging: an unloaded turn loads once the pointer rests this long
 
 const opening = (m) => {
   let text = typeof m.text === 'string' ? m.text : '';
   if (!text && Array.isArray(m.parts)) text = m.parts.filter((p) => p && p.type === 'text').map((p) => p.text || '').join('\n');
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join('\n');
-  return lines.length > 160 ? `${lines.slice(0, 159)}…` : lines;
+  return promptLines(text);
 };
 
 /**
@@ -51,12 +50,30 @@ export function railTurns(index, covered, loaded) {
 
 const weightOf = (turn) => turn.ws.reduce((a, b) => a + b, 0);
 
-/** Each turn's place on a rail of px: [{ top, h }], all the same length. */
-export function turnLayout(turns, px) {
-  const n = turns.length;
+/** Each of n entries' place on a rail of px: [{ top, h }], all the same length. */
+export function railLayout(n, px) {
   if (!n || !(px > 0)) return [];
   const h = px / n;
-  return turns.map((_, i) => ({ top: i * h, h }));
+  return Array.from({ length: n }, (_, i) => ({ top: i * h, h }));
+}
+
+/**
+ * Which entries are shown when not all fit, gap px each: the one under the
+ * pointer, then by rank (0 first: a document's sections before what is in
+ * them), in order. [i, …] ascending.
+ */
+export function ranked(layout, gap, rank, pointed = -1) {
+  const n = layout.length;
+  if (!n) return [];
+  if (layout[0].h >= gap) return layout.map((_, i) => i);
+  const reach = Math.ceil(gap / layout[0].h); // so many entries apart
+  const free = new Uint8Array(n).fill(1);
+  const out = [];
+  const take = (i) => { out.push(i); free.fill(0, Math.max(0, i - reach + 1), Math.min(n, i + reach)); };
+  if (pointed >= 0 && pointed < n) take(pointed);
+  const order = layout.map((_, i) => i).sort((a, b) => rank(a) - rank(b) || a - b);
+  for (const i of order) if (free[i]) take(i);
+  return out.sort((a, b) => a - b);
 }
 
 /** Prompt lines while pressing (update33): LINE_PX each; which turns get text, evenly, the one under the pointer always (its neighbours too close give way). */

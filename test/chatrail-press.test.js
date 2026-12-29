@@ -27,12 +27,12 @@ before(async () => {
 });
 after(async () => { if (wb) await wb.close(); });
 
-const rail = (page) => page.eval(`document.querySelector('[data-chat-rail]')?.dataset.chatRail || null`);
+const rail = (page) => page.eval(`document.querySelector('[data-chat-rail]') ? 'expanded' : document.querySelector('[data-action=chat-rail-toggle]') ? 'collapsed' : null`);
 const seqAtTop = (page) => page.eval(`(() => { const l = document.querySelector('${LIST}').getBoundingClientRect(); const m = [...document.querySelectorAll('${LIST} .msg[data-seq]')].find((x) => x.getBoundingClientRect().bottom > l.top + 1); return m && +m.dataset.seq; })()`);
-const state = (page) => page.eval(`({ on: document.querySelector('[data-rail-column] .chat-rail-line.on')?.dataset.railLine ?? null, pos: document.querySelector('[data-rail-pos]')?.dataset.railPos ?? null, preview: !!document.querySelector('.chat-rail-preview') })`);
+const state = (page) => page.eval(`({ on: document.querySelector('[data-rail-column] .nav-rail-line.on')?.dataset.railLine ?? null, pos: document.querySelector('[data-rail-pos]')?.dataset.railPos ?? null, preview: !!document.querySelector('.nav-rail-preview') })`);
 const button = (page) => page.center('[data-action=chat-rail-toggle]');
 
-/** The conversation at its end, scrolled up until the rail shows, collapsed. */
+/** The conversation, scrolled up, its rail collapsed. */
 async function start() {
   const page = await wb.open();
   await wb.claude(page);
@@ -41,7 +41,7 @@ async function start() {
   await page.click(`.sessions-list [data-session="${ID}"]`);
   await page.waitFor(`(() => { const l = document.querySelector('${LIST}'); return !!l.querySelector('.msg[data-seq="119"]') && l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
   const c = await page.center(LIST);
-  for (let i = 0; i < 60 && !(await rail(page)); i += 1) { await page.wheel(c.x, c.y, 0, -200); await sleep(40); }
+  for (let i = 0; i < 12; i += 1) { await page.wheel(c.x, c.y, 0, -200); await sleep(40); }
   assert.equal(await rail(page), 'collapsed');
   await sleep(300);
   return page;
@@ -50,13 +50,13 @@ async function start() {
 /** Along the track from its entry point, stopping at each fraction; what shows there. */
 async function dragAlong(page, x, entry, stops) {
   const seen = [];
-  const r = await page.eval(`(() => { const t = document.querySelector('.chat-rail').getBoundingClientRect(); return { top: t.top, h: t.height }; })()`);
-  await page.waitFor(`!!document.querySelector('[data-rail-column] .chat-rail-line.on')`);
+  const r = await page.eval(`(() => { const t = document.querySelector('.nav-rail').getBoundingClientRect(); return { top: t.top, h: t.height }; })()`);
+  await page.waitFor(`!!document.querySelector('[data-rail-column] .nav-rail-line.on')`);
   seen.push({ on: (await state(page)).on });
   for (const f of stops) {
     await page.mouseMove(x, r.top + r.h * f);
     // Rests: a turn not loaded yet loads, and the chat stands at the prompt.
-    await page.waitFor(`(() => { const on = document.querySelector('[data-rail-column] .chat-rail-line.on'); return !!on && on.dataset.railLine === document.querySelector('[data-rail-pos]')?.dataset.railPos; })()`);
+    await page.waitFor(`(() => { const on = document.querySelector('[data-rail-column] .nav-rail-line.on'); return !!on && on.dataset.railLine === document.querySelector('[data-rail-pos]')?.dataset.railPos; })()`);
     const s = await state(page);
     assert.equal(s.preview, false, 'the column, not the single preview');
     seen.push(s);
@@ -73,15 +73,15 @@ test('press the collapsed button, drag onto the track, over several prompts and 
   // Clicked open, then a press on the track.
   const a = await start();
   await a.click('[data-action=chat-rail-toggle]');
-  await a.waitFor(`document.querySelector('[data-chat-rail]').dataset.chatRail === 'expanded'`);
-  const track = await a.eval(`(() => { const t = document.querySelector('.chat-rail').getBoundingClientRect(); return { x: t.left + t.width / 2, top: t.top }; })()`);
+  await a.waitFor(`!!document.querySelector('[data-chat-rail]')`);
+  const track = await a.eval(`(() => { const t = document.querySelector('.nav-rail').getBoundingClientRect(); return { x: t.left + t.width / 2, top: t.top }; })()`);
   await a.mouseDown(track.x, track.top + 3);
   const first = await dragAlong(a, track.x, track.top + 3, stops);
   // One press from the button.
   const b = await start();
   const c = await button(b);
   await b.mouseDown(c.x, c.y);
-  await b.waitFor(`document.querySelector('[data-chat-rail]').dataset.chatRail === 'expanded'`, 1000);
+  await b.waitFor(`!!document.querySelector('[data-chat-rail]')`, 1000);
   assert.deepEqual(await state(b).then((s) => [s.on, s.preview]), [null, false], 'no prompt while on the button');
   await b.mouseMove(track.x, track.top + 3);
   const second = await dragAlong(b, track.x, track.top + 3, stops);
@@ -96,16 +96,16 @@ test('pressed and released on the button: the collapsed rail stays open and noth
   const top = await page.eval(`document.querySelector('${LIST}').scrollTop`);
   const c = await button(page);
   await page.mouseDown(c.x, c.y);
-  await page.waitFor(`document.querySelector('[data-chat-rail]').dataset.chatRail === 'expanded'`, 1000);
+  await page.waitFor(`!!document.querySelector('[data-chat-rail]')`, 1000);
   await sleep(500);
   await page.mouseUp(c.x, c.y);
   await sleep(300);
   assert.equal(await rail(page), 'expanded');
   await page.click('[data-action=chat-rail-toggle]');
-  await page.waitFor(`document.querySelector('[data-chat-rail]').dataset.chatRail === 'collapsed'`);
+  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
   assert.equal(await page.eval(`document.querySelector('${LIST}').scrollTop`), top);
   await page.eval(`document.querySelector('[data-action=chat-rail-toggle]').focus()`);
   await page.eval(`document.activeElement.click()`); // as Enter does: a click without a press
-  await page.waitFor(`document.querySelector('[data-chat-rail]').dataset.chatRail === 'expanded'`);
+  await page.waitFor(`!!document.querySelector('[data-chat-rail]')`);
   assert.deepEqual(page.errors, []);
 });

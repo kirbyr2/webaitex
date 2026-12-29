@@ -753,18 +753,12 @@ const CLIPS = {
     rec.start();
     await sleep(500);
     rec.mark('scroll');
-    // Scroll up: after two screens the rail appears, collapsed.
-    const lr = await page.eval(`(() => { const r = document.querySelector('${list}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
-    await a.to(lr.x, lr.y, 400);
-    for (let i = 0; i < 60 && !(await page.eval(`!!document.querySelector('[data-chat-rail]')`)); i++) { await page.wheel(lr.x, lr.y, 0, -160); await sleep(45); }
-    await page.waitFor(`!!document.querySelector('[data-chat-rail]')`, 5000);
-    await sleep(900);
     await a.clickOn('[data-action=chat-rail-toggle]');
-    await page.waitFor(`!!document.querySelector('.chat-rail-mark')`, 5000);
+    await page.waitFor(`!!document.querySelector('.nav-rail-mark')`, 5000);
     await sleep(900);
     rec.mark('rail');
     // Press on the rail: every prompt beside it; drag to the one asked about Theorem 2, release.
-    const rr = await page.eval(`(() => { const r = document.querySelector('.chat-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, bottom: r.bottom }; })()`);
+    const rr = await page.eval(`(() => { const r = document.querySelector('.nav-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, bottom: r.bottom }; })()`);
     const y0 = rr.bottom - 40;
     await a.to(rr.x, y0, 500);
     await page.eval(`window.__demo.ring(${rr.x}, ${y0})`);

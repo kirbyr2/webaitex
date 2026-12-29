@@ -2006,8 +2006,6 @@ export default {
   "Reopen": "Rouvrir",
   "Retrying for the 2nd time…": "Deuxième nouvelle tentative…",
   "{n} requests failed to connect, retrying for the 2nd time…": "{n} requêtes n’ont pas pu se connecter, deuxième nouvelle tentative…",
-  "Expand the message navigation": "Déplier la navigation des messages",
-  "Collapse the message navigation": "Replier la navigation des messages",
   "Prompts in this conversation": "Prompts de cette conversation",
   "Prompt {i} of {n}": "Prompt {i} sur {n}",
   "Previous prompt": "Prompt précédent",
@@ -2206,4 +2204,6 @@ export default {
   "Show the source": "Afficher la source",
   "Show the diagram": "Afficher le diagramme",
   "Copy the source": "Copier la source",
+  "Expand the navigation: your messages in this conversation": "Déplier la navigation : vos messages dans cette conversation",
+  "Collapse the navigation: your messages in this conversation": "Replier la navigation : vos messages dans cette conversation",
 };

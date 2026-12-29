@@ -2948,34 +2948,55 @@ html.phone.vv-short .agent-panel > .draft { max-height: calc(100% - 80px); }
 body.has-titlebar.titlebar-fullscreen #app { height: 100%; margin-top: 0; }
 body.has-titlebar.titlebar-fullscreen .notify-stack { top: 10px; }
 body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
-/* The chat's navigation rail (update31): fixed just outside the sidebar's edge facing the document area (placed by
-   ChatRail.jsx), over the document area's edge, which keeps its width; the preview opens toward the document area. */
-.chat-rail-wrap { position: fixed; z-index: 60; display: flex; flex-direction: column; align-items: stretch; border-radius: 11px; background: color-mix(in srgb, var(--bg-soft) 88%, transparent); box-shadow: 0 1px 6px var(--c-chat-arrow-shadow); animation: chat-rail-in .16s ease; transition: opacity .16s ease; }
-.chat-rail-wrap.leaving { opacity: 0; pointer-events: none; }
-@keyframes chat-rail-in { from { opacity: 0; } to { opacity: 1; } }
-.chat-rail-toggle { flex: none; height: 26px; width: 100%; border: 0; border-radius: 11px; padding: 0; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
-.chat-rail-toggle:hover { color: var(--text); background: var(--bg-sunken); }
-.chat-rail-toggle.on { color: var(--accent); }
-.chat-rail-step { position: absolute; left: 0; right: 0; height: 18px; border: 0; padding: 0; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
-.chat-rail-step.up { top: 26px; }
-.chat-rail-step.down { bottom: 0; }
-.chat-rail-step:hover:not(:disabled) { color: var(--text); background: var(--bg-sunken); }
-.chat-rail-step:disabled { opacity: .35; cursor: default; }
-.chat-rail { position: absolute; left: 0; right: 0; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
-.chat-rail-band { position: absolute; left: 3px; right: 3px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 16%, transparent); pointer-events: none; }
-.chat-rail-mark { position: absolute; left: 6px; width: 10px; height: 2px; border-radius: 1px; background: var(--muted); opacity: .6; pointer-events: none; }
-.chat-rail-mark.hover { opacity: 1; background: var(--text); }
-.chat-rail-mark.current { left: 4px; width: 14px; opacity: 1; background: var(--accent); }
-.chat-rail-pos { position: absolute; left: 1px; right: 1px; height: 0; border-top: 1.5px solid var(--accent); pointer-events: none; }
-.chat-rail-preview { position: fixed; width: 300px; max-width: calc(100vw - 80px); transform: translateY(-50%); text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font: inherit; font-size: 12.5px; cursor: pointer; }
-.chat-rail-meta { color: var(--muted); font-size: 11.5px; }
+/* The navigation rails (update31, update41; Rail.jsx): the chat's beside the sidebar, the document's on the other side;
+   each in the margin beside the page, which leaves room for it (--rail-l, --rail-r below). */
+.rail-btn { flex: none; width: 26px; height: 26px; border: 0; border-radius: 7px; padding: 0; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; touch-action: none; }
+.rail-btn:hover { color: var(--text); background: var(--bg-sunken); }
+.rail-btn.on { color: var(--accent); background: var(--accent-soft); }
+.rail-slot { flex: none; display: inline-flex; }
+.rail-slot:empty { display: none; }
+.workbench.swapped:not(.doc-hidden) .conv-head > .rail-slot { order: -1; }
+.nav-rail-wrap { position: fixed; z-index: 60; display: flex; flex-direction: column; align-items: stretch; border-radius: 11px; background: color-mix(in srgb, var(--bg-soft) 88%, transparent); box-shadow: 0 1px 6px var(--c-chat-arrow-shadow); animation: nav-rail-in .16s ease; transition: opacity .16s ease; }
+.nav-rail-wrap.leaving { opacity: 0; pointer-events: none; }
+@keyframes nav-rail-in { from { opacity: 0; } to { opacity: 1; } }
+.nav-rail-step { position: absolute; left: 0; right: 0; height: 18px; border: 0; padding: 0; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.nav-rail-step.down { bottom: 0; }
+.nav-rail-step:hover:not(:disabled) { color: var(--text); background: var(--bg-sunken); }
+.nav-rail-step:disabled { opacity: .35; cursor: default; }
+.nav-rail { position: absolute; left: 0; right: 0; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.nav-rail-band { position: absolute; left: 3px; right: 3px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 16%, transparent); pointer-events: none; }
+.nav-rail-mark { position: absolute; left: 6px; width: 10px; height: 2px; border-radius: 1px; background: var(--muted); opacity: .6; pointer-events: none; }
+.nav-rail-mark.hover { opacity: 1; background: var(--text); }
+.nav-rail-mark.current { left: 4px; width: 14px; opacity: 1; background: var(--accent); }
+.nav-rail-pos { position: absolute; left: 1px; right: 1px; height: 0; border-top: 1.5px solid var(--accent); pointer-events: none; }
+.nav-rail-preview { position: fixed; transform: translateY(-50%); text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font: inherit; font-size: 12.5px; cursor: pointer; }
+.nav-rail-meta { color: var(--muted); font-size: 11.5px; }
 /* Pressing the rail (update33): every prompt's first line beside its mark, on the document side. */
-.chat-rail-column { position: fixed; pointer-events: none; border-radius: 8px; background: color-mix(in srgb, var(--bg) 82%, transparent); box-shadow: 0 1px 8px var(--c-chat-arrow-shadow); backdrop-filter: blur(2px); animation: chat-rail-in .12s ease; transition: opacity .16s ease; }
-.chat-rail-column.leaving { opacity: 0; }
-.chat-rail-line { position: absolute; left: 8px; right: 8px; height: 16px; line-height: 16px; transform: translateY(-50%); font-size: 11.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .8; }
-.chat-rail-column.toward-left .chat-rail-line { text-align: right; }
-.chat-rail-line.on { opacity: 1; font-weight: 600; color: var(--accent); }
-.chat-rail-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+.nav-rail-column { position: fixed; pointer-events: none; border-radius: 8px; background: color-mix(in srgb, var(--bg) 82%, transparent); box-shadow: 0 1px 8px var(--c-chat-arrow-shadow); backdrop-filter: blur(2px); animation: nav-rail-in .12s ease; transition: opacity .16s ease; }
+.nav-rail-column.leaving { opacity: 0; }
+.nav-rail-line { position: absolute; left: 8px; right: 8px; height: 16px; line-height: 16px; transform: translateY(-50%); font-size: 11.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .8; }
+.nav-rail-column.toward-left .nav-rail-line { text-align: right; }
+.nav-rail-line.on { opacity: 1; font-weight: 600; color: var(--accent); }
+.nav-rail-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+.nav-rail-line .katex, .nav-rail-preview .katex { font-size: 1em; }
+.nav-rail-line a, .nav-rail-preview a { color: inherit; text-decoration: none; pointer-events: none; }
+.nav-rail-line .math-display, .nav-rail-line .katex-display { display: inline; margin: 0; }
+/* A document's entries: sections the longest marks, lower levels shorter; a theorem a dot, a formula a ring. */
+.nav-rail-mark.kind-section { left: 3px; width: 16px; height: 2.5px; opacity: .85; }
+.nav-rail-mark.kind-section.level-1 { width: 12px; height: 2px; opacity: .7; }
+.nav-rail-mark.kind-section.level-2, .nav-rail-mark.kind-section.level-3 { width: 9px; height: 2px; opacity: .6; }
+.nav-rail-mark.kind-theorem { left: 7px; width: 5px; height: 5px; border-radius: 50%; margin-top: -1px; background: var(--accent); opacity: .65; }
+.nav-rail-mark.kind-formula { left: 13px; width: 5px; height: 5px; border-radius: 50%; margin-top: -1px; background: transparent; box-shadow: inset 0 0 0 1px var(--muted); opacity: .9; }
+.nav-rail-mark[class*=kind-].hover { opacity: 1; }
+.nav-rail-mark.kind-section.current { left: 3px; }
+.nav-rail-mark.kind-formula.current { background: var(--accent); box-shadow: none; opacity: 1; }
+.nav-rail-mark.kind-theorem.current { opacity: 1; box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 35%, transparent); }
+.nav-rail-column.leveled .nav-rail-line { text-align: left; padding-left: calc(min(var(--level), 5) * 12px); }
+.nav-rail-line.kind-section { opacity: 1; }
+.nav-rail-kinds { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; padding-top: 2px; }
+.nav-rail-kind { width: 20px; height: 18px; border: 0; border-radius: 5px; padding: 0; background: transparent; color: var(--muted); font-size: 11px; line-height: 18px; text-align: center; cursor: pointer; opacity: .75; }
+.nav-rail-kind:hover { background: var(--bg-sunken); opacity: 1; }
+.nav-rail-kind[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); font-weight: 700; opacity: 1; }
 
 /* Safety for beginners (update37): local mode's refusal page, sign-in mode's unencrypted-HTTP banner. */
 .local-refusal .refusal-card { width: min(620px, 94vw); }
