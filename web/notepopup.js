@@ -14,16 +14,21 @@ const NO_ROOM = 60; // less than this above and below (and no room beside): insi
 
 /**
  * Where a popup goes, from the selection's and the visible area's client
- * rectangles: { side: 'below' | 'above' | 'left' | 'right' | 'inside', alignRight,
+ * rectangles: { side: 'below' | 'above' | 'left' | 'right' | 'between' | 'inside', alignRight,
  * width, maxHeight, shiftX, shiftY, anchor }.
  * shiftX/shiftY: how far it was moved to stay inside the area. anchor: the
  * client y of its top (below, left, right) or bottom (above, inside) next to
- * the selection, before fitNotePopup moves it.
+ * the selection, before fitNotePopup moves it. A selection in two parts with
+ * a page's margins between them has sel.gap, { y, h } from its top: the popup
+ * goes there ('between') rather than over a part.
  */
 export function placeNotePopup(sel, area, maxWidth = POPUP_WIDTH) {
   const width0 = Math.max(0, Math.min(maxWidth, area.right - area.left - 2 * MARGIN));
   const below = area.bottom - MARGIN - (sel.bottom + GAP);
   const above = sel.top - GAP - (area.top + MARGIN);
+  // What is shown of the gap in it.
+  const gapTop = sel.gap ? sel.top + sel.gap.y : 0;
+  const gap = sel.gap && gapTop >= area.top ? Math.min(gapTop + sel.gap.h, area.bottom) - gapTop : 0;
   let side = below >= above ? 'below' : 'above';
   let width = width0;
   if (Math.max(below, above) < MIN_ROOM) {
@@ -31,6 +36,7 @@ export function placeNotePopup(sel, area, maxWidth = POPUP_WIDTH) {
     const right = area.right - MARGIN - (sel.right + GAP);
     const room = Math.max(left, right);
     if (room >= Math.min(width0, MIN_ROOM)) { side = right >= left ? 'right' : 'left'; width = Math.min(width0, room); }
+    else if (gap && gap >= MIN_ROOM + 2 * GAP) side = 'between';
     else if (Math.max(below, above) < NO_ROOM) side = 'inside';
   }
   const alignRight = (sel.left + sel.right) / 2 > (area.left + area.right) / 2;
@@ -39,9 +45,10 @@ export function placeNotePopup(sel, area, maxWidth = POPUP_WIDTH) {
   let maxHeight = full;
   let shiftY = 0;
   let anchor;
-  if (side === 'below' || side === 'above' || side === 'inside') {
+  if (side !== 'left' && side !== 'right') {
     x = alignRight ? sel.right - width : sel.left;
     if (side === 'below') anchor = sel.bottom + GAP;
+    else if (side === 'between') anchor = gapTop + GAP;
     else if (side === 'above') anchor = sel.top - GAP;
     else {
       // The selection's bottom, or the area's when the selection goes past it.
@@ -70,7 +77,7 @@ export function fitNotePopup(place, area, height) {
   const lo = area.top + MARGIN, hi = area.bottom - MARGIN;
   const maxHeight = Math.max(0, Math.floor(hi - lo));
   const h = Math.min(height, maxHeight);
-  if (place.side === 'below') {
+  if (place.side === 'below' || place.side === 'between') {
     const top = Math.max(lo, Math.min(place.anchor, hi - h));
     return { dy: top - place.anchor, maxHeight };
   }

@@ -270,12 +270,8 @@ async function syncShortcut() {
     return;
   }
   const viewer = viewerApis.get(tab.id);
-  const sel = viewer && viewer.current ? viewer.current.selection() : null;
-  if (sel && sel.rects.length) {
-    const r = sel.rects[0];
-    reverseSync(tab, { page: r.page, x: r.x + 1, y: r.y + r.h / 2 });
-    return;
-  }
+  const at = viewer && viewer.current ? viewer.current.selectionStart() : null;
+  if (at) { reverseSync(tab, at); return; }
   // Fall back to the active note, if any.
   const s = getState();
   const note = findNote(s.activeNoteId, s);

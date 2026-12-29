@@ -2199,4 +2199,5 @@ export default {
   "This place is not shown in the preview.": "この箇所はプレビューには表示されません。",
   "This place is not in the PDF.": "この箇所は PDF にはありません。",
   "There is no PDF yet.": "PDF はまだありません。",
+  "Pages {a}–{b}": "{a}～{b} ページ",
 };

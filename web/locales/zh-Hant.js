@@ -2199,4 +2199,5 @@ export default {
   "This place is not shown in the preview.": "預覽裡沒有這個位置。",
   "This place is not in the PDF.": "PDF 裡沒有這個位置。",
   "There is no PDF yet.": "還沒有 PDF。",
+  "Pages {a}–{b}": "第 {a}–{b} 頁",
 };

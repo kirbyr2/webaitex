@@ -19,6 +19,16 @@ test('content that fits stays next to the selection', () => {
   assert.deepEqual(fitNotePopup(q, area, 300), { dy: 0, maxHeight: 784 });
 });
 
+test('a selection in two parts with a page\u2019s margins between them (update40): the popup goes between them only when there is little room outside', () => {
+  const two = (top, bottom, gap) => ({ ...sel(top, bottom, 200, 900), gap });
+  const p = placeNotePopup(two(180, 650, { y: 40, h: 390 }), area); // 162 px above, 132 below
+  assert.deepEqual([p.side, p.anchor], ['between', 230]);
+  assert.equal(fitNotePopup(p, area, 300).dy, 0);
+  assert.equal(placeNotePopup(two(180, 650, { y: 40, h: 200 }), area).side, 'above', 'too little room between them too');
+  assert.equal(placeNotePopup(two(100, 500, { y: 40, h: 300 }), area).side, 'below', 'room below');
+  assert.equal(placeNotePopup(two(-300, 750, { y: 40, h: 900 }), area).side, 'inside', 'the gap begins above the view');
+});
+
 test('a popup below taller than the room below rises over the selection, ending 8 px above the area’s bottom', () => {
   const p = placeNotePopup(sel(300, 320), area); // 470 px below, 290 above
   assert.equal(p.side, 'below');

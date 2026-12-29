@@ -28,6 +28,12 @@ import { MODEL_NAMES } from './agentnames.js';
 export const EN_DASH = '–';
 export const SECTION_BREAK = '\n\n---\n\n';
 
+/** The PDF pages a Note is on: [first] or [first, last]. */
+export function notePages(note) {
+  const last = Math.max(note.page, ...(note.parts || note.rects || []).map((r) => r.page || 0));
+  return last > note.page ? [note.page, last] : [note.page];
+}
+
 /**
  * The first line of a Note (update39): a Markdown link to its source lines;
  * without them, to its PDF page; or to its agent reply, labelled as it was
@@ -46,7 +52,7 @@ export function formatLocation(note) {
   const src = [sent ? { file: note.source.file, ...sent } : note.source, note.beamer && note.frame].find((s) => s && s.file && s.startLine);
   const links = [];
   if (src) links.push(fileLinkSource(at(src)));
-  if (note.pdfPath && note.page && !(src && note.onePaper)) links.push(fileLinkSource(`${note.pdfPath}#page=${note.page}`));
+  if (note.pdfPath && note.page && !(src && note.onePaper)) links.push(fileLinkSource(`${note.pdfPath}#page=${note.page}`, `${note.pdfPath}#page=${notePages(note).join('-')}`));
   return links.length ? links.join(' · ') : `document.pdf#page=${note.page || 1}`;
 }
 

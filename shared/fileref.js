@@ -24,7 +24,7 @@ export function parseFileRef(target) {
     const h = s.slice(hash + 1);
     s = s.slice(0, hash);
     const m = /^L(\d+)(?:C\d+)?(?:-L?(\d+))?/i.exec(h);
-    const pg = /^page=(\d+)(?:&|$)/i.exec(h);
+    const pg = /^page=(\d+)(?:-\d+)?(?:&|$)/i.exec(h);
     if (m && /^L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i.test(h)) range(m[1], m[2]); else if (pg && Number(pg[1]) > 0) page = Number(pg[1]); else if (h) anchor = h;
   }
   // A URI escapes its path whole ("%20", "%23"); undone after the fragment is off.
@@ -88,8 +88,8 @@ export function compactLabel(label, target) {
   return shortName(base(l.path));
 }
 
-/** A Markdown link to a file: the file's name with its lines or page, the full target in angle brackets (update39). */
-export const fileLinkSource = (target) => `[${target.split('/').pop().replace(/[[\]\\]/g, '\\$&')}](<${target}>)`;
+/** A Markdown link to a file: the file's name with its lines or page, the full target in angle brackets (update39). label: to name more than the target. */
+export const fileLinkSource = (target, label = target) => `[${label.split('/').pop().replace(/[[\]\\]/g, '\\$&')}](<${target}>)`;
 
 /** Text for one plain line (a conversation's title, a notification): links as their labels, those to file lines compact. */
 export function plainLinks(text) {

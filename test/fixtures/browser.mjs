@@ -241,6 +241,8 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
       /** Mouse: press, move (with the left button held) and release, step by step. */
       async mouseDown(x, y, { button = 'left' } = {}) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons: { left: 1, right: 2, middle: 4 }[button], clickCount: 1 }); },
       async mouseMove(x, y, { buttons = 1 } = {}) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: buttons ? 'left' : 'none', buttons }); },
+      /** One mouse event of a click repeated n times (a double click: pressed 1, released 1, pressed 2, released 2). */
+      async mouse(type, x, y, n = 1) { await toFront(); await call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: n }); },
       async mouseUp(x, y, { button = 'left' } = {}) { await toFront(); await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, buttons: 0, clickCount: 1 }); },
       /** A key held down (text: what it types; repeat: an auto-repeat) and its release. */
       async keyDown(key, code = key, keyCode = 0, { text = undefined, repeat = false, modifiers = 0 } = {}) {

@@ -2858,7 +2858,9 @@ test('PDF selection: a press in the space between lines starts at the next line,
   await page.eval('getSelection().removeAllRanges()'); // a press on selected text would drag it
   await page.drag(mid3.x, mid3.y, gap34.x, gap34.y, 12);
   const s2 = squeeze(await selectedText(page));
-  assert.ok(s2.length < squeeze(k3.text).length + squeeze(k4.text).length && squeeze(k3.text).endsWith(s2.slice(0, Math.min(s2.length, 10))), `released between lines: ${s2.slice(0, 300)}`);
+  // (At the pointer's x: some letters of this line, or the rest of it and the next line up to there.)
+  const rest = squeeze(k3.text).slice(squeeze(k3.text).indexOf(s2.slice(0, 10)));
+  assert.ok(s2.length < 6 ? squeeze(k3.text).includes(s2) : s2.startsWith(rest) && s2.length > rest.length && s2.length < rest.length + squeeze(k4.text).length * 0.75, `released between lines: ${s2.slice(0, 300)}`);
   // A drag starting on text, as before: from the middle of a line to the middle of the one two below.
   await page.eval('getSelection().removeAllRanges()');
   await page.drag((k.left + k.right) / 2, (k.top + k.bottom) / 2, (k2.left + k2.right) / 2, (k2.top + k2.bottom) / 2, 12);

@@ -225,7 +225,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
     ...extraHighlights,
   ];
   if (flash && flash.id === activeNoteId && flash.pdfVersion === version) {
-    const rs = flash.kind === 'text' ? flash.rects : flash.kind === 'rect' ? [{ ...flash.rect, page: flash.page }] : [{ page: flash.page, x: flash.point.x - 3, y: flash.point.y - 9, w: 6, h: 18 }];
+    const rs = flash.kind === 'text' ? flash.rects : flash.kind === 'rect' ? flash.parts || [{ ...flash.rect, page: flash.page }] : [{ page: flash.page, x: flash.point.x - 3, y: flash.point.y - 9, w: 6, h: 18 }];
     for (const r of rs || []) highlights.push({ page: r.page || flash.page, x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 4, kind: 'flash' });
   }
 
@@ -305,6 +305,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
         onNoteClick={(id) => setState({ popupNoteId: id, activeNoteId: id })}
         onPopupDismiss={() => setState({ popupNoteId: null })}
         onReverse={(pt) => reverseSync(tab, pt)}
+        layoutOf={tab.type === 'paper' ? (page) => api.post('/api/paper/page-layout', { repo: getState().repo.path, root: tab.root, page }).then((r) => (r.version === version ? r.layout : null)) : null}
         highlights={highlights}
         scrollRequest={tab.scrollRequest}
         apiRef={apiRef}

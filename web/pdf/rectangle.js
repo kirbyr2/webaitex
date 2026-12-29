@@ -27,3 +27,31 @@ export function dragRectangle(start, end, size, original, handle) {
   if (handle.includes('s')) bottom = clamp(bottom + dy, y + 1, size.h);
   return { x, y, w: right - x, h: bottom - y };
 }
+
+// ---- A box over several pages (update40 §5). One frame, in pixels over the
+// pages as they are shown: pages: [{ page, x, y, w, h }], top to bottom.
+
+/** The part of a frame on each page, in pixels from the page's corner. A sliver under `min` at either end is no part. */
+export function framePages(f, pages, min) {
+  const out = [];
+  for (const p of pages) {
+    const x = Math.max(f.x, p.x), y = Math.max(f.y, p.y);
+    const w = Math.min(f.x + f.w, p.x + p.w) - x, h = Math.min(f.y + f.h, p.y + p.h) - y;
+    if (w > 0 && h > 0) out.push({ page: p.page, x: x - p.x, y: y - p.y, w, h });
+  }
+  while (out.length > 1 && out[0].h < min) out.shift();
+  while (out.length > 1 && out[out.length - 1].h < min) out.pop();
+  return out;
+}
+
+/** A moved frame keeps its height: with an edge in a gap or just past it, it moves back to that page's edge. */
+export function settleFrame(f, pages, min) {
+  let { y } = f;
+  for (let i = 1; i < pages.length; i += 1) {
+    const end = pages[i - 1].y + pages[i - 1].h;
+    const start = pages[i].y;
+    if (y + f.h > end && y + f.h < start + min) y = end - f.h;
+    else if (y > end - min && y < start) y = start;
+  }
+  return { ...f, y };
+}

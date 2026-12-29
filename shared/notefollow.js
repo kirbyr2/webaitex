@@ -52,7 +52,7 @@ export function followEdit(n, path, changes, startDoc, doc, version = null) {
     const ln = doc.lineAt(A);
     const r = n.kind === 'rect' && n.rect ? n.rect : (n.rects || []).find((x) => x.page === n.page) || null;
     return {
-      ...edited, kind: 'point', point: r ? { x: r.x, y: r.y + Math.min(8, r.h / 2) } : { x: 40, y: 40 },
+      ...edited, kind: 'point', parts: null, pieces: null, point: r ? { x: r.x, y: r.y + Math.min(8, r.h / 2) } : { x: 40, y: 40 },
       texPoint: { file: path, line: ln.number, column: A - ln.from, text: ln.text }, texSource: null, texRange: null,
       quote: '', quoteDeleted: true, quoteAs: null, capture: null,
       source: n.source ? { ...n.source, startLine: ln.number, endLine: ln.number } : n.source,

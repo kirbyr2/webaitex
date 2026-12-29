@@ -3,12 +3,15 @@
 import { toggleElementSelection } from '../drafts.js';
 import { isMac, gesturesEnabled } from '../prefs.js';
 import { getState } from '../store.js';
+import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'preact/hooks';
 import { handledRequests } from '../readpos.js';
 import { textInBoxes } from './recttext.js';
-import { pdfjsLib, loadDocument, getTextContent, itemBox, lineAcrossColumn, pageString, rangeToItems, charsBox, escapeRegExp, textInRect, renderRegion, cachedPage, storePage } from './pdf.js';
+import { pdfjsLib, loadDocument, getTextContent, itemBox, lineAcrossColumn, pageString, rangeToItems, charsBox, escapeRegExp, textInRect, renderRegion, pageRules, cachedPage, storePage } from './pdf.js';
 
-import { rectangleHandle, dragRectangle } from './rectangle.js';
+import { rectangleHandle, dragRectangle, framePages, settleFrame } from './rectangle.js';
+import { bindTextLayer, dropTextLayer, released, pageDivs, caretOver, selectedEnds, markBetween, selectFromPress } from './textlayer.js';
+import { readPage, bodySize, taken, pick, flowText, dividedWord } from './reading.js';
 import { followTrim, pageBox, dragEdge, withMargins, marginsRecord, shouldAutoAlign } from './trim.js';
 import { hintAt, clearHint } from '../hint.js';
 import { t } from '../i18n.js';
@@ -54,156 +57,8 @@ export function rectToDisplay(rot, size, r, inverse = false) {
 }
 export const normRotation = (r) => ((Math.round((Number(r) || 0) / 90) * 90) % 360 + 360) % 360;
 
-// ---- Text selection between lines (as pdf.js's TextLayerBuilder). The text
-// layer holds only the text spans: pressed or dragged over the space between
-// lines, the browser would take the nearest selectable position, often the
-// start or end of the layer, and select half a page. Each layer gets an
-// .endOfContent element: while selecting, the layer has the class `selecting`
-// and the element covers it (styles.css), not selectable; during the drag it
-// sits right after the span holding the moving end of the selection, so the
-// space between lines extends the selection no further than the text reached.
 // How long a page shown at a new scale waits before it is drawn again (ms).
 const REDRAW_DELAY = 300;
-const textLayers = new Map(); // text layer → its endOfContent
-let selectionListening = false;
-let pressedLayer = null; // the text layer the pointer was pressed in, until its release
-const onRelease = new Set(); // what waits for that release
-let modernSelection = null;
-function resetTextLayer(end, layer) {
-  layer.append(end);
-  end.style.width = '';
-  end.style.height = '';
-  end.style.userSelect = '';
-  layer.classList.remove('selecting');
-}
-function listenToSelection() {
-  if (selectionListening) return;
-  selectionListening = true;
-  let pointerDown = false;
-  let prevRange = null;
-  let released = null; // the selection as the pointer left it: its event can come after the release
-  const ends = (r) => [r.startContainer, r.startOffset, r.endContainer, r.endOffset];
-  // (After the handlers of the release, which read the selection.)
-  const letGo = () => { pointerDown = false; pressedLayer = null; const go = [...onRelease]; onRelease.clear(); if (go.length) setTimeout(() => go.forEach((f) => f()), 0); };
-  const resetAll = () => { textLayers.forEach(resetTextLayer); prevRange = null; };
-  document.addEventListener('pointerdown', (e) => { pointerDown = true; released = null; pressedLayer = (e.target.closest && e.target.closest('.textLayer')) || null; }, true);
-  // Captured, so the selection is settled before a Note reads it on release.
-  window.addEventListener('pointerup', () => {
-    letGo();
-    resetAll();
-    const sel = document.getSelection();
-    released = sel.rangeCount ? ends(sel.getRangeAt(0)) : null;
-  }, true);
-  window.addEventListener('pointercancel', () => { letGo(); resetAll(); }, true);
-  window.addEventListener('blur', () => { letGo(); resetAll(); });
-  document.addEventListener('keyup', () => { if (!pointerDown) resetAll(); });
-  document.addEventListener('selectionchange', () => {
-    if (!textLayers.size) return;
-    const sel = document.getSelection();
-    if (!sel.rangeCount) { resetAll(); return; }
-    if (!pointerDown && released) { const now = ends(sel.getRangeAt(0)); if (released.every((x, i) => x === now[i])) return; }
-    const active = new Set();
-    for (let i = 0; i < sel.rangeCount; i += 1) {
-      const range = sel.getRangeAt(i);
-      if (range.collapsed && !pointerDown) continue;
-      for (const layer of textLayers.keys()) if (!active.has(layer) && range.intersectsNode(layer)) active.add(layer);
-    }
-    for (const [layer, end] of textLayers) {
-      if (active.has(layer)) layer.classList.add('selecting');
-      else resetTextLayer(end, layer);
-    }
-    // Firefox and Chromium 148+ keep the selection on the text by themselves
-    // once the layer is covered; moving the element there would break the drag.
-    if (modernSelection == null) {
-      const v = navigator.userAgentData ? navigator.userAgentData.brands.find((x) => x.brand === 'Chromium')?.version : /\bChrome\/(\d+)\b/.exec(navigator.userAgent)?.[1];
-      modernSelection = /\bFirefox\//.test(navigator.userAgent) || (!!v && parseInt(v, 10) >= 148);
-    }
-    if (modernSelection) return;
-    // The moving end: the start when it changed, else the end.
-    const range = sel.getRangeAt(0);
-    const modifyStart = !!prevRange && (range.compareBoundaryPoints(Range.END_TO_END, prevRange) === 0 || range.compareBoundaryPoints(Range.START_TO_END, prevRange) === 0);
-    let anchor = modifyStart ? range.startContainer : range.endContainer;
-    if (anchor.nodeType === Node.TEXT_NODE) anchor = anchor.parentNode;
-    if (!modifyStart && range.endOffset === 0) {
-      // At the very start of a span: the text reached is the span before.
-      do {
-        while (anchor && !anchor.previousSibling) anchor = anchor.parentNode;
-        anchor = anchor && anchor.previousSibling;
-      } while (anchor && !anchor.childNodes.length);
-    }
-    const layer = anchor && anchor.parentElement?.closest('.textLayer');
-    const end = layer && textLayers.get(layer);
-    if (end) {
-      end.style.userSelect = 'text';
-      anchor.parentElement.insertBefore(end, modifyStart ? anchor : anchor.nextSibling);
-    }
-    prevRange = range.cloneRange();
-  });
-}
-/** Give a rendered text layer its endOfContent (once per render). */
-function bindTextLayer(layer) {
-  const end = document.createElement('div');
-  end.className = 'endOfContent';
-  layer.append(end);
-  if (!layer.dataset.selectBound) {
-    layer.dataset.selectBound = '1';
-    layer.addEventListener('mousedown', () => layer.classList.add('selecting'));
-  }
-  textLayers.set(layer, end);
-  listenToSelection();
-}
-
-/**
- * The caret for a client point in a text layer: on text, that character; in
- * the space between lines, the nearest line at the point's x; below the last
- * line shown (or above the first), that line's end (or start). Text hidden by
- * trimmed reading doesn't count.
- */
-function layerCaret(layer, x, y) {
-  const hit = document.caretPositionFromPoint ? document.caretPositionFromPoint(x, y) : null;
-  // On the text only: caretPositionFromPoint also snaps a point between lines to the nearest text.
-  const onSpan = (n) => { const sp = n.parentElement.closest('.textLayer span'); if (!sp) return false; const b = sp.getBoundingClientRect(); return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; };
-  if (hit && hit.offsetNode && hit.offsetNode.nodeType === 3 && layer.contains(hit.offsetNode) && onSpan(hit.offsetNode)) return { node: hit.offsetNode, offset: hit.offset };
-  const page = layer.closest('.pdf-page');
-  const shown = page ? page.getBoundingClientRect() : null;
-  const r = document.createRange();
-  const boxes = [];
-  for (const span of layer.querySelectorAll('span')) {
-    const n = span.firstChild;
-    if (!n || n.nodeType !== 3 || !n.nodeValue.trim()) continue;
-    r.selectNodeContents(n);
-    const t = r.getBoundingClientRect();
-    // The text's height is the span's (its glyph box reaches into the space between lines).
-    const sb = span.getBoundingClientRect();
-    const b = { left: t.left, right: t.right, width: t.width, top: Math.max(t.top, sb.top), bottom: Math.min(t.bottom, sb.bottom) };
-    b.height = b.bottom - b.top;
-    if (!b.width || b.height <= 0) continue;
-    const cy = (b.top + b.bottom) / 2;
-    if (shown && (cy < shown.top || cy > shown.bottom)) continue;
-    boxes.push({ n, b });
-  }
-  let best = null;
-  for (const it of boxes) {
-    const { b } = it;
-    const dy = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0;
-    const dx = x < b.left ? b.left - x : x > b.right ? x - b.right : 0;
-    const d = dy * 4 + dx;
-    if (!best || d < best.d) best = { ...it, d };
-  }
-  if (!best) return null;
-  const sameLine = boxes.filter((it) => Math.abs(it.b.top - best.b.top) < 2 || Math.abs(it.b.bottom - best.b.bottom) < 2);
-  if (y > best.b.bottom && !boxes.some((it) => it.b.top > y)) {
-    const last = sameLine.reduce((a, c) => (c.b.right > a.b.right ? c : a));
-    return { node: last.n, offset: last.n.nodeValue.length };
-  }
-  if (y < best.b.top && !boxes.some((it) => it.b.bottom < y)) {
-    const first = sameLine.reduce((a, c) => (c.b.left < a.b.left ? c : a));
-    return { node: first.n, offset: 0 };
-  }
-  const len = best.n.nodeValue.length;
-  const off = x <= best.b.left ? 0 : x >= best.b.right ? len : Math.round(((x - best.b.left) / Math.max(1, best.b.width)) * len);
-  return { node: best.n, offset: Math.max(0, Math.min(len, off)) };
-}
 
 /**
  * One page. crop: the part shown, in display coordinates (rotated, unscaled);
@@ -268,9 +123,9 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, onScreen, children
         const content = await getTextContent(doc, num);
         if (cancelled || !textRef.current) return;
         // Not under a selection being dragged: the text it started on would go.
-        if (pressedLayer === textRef.current) await new Promise((r) => { onRelease.add(r); });
+        await released(textRef.current);
         if (cancelled || !textRef.current) return;
-        textLayers.delete(textRef.current);
+        dropTextLayer(textRef.current);
         textRef.current.replaceChildren();
         // The text is laid out at this scale; at another, it is stretched (below).
         textRef.current.style.setProperty('--total-scale-factor', scale);
@@ -280,7 +135,7 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, onScreen, children
         const tl = new pdfjsLib.TextLayer({ textContentSource: content, container: textRef.current, viewport });
         await tl.render().catch(() => {});
         if (cancelled || !textRef.current) return;
-        bindTextLayer(textRef.current);
+        bindTextLayer(textRef.current, tl.textDivs);
         rendered.current.text = true;
         if (onTextReady) onTextReady(num);
       }
@@ -308,7 +163,7 @@ function PdfPage({ doc, num, size, crop, box, scale, visible, onScreen, children
       if (wait.idle != null) (typeof cancelIdleCallback === 'function' ? cancelIdleCallback(wait.idle) : clearTimeout(wait.idle));
     };
   }, [doc, num, scale, visible, onScreen]);
-  useEffect(() => { const layer = textRef.current; return () => textLayers.delete(layer); }, []);
+  useEffect(() => { const layer = textRef.current; return () => dropTextLayer(layer); }, []);
   // Until a page is drawn again at a new scale, its text layer keeps the scale
   // it was laid out at and is stretched: no page's text is laid out again.
   useLayoutEffect(() => {
@@ -337,7 +192,9 @@ function rectStyle(r, scale) {
   return { left: `${r.x * scale}px`, top: `${r.y * scale}px`, width: `${Math.max(1, r.w * scale)}px`, height: `${Math.max(1, r.h * scale)}px` };
 }
 
+/** Where a Note is on its (first) page. */
 export function noteBounds(note) {
+  if (note.kind === 'text' && note.pieces) return note.pieces[0];
   if (note.kind === 'text' && note.rects && note.rects.length) {
     const rs = note.rects.filter((r) => r.page === note.page);
     const x = Math.min(...rs.map((r) => r.x)); const y = Math.min(...rs.map((r) => r.y));
@@ -354,6 +211,7 @@ export function PdfViewer({
   renderPopup, onCreateNote, onNoteClick, onReverse, onPopupDismiss, highlights = [], scrollRequest, apiRef, className = '', emptyMessage, onUserScroll,
   onLinkJump, onFileLink, onLinkNewTab, notesDraggable = false, pickedIds = [], rotation = 0, initialFrac = 0, onPosition, positionId = null,
   trim = false, margins = null, marginsReady = false, onMargins = null, onLoadResult = null, renderError = null,
+  layoutOf = null, // (page) → a compiled page's head, foot and floats (server/pagelayout.js)
 }) {
   const rot = normRotation(rotation);
   /** A page's displayed size (rotated by a quarter turn: width and height swap). */
@@ -440,7 +298,8 @@ export function PdfViewer({
 
   // ---- Trimmed reading (trim.js). Everything keeps page coordinates; only
   // the part of each page shown changes, and disp/undisp/rectView convert.
-  const [trimRes, setTrimRes] = useState(null);
+  const [analysis, setAnalysis] = useState(null); // also without trimming: where the running heads are
+  const trimRes = trim ? analysis : null;
   const [reveal, setReveal] = useState({}); // page → { top, bottom, full }: shown for now
   const revealRef = useRef(reveal);
   const revealTarget = useRef(null); // the page a target was revealed on, until the reader scrolls
@@ -448,10 +307,10 @@ export function PdfViewer({
   const [dragModel, setDragModel] = useState(null);
   const edgeDrag = useRef(null); // the edge being pressed or dragged (see edgePress)
   useEffect(() => {
-    if (!trim) { setTrimRes(null); setReveal({}); return undefined; }
-    if (!doc || !url) return undefined;
-    return followTrim(doc, url, setTrimRes); // the previous result stays until the new one (a rebuild)
-  }, [trim, doc]);
+    if (!trim) setReveal({});
+    if (!doc || !url || !(trim || onCreateNote)) return undefined;
+    return followTrim(doc, url, setAnalysis); // the previous result stays until the new one (a rebuild)
+  }, [trim, doc, !!onCreateNote]);
   const autoModel = trim && trimRes && trimRes.model ? trimRes.model : null;
   // The sides as set for this PDF ('whole' unless asked), then the edges set by hand.
   const model = autoModel ? (dragModel || withMargins(autoModel, margins)) : null;
@@ -804,6 +663,127 @@ export function PdfViewer({
     return Math.floor(Math.min((el.clientWidth - GUTTER * 2) / c.w, (el.clientHeight - PAGE_GAP * 2) / c.h) * 1000) / 1000;
   }
 
+  // ---- The reading order (reading.js): what each page's text is, once loaded.
+  const read = useRef({ doc: null, pages: new Map() });
+  if (read.current.doc !== doc) read.current = { doc, pages: new Map() };
+  const cutsRef = useRef(null);
+  cutsRef.current = analysis && analysis.cuts;
+  function loadReading(p) {
+    const { pages } = read.current;
+    if (!pages.has(p)) {
+      const e = { args: null, value: null, cuts: null, text: '' };
+      pages.set(p, e);
+      e.loading = (async () => {
+        const near = [p - 1, p, p + 1].filter((n) => n >= 1 && n <= sizes.length);
+        const [texts, layout, page] = await Promise.all([Promise.all(near.map((n) => getTextContent(doc, n))), layoutOf ? layoutOf(p).catch(() => null) : null, doc.getPage(p)]);
+        const { items } = texts[near.indexOf(p)];
+        const args = { items, W: sizes[p - 1].w, H: sizes[p - 1].h, vx: page.view[0], vy: page.view[1], layout, body: bodySize(texts.map((x) => x.items)) };
+        if (readPage(args).ask) args.rules = await pageRules(doc, p).catch(() => []);
+        e.text = items.map((it) => (it.str || '') + (it.hasEOL ? '\n' : '')).join('');
+        e.args = args;
+      })().catch(() => { pages.delete(p); });
+    }
+    return pages.get(p).loading;
+  }
+  /** Page p's text in reading order, or null while it isn't loaded. */
+  function reading(p) {
+    const e = read.current.pages.get(p);
+    if (!e || !e.args) return null;
+    const cuts = (cutsRef.current && cutsRef.current[p - 1]) || null;
+    if (!e.value || e.cuts !== cuts) { e.cuts = cuts; e.value = readPage({ ...e.args, cuts }); }
+    return e.value;
+  }
+  const flow = (lines) => flowText(lines, [...read.current.pages.values()].map((e) => e.text).join('\n'));
+  /** What is selected, from its first word to its last, or null. */
+  function selected() {
+    const ends = selectedEnds(scrollRef.current);
+    return ends && { ends, ...pick(reading, ends.from, ends.to) };
+  }
+  // What only stands between the selected words isn't shown selected, and copying gives a Note's text.
+  const markSelection = () => {
+    const ends = selectedEnds(scrollRef.current);
+    markBetween(scrollRef.current, ends, ends && taken(reading, ends.from, ends.to));
+  };
+  const selectionRef = useRef({});
+  selectionRef.current = { mark: markSelection, text: () => { const got = selected(); return got && got.runs.length ? flow(got.lines) : ''; } };
+  useEffect(() => {
+    if (!onCreateNote) return undefined;
+    const change = () => selectionRef.current.mark();
+    const copy = (e) => {
+      const text = selectionRef.current.text();
+      if (!text) return;
+      e.clipboardData.setData('text/plain', text);
+      e.preventDefault();
+    };
+    document.addEventListener('selectionchange', change);
+    document.addEventListener('copy', copy);
+    return () => { document.removeEventListener('selectionchange', change); document.removeEventListener('copy', copy); };
+  }, [!!onCreateNote]);
+  useEffect(() => {
+    if (!onCreateNote || !doc) return;
+    const near = [...visible].filter((p) => p <= sizes.length && !read.current.pages.get(p)?.args);
+    if (near.length) Promise.all(near.map(loadReading)).then(() => selectionRef.current.mark());
+  }, [visible, doc, sizes]);
+
+  /**
+   * Page p's text as laid out: { divs: one element per text item, toPage: a
+   * client rectangle in page points }, or null while it has none.
+   */
+  function laidText(p) {
+    const el = scrollRef.current?.querySelector(`.pdf-page[data-page="${p}"]`);
+    const divs = el && pageDivs(scrollRef.current, p);
+    if (!divs) return null;
+    const b = el.getBoundingClientRect();
+    return { divs, toPage: (c) => rectView(p, { x: (c.left - b.left) / scale, y: (c.top - b.top) / scale, w: c.width / scale, h: c.height / scale }, true) };
+  }
+  /** Run fn(text) with the text of some pages in reading order and laid out (text(p)): at once when it is there. A page never drawn is laid out aside. */
+  function withPages(pages, fn) {
+    if (pages.every((p) => reading(p) && laidText(p))) return fn(laidText);
+    return (async () => {
+      await Promise.all(pages.map(loadReading));
+      const aside = new Map();
+      for (const p of pages) {
+        if (laidText(p)) continue;
+        const layer = document.createElement('div');
+        layer.className = 'textLayer';
+        layer.style.cssText = `--total-scale-factor:1;--scale-factor:1;--scale-round-x:1px;--scale-round-y:1px;position:fixed;inset:auto;left:0;top:0;width:${sizes[p - 1].w}px;height:${sizes[p - 1].h}px;visibility:hidden;pointer-events:none`;
+        document.body.append(layer);
+        const tl = new pdfjsLib.TextLayer({ textContentSource: await getTextContent(doc, p), container: layer, viewport: (await doc.getPage(p)).getViewport({ scale: 1 }) });
+        await tl.render().catch(() => {});
+        const b = layer.getBoundingClientRect();
+        aside.set(p, { layer, divs: tl.textDivs, toPage: (c) => ({ x: c.left - b.left, y: c.top - b.top, w: c.width, h: c.height }) });
+      }
+      try { return await fn((p) => aside.get(p) || laidText(p)); } finally { for (const { layer } of aside.values()) layer.remove(); }
+    })();
+  }
+
+  // ---- Boxes over the pages, in pixels of the scrolled content.
+  const pageFrames = () => sizes.map((_, i) => ({ page: i + 1, x: pageLeft(i + 1), y: pageTops[i], w: shown(i + 1).w * scale, h: shown(i + 1).h * scale }));
+  const toContent = (clientX, clientY) => { const el = scrollRef.current; const b = el.getBoundingClientRect(); return { x: clientX - b.left + el.scrollLeft, y: clientY - b.top + el.scrollTop }; };
+  /** The frame around rectangles on pages ([{ page, x, y, w, h }] in page points). */
+  const frameOf = (rects) => {
+    const v = rects.map((q) => { const d = rectView(q.page, q); return { x: pageLeft(q.page) + d.x * scale, y: pageTops[q.page - 1] + d.y * scale, w: d.w * scale, h: d.h * scale }; });
+    const x = Math.min(...v.map((q) => q.x)), y = Math.min(...v.map((q) => q.y));
+    return { x, y, w: Math.max(...v.map((q) => q.x + q.w)) - x, h: Math.max(...v.map((q) => q.y + q.h)) - y };
+  };
+  /** A box Note's rectangle on each of its pages. */
+  const boxParts = (n) => n.parts || [{ ...n.rect, page: n.page }];
+  /** The heights of a page between which its text stands: a box over a page break colors no margins, running heads or feet. */
+  const textHeights = (p) => {
+    const m = analysis && analysis.model;
+    const v = views[p - 1];
+    const b = m ? pageBox({ model: { ...m, l: 0, r: 0 }, body: analysis.bodies[p - 1], full: analysis.full[p - 1], size: sizes[p - 1] }) : v;
+    return { top: Math.max(b.y, v.y), bottom: Math.min(b.y + b.h, v.y + v.h) };
+  };
+  /** The colored part of a box Note on page p, or null. */
+  const coloredPart = (q) => {
+    const t = textHeights(q.page);
+    const y = Math.max(q.y, t.top), y1 = Math.min(q.y + q.h, t.bottom);
+    return y1 > y ? { ...q, y, h: y1 - y } : null;
+  };
+  /** A frame's or selection's place relative to page p's corner on the screen. */
+  const fromPage = (p, f) => ({ x: f.x - pageLeft(p), y: f.y - pageTops[p - 1], w: f.w, h: f.h });
+
   function pageElAt(clientX, clientY) {
     const pages = scrollRef.current ? scrollRef.current.querySelectorAll('.pdf-page') : [];
     for (const p of pages) {
@@ -859,75 +839,62 @@ export function PdfViewer({
     return { quote, caret: { x: best.b.x + (best.b.w * ci) / Math.max(1, n), y: best.b.y, h: best.b.h }, line };
   }
 
-  function selectionInfo() {
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
-    const range = sel.getRangeAt(0);
-    if (!scrollRef.current.contains(range.commonAncestorContainer)) return null;
+  /** The boxes of a part's words, joined along each line, in page points. */
+  function runRects(runs, text) {
+    const range = document.createRange();
     const rects = [];
-    for (const cr of range.getClientRects()) {
-      if (cr.width < 1 || cr.height < 1) continue;
-      const hit = pageElAt(cr.left + cr.width / 2, cr.top + cr.height / 2);
-      if (!hit) continue;
-      const pg = Number(hit.el.dataset.page);
-      rects.push({ page: pg, ...rectView(pg, { x: (cr.left - hit.r.left) / scale, y: (cr.top - hit.r.top) / scale, w: cr.width / scale, h: cr.height / scale }, true) });
+    for (const { item, a, b } of runs) {
+      const div = text.divs[item];
+      const n = div && div.firstChild;
+      if (!n || !div.isConnected) continue;
+      let c = div;
+      if (a > 0 || b < n.length) { range.setStart(n, Math.min(a, n.length)); range.setEnd(n, Math.min(b, n.length)); c = range; }
+      c = c.getBoundingClientRect();
+      if (c.width >= 1 && c.height >= 1) rects.push(text.toPage(c));
     }
-    if (!rects.length) return null;
-    // Merge rects on the same line.
-    rects.sort((a, b) => a.page - b.page || (Math.abs(a.y - b.y) > 2 ? a.y - b.y : a.x - b.x));
+    rects.sort((a, b) => (Math.abs(a.y - b.y) > 2 ? a.y - b.y : a.x - b.x));
     const merged = [];
     for (const r of rects) {
       const last = merged[merged.length - 1];
-      if (last && last.page === r.page && Math.abs(last.y - r.y) < 2 && r.x <= last.x + last.w + 6) {
+      if (last && Math.abs(last.y - r.y) < 2 && r.x <= last.x + last.w + 6) {
         const x2 = Math.max(last.x + last.w, r.x + r.w);
         last.h = Math.max(last.h, r.h);
         last.w = x2 - last.x;
-      } else merged.push({ ...r });
+      } else merged.push({ x: r.x, y: r.y, w: r.w, h: r.h });
     }
-    // PDF line breaks are layout, not content: reflow into one line, keeping
-    // a line-end hyphen attached to the next word ("co-" + "hyponormal").
-    const lines = sel.toString().split('\n').map((l) => l.replace(/[ \t]+/g, ' ').trim()).filter(Boolean);
-    let text = '';
-    for (const l of lines) text += !text ? l : (/[A-Za-z]-$/.test(text) ? l : ` ${l}`);
-    text = text.trim();
-    return { rects: merged, text };
+    return merged;
+  }
+  /** What the picture of a Note over a break is put together from (pdf.js renderPieces). items: a piece's words. */
+  const pieceOf = (page, box, items, left) => {
+    const size = Math.max(...items.map((o) => o.size));
+    const bases = items.filter((o) => o.size >= size * 0.9).map((o) => o.base);
+    return { page, x: box.x, y: box.y, w: box.w, h: box.h, left, top: Math.min(...bases), base: Math.max(...bases) };
+  };
+  const bounds = (rects) => { const x = Math.min(...rects.map((q) => q.x)), y = Math.min(...rects.map((q) => q.y)); return { x, y, w: Math.max(...rects.map((q) => q.x + q.w)) - x, h: Math.max(...rects.map((q) => q.y + q.h)) - y }; };
+
+  /** The source place of the selection's first word ({ page, x, y }), or null. */
+  function selectionStart() {
+    const got = selected();
+    const run = got && got.runs[0];
+    const text = run && laidText(run.page);
+    const [q] = text ? runRects([run], text) : [];
+    return q ? { page: run.page, x: q.x + 1, y: q.y + q.h / 2 } : null;
   }
 
-  function selectionEndpoint(node, offset) {
-    const layer = node.parentElement?.closest('.textLayer') || node.closest?.('.textLayer');
-    if (!layer) return null;
-    const path = [];
-    while (node !== layer) {
-      const parent = node.parentNode;
-      path.unshift(Array.prototype.indexOf.call(parent.childNodes, node));
-      node = parent;
-    }
-    return { page: Number(layer.closest('.pdf-page').dataset.page), path, offset };
-  }
-
+  /** Select a text Note's words again ({ from, to }). */
   function restoreSelection(saved) {
-    if (!saved?.start || !saved?.end) return;
-    const resolve = (endpoint) => {
-      let node = scrollRef.current?.querySelector(`.pdf-page[data-page="${endpoint.page}"] .textLayer`);
-      for (const i of endpoint.path) node = node?.childNodes[i];
-      return node;
-    };
-    const start = resolve(saved.start), end = resolve(saved.end);
-    if (!start || !end) return;
-    const range = document.createRange();
-    range.setStart(start, Math.min(saved.start.offset, start.length ?? start.childNodes.length));
-    range.setEnd(end, Math.min(saved.end.offset, end.length ?? end.childNodes.length));
+    const at = (e) => { const divs = e && pageDivs(scrollRef.current, e.page); const n = divs && divs[e.item] && divs[e.item].firstChild; return n && { n, o: Math.min(e.offset, n.length) }; };
+    const a = at(saved?.from), b = at(saved?.to);
+    if (!a || !b) return;
     scrollRef.current.focus({ preventScroll: true });
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
+    window.getSelection().setBaseAndExtent(a.n, a.o, b.n, b.o);
   }
 
-  function rectAt(pt) {
-    if (!pt) return null;
+  /** The box Note at a point over the pages (toContent), and what of it is there. */
+  function rectAt(at, only = () => true, by = 5) {
     for (const note of notes) {
-      if (note.kind !== 'rect' || note.page !== pt.page || note.pdfVersion !== version) continue;
-      const handle = rectangleHandle(note.rect, pt, 5 / scale);
+      if (note.kind !== 'rect' || note.pdfVersion !== version || !only(note)) continue;
+      const handle = rectangleHandle(frameOf(boxParts(note)), at, by);
       if (handle) return { note, handle };
     }
     return null;
@@ -935,41 +902,38 @@ export function PdfViewer({
 
   /**
    * An edge or corner of the selected rectangle Note (its popup open, or the
-   * active Note) under a page point: draggable with any tool (update28).
+   * active Note) at a point: draggable with any tool (update28).
    */
-  function selectedRectHandle(pt) {
-    if (!pt) return null;
+  function selectedRectHandle(at) {
     const active = getState().activeNoteId;
-    for (const note of notes) {
-      if (note.kind !== 'rect' || note.page !== pt.page || note.pdfVersion !== version) continue;
-      if (note.id !== popupNoteId && note.id !== active) continue;
-      const handle = rectangleHandle(note.rect, pt, 6 / scale);
-      if (handle && handle !== 'move') return { note, handle };
-    }
-    return null;
+    const hit = rectAt(at, (note) => note.id === popupNoteId || note.id === active, 6);
+    return hit && hit.handle !== 'move' ? hit : null;
   }
 
-  function rectForEvent(start, e) {
-    const bounds = start.el.getBoundingClientRect();
-    const end = undisp(start.pt.page, (e.clientX - bounds.left) / scale, (e.clientY - bounds.top) / scale);
-    return dragRectangle(start.pt, end, sizes[start.pt.page - 1], start.hit?.note.rect, start.hit?.handle);
+  /** The frame of a box being drawn, moved or resized. start: { at, page, hit }. */
+  function frameForEvent(start, e) {
+    const pages = pageFrames();
+    const { x, w } = pages[start.page - 1];
+    const last = pages[pages.length - 1];
+    const rel = (q) => ({ ...q, x: q.x - x });
+    const f = dragRectangle(rel(start.at), rel(toContent(e.clientX, e.clientY)), { w, h: last.y + last.h }, start.hit && rel(frameOf(boxParts(start.hit.note))), start.hit?.handle);
+    return { ...f, x: f.x + x };
   }
+  /** Show the frame being drawn. */
+  const drawFrame = (start, e) => setDrag({ page: start.page, ...fromPage(start.page, frameForEvent(start, e)) });
 
   /**
    * The text items of a page as its rendered text layer shows them, with the
    * measured box of every character (pdf.js scales each span to its glyphs);
    * null while the page has no text layer.
    */
-  function measuredItems(page) {
-    const el = scrollRef.current && scrollRef.current.querySelector(`.pdf-page[data-page="${page}"]`);
-    const spans = el ? [...el.querySelectorAll('.textLayer span')].filter((x) => x.childNodes.length === 1 && x.firstChild.nodeType === 3 && x.textContent) : [];
-    if (!spans.length) return null;
-    const bounds = el.getBoundingClientRect();
-    const toPage = (X, Y) => undisp(page, (X - bounds.left) / scale, (Y - bounds.top) / scale);
+  function measuredItems(text) {
+    if (!text) return null;
     const range = document.createRange();
     const items = [];
-    for (const span of spans) {
-      const node = span.firstChild;
+    for (const [i, div] of text.divs.entries()) {
+      const node = div.firstChild;
+      if (!node || node.nodeType !== 3 || !div.isConnected) continue;
       const chars = [];
       let off = 0;
       let x0 = Infinity; let x1 = -Infinity; let y0 = Infinity; let y1 = -Infinity;
@@ -977,28 +941,30 @@ export function PdfViewer({
         range.setStart(node, off);
         range.setEnd(node, off + ch.length);
         off += ch.length;
-        const r = range.getBoundingClientRect();
-        const p = toPage(r.left, r.top);
-        const q = toPage(r.right, r.bottom);
-        const x = Math.min(p.x, q.x);
-        const w = Math.abs(q.x - p.x);
-        chars.push({ x, w });
-        x0 = Math.min(x0, x); x1 = Math.max(x1, x + w); y0 = Math.min(y0, p.y, q.y); y1 = Math.max(y1, p.y, q.y);
+        const c = text.toPage(range.getBoundingClientRect());
+        chars.push({ x: c.x, w: c.w });
+        x0 = Math.min(x0, c.x); x1 = Math.max(x1, c.x + c.w); y0 = Math.min(y0, c.y); y1 = Math.max(y1, c.y + c.h);
       }
       if (!(x1 > x0) || !(y1 > y0)) continue;
-      items.push({ str: node.nodeValue, x: x0, y: y0, w: x1 - x0, h: y1 - y0, base: y1, chars });
+      items.push({ i, str: node.nodeValue, x: x0, y: y0, w: x1 - x0, h: y1 - y0, base: y1, chars });
     }
     return items.length ? items : null;
   }
 
-  /** The rectangle Note for a drag from start (page point + page element) to a client point. */
+  /** The rectangle Note for a drag from start ({ at, page, hit }) to a client point. */
   async function createRectNote(start, e) {
-    const rect = rectForEvent(start, e);
-    if (!start.hit && (rect.w < 1 || rect.h < 1)) return;
-    const page = start.pt.page;
+    let frame = frameForEvent(start, e);
+    if (!start.hit && (frame.w < scale || frame.h < scale)) return;
+    const pages = pageFrames();
+    const min = 8 * scale; // points: less than that on a page is no part of the box
+    if (start.hit?.handle === 'move') frame = settleFrame(frame, pages, min);
+    const parts = framePages(frame, pages, min).map((q) => ({ page: q.page, ...rectView(q.page, { x: q.x / scale, y: q.y / scale, w: q.w / scale, h: q.h / scale }, true) }));
+    if (parts.length > 1) { withPages(parts.map((q) => q.page), (text) => boxOverPages(parts, text, start.hit?.note.id)); return; }
+    if (!parts.length) return;
+    const { page, ...rect } = parts[0];
     const content = await getTextContent(doc, page);
     // Real character positions from the text layer; the estimate only without one.
-    const measured = measuredItems(page);
+    const measured = measuredItems(laidText(page));
     const quote = measured ? textInBoxes(measured, rect) : textInRect(content, sizes[page - 1].h, rect);
     const { x, y, w, h } = rect;
     const dx = Math.min(2, w / 2), dy = Math.min(2, h / 2);
@@ -1016,18 +982,87 @@ export function PdfViewer({
       startPoint: { page, x: x + dx, y: y + dy }, endPoint: { page, x: x + w - dx, y: y + h - dy } }, start.hit?.note.id);
   }
 
+  /**
+   * A box over a page break: from the first word seen inside it to the last,
+   * without what only stands between them (reading.js).
+   */
+  function boxOverPages(parts, text, id) {
+    const inside = []; // { page, it, o: what it is in its page's text, x, end: its characters inside }
+    for (const q of parts) {
+      const v = views[q.page - 1];
+      const y = Math.max(q.y, v.y), x = Math.max(q.x, v.x);
+      const seen = { x, y, w: Math.min(q.x + q.w, v.x + v.w) - x, h: Math.min(q.y + q.h, v.y + v.h) - y };
+      for (const it of measuredItems(text(q.page)) || []) {
+        if (!textInBoxes([it], seen)) continue;
+        const chars = it.chars.filter((c) => c.x + c.w / 2 >= seen.x && c.x + c.w / 2 <= seen.x + seen.w);
+        inside.push({ page: q.page, seen, it, o: reading(q.page).items[it.i], x: chars[0].x, end: chars[chars.length - 1].x + chars[chars.length - 1].w });
+      }
+    }
+    const [first, last] = [inside[0], inside[inside.length - 1]];
+    const take = first ? taken(reading, { page: first.page, item: first.it.i }, { page: last.page, item: last.it.i }) : () => false;
+    const kept = inside.filter((w) => take(w.page, w.it.i));
+    let quote = '';
+    const pieces = [];
+    parts.forEach((q, k) => {
+      const words = kept.filter((w) => w.page === q.page);
+      const t = words.length ? textInBoxes(words.map((w) => w.it), words[0].seen) : '';
+      const m = /(\p{L}+)-$/u.exec(quote);
+      const next = m && /^\p{L}+/u.exec(t);
+      if (t) quote = next && dividedWord(m[1], next[0], [...read.current.pages.values()].map((p) => p.text).join('\n')) ? quote.slice(0, -1) + t : quote ? `${quote}\n${t}` : t;
+      // Its piece of the picture: whole lines at a break, and none of what is left out.
+      const c = coloredPart(q);
+      const out = inside.filter((w) => w.page === q.page && !take(w.page, w.it.i));
+      if (!words.length) { if (c && !out.length) pieces.push({ page: q.page, x: c.x, y: c.y, w: c.w, h: c.h, left: c.x, top: c.y + 10, base: c.y + c.h - 2 }); return; }
+      const rows = words.sort((a, b) => a.it.y - b.it.y);
+      const groups = [[]];
+      rows.forEach((w, i) => {
+        if (i && out.some((o) => o.it.y > rows[i - 1].it.y && o.it.y < w.it.y && !rows.some((z) => z.it.y < o.it.y + o.it.h && z.it.y + z.it.h > o.it.y))) groups.push([]);
+        groups[groups.length - 1].push(w);
+      });
+      groups.forEach((g, i) => {
+        const y = k || i ? Math.min(...g.map((w) => w.it.y)) : q.y;
+        const end = k < parts.length - 1 || i < groups.length - 1 ? Math.max(...g.map((w) => w.it.y + w.it.h)) : q.y + q.h;
+        pieces.push(pieceOf(q.page, { x: q.x, y, w: q.w, h: end - y }, g.map((w) => w.o), q.x));
+      });
+    });
+    const words = kept.filter((w) => w.it.str.trim());
+    const step = Math.max(1, Math.ceil(words.length / 8));
+    const point = (w, x) => ({ page: w.page, x, y: w.it.y + w.it.h / 2 });
+    const { page, ...rect } = parts[0];
+    onCreateNote?.({ kind: 'rect', page, rect, parts, pieces: pieces.length ? pieces : null, skip: reading(page).skip, quote,
+      samples: words.filter((_, i) => i % step === 0 || i === words.length - 1).map((w) => point(w, (w.x + w.end) / 2)),
+      startPoint: words.length ? point(words[0], words[0].x + 1) : { page, x: rect.x + 2, y: rect.y + 2 }, endPoint: words.length ? point(words[words.length - 1], words[words.length - 1].end - 1) : null }, id);
+  }
+
   /** The text Note for the current selection in the PDF; false when nothing is selected. */
   function createTextNote() {
-    const info = selectionInfo();
-    if (!info?.text) return false;
-    const sel = window.getSelection();
-    const range = sel.getRangeAt(0);
-    const selection = { start: selectionEndpoint(range.startContainer, range.startOffset), end: selectionEndpoint(range.endContainer, range.endOffset) };
-    sel.removeAllRanges();
-    const first = info.rects[0], last = info.rects[info.rects.length - 1];
-    onCreateNote?.({ kind: 'text', page: first.page, rects: info.rects, quote: info.text, selection,
-      startPoint: { page: first.page, x: first.x + 1, y: first.y + first.h / 2 },
-      endPoint: { page: last.page, x: last.x + last.w - 1, y: last.y + last.h / 2 } });
+    const ends = selectedEnds(scrollRef.current);
+    if (!ends) return false;
+    window.getSelection().removeAllRanges();
+    const pages = [];
+    for (let p = ends.from.page; p <= ends.to.page; p += 1) pages.push(p);
+    withPages(pages, (text) => {
+      const got = pick(reading, ends.from, ends.to);
+      const quote = flow(got.lines);
+      const rects = [];
+      const pieces = [];
+      for (const part of got.parts) {
+        const { page } = part[0];
+        const own = runRects(part, text(page));
+        if (!own.length) continue;
+        rects.push(...own.map((q) => ({ page, ...q })));
+        const { items, left } = reading(page);
+        const words = part.map((q) => items[q.item]).filter((o) => !o.blank);
+        pieces.push(pieceOf(page, bounds(own), words, left[words[0].col] ?? own[0].x));
+      }
+      if (!rects.length) return;
+      const [a] = runRects(got.runs.slice(0, 1), text(got.from.page));
+      const [b] = runRects(got.runs.slice(-1), text(got.to.page));
+      const point = (page, q, x) => ({ page, x, y: q.y + q.h / 2 });
+      onCreateNote?.({ kind: 'text', page: rects[0].page, rects, quote, selection: ends, ...(pieces.length > 1 ? { pieces, skip: reading(got.from.page).skip } : {}),
+        startPoint: a ? point(got.from.page, a, a.x + 1) : point(rects[0].page, rects[0], rects[0].x + 1),
+        endPoint: b ? point(got.to.page, b, b.x + b.w - 1) : null });
+    });
     return true;
   }
 
@@ -1046,14 +1081,20 @@ export function PdfViewer({
   usePreviewGestures(scrollRef, {
     noSpacePaging: true, // Space never pages (0.4.0 §6)
     active: () => tool === 'normal' && !!doc,
+    caret: (x, y) => caretOver(scrollRef.current, x, y),
+    inSelection: (x, y) => {
+      const got = selected();
+      return !!got && got.runs.some(({ page, item }) => { const c = pageDivs(scrollRef.current, page)[item].getBoundingClientRect(); return x >= c.left - 2 && x <= c.right + 2 && y >= c.top - 2 && y <= c.bottom + 2; });
+    },
     textCommit: () => { createTextNote(); },
     rectUpdate: (d, x, y) => {
       if (!d.rectStart) {
         const pt = pointFromClient(d.x0, d.y0);
         if (!pt) return;
-        d.rectStart = { pt: { ...pt, x: Math.max(0, pt.x) }, el: scrollRef.current.querySelector(`.pdf-page[data-page="${pt.page}"]`) };
+        const at = toContent(d.x0, d.y0);
+        d.rectStart = { page: pt.page, at: { ...at, x: Math.max(pageLeft(pt.page), at.x) } };
       }
-      setDrag({ page: d.rectStart.pt.page, rect: rectForEvent(d.rectStart, { clientX: x, clientY: y }) });
+      drawFrame(d.rectStart, { clientX: x, clientY: y });
     },
     rectCommit: (d, x, y) => { setDrag(null); if (d.rectStart) createRectNote(d.rectStart, { clientX: x, clientY: y }); },
     cancel: () => setDrag(null),
@@ -1415,7 +1456,6 @@ export function PdfViewer({
     }
     if (tool === 'normal') return;
     if (tool === 'rect') {
-      if (!start.pt || start.pt.x < 0) return;
       if (moved) { await createRectNote(start, e); return; }
       if (start.hit) { onNoteClick?.(start.hit.note.id); return; }
     } else {
@@ -1447,71 +1487,33 @@ export function PdfViewer({
     const rectTool = tool === 'rect' && !(e.ctrlKey || e.metaKey);
     // The selected rectangle's edges and corners resize it whatever tool is active.
     if (!rectTool && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
-      const p0 = pointFromClient(e.clientX, e.clientY);
-      const rh = p0 && p0.x >= 0 ? selectedRectHandle(p0) : null;
+      const at = toContent(e.clientX, e.clientY);
+      const rh = selectedRectHandle(at);
       if (rh) {
         e.preventDefault();
         window.getSelection()?.removeAllRanges();
         scrollRef.current.setPointerCapture(e.pointerId);
-        mouseRef.current = { pt: p0, x: e.clientX, y: e.clientY, pointer: e.pointerId, hit: rh, resize: true, captured: true, el: scrollRef.current.querySelector(`.pdf-page[data-page="${p0.page}"]`) };
+        mouseRef.current = { at, page: rh.note.page, x: e.clientX, y: e.clientY, pointer: e.pointerId, hit: rh, resize: true, captured: true };
         return;
       }
     }
     if (!rectTool && e.target.closest('.pdf-note-anchor')) return;
+    const at = toContent(e.clientX, e.clientY);
+    const hit = rectTool ? rectAt(at) : null;
     const pt = pointFromClient(e.clientX, e.clientY);
-    if (!pt || pt.x < 0) return;
-    const start = { pt, x: e.clientX, y: e.clientY, mod: e.ctrlKey || e.metaKey, shift: e.shiftKey, pointer: e.pointerId };
+    if (!hit && (!pt || pt.x < 0)) return;
+    const start = { pt, at, page: hit ? hit.note.page : pt.page, x: e.clientX, y: e.clientY, mod: e.ctrlKey || e.metaKey, shift: e.shiftKey, pointer: e.pointerId };
     // A press on a link (Option / Alt ignores links): plain follows it here;
     // Cmd/Ctrl or Shift opens it in a new tab. Off links, Cmd/Ctrl+click stays inverse SyncTeX.
     start.link = !e.altKey ? linkAt(e.clientX, e.clientY) : null;
-    if (!rectTool && !start.link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && !e.defaultPrevented) selectFromBlank(e);
+    if (!rectTool && !start.link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && !e.defaultPrevented && e.pointerType !== 'touch') selectFromPress(scrollRef.current, e);
     if (rectTool) {
-      start.hit = rectAt(pt);
-      start.el = scrollRef.current.querySelector(`.pdf-page[data-page="${pt.page}"]`);
+      start.hit = hit;
       e.preventDefault();
       scrollRef.current.setPointerCapture(e.pointerId);
       start.captured = true;
     }
     mouseRef.current = start;
-  }
-
-  /**
-   * A press in the space between lines (or below the text) selects from the
-   * nearest line: browsers would start at the nearest selectable position,
-   * often the start or end of the text layer (half a page), and Chromium
-   * doesn't reliably anchor a drag that starts on the covering endOfContent.
-   * The selection then follows the pointer, as a native one would.
-   */
-  function selectFromBlank(e) {
-    const t = e.target;
-    const layer = t.classList?.contains('textLayer') ? t : t.classList?.contains('endOfContent') ? t.parentElement : null;
-    if (!layer) return;
-    const anchor = layerCaret(layer, e.clientX, e.clientY);
-    if (!anchor) return;
-    e.preventDefault(); // no native selection from the blank
-    scrollRef.current.focus({ preventScroll: true });
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    const x0 = e.clientX, y0 = e.clientY;
-    let moved = false;
-    const move = (ev) => {
-      if (ev.pointerId !== e.pointerId) return;
-      const sc = scrollRef.current;
-      // A Note gesture (a key held during the drag) takes over.
-      if (!sc || sc.classList.contains('gesture-text') || sc.classList.contains('gesture-rect')) { stop(); return; }
-      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 3) return;
-      moved = true;
-      const box = sc.getBoundingClientRect();
-      if (ev.clientY > box.bottom - 16) sc.scrollTop += Math.min(40, ev.clientY - box.bottom + 16);
-      else if (ev.clientY < box.top + 16) sc.scrollTop -= Math.min(40, box.top + 16 - ev.clientY);
-      const at = pageElAt(ev.clientX, ev.clientY);
-      const focus = layerCaret((at && at.el.querySelector('.textLayer')) || layer, ev.clientX, ev.clientY);
-      if (focus) try { sel.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset); } catch { /* detached */ }
-    };
-    const stop = () => { document.removeEventListener('pointermove', move, true); document.removeEventListener('pointerup', stop, true); document.removeEventListener('pointercancel', stop, true); };
-    document.addEventListener('pointermove', move, true);
-    document.addEventListener('pointerup', stop, true);
-    document.addEventListener('pointercancel', stop, true);
   }
 
   function handleMouseMove(e) {
@@ -1529,20 +1531,20 @@ export function PdfViewer({
     // Crossing the drag threshold turns a press on a link into a drag on the content: no preview.
     if (press && !press.dragged && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 4) press.dragged = true;
     setHoverLink(press || e.altKey || e.buttons ? null : linkAt(e.clientX, e.clientY));
-    if (press && press.resize) { setDrag({ page: press.pt.page, rect: rectForEvent(press, e) }); return; }
+    if (press && press.resize) { drawFrame(press, e); return; }
     if (tool !== 'rect') {
-      const rh = !e.buttons ? selectedRectHandle(pointFromClient(e.clientX, e.clientY)) : null;
+      const rh = !e.buttons ? selectedRectHandle(toContent(e.clientX, e.clientY)) : null;
       scrollRef.current?.classList.toggle('rect-resize-hover', !!rh);
       if (rh) scrollRef.current?.style.setProperty('--rect-cursor', `${rh.handle}-resize`);
       return;
     }
     const start = mouseRef.current;
-    if (start && start.pointer === e.pointerId && start.el) {
-      setDrag({ page: start.pt.page, rect: rectForEvent(start, e) });
+    if (start && start.pointer === e.pointerId && start.captured) {
+      drawFrame(start, e);
       return;
     }
     // Set on the scroll container so the page and the Note overlays above it share the cursor.
-    const hit = rectAt(pointFromClient(e.clientX, e.clientY));
+    const hit = rectAt(toContent(e.clientX, e.clientY));
     scrollRef.current?.style.setProperty('--rect-cursor', hit ? (hit.handle === 'move' ? 'move' : hit.handle + '-resize') : 'crosshair');
   }
 
@@ -1571,7 +1573,7 @@ export function PdfViewer({
       currentPage: () => pageRef.current,
       screenshot: (page, rect) => renderRegion(doc, page, rect, 2),
       textContent: (page) => getTextContent(doc, page),
-      selection: () => selectionInfo(),
+      selectionStart,
       restoreSelection,
       capturePosition,
       /** Restore a position from capturePosition(): page, zoom and scroll. */
@@ -1682,7 +1684,31 @@ export function PdfViewer({
   }
 
   const byPage = (p) => highlights.filter((h) => h.page === p);
-  const pageNotes = (p) => notes.filter((n) => (n.page === p || n.rects?.some((r) => r.page === p)) && n.pdfVersion === version);
+  const pageNotes = (p) => notes.filter((n) => (n.page === p || (n.parts || n.rects)?.some((r) => r.page === p)) && n.pdfVersion === version);
+  /** Where a Note is, for its popup, relative to its first page's corner on the screen. */
+  const notePlace = (n) => {
+    const all = n.parts || n.pieces;
+    const f = fromPage(n.page, frameOf(all && all.length > 1 ? all : [{ page: n.page, ...(noteBounds(n) || { x: 40, y: 40, w: 10, h: 10 }) }]));
+    if (n.pieces && n.kind === 'text') {
+      // The highest gap between its parts: a page break's margins.
+      let end = Infinity;
+      for (const q of n.pieces.map((r) => fromPage(n.page, frameOf([r]))).sort((a, b) => a.y - b.y)) {
+        if (q.y - end > (f.gap ? f.gap.h : 0)) f.gap = { y: end - f.y, h: q.y - end };
+        end = Math.max(end === Infinity ? q.y : end, q.y + q.h);
+      }
+    }
+    return f;
+  };
+  /** The gaps a box over a page break colors: those between two pages it colors to their edges. */
+  const coloredGaps = (n) => {
+    const f = fromPage(n.page, frameOf(n.parts));
+    return n.parts.slice(1).map((q, i) => {
+      const a = n.parts[i], [ca, cq] = [coloredPart(a), coloredPart(q)];
+      const v = views[a.page - 1];
+      if (!ca || !cq || ca.y + ca.h < v.y + v.h - 0.5 || cq.y > views[q.page - 1].y + 0.5) return null;
+      return { left: `${f.x}px`, width: `${f.w}px`, top: `${pageTops[q.page - 1] - PAGE_GAP - pageTops[n.page - 1]}px`, height: `${PAGE_GAP}px`, background: `${noteColor(n.num)}22` };
+    }).filter(Boolean);
+  };
   // A Note rebuilt after its code was edited has no place on this PDF any more (no box, no marker).
   const markerNotes = (p) => notes.filter((n) => n.page === p && !n.pdfRebuilt);
 
@@ -1711,6 +1737,14 @@ export function PdfViewer({
                   const cut = side === 'left' ? v.x > 0.5 : v.x + v.w < sizes[i].w - 0.5;
                   return <div key={side} class={`pdf-edge ${side}${cut ? ' cut' : ''}${nearSide === `${p}:${side}` || dragSide(i, side) ? ' near' : ''}`} data-side={side} />;
                 })}
+                {drag && drag.page === p && <div class="pdf-rubber" style={{ left: `${drag.x}px`, top: `${drag.y}px`, width: `${Math.max(1, drag.w)}px`, height: `${Math.max(1, drag.h)}px` }} />}
+                {pageNotes(p).filter((n) => n.kind === 'rect' && n.parts && n.page === p).map((n) => {
+                  const f = fromPage(p, frameOf(n.parts));
+                  return <Fragment key={`f${n.id}`}>
+                    {coloredGaps(n).map((style, k) => <div key={k} class="pdf-note-anchor" style={style} onClick={() => onNoteClick && onNoteClick(n.id)} />)}
+                    <div class="pdf-note-frame" style={{ left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px`, borderColor: noteColor(n.num) }} />
+                  </Fragment>;
+                })}
                 {markerNotes(p).map((n) => {
                   const b0 = noteBounds(n);
                   if (!b0) return null;
@@ -1723,8 +1757,7 @@ export function PdfViewer({
                   );
                 })}
                 {notes.filter((n) => n.id === popupNoteId && n.page === p).map((n) => {
-                  const b = rectView(p, noteBounds(n) || { x: 40, y: 40, w: 10, h: 10 });
-                  return <NotePopup key={`p${n.id}`} noteId={n.id} sel={{ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale }} areaRef={scrollRef} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</NotePopup>;
+                  return <NotePopup key={`p${n.id}`} noteId={n.id} sel={notePlace(n)} areaRef={scrollRef} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</NotePopup>;
                 })}
                 </>}
                 onTextReady={() => setTextTick((x) => x + 1)}
@@ -1738,12 +1771,11 @@ export function PdfViewer({
                 {pageNotes(p).map((n) => {
                   const color = noteColor(n.num);
                   if (n.kind === 'text') return (n.rects || []).filter((r) => r.page === p).map((r, k) => <div key={`${n.id}-${k}`} class="pdf-note-anchor" style={{ ...rectStyle(r, scale), background: `${color}66` }} onClick={() => onNoteClick && onNoteClick(n.id)} />);
+                  if (n.kind === 'rect' && n.parts) return n.parts.filter((q) => q.page === p).map(coloredPart).filter(Boolean).map((q) => <div key={n.id} class="pdf-note-anchor part" style={{ ...rectStyle(q, scale), background: `${color}22` }} onClick={() => onNoteClick && onNoteClick(n.id)} />);
                   if (n.kind === 'rect') return <div key={n.id} class="pdf-note-anchor rect" style={{ ...rectStyle(n.rect, scale), borderColor: color, background: `${color}22` }} onClick={() => onNoteClick && onNoteClick(n.id)} />;
                   if (n.kind === 'point') return <div key={n.id} class="pdf-note-anchor caret" style={{ left: `${n.point.x * scale - 1}px`, top: `${(n.point.y - (n.point.h || 12) / 2) * scale}px`, height: `${(n.point.h || 12) * scale}px`, background: color }} onClick={() => onNoteClick && onNoteClick(n.id)} />;
                   return null;
                 })}
-                {drag && drag.page === p && <div class="pdf-rubber" style={rectStyle(drag.rect, scale)} />}
-
               </PdfPage>
             );
           })}

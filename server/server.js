@@ -51,6 +51,7 @@ import * as notify from './notify.js';
 import { watchAgents } from './notify-agents.js';
 import { startMarkdownRound, endMarkdownRound, markdownChange, markdownSources, markdownCounts, markMarkdownSeen } from './mdrounds.js';
 import { refPreview, linePreview } from './texrefpreview.js';
+import { pageLayout } from './pagelayout.js';
 import { displayTable, noteTables } from './texdisplay.js';
 import { texIndexActivity } from './texindex.js';
 import { lockOwner, releaseLock } from './codexlock.js';
@@ -1492,6 +1493,11 @@ route('POST', '/api/paper/reverse', async ({ body }) => {
   if (!r) return { found: false, reason: p.synctexFile() ? 'No source location at this point' : 'No SyncTeX data for this PDF' };
   const abs = path.resolve(p.mainDir, r.input);
   return { found: true, file: toRepoRelOrAbs(repo, abs), line: r.line, column: r.column, writable: canWrite(repo, abs), version: p.pdfVersion() };
+});
+// What a page of the PDF has besides its text: the running head and foot, figures and tables (web/pdf/reading.js).
+route('POST', '/api/paper/page-layout', async ({ body }) => {
+  const { p } = await paperOf(body);
+  return { layout: await pageLayout(p, body.page), version: p.pdfVersion() };
 });
 route('POST', '/api/paper/sources', async ({ body }) => {
   const { repo, p } = await paperOf(body);

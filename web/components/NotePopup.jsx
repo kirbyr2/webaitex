@@ -52,8 +52,9 @@ export { placeNotePopup, fitNotePopup };
 
 /**
  * The popup element. sel: the selection's rectangle { x, y, w, h } in the
- * coordinates of the element the popup is positioned in; areaRef: the
- * scrolling document area.
+ * coordinates of the element the popup is positioned in, with the gap between
+ * its parts when it has two ({ y, h } from its top); areaRef: the scrolling
+ * document area.
  */
 export function NotePopup({ sel, areaRef, maxWidth = POPUP_WIDTH, noteId = null, class: cls = '', children, onPointerDown, ...rest }) {
   const ref = useRef(null);
@@ -70,7 +71,7 @@ export function NotePopup({ sel, areaRef, maxWidth = POPUP_WIDTH, noteId = null,
     const parent = el.offsetParent || el.parentElement;
     const pr = parent.getBoundingClientRect();
     const s = selRef.current;
-    return { left: pr.left + s.x, top: pr.top + s.y, right: pr.left + s.x + s.w, bottom: pr.top + s.y + s.h };
+    return { left: pr.left + s.x, top: pr.top + s.y, right: pr.left + s.x + s.w, bottom: pr.top + s.y + s.h, gap: s.gap };
   };
   useLayoutEffect(() => {
     const el = ref.current;
@@ -89,6 +90,7 @@ export function NotePopup({ sel, areaRef, maxWidth = POPUP_WIDTH, noteId = null,
     const now = () => {
       const s = selClient(el);
       const anchor = place.side === 'below' ? s.bottom + GAP : place.side === 'above' ? s.top - GAP
+        : place.side === 'between' && s.gap ? s.top + s.gap.y + GAP
         : place.side === 'inside' ? s.bottom + place.shiftY : s.top + place.shiftY;
       return { ...place, anchor };
     };
@@ -122,9 +124,9 @@ export function NotePopup({ sel, areaRef, maxWidth = POPUP_WIDTH, noteId = null,
   const maxHeight = fit ? fit.maxHeight : p.maxHeight;
   let left;
   let top;
-  if (p.side === 'below' || p.side === 'above' || p.side === 'inside') {
+  if (p.side !== 'left' && p.side !== 'right') {
     left = (p.alignRight ? sel.x + sel.w - p.width : sel.x) + p.shiftX;
-    top = (p.side === 'below' ? sel.y + sel.h + GAP : p.side === 'above' ? sel.y - GAP : sel.y + sel.h + p.shiftY) + dy;
+    top = (p.side === 'below' ? sel.y + sel.h + GAP : p.side === 'above' ? sel.y - GAP : p.side === 'between' && sel.gap ? sel.y + sel.gap.y + GAP : sel.y + sel.h + p.shiftY) + dy;
   } else {
     left = (p.side === 'right' ? sel.x + sel.w + GAP : sel.x - GAP - p.width) + p.shiftX;
     top = sel.y + p.shiftY;

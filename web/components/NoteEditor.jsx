@@ -6,6 +6,7 @@ import { pressElement } from '../draftdrag.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
+import { notePages } from '../../shared/message.js';
 import { useStore, setState, getState } from '../store.js';
 import { updateNote, errorToast, attachmentUrl, activeDraftId, droppedImages, noteRecipient, chatKey, shownConversation, copyText } from '../actions.js';
 import { startedId } from '../../shared/convid.js';
@@ -123,7 +124,7 @@ export function noteLocation(note) {
     const l = sentLines(note);
     return l.endLine > l.startLine ? t('Lines {a}–{b}', { a: l.startLine, b: l.endLine }) : t('Line {n}', { n: l.startLine });
   }
-  if (note.origin !== 'source' || !note.source) return t('Page {n}', { n: note.page });
+  if (note.origin !== 'source' || !note.source) { const [p, q] = notePages(note); return q ? t('Pages {a}–{b}', { a: p, b: q }) : t('Page {n}', { n: p }); }
   const a = note.source.startLine;
   const b = note.source.endLine || a;
   return b > a ? t('Lines {a}–{b}', { a, b }) : t('Line {n}', { n: a });

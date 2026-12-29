@@ -33,13 +33,21 @@ export function textInBoxes(items, rect) {
   });
   if (!picked.length) return '';
   const tol = (a, b) => Math.max(2, 0.45 * Math.min(a.h, b.h));
-  // Lines by baseline, then left to right.
-  picked.sort((a, b) => (Math.abs(a.base - b.base) > tol(a, b) ? a.base - b.base : a.x - b.x || a.order - b.order));
+  // Lines by baseline (the larger letters first; a superscript or subscript
+  // belongs to the line it stands beside), then left to right.
+  const lines = [];
+  for (const r of [...picked].sort((a, b) => b.h - a.h || a.order - b.order)) {
+    const cy = r.base - r.h / 2;
+    const near = lines.filter((l) => Math.abs(l.base - r.base) <= tol(l, r) || (r.h < 0.85 * l.h && cy < l.base && cy > l.base - l.h));
+    r.line = near.sort((k, l) => Math.abs(k.base - k.h / 2 - cy) - Math.abs(l.base - l.h / 2 - cy))[0];
+    if (!r.line) { r.line = { base: r.base, h: r.h }; lines.push(r.line); }
+  }
+  picked.sort((a, b) => (a.line !== b.line ? a.line.base - b.line.base : a.x - b.x || a.order - b.order));
   let out = '';
   let prev = null;
   for (const r of picked) {
     if (prev) {
-      if (Math.abs(r.base - prev.base) > tol(r, prev)) out += '\n';
+      if (r.line !== prev.line) out += '\n';
       else if (r.x - prev.end > 0.12 * Math.min(r.h, prev.h) && !/\s$/.test(out) && !/^\s/.test(r.text)) out += ' ';
     }
     out += r.text;

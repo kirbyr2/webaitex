@@ -2198,4 +2198,5 @@ export default {
   "This place is not shown in the preview.": "Этого места нет в предпросмотре.",
   "This place is not in the PDF.": "Этого места нет в PDF.",
   "There is no PDF yet.": "PDF пока нет.",
+  "Pages {a}–{b}": "Страницы {a}–{b}",
 };

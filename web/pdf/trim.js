@@ -231,6 +231,8 @@ export function sideGroups(bodies, full = [], n = bodies.length) {
 /**
  * The trim of a document from its page records (an array by page index − 1,
  * with holes for pages not measured yet): { model, bodies, full, groups }
+ * with cuts[i] where page i + 1's running head ends and its foot starts (null:
+ * none; a page number counts even alone), for the reading order (reading.js),
  * where bodies[i] is page i + 1's body box (null: blank or unknown), full[i]
  * marks the pages that stay whole and groups[i] is page i + 1's side group
  * (sideGroups; null: one-sided). model is null when nothing can be trimmed.
@@ -244,17 +246,20 @@ export function analyse(recs) {
   const rare = (r) => r.stamp && stamps.get(r.stamp) <= Math.max(3, pages * 0.2);
   const bodies = [];
   const full = [];
+  const cuts = [];
   const sizes = new Map();
   recs.forEach((r, i) => {
     if (!r) return;
     const top = running.has(`top:${i}`) ? r.top.cut : null;
     const bottom = running.has(`bottom:${i}`) ? r.bottom.cut : null;
+    const lone = (l) => (l && isPageNumber(normalizeLine(l.text)) ? l.cut : null);
+    cuts[i] = { top: top ?? lone(r.top), bottom: bottom ?? lone(r.bottom) };
     bodies[i] = r.full ? null : bodyOf(rare(r) ? r.bare : r.runs, top, bottom);
     full[i] = !!r.full;
     if (!r.full) { const k = `${Math.round(r.W)}x${Math.round(r.H)}`; sizes.set(k, (sizes.get(k) || 0) + 1); }
   });
   const major = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0];
-  if (!major) return { model: null, bodies, full, groups: null };
+  if (!major) return { model: null, bodies, full, groups: null, cuts };
   const [W, H] = major[0].split('x').map(Number);
   const same = (r) => Math.abs(r.W - W) < 1.5 && Math.abs(r.H - H) < 1.5;
   recs.forEach((r, i) => { if (r && !r.full && !same(r)) full[i] = true; });
@@ -268,7 +273,7 @@ export function analyse(recs) {
     return { l: median(bs.map((b) => b.x)), r: median(bs.map((b) => W - b.x - b.w)), t: median(bs.map((b) => b.y)), b: median(bs.map((b) => H - b.y - b.h)), c: median(bs.map((b) => b.x + b.w / 2)) };
   };
   const g0 = m(0), g1 = groups ? m(1) : null;
-  if (!g0 && !g1) return { model: null, bodies, full, groups };
+  if (!g0 && !g1) return { model: null, bodies, full, groups, cuts };
   const twoside = !!(g0 && g1);
   const one = (a, b) => (a == null ? b : b == null ? a : Math.min(a, b));
   const pad = (v) => Math.max(0, round(v - PAD));
@@ -285,7 +290,7 @@ export function analyse(recs) {
     r: pad(twoside ? Math.min(g0.r, g1.l) : a.r),
     align: { l: round(Math.max(0, -shift)), r: round(Math.max(0, shift)) },
   };
-  return { model, bodies, full, groups };
+  return { model, bodies, full, groups, cuts };
 }
 
 /** A margin model's box on a page of side group g (0, or 1 mirrored): { x, y, w, h }. */
@@ -520,7 +525,7 @@ function same(a, b) {
   if (!a.model !== !b.model) return false;
   if (a.model && ['t', 'b', 'l', 'r', 'W', 'H', 'twoside'].some((k) => a.model[k] !== b.model[k])) return false;
   if (a.model && JSON.stringify(a.model.align) !== JSON.stringify(b.model.align)) return false;
-  if (JSON.stringify(a.groups) !== JSON.stringify(b.groups)) return false;
+  if (JSON.stringify([a.groups, a.cuts]) !== JSON.stringify([b.groups, b.cuts])) return false;
   return a.bodies.length === b.bodies.length && a.bodies.every((x, i) => JSON.stringify(x) === JSON.stringify(b.bodies[i]));
 }
 

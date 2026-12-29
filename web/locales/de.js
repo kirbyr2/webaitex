@@ -2199,4 +2199,5 @@ export default {
   "This place is not shown in the preview.": "Diese Stelle ist in der Vorschau nicht zu sehen.",
   "This place is not in the PDF.": "Diese Stelle kommt im PDF nicht vor.",
   "There is no PDF yet.": "Es gibt noch kein PDF.",
+  "Pages {a}–{b}": "Seiten {a}–{b}",
 };

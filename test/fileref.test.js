@@ -58,6 +58,9 @@ test('a link whose label is the path with its line or page shows the file name; 
   assert.equal(both, '[!!!引 言.tex:2-9](<d/!!!引 言.tex:2-9>) · [out.pdf#page=12](<d/out.pdf#page=12>)', 'the names in the labels, the paths once');
   assert.deepEqual(noteSource(both), { file: 'd/!!!引 言.tex', start: 2, end: 9, pdf: 'd/out.pdf' });
   assert.equal(formatLocation({ pdfPath: 'paper.pdf', page: 12 }), '[paper.pdf#page=12](<paper.pdf#page=12>)');
+  // Over a page break (update40): both pages, the link goes to the first.
+  for (const over of [{ rects: [{ page: 12 }, { page: 13 }] }, { parts: [{ page: 12 }, { page: 13 }] }]) assert.equal(formatLocation({ pdfPath: 'out/paper.pdf', page: 12, ...over }), '[paper.pdf#page=12-13](<out/paper.pdf#page=12>)');
+  assert.deepEqual([parseFileRef('x.pdf#page=3-4').page, parseFileRef('x.pdf#page=3').page], [3, 3]);
   assert.equal(formatLocation({ source: { file: 'a[1].md', startLine: 3 } }), '[a\\[1\\].md:3](<a[1].md:3>)');
   assert.equal(noteSource('see [main.tex:3](<main.tex:3>)'), null);
   assert.equal(noteSource('[the site](https://x.org)'), null);

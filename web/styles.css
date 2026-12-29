@@ -729,7 +729,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .pdf-scroll { flex: 1; overflow: auto; outline: none; position: relative; }
 .pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 12px; padding-bottom: 40px; width: max-content; min-width: 100%; }
 .pdf-page { position: relative; background: var(--c-pdf-page-bg); box-shadow: 0 1px 4px var(--c-pdf-page-shadow); flex: none; }
-.pdf-canvas { position: absolute; inset: 0; }
+.pdf-canvas { position: absolute; inset: 0; user-select: none; }
 .pdf-page-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 /* Trimmed reading: the part of the page shown (PdfViewer, trim.js). */
 /* Pages off screen skip their content's layout and paint (canvas, text layer, marks). Not on .pdf-page:
@@ -773,6 +773,9 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 @keyframes fadeout { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 .pdf-note-anchor { position: absolute; border-radius: 3px; pointer-events: auto; cursor: pointer; mix-blend-mode: multiply; }
 .pdf-note-anchor.rect { border: 2px dashed; mix-blend-mode: normal; }
+/* A box over a page break: one frame; its color on the text's part of each page. */
+.pdf-note-anchor.part { border-radius: 0; mix-blend-mode: normal; }
+.pdf-note-frame { position: absolute; border: 2px dashed; border-radius: 3px; pointer-events: none; }
 .pdf-note-anchor.caret { width: 3px; border-radius: 1px; mix-blend-mode: normal; }
 .pdf-marker { position: absolute; width: 26px; height: 24px; border-radius: 6px; border: 1px solid var(--c-pdf-marker-line); font-weight: 700; font-size: 13px; color: var(--c-pdf-marker-text); cursor: pointer; pointer-events: auto; display: grid; place-items: center; padding: 0; box-shadow: 0 1px 2px var(--c-pdf-marker-shadow); }
 .pdf-marker.stale { opacity: .55; }
@@ -820,6 +823,8 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .textLayer .markedContent { display: contents; }
 .textLayer ::selection { background: var(--c-textLayer-bg); color: transparent; }
 .textLayer br::selection { background: transparent; }
+/* What only stands between the selected words: a page's head and foot, footnotes, figures (textlayer.js markBetween). */
+.textLayer .between::selection { background: transparent; }
 .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
 .textLayer.selecting .endOfContent { top: 0; }
 

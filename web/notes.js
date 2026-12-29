@@ -5,7 +5,7 @@ import { keepLocal, knownAs } from './pictures.js';
 import { t } from './i18n.js';
 import { addNote, findNote, updateNote, activateTab, updateTab, tabKey, openNoteAgent, openPath, isOpen, toolActionDone, writeStore } from './actions.js';
 import { onFileEdit, holdFile, releaseHold } from './edithistory.js';
-import { loadDocument, renderRegion } from './pdf/pdf.js';
+import { loadDocument, renderRegion, renderPieces } from './pdf/pdf.js';
 import { noteBounds, noteColor } from './pdf/PdfViewer.jsx';
 import { locatePoint } from '../shared/texquote.js';
 import { noteSourceQuote, isBeamerSource, frameAt } from '../shared/mathquote.js';
@@ -47,7 +47,7 @@ const isStructural = (line) => STRUCTURAL.test(line);
 export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existingId) {
   const doc = tabKey(tab);
   const geometry = {
-    kind: info.kind, page: info.page, rects: info.rects, point: info.point, rect: info.rect, quote: info.quote || '', pointLine: info.pointLine || null,
+    kind: info.kind, page: info.page, rects: info.rects, point: info.point, rect: info.rect, parts: info.parts || null, pieces: info.pieces || null, skip: info.skip || null, quote: info.quote || '', pointLine: info.pointLine || null,
     pdfVersion: version, pdfUrl, pdfPath, tabId: tab.id, selection: info.selection,
     source: null, onePaper: false, sourceError: null, sourceWritable: false, texFragment: '', texSource: null, texRange: null, texPoint: null, quoteDefault: null, mapping: tab.type === 'paper',
   };
@@ -90,11 +90,11 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
       // Inside a display SyncTeX reports neighbouring lines too. Keep the
       // lines whose typeset boxes (forward search) actually meet the box.
       if (hi - lo <= 60) {
-        const r = info.rect;
+        const parts = info.parts || [{ ...info.rect, page: info.page }];
         const meets = await Promise.all(Array.from({ length: hi - lo + 1 }, (_, i) => lo + i).map(async (line) => {
           try {
             const f = await api.post('/api/paper/forward', { repo, root: tab.root, file: file0, line, column: 0 });
-            return (f.results || []).some((x) => x.page === info.page && x.v > r.y + 1 && x.v - x.H < r.y + r.h - 1 && x.h < r.x + r.w && x.h + x.W > r.x) ? line : null;
+            return (f.results || []).some((x) => parts.some((r) => x.page === r.page && x.v > r.y + 1 && x.v - x.H < r.y + r.h - 1 && x.h < r.x + r.w && x.h + x.W > r.x)) ? line : null;
           } catch { return null; }
         }));
         const lines = meets.filter((x) => x != null);
@@ -124,7 +124,8 @@ export async function createNote(tab, info, { pdfUrl, version, pdfPath }, existi
     const o = okA || okB;
     file = o.file; startLine = o.line; endLine = o.line; writable = o.writable;
   }
-  if (endLine - startLine > 60) endLine = startLine;
+  // (Far apart on one page, one of the two is wrong; over several pages, or with a figure's code between them, they may be.)
+  if (!info.pieces && endLine - startLine > 60) endLine = startLine;
   const patch = { mapping: false, source: { file, startLine, endLine }, sourceWritable: writable, texSource: null, texRange: null };
   if (info.kind === 'rect' || info.kind === 'text') {
     // The quotation is the TeX source of the selected words (shared/texquote.js);
@@ -353,6 +354,7 @@ export async function screenshotNote(note) {
   }
   const pad = 4;
   const doc = await loadDocument(note.pdfUrl);
+  if (note.pieces) return renderPieces(doc, note.pieces, note.skip, SHOT_SCALE, pad);
   const page = await doc.getPage(note.page);
   const [, , w, h] = page.view;
   const rect = { x: Math.max(0, b.x - pad), y: Math.max(0, b.y - pad), w: Math.min(w, b.w + pad * 2), h: Math.min(h, b.h + pad * 2) };

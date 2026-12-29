@@ -157,8 +157,8 @@ export function caretAt(root, x, y) {
 }
 
 /** Select from the anchor caret to the caret at (x, y), keeping the direction. */
-export function selectBetween(root, anchor, x, y) {
-  const focus = caretAt(root, x, y);
+export function selectBetween(root, anchor, x, y, caret = (px, py) => caretAt(root, px, py)) {
+  const focus = caret(x, y);
   const sel = winOf(root).getSelection();
   if (!anchor || !focus || !sel) return false;
   try { sel.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset); } catch { return false; }
@@ -180,6 +180,8 @@ export function pointInSelection(root, x, y) {
  * h (kept current through a ref): {
  *   active(): boolean            — Pointer mode in this pane
  *   textUpdate(anchor, x, y)     — preview the text selection (default: selectBetween)
+ *   caret(x, y), inSelection(x, y) — (the PDF) its own caret at a client point,
+ *                                  and whether one is in the selection
  *   textCommit()                 — create the text Note from the selection
  *   rectUpdate(down, x, y)       — preview the rectangle from down.x0/y0
  *   rectCommit(down, x, y)       — create the rectangle Note
@@ -231,13 +233,15 @@ export function usePreviewGestures(ref, handlers) {
       return b.previewText.mouse === `${btn}-drag` || b.previewRect.mouse === `${btn}-drag` || click === `${btn}-click` || (click === 'right-middle-click' && (btn === 'right' || btn === 'middle'));
     };
     const clickCreates = (btn) => { const m = binds().previewMenu.mouse; return m === `${btn}-click` || (m === 'right-middle-click' && (btn === 'right' || btn === 'middle')); };
+    const caret = (x, y) => (h.current.caret ? h.current.caret(x, y) : caretAt(el, x, y));
+    const inSelection = (e) => (h.current.inSelection ? h.current.inSelection(e.clientX, e.clientY) : pointInSelection(el, e.clientX, e.clientY));
     const heldMode = () => { for (const k of S.keys) { const m = modeForKey(k); if (m) return m; } return null; };
     const apply = () => {
       const d = S.down;
       if (!d || !d.mode || d.cancelled) return;
       if (d.mode === 'text') {
         if (h.current.textUpdate) h.current.textUpdate(d.anchor, d.x, d.y);
-        else selectBetween(el, d.anchor, d.x, d.y);
+        else selectBetween(el, d.anchor, d.x, d.y, caret);
       } else {
         win.getSelection()?.removeAllRanges();
         h.current.rectUpdate(d, d.x, d.y);
@@ -247,7 +251,7 @@ export function usePreviewGestures(ref, handlers) {
       const d = S.down;
       d.mode = mode;
       el.classList.add(`gesture-${mode}`);
-      if (mode === 'text' && !d.anchor) d.anchor = caretAt(el, d.x0, d.y0);
+      if (mode === 'text' && !d.anchor) d.anchor = caret(d.x0, d.y0);
       S.spacePending = false;
       apply();
     };
@@ -289,7 +293,7 @@ export function usePreviewGestures(ref, handlers) {
       d.onLink = !e.altKey && (!!(e.target.closest && e.target.closest('a[href], a[data-href]')) || overPdfLink(e));
       S.down = d;
       if (btn === 'left') {
-        d.anchor = caretAt(el, e.clientX, e.clientY);
+        d.anchor = caret(e.clientX, e.clientY);
         const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
         // The selected Text Note or Rectangle Note tool (the chat's, update36): a
         // drag is that Note, with no native selection or link drag. No pointer
@@ -303,7 +307,7 @@ export function usePreviewGestures(ref, handlers) {
         }
         // Shift + left-click: a Note at the click, from the selection as it stood before it.
         d.shiftClick = plain && e.shiftKey && binds().previewMenu.shiftClick && !d.onLink;
-        if (d.shiftClick) d.selectionAtDown = pointInSelection(el, e.clientX, e.clientY);
+        if (d.shiftClick) d.selectionAtDown = inSelection(e);
         // A key already held: this drag is the gesture; no native selection.
         const held = heldMode() || (e.shiftKey && modeForKey('Shift'));
         if (held) d.keyMode = held;
@@ -316,8 +320,8 @@ export function usePreviewGestures(ref, handlers) {
       e.preventDefault();
       e.stopPropagation();
       if (btn === 'middle' || btn === 'right') { try { el.setPointerCapture(e.pointerId); d.captured = true; } catch { /* gone */ } }
-      d.anchor = caretAt(el, e.clientX, e.clientY);
-      d.selectionAtDown = pointInSelection(el, e.clientX, e.clientY);
+      d.anchor = caret(e.clientX, e.clientY);
+      d.selectionAtDown = inSelection(e);
     };
     const move = (e) => {
       const d = S.down;
@@ -350,7 +354,7 @@ export function usePreviewGestures(ref, handlers) {
         return;
       }
       if (d.onLink && d.btn === 'middle') return; // middle-click on a link opens it in a new tab
-      if (clickCreates(d.btn)) h.current.note(e, { inSelection: d.selectionAtDown || pointInSelection(el, e.clientX, e.clientY) });
+      if (clickCreates(d.btn)) h.current.note(e, { inSelection: d.selectionAtDown || inSelection(e) });
     };
     const pcancel = (e) => { const d = S.down; if (d && d.pointerId === e.pointerId) { cancel(); finish(); } };
     // A bound right button replaces the browser menu for the gestures claimed

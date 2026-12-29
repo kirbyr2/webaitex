@@ -178,8 +178,8 @@ export function diffWords(a, b) {
   return { changedA, changedB };
 }
 
-/** Render a page region to a data URL (PNG). rect in points, top-left origin. */
-export async function renderRegion(doc, pageNum, rect, scale = 2) {
+/** Render a page region to a canvas. rect in points, top-left origin. */
+async function regionCanvas(doc, pageNum, rect, scale) {
   const page = await doc.getPage(pageNum);
   const viewport = page.getViewport({ scale });
   const canvas = document.createElement('canvas');
@@ -189,5 +189,70 @@ export async function renderRegion(doc, pageNum, rect, scale = 2) {
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({ canvas, canvasContext: ctx, viewport, transform: [1, 0, 0, 1, -rect.x * scale, -rect.y * scale] }).promise;
-  return canvas.toDataURL('image/png');
+  return canvas;
+}
+
+/** Render a page region to a data URL (PNG). */
+export const renderRegion = async (doc, pageNum, rect, scale = 2) => (await regionCanvas(doc, pageNum, rect, scale)).toDataURL('image/png');
+
+/**
+ * Pieces of text from several pages or columns as one picture, as if their
+ * lines stood on one page: each piece ({ page, x, y, w, h, left: its column's
+ * edge, top and base: its first and last baseline }) follows the one before
+ * by a line (skip), its column's edge below the other's.
+ */
+export async function renderPieces(doc, pieces, skip, scale = 2.5, pad = 4) {
+  const x0 = Math.min(...pieces.map((p) => p.x - p.left)) - pad;
+  const x1 = Math.max(...pieces.map((p) => p.x - p.left + p.w)) + pad;
+  const edge = 1.5; // points of a piece kept past its lines where another follows
+  let y = 0; // where the last baseline is
+  let low = 0; // where the last piece ends
+  const placed = [];
+  pieces.forEach((p, i) => {
+    let at = i ? y + skip - (p.top - p.y) : pad; // the piece's top
+    if (i && at < low - 3) at = low; // a high formula takes the room it needs
+    placed.push({ p, at });
+    y = at + p.base - p.y;
+    low = at + p.h;
+  });
+  const out = document.createElement('canvas');
+  out.width = Math.ceil((x1 - x0) * scale);
+  out.height = Math.ceil((low + pad) * scale);
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.globalCompositeOperation = 'multiply'; // (the white edges of two pieces may overlap)
+  for (const [i, { p, at }] of placed.entries()) {
+    const above = i ? edge : pad;
+    const below = i < placed.length - 1 ? edge : pad;
+    const c = await regionCanvas(doc, p.page, { x: x0 + p.left, y: p.y - above, w: x1 - x0, h: p.h + above + below }, scale);
+    ctx.drawImage(c, 0, Math.round((at - above) * scale));
+  }
+  return out.toDataURL('image/png');
+}
+
+/** The horizontal rules a page draws: [{ x, y, w }] in points, top-left origin. */
+export async function pageRules(doc, pageNum) {
+  const page = await doc.getPage(pageNum);
+  const { fnArray, argsArray } = await page.getOperatorList();
+  const { OPS, Util } = pdfjsLib;
+  const [vx, , , vy1] = page.view;
+  const rules = [];
+  const stack = [];
+  let m = [1, 0, 0, 1, 0, 0];
+  fnArray.forEach((fn, i) => {
+    const args = argsArray[i];
+    if (fn === OPS.save) stack.push(m);
+    else if (fn === OPS.restore) m = stack.pop() || m;
+    else if (fn === OPS.transform) m = Util.transform(m, args);
+    else if (fn === OPS.paintFormXObjectBegin) { stack.push(m); if (args[0]) m = Util.transform(m, args[0]); } else if (fn === OPS.paintFormXObjectEnd) m = stack.pop() || m;
+    else if (fn === OPS.constructPath && args[2]) {
+      const [x0, y0, x1, y1] = args[2];
+      const at = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+      const [ax, ay] = at(x0, y0);
+      const [bx, by] = at(x1, y1);
+      if (Math.abs(by - ay) < 1.5 && Math.abs(bx - ax) > 10) rules.push({ x: Math.min(ax, bx) - vx, y: vy1 - Math.max(ay, by), w: Math.abs(bx - ax) });
+    }
+  });
+  return rules;
 }
