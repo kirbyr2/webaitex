@@ -16,32 +16,48 @@ const SNAPSHOT_CHARS = 400_000;
 // ---------------------------------------------------------------------------
 // The server's record of a turn.
 
-export function newTurn({ id = null, parts = null } = {}) {
-  const turn = { id, startedAt: Date.now(), n: 0, messages: [], truncated: false };
+/** at: when its message was sent. The agent's turn began `since`, by the prompt sent at `promptAt` (null: by itself). */
+export function newTurn({ id = null, parts = null, at = Date.now() } = {}) {
+  const turn = { id, startedAt: Date.now(), since: at, promptAt: parts ? at : null, n: 0, messages: [], truncated: false };
   if (parts) {
     const text = parts.filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n\n');
     const images = parts.filter((p) => p.type === 'image').length;
-    turn.messages.push({ id: `turn-${id}-u`, role: 'user', text, ...(images ? { imageCount: images } : {}), at: new Date().toISOString(), task: id, fromServer: true });
+    turn.messages.push({ id: `turn-${id}-u`, role: 'user', text, ...(images ? { imageCount: images } : {}), at, task: id, fromServer: true });
   }
   return turn;
 }
 
 function openReply(turn) {
   const last = turn.messages[turn.messages.length - 1];
-  if (last && last.role === 'assistant') return last;
+  if (last && last.role === 'assistant' && !last.doneAt) return last;
   const m = { id: `turn-${turn.id}-${turn.n++}`, role: 'assistant', items: [] };
   turn.messages.push(m);
   return m;
 }
 
-/** What an event adds to the turn. */
+/**
+ * What an event adds to the turn. A message sent into the reply and the end of
+ * the agent's turn finish the reply so far: the event gets its time (doneAt)
+ * and, at the end, the time since the prompt (took), for the pages.
+ */
 export function addToTurn(turn, ev) {
-  if (ev.type === 'user_message') { turn.messages.push({ id: `turn-${turn.id}-${turn.n++}`, role: 'user', text: ev.text || '', at: new Date().toISOString(), steered: ev.mode, fromServer: true }); return; }
+  if (ev.type === 'user_message' || ev.type === 'turn_completed') {
+    const last = turn.messages[turn.messages.length - 1];
+    const reply = last && last.role === 'assistant' && !last.doneAt ? last : null;
+    const end = ev.type === 'turn_completed';
+    if (end) ev.doneAt = ev.at; else if (!ev.doneAt) ev.doneAt = reply ? reply.workAt : null;
+    if (end && turn.promptAt != null) ev.took = Math.max(0, ev.at - turn.promptAt);
+    if (reply && ev.doneAt) { reply.doneAt = ev.doneAt; if (ev.took != null) reply.took = ev.took; }
+    if (end || ev.mode === 'next') { turn.since = ev.at; turn.promptAt = end ? null : ev.at; }
+    if (!end) turn.messages.push({ id: `turn-${turn.id}-${turn.n++}`, role: 'user', text: ev.text || '', at: ev.at, steered: ev.mode, fromServer: true });
+    return;
+  }
   if (ev.type === 'error') { openReply(turn).items.push({ id: `turn-${turn.id}-e${turn.n++}`, kind: 'error', text: ev.message }); return; }
   const id = ev.type === 'text_delta' ? ev.itemId : ev.type === 'item' ? ev.item.id : null;
   if (id == null) return;
   const owner = turn.messages.find((m) => m.role === 'assistant' && m.items.some((i) => i.id === id));
   const m = owner || openReply(turn);
+  m.workAt = Date.now();
   const at = m.items.findIndex((i) => i.id === id);
   if (ev.type === 'text_delta') {
     if (at >= 0) m.items[at].text = (m.items[at].text || '') + ev.text;
@@ -165,9 +181,9 @@ export function withSnapshot(messages, snap) {
     if (m.role !== 'user') return m;
     const same = (u) => u.role === 'user' && (m.task != null && u.task === m.task || norm(u.text) === norm(m.text));
     const w = waiting.findIndex(same);
-    if (w >= 0) return { ...waiting.splice(w, 1)[0], pending: false }; // taken: with its images and details
+    if (w >= 0) return { ...waiting.splice(w, 1)[0], pending: false, at: m.at }; // taken: with its images and details
     for (let i = all.length - 1; i >= 0 && (all[i].seq == null || all[i].turn); i -= 1) {
-      if (same(all[i])) { from = Math.min(from, i); return all[i]; }
+      if (same(all[i])) { from = Math.min(from, i); return all[i].seq == null ? { ...all[i], at: m.at } : all[i]; }
     }
     return m;
   });

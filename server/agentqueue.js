@@ -264,7 +264,7 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       if (r && r.task && cur.fresh) cur.taskId = r.task.id;
       if (r && r.task) inflight.set(r.task.id, { key: cur.key, item: head, forced: force });
       if (head.draftId) { sent.push({ repo: c.repo, draftId: head.draftId }); sent = sent.slice(-SENT_KEEP); }
-      broadcast(c.repo, { type: 'queue-sent', agent: c.agent, sessionId: cur.sessionId || r?.sessionId || null, fresh: c.fresh || null, taskId: r?.task?.id || null, item: publicItem(head) });
+      broadcast(c.repo, { type: 'queue-sent', agent: c.agent, sessionId: cur.sessionId || r?.sessionId || null, fresh: c.fresh || null, taskId: r?.task?.id || null, at: r?.task?.startedAt || Date.now(), item: publicItem(head) });
       save();
       return true;
     } catch (e) {

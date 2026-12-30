@@ -10,7 +10,8 @@
 // thread/fork copies a thread through a turn, with the model and effort asked
 // for, else the configured ones (as Codex does); it fails while
 // $FAKE_CODEX_DIR/no-fork exists, with its text. thread/revert drops a turn and
-// those after it. $FAKE_CODEX_LOG: each turn's input,
+// those after it. turn/steer adds a message to the running reply, which goes on
+// after it. $FAKE_CODEX_LOG: each turn's input,
 // a JSON line ({ threadId, text, images: their data URLs' lengths, model, effort, approval }).
 // `--version` prints a version. Anything else it doesn't know is an error.
 import fs from 'node:fs';
@@ -49,25 +50,35 @@ function nextScript() {
 const running = new Map(); // threadId -> { turnId, interrupted }
 
 async function runTurn(t, turnId, text, images = []) {
-  const st = { turnId, interrupted: false };
+  const st = { turnId, interrupted: false, steers: [] };
   running.set(t.id, st);
+  const startedAt = now();
   notify('turn/started', { threadId: t.id, turn: { id: turnId, status: 'inProgress' } });
   const userItem = { type: 'userMessage', id: newId('u'), content: [{ type: 'text', text }, ...images.map((url) => ({ type: 'image', url }))] };
   const script = nextScript() || { text: `Codex reply to: ${text.split('\n')[0]}` };
   const reply = String(script.text);
-  const itemId = newId('a');
+  let itemId = newId('a');
+  const items = [userItem];
+  const wrote = () => { notify('item/completed', { threadId: t.id, turnId, item: { type: 'agentMessage', id: itemId, text: said } }); items.push({ type: 'agentMessage', id: itemId, text: said }); };
+  notify('item/completed', { threadId: t.id, turnId, item: userItem });
   notify('item/started', { threadId: t.id, turnId, item: { type: 'agentMessage', id: itemId, text: '' } });
   await wait(script.delay || 300);
   let said = '';
   for (const w of reply.split(/(?<= )/)) {
     if (st.interrupted) break;
+    if (st.steers.length) {
+      if (said) wrote();
+      for (const content of st.steers.splice(0)) { const item = { type: 'userMessage', id: newId('u'), content }; items.push(item); notify('item/completed', { threadId: t.id, turnId, item }); }
+      said = '';
+      itemId = newId('a');
+    }
     said += w;
     notify('item/agentMessage/delta', { threadId: t.id, turnId, itemId, delta: w });
     await wait(script.pause == null ? 40 : script.pause);
   }
-  notify('item/completed', { threadId: t.id, turnId, item: { type: 'agentMessage', id: itemId, text: said } });
+  wrote();
   const status = st.interrupted ? 'interrupted' : 'completed';
-  t.turns.push({ id: turnId, startedAt: now(), status, items: [userItem, { type: 'agentMessage', id: itemId, text: said }] });
+  t.turns.push({ id: turnId, startedAt, status, items });
   t.updatedAt = now();
   if (!t.preview) t.preview = text.slice(0, 120);
   save(t);
@@ -116,6 +127,7 @@ const handlers = {
     return { turn: { id: turnId, status: 'inProgress' } };
   },
   'thread/revert': (p) => { const t = mustLoad(p.threadId); const i = t.turns.findIndex((x) => x.id === p.beforeTurnId); if (i < 0) throw new Error('turn not found'); t.turns = t.turns.slice(0, i); save(t); return {}; },
+  'turn/steer': (p) => { const st = running.get(p.threadId); if (!st) throw new Error('no active turn to steer'); st.steers.push((p.input || []).map((i) => (i.type === 'text' ? { type: 'text', text: i.text } : i))); return { turnId: st.turnId }; },
   'turn/interrupt': (p) => { const st = running.get(p.threadId); if (st) st.interrupted = true; return {}; },
 };
 

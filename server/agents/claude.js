@@ -16,6 +16,7 @@ import { loadConfig } from '../config.js';
 import { wrapForRepo, bwrapAvailable, CLAUDE_STATE_DIRS, sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { COMPILE_INSTRUCTION } from './instructions.js';
 import { isBuildCommand } from '../agentbuild.js';
+import { addTook, lastReply, msOf } from '../../shared/chattimes.js';
 import { FULL_ACCESS, autoDecision, modeKind, networkOn } from '../../shared/permission-modes.js';
 import { claudeLimit, claudeResultLimit } from './ratelimit.js';
 
@@ -992,6 +993,9 @@ export function isCliNotice(text) {
   return /^\s*<task-notification>/.test(text || '');
 }
 
+/** What the CLI writes when a reply is stopped. */
+const STOPPED = /^\s*\[Request interrupted by user/;
+
 /** A queued follow-up the user typed (steered), as opposed to one the CLI queued itself. */
 export function isUserQueued(qa) {
   if (qa.commandMode && qa.commandMode !== 'prompt') return false;
@@ -1125,6 +1129,10 @@ export async function readSession(id) {
   const toolOwners = new Map();
   let cwd = null;
   let lastModel = null;
+  // The times the chat shows (shared/chattimes.js), turn by turn.
+  let turn = [];
+  const newTurn = () => { addTook(turn); turn = []; };
+  const add = (m) => { messages.push(m); turn.push(m); };
   for (const e of entries) {
     if (e.cwd && !cwd) cwd = e.cwd;
     if (e.isSidechain) continue;
@@ -1142,7 +1150,7 @@ export async function readSession(id) {
         else if (b.type === 'image' && b.source) parts.push({ type: 'image', mime: b.source.media_type, data: b.source.type === 'base64' ? b.source.data : null, url: b.source.url || null });
       }
       const t = userText(c);
-      if (t || parts.length) messages.push({ id: e.uuid || qa.source_uuid, role: 'user', text: t, parts, at: qa.timestamp || e.timestamp, params: { model: lastModel }, steered: 'active' });
+      if (t || parts.length) add({ id: e.uuid || qa.source_uuid, role: 'user', text: t, parts, at: qa.timestamp || e.timestamp, params: { model: lastModel }, steered: 'active' });
       continue;
     }
     if (e.type === 'user' && e.message) {
@@ -1163,15 +1171,20 @@ export async function readSession(id) {
       // The summary a compaction writes for the model is not the user's message (the history before it stays shown).
       if (e.isMeta || e.isCompactSummary) continue;
       let t = userText(c);
-      if (t.startsWith('<local-command-stdout>') || t.startsWith('<local-command-caveat>') || isCliNotice(t)) continue;
+      if (isCliNotice(t)) { newTurn(); continue; } // (what follows answers it, not the prompt before)
+      if (t.startsWith('<local-command-stdout>') || t.startsWith('<local-command-caveat>')) continue;
       t = cleanCommandText(t);
+      // The reply before it was stopped then.
+      const stopped = STOPPED.test(t) ? lastReply(turn) : null;
+      if (stopped) stopped.doneAt = msOf(e.timestamp);
+      newTurn();
       const parts = [];
       if (typeof c === 'string') parts.push({ type: 'text', text: c });
       else for (const b of c || []) {
         if (b.type === 'text') parts.push({ type: 'text', text: b.text });
         else if (b.type === 'image' && b.source) parts.push({ type: 'image', mime: b.source.media_type, data: b.source.type === 'base64' ? b.source.data : null, url: b.source.url || null });
       }
-      messages.push({ id: e.uuid, parentUuid: e.parentUuid || null, role: 'user', text: t, parts, at: e.timestamp, params: { model: lastModel } });
+      add({ id: e.uuid, parentUuid: e.parentUuid || null, role: 'user', text: t, parts, at: e.timestamp, params: { model: lastModel } });
     } else if (e.type === 'assistant' && e.message) {
       const msg = e.message;
       if (msg.model && msg.model !== '<synthetic>') lastModel = msg.model;
@@ -1179,8 +1192,9 @@ export async function readSession(id) {
       if (!entry) {
         entry = { id: msg.id || e.uuid, role: 'assistant', items: [], at: e.timestamp, model: msg.model };
         byMsgId.set(msg.id, entry);
-        messages.push(entry);
+        add(entry);
       }
+      entry.doneAt = msOf(e.timestamp); // (of its last block)
       const first = blockOffset(blocksSeen, msg.id || e.uuid, (msg.content || []).length);
       for (const [i, b] of (msg.content || []).entries()) {
         if (b.type === 'text' && b.text) entry.items.push({ id: `${msg.id || e.uuid}:${first + i}`, kind: 'assistant', text: b.text, uuid: e.uuid });
@@ -1194,5 +1208,6 @@ export async function readSession(id) {
       }
     }
   }
+  newTurn();
   return { messages: messages.filter((m) => m.role === 'user' || m.items.length), cwd, file, goal: goalFromEntries(entries) };
 }

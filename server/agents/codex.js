@@ -16,6 +16,8 @@ import { FULL_ACCESS, autoDecision, nativeValue, networkOn } from '../../shared/
 import { codexLimitError, codexReset } from './ratelimit.js';
 import { COMPILE_INSTRUCTION } from './instructions.js';
 import { isBuildCommand } from '../agentbuild.js';
+import { TurnTimes, readTimes, saveTimes, copyTimes } from './turntimes.js';
+import { addTook } from '../../shared/chattimes.js';
 
 function cli() { return loadConfig().codexPath || 'codex'; }
 
@@ -273,12 +275,22 @@ export class CodexSession extends EventEmitter {
       this.loaded = false;
       this.loadedIn = null;
       if (this.stopping) return;
-      if (this.running) { this.running = false; this.emit('event', { type: 'turn_completed', status: 'failed', error: 'Codex app-server exited' }); }
+      if (this.running) { this.running = false; this.emit('event', { type: 'turn_completed', ...this.endTimes(), status: 'failed', error: 'Codex app-server exited' }); }
     };
     this.server.on('exit', this.onExit);
   }
 
   mine(params) { return params && params.threadId && params.threadId === this.sessionId; }
+
+  /** The turn is over: its times are kept (turntimes.js). */
+  endTimes() {
+    const times = this.times;
+    if (!times) return {};
+    this.times = null;
+    const end = times.end();
+    saveTimes(this.sessionId, times.rec);
+    return end;
+  }
 
   hostPath(p) { return p; }
 
@@ -392,6 +404,7 @@ export class CodexSession extends EventEmitter {
     this.loaded = true;
     this.loadedIn = this.server.generation;
     this.reportSettings(r);
+    copyTimes(sourceId, this.sessionId);
     await this.release();
     return this.sessionId;
   }
@@ -538,18 +551,18 @@ export class CodexSession extends EventEmitter {
     return this.context || null;
   }
 
-  async send(parts) {
+  async send(parts, { at = null } = {}) {
     if (this.compacting) throw new Error('The conversation is being compacted; send when it finishes');
     if (this.running) throw new Error('A task is already running in this conversation');
     try {
-      return await this.hold(() => this.sendLoaded(parts));
+      return await this.hold(() => this.sendLoaded(parts, at));
     } finally {
       // Nothing runs (turn/start failed): free the thread for the native CLI.
       if (!this.running) this.release();
     }
   }
 
-  async sendLoaded(parts) {
+  async sendLoaded(parts, at) {
     await this.cancelSample();
     await this.ensureThread();
     const input = [];
@@ -593,6 +606,7 @@ export class CodexSession extends EventEmitter {
     }
     this.running = true;
     this.turnOpen = true;
+    this.times = new TurnTimes(at || Date.now());
     try {
       let r;
       try {
@@ -604,6 +618,7 @@ export class CodexSession extends EventEmitter {
         r = await this.call('turn/start', { ...params, threadId: this.sessionId });
       }
       this.turnId = r.turn && r.turn.id;
+      if (this.times) this.times.rec.turn = this.turnId;
       if (params.collaborationMode) this.lastMode = params.collaborationMode.mode;
       // The thread now uses what this turn sent; report it like thread/resume does.
       const n = { ...(this.native || {}) };
@@ -617,6 +632,7 @@ export class CodexSession extends EventEmitter {
     } catch (e) {
       this.running = false;
       this.turnOpen = false;
+      this.times = null;
       throw e;
     }
     const { input: _omit, ...shown } = params;
@@ -636,7 +652,9 @@ export class CodexSession extends EventEmitter {
     }
     if (!input.length) throw new Error('The message is empty');
     await this.call('turn/steer', { threadId: this.sessionId, expectedTurnId: this.turnId, input });
-    this.emit('event', { type: 'user_message', clientId, mode: 'active', text: parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n') });
+    const when = this.times ? this.times.steer() : {};
+    if (this.times) saveTimes(this.sessionId, this.times.rec);
+    this.emit('event', { type: 'user_message', ...when, clientId, mode: 'active', text: parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n') });
     return { status: 'delivered' };
   }
 
@@ -759,6 +777,8 @@ export class CodexSession extends EventEmitter {
         // A compaction (compact()) runs as a turn of its own: not a reply.
         const auto = !this.turnOpen && !this.compacting;
         this.turnOpen = true;
+        if (auto) this.times = new TurnTimes();
+        if (this.times) this.times.rec.turn = this.turnId;
         this.endGoalGap();
         if (this.stopState) {
           // Stopping: a turn that starts now (a goal turn at a transition) ends at once.
@@ -782,10 +802,12 @@ export class CodexSession extends EventEmitter {
         if (u.modelContextWindow > 0 && u.last && u.last.totalTokens >= 0) this.setContext({ used: u.last.totalTokens, max: u.modelContextWindow });
         break;
       }
-      case 'item/agentMessage/delta': this.emit('event', { type: 'text_delta', itemId: p.itemId, text: p.delta }); break;
+      case 'item/agentMessage/delta': if (this.times) this.times.work(); this.emit('event', { type: 'text_delta', itemId: p.itemId, text: p.delta }); break;
       case 'item/started':
       case 'item/completed': {
         const it = convertItem(p.item, m.method === 'item/completed');
+        if (this.times && it) this.times.work();
+        else if (this.times && m.method === 'item/completed' && p.item && p.item.type === 'userMessage') this.times.user();
         // An agent's own TeX build: WebAiTeX's builds wait for it.
         if (p.item && p.item.type === 'commandExecution' && (m.method === 'item/completed' || isBuildCommand(p.item.command))) this.emit('event', { type: 'build_command', id: p.item.id, running: m.method === 'item/started' });
         const w = itemWrites(p.item);
@@ -813,7 +835,7 @@ export class CodexSession extends EventEmitter {
         const limit = limited ? (codexReset(t.rateLimits || t.rate_limits || this.rateSnap) || { resetAt: null, type: null }) : null;
         const continues = this.goalActive && !this.stopState && status !== 'interrupted' && !limit;
         if (!continues) this.running = false;
-        this.emit('event', { type: 'turn_completed', status: limit && status === 'completed' ? 'failed' : status, error: t.error ? t.error.message : limit ? 'Usage limit reached' : null, continues, goalTurn: !!this.goal, limit, didWork: !!this.turnWork });
+        this.emit('event', { type: 'turn_completed', ...this.endTimes(), status: limit && status === 'completed' ? 'failed' : status, error: t.error ? t.error.message : limit ? 'Usage limit reached' : null, continues, goalTurn: !!this.goal, limit, didWork: !!this.turnWork });
         if (continues) this.startGoalGap();
         else this.afterTurn(t);
         break;
@@ -1026,16 +1048,38 @@ export async function lastFinishedTurn(id, { before = null, failed = false } = {
   return last ? last.id : null;
 }
 
+/** Give a turn's messages their times: those recorded here (turntimes.js), else the turn's own from Codex (its start and end, in seconds). */
+function turnTimes(turn, messages, rec) {
+  // (A turn Codex started by itself has no prompt.)
+  const prompt = messages.length && messages[0].role === 'user' && !(rec && rec.sent == null) ? messages[0] : null;
+  const steered = messages.filter((m) => m.role === 'user' && m !== prompt);
+  // (Another program may have sent messages into the reply too: then which is whose is not known.)
+  const known = rec && rec.steers.length === steered.length;
+  if (prompt) prompt.at = (rec && rec.sent) || (turn.startedAt ? turn.startedAt * 1000 : null);
+  steered.forEach((m, i) => {
+    if (!known) return;
+    m.at = rec.steers[i];
+    const before = messages[messages.indexOf(m) - 1];
+    if (before.role === 'assistant' && rec.replies[i]) before.doneAt = rec.replies[i];
+  });
+  const last = messages[messages.length - 1];
+  const done = (rec && rec.done) || (turn.completedAt && turn.status !== 'inProgress' ? turn.completedAt * 1000 : null);
+  if (last && last.role === 'assistant' && done) last.doneAt = done;
+  addTook(messages, (m) => m === prompt);
+}
+
 export async function readSession(id) {
   const r = await codexServer.request('thread/read', { threadId: id, includeTurns: true });
   const t = r.thread || {};
   const messages = [];
+  const times = new Map(readTimes(id).map((x) => [x.turn, x]));
   for (const turn of t.turns || []) {
     let assistant = null;
+    const from = messages.length;
     for (const item of turn.items || []) {
       if (item.type === 'userMessage') {
         const parts = userInputToParts(item.content);
-        messages.push({ id: item.id, turnId: turn.id, role: 'user', parts, text: parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n'), at: turn.startedAt ? turn.startedAt * 1000 : null, params: { model: t.model, effort: t.reasoningEffort } });
+        messages.push({ id: item.id, turnId: turn.id, role: 'user', parts, text: parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n'), at: null, params: { model: t.model, effort: t.reasoningEffort } });
         assistant = null;
       } else {
         const it = convertItem(item, true);
@@ -1048,6 +1092,7 @@ export async function readSession(id) {
       if (!assistant) { assistant = { id: `${turn.id}-a`, role: 'assistant', items: [] }; messages.push(assistant); }
       assistant.items.push({ kind: 'error', text: turn.error.message });
     }
+    turnTimes(turn, messages.slice(from), times.get(turn.id));
   }
   let goal = null;
   try { goal = codexGoal((await codexServer.request('thread/goal/get', { threadId: id })).goal); } catch { /* unavailable */ }

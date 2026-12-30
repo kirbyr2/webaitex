@@ -24,6 +24,8 @@
 // text in those pieces, one each `every` ms. { type: 'edit', files } edits as Claude Code's Write
 // tool does (its call names the file, then the write, then its result), and
 // { type: 'bash', files, command } as a shell command does.
+// { live: true, blocks }: a message sent during the turn joins it before its
+// next block, and an interrupt ends it there, both recorded as Claude Code does.
 // With $CLAUDE_CONFIG_DIR set (never the real ~/.claude), each user message is
 // also appended to the session's transcript there, as Claude Code does, so the
 // conversation reloads with it. FAKE_CLAUDE_SESSION=unique: each new
@@ -108,6 +110,13 @@ function endTurnIfDone() {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let joined = null; // a live turn: { sent: the messages that wait to join it, stopped }
+function join() {
+  for (const m of joined.sent.splice(0)) {
+    out({ type: 'user', uuid: m.uuid, message: m.message, isReplay: true, session_id: sessionId, parent_tool_use_id: null });
+    record({ type: 'attachment', attachment: { type: 'queued_command', prompt: m.message.content, source_uuid: m.uuid, commandMode: 'prompt', timestamp: new Date().toISOString() } });
+  }
+}
 
 /** One assistant message, block by block (see the header). */
 const answered = new Map(); // a scripted request → what waits for its answer
@@ -117,6 +126,8 @@ async function reply(blocks, pause, model = 'fake') {
   stream({ type: 'message_start', message: { id, role: 'assistant', model, content: [], usage: { input_tokens: 1, output_tokens: 0 } } });
   let place = 0;
   for (const [step, b0] of blocks.entries()) {
+    if (joined && joined.stopped) return;
+    if (joined && joined.sent.length) { join(); await reply(blocks.slice(step), pause, model); return; }
     if (b0.type === 'write') { for (const [rel, content] of Object.entries(b0.files)) fs.writeFileSync(rel, content); continue; }
     if (b0.type === 'edit' || b0.type === 'bash') {
       const calls = b0.type === 'bash' ? [['Bash', { command: b0.command || 'sh edit.sh' }, Object.entries(b0.files)]]
@@ -137,7 +148,7 @@ async function reply(blocks, pause, model = 'fake') {
       }
       continue;
     }
-    if (b0.type === 'sleep') { await sleep(b0.ms); continue; }
+    if (b0.type === 'sleep') { for (let ms = b0.ms; ms > 0 && !(joined && joined.stopped); ms -= 50) await sleep(Math.min(50, ms)); continue; }
     // Permission requests, all at once; the turn goes on when each is answered.
     if (b0.type === 'ask') {
       await Promise.all(b0.requests.map((r, k) => new Promise((done) => {
@@ -191,7 +202,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: `refused ${r.mode}` } });
       } else { mode = r.mode; ok({ mode }); }
     } else if (r.subtype === 'rewind_conversation') ok({ rewound: rewind(r.target_message_uuid) });
-    else if (r.subtype === 'interrupt') { open.clear(); answered.clear(); ok({}); endTurnIfDone(); }
+    else if (r.subtype === 'interrupt' && joined) {
+      joined.stopped = true;
+      record({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } });
+      ok({});
+    } else if (r.subtype === 'interrupt') { open.clear(); answered.clear(); ok({}); endTurnIfDone(); }
     else out({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'unsupported' } });
     return;
   }
@@ -200,6 +215,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     if (open.has(id)) { open.delete(id); const go = answered.get(id); if (go) { answered.delete(id); go(); } else endTurnIfDone(); }
     return;
   }
+  if (m.type === 'user' && joined) { joined.sent.push(m); return; }
   if (m.type === 'user') {
     turn += 1;
     out({ type: 'system', subtype: 'init', session_id: sessionId, permissionMode: mode });
@@ -229,7 +245,8 @@ function runScript(script, text) {
     for (const [rel, content] of Object.entries(script.write)) fs.writeFileSync(rel, content);
   }
   if (script && script.blocks) {
-    reply(script.blocks, script.pause || 0, script.model).then(endTurnIfDone);
+    if (script.live) joined = { sent: [], stopped: false };
+    reply(script.blocks, script.pause || 0, script.model).then(() => { if (joined) { if (!joined.stopped) join(); joined = null; } endTurnIfDone(); });
     return;
   }
   if (script && script.limit) {

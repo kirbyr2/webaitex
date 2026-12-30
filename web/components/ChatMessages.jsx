@@ -13,6 +13,9 @@ import { copyText, editSentMessage, retryReply, branchAtReply, toast } from '../
 import { can } from '../../shared/agentfeatures.js';
 import { copyMathSource } from '../math.js';
 import { redact } from '../../shared/message.js';
+import { visibleItem, msOf } from '../../shared/chattimes.js';
+import { fullTime } from '../chattimes.js';
+import { BubbleTime, timeMark } from './ChatTimes.jsx';
 import { openLightbox } from './Chrome.jsx';
 import { Picture } from './Picture.jsx';
 import { renderMarkdown, codeBlockText, toggleQuoteFold } from '../markdown.js';
@@ -153,9 +156,10 @@ export function UserMessage({ msg, agent, sessionId, cwd = null }) {
   const hasAvatar = useStore((s) => !!userAvatar(s));
   const copy = () => copyText(msg.text || '');
   return (
-    <div class={`msg user ${msg.pending ? 'pending' : ''} ${images.length && !(msg.text || '').trim() ? 'image-only' : ''}`} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined}>
+    <div class={`msg user ${msg.pending ? 'pending' : ''} ${images.length && !(msg.text || '').trim() ? 'image-only' : ''}`} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined} data-time={timeMark(msg)}>
       {hasAvatar && <AvatarButton side="user" label={t('Avatar settings')} onClick={() => openSettingsAt('ui', { id: 'user-avatar' })}><UserMark /></AvatarButton>}
       <UserMessageBody text={msg.text} images={images} cwd={cwd} foldKey={msg.id} />
+      <BubbleTime msg={msg} />
       <div class="msg-actions" data-ui>
         {sessionId && !msg.pending && can(agent, 'rewind') && (
           <button class="btn icon tiny" data-action="edit-message" title={t('Edit message')} aria-label={t('Edit message')}
@@ -170,7 +174,7 @@ export function UserMessage({ msg, agent, sessionId, cwd = null }) {
           text: msg.text,
           images: images.map((im) => `${im.name || im.path || 'image'} (${im.mime || 'image'})`),
           parameters: msg.details ? { ...msg.details, text: undefined, images: undefined, locations: undefined } : (msg.params || {}),
-          submittedAt: msg.at,
+          submittedAt: msOf(msg.at) ? fullTime(msOf(msg.at)) : undefined,
         })}</pre>
       )}
     </div>
@@ -216,9 +220,6 @@ function AgentImage({ agent, sessionId, cwd, item }) {
     </figure>
   );
 }
-
-/** Tool cards are shown only while their tool runs (Codex and Claude Code alike). */
-const visibleItem = (it) => it.kind !== 'tool' || it.status === 'running';
 
 /** Thinking between two visible parts of a reply: one collapsed row, its segments in order. */
 function Reasoning({ items }) {
@@ -425,7 +426,7 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
   const mdOpts = { roots: [getState().repo && getState().repo.path, cwd] };
   const done = !msg.live && !msg.items.some((it) => it.streaming);
   return (
-    <div class="msg assistant" data-chat-cwd={cwd || undefined} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined} onCopy={copyMathSource}
+    <div class="msg assistant" data-chat-cwd={cwd || undefined} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined} data-time={timeMark(msg)} onCopy={copyMathSource}
       onClick={(e) => { if (!fileRefClick(e)) markdownControls(e); }}
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
       onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref, a.tex-ref, [data-texref]')) e.preventDefault(); }}
@@ -454,11 +455,12 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
         if (it.kind === 'note') return <div key={it.id || i} class="msg-note-line">{it.text}</div>;
         return null;
       })}
-      {done && original && (
+      {done && <BubbleTime msg={msg} />}
+      {done && (original || msg.doneAt) && (
         <div class="msg-tools reply-tools" data-ui>
-          <button class="btn icon tiny" data-action="copy-reply" title={t('Copy original text')} aria-label={t('Copy original text')} onClick={() => copyText(original)}><IconCopy size={14} /></button>
-          {sessionId && can(agent, 'rewind') && <button class="btn icon tiny" data-action="retry" title={t('Retry')} aria-label={t('Retry')} onClick={() => setState({ retryDialog: { agent, sessionId, msgId: msg.id, later } })}><IconRefresh size={14} /></button>}
-          {sessionId && can(agent, 'branch') && <button class="btn icon tiny" data-action="branch" title={t('Branch conversation')} aria-label={t('Branch conversation')} disabled={running && agent === 'codex'} onClick={() => branchAtReply({ agent, sessionId, msg })}><IconBranch /></button>}
+          {original && <button class="btn icon tiny" data-action="copy-reply" title={t('Copy original text')} aria-label={t('Copy original text')} onClick={() => copyText(original)}><IconCopy size={14} /></button>}
+          {original && sessionId && can(agent, 'rewind') && <button class="btn icon tiny" data-action="retry" title={t('Retry')} aria-label={t('Retry')} onClick={() => setState({ retryDialog: { agent, sessionId, msgId: msg.id, later } })}><IconRefresh size={14} /></button>}
+          {original && sessionId && can(agent, 'branch') && <button class="btn icon tiny" data-action="branch" title={t('Branch conversation')} aria-label={t('Branch conversation')} disabled={running && agent === 'codex'} onClick={() => branchAtReply({ agent, sessionId, msg })}><IconBranch /></button>}
         </div>
       )}
     </div>

@@ -149,7 +149,10 @@ class AgentService extends EventEmitter {
       if (ev.type === 'approval_request') entry.approvals.set(ev.requestId, ev);
       if (ev.type === 'approval_resolved') entry.approvals.delete(ev.requestId);
       if (ev.type === 'turn_completed') entry.approvals.clear();
+      // The times its bubbles show, one for every page (update43).
+      if (ev.type === 'user_message' || ev.type === 'turn_completed') ev = { at: Date.now(), ...ev };
       if (entry.turn) addToTurn(entry.turn, ev);
+      if (agent === 'claude') delete ev.took; // (its transcript, read next, has it to the second)
       // An agent's build command (server/agentbuild.js): it ends with its result or with the turn.
       if (ev.type === 'build_command') {
         const key = `${agent}:${ev.id}`;
@@ -216,11 +219,11 @@ class AgentService extends EventEmitter {
     if (onStart) task.rounds = await onStart(task);
     entry.task = task;
     // What the turn shows, from its message on, for a page that connects later.
-    entry.turn = newTurn({ id: task.id, parts: parts || [] });
+    entry.turn = newTurn({ id: task.id, parts: parts || [], at: task.startedAt });
     this.emit('taskStart', { agent, repo, sessionId: entry.session.sessionId, task, turn: turnSnapshot(entry.turn) });
     let details;
     try {
-      details = await entry.session.send(parts);
+      details = await entry.session.send(parts, { at: task.startedAt });
     } catch (e) {
       entry.task = null;
       entry.turn = null;
@@ -423,6 +426,9 @@ class AgentService extends EventEmitter {
 
   /** The latest tasks that ended, for a page that was away meanwhile. */
   recentlyEnded(repo) { return this.ended.filter((e) => e.repo === repo); }
+
+  /** When the turn that runs in a conversation began, or null. */
+  turnSince(agent, id) { const e = this.find(agent, id); return e && e.turn ? e.turn.since : null; }
 
   async listSessions(agent, repo) {
     if (agent === 'claude') return { sessions: await claude.listSessions(repo) };

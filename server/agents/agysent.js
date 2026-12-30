@@ -1,5 +1,6 @@
 // Messages sent to Antigravity from WebAiTeX, with copies of their images
-// (update37). Antigravity's replayed history may leave images out (an
+// (update37) and the times of the messages and replies (update43).
+// Antigravity's replayed history has no times, and may leave images out (an
 // image-only message then vanishes altogether) or name only a file of its
 // own, so each prompt is recorded as it is sent, and merged into the history
 // when it is read: every image on its own message, in order, once. Kept in
@@ -12,6 +13,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_DIR, writeJsonAtomic } from '../config.js';
 import { imageSize, contentName } from '../convpage.js';
+import { addTook } from '../../shared/chattimes.js';
 
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
@@ -56,23 +58,24 @@ const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 const digest = (s) => crypto.createHash('sha256').update(norm(s)).digest('hex').slice(0, 24);
 const textParts = (parts) => (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n\n');
 
-/** Record a prompt as it is sent (never throws: a full disk must not stop the message). Its record id, or null. */
-export function recordSent(id, parts, { maxBytes = KEEP_BYTES } = {}) {
+/**
+ * Record a prompt as it is sent (never throws: a full disk must not stop the
+ * message). at: its time; steer: sent into a running reply. Its record id, or null.
+ */
+export function recordSent(id, parts, { at = Date.now(), steer = false, maxBytes = KEEP_BYTES } = {}) {
   if (!ID.test(String(id || ''))) return null;
   try {
     const list = readSent(id);
     const images = (parts || []).filter((p) => p.type === 'image' && p.data).map((p) => storeImage(p, maxBytes));
     // Text is kept only as a digest: Antigravity's own history has it.
     const text = textParts(parts);
-    const rec = { id: crypto.randomBytes(6).toString('hex'), at: Date.now(), text: norm(text) ? digest(text) : '', images };
-    // Without images there is nothing to restore; it is recorded only to tell apart equal texts, once one has images.
-    if (!images.length && !list.length) return null;
+    const rec = { id: crypto.randomBytes(6).toString('hex'), at, text: norm(text) ? digest(text) : '', images, ...(steer ? { steer } : {}) };
     writeJsonAtomic(sentFile(id), [...list, rec]);
     return rec.id;
   } catch (e) { console.error('antigravity images', e.message); return null; }
 }
 
-/** What is known of a recorded prompt later: where its reply starts ({ mid, tool, text }), or that it was refused. */
+/** What is known of a recorded prompt later: where its reply starts ({ mid, tool, text }), when that was finished (done), or that it was refused. */
 export function noteSent(id, recId, patch) {
   if (!recId) return;
   try { writeJsonAtomic(sentFile(id), readSent(id).map((r) => (r.id === recId ? { ...r, ...patch } : r))); } catch (e) { console.error('antigravity images', e.message); }
@@ -120,17 +123,24 @@ export function mergeSent(id, messages, records = readSent(id)) {
   let out = messages.slice();
   // Records and messages pair up by text, from the latest back: both are in order, and earlier ones may have no record.
   const pair = new Map();
+  const sure = new Set(); // the records whose message is certain
+  const words = out.map((m) => (m.role === 'user' ? (norm(m.text) ? digest(m.text) : '') : null));
   let limit = out.length;
   for (let r = records.length - 1; r >= 0; r--) {
     if (records[r].dropped) continue;
     const same = [];
-    for (let k = limit - 1; k >= 0; k--) if (out[k].role === 'user' && (norm(out[k].text) ? digest(out[k].text) : '') === records[r].text) same.push(k);
+    for (let k = limit - 1; k >= 0; k--) if (words[k] === records[r].text) same.push(k);
     // The same words sent more than once (in a terminal too): the one its reply follows.
     const next = (k) => { let e = k + 1; while (e < out.length && out[e].role !== 'user') e += 1; return e; };
-    const i = same.length ? same.find((k) => replyStart(out, k + 1, next(k), records[r].reply)) ?? same[0] : -1;
-    if (i >= 0) { pair.set(records[r], out[i]); limit = i; }
+    const found = same.find((k) => replyStart(out, k + 1, next(k), records[r].reply));
+    const i = same.length ? found ?? same[0] : -1;
+    if (i < 0) continue;
+    pair.set(records[r], out[i]);
+    limit = i;
+    if (found != null || same.length <= records.slice(0, r + 1).filter((x) => !x.dropped && x.text === records[r].text).length) sure.add(records[r]);
   }
-  for (const m of out) if (m.role === 'user' && ![...pair.values()].includes(m)) m.parts = m.parts.map((p) => (p.type === 'image' ? resolve(p) : p));
+  const paired = new Set(pair.values());
+  for (const m of out) if (m.role === 'user' && !paired.has(m)) m.parts = m.parts.map((p) => (p.type === 'image' ? resolve(p) : p));
   for (const [rec, m] of pair) {
     const replayed = m.parts.filter((p) => p.type === 'image');
     if (replayed.length === rec.images.length && replayed.every((p) => p.data)) continue;
@@ -150,6 +160,15 @@ export function mergeSent(id, messages, records = readSent(id)) {
       out.splice(start.at, 1, { ...a, items: a.items.slice(0, start.item) }, m, { ...a, id: `${a.id}-${rec.id}`, items: a.items.slice(start.item) });
     }
     pair.set(rec, m);
+    sure.add(rec);
   });
-  return out;
+  // The times (update43): Antigravity's history has none.
+  for (const [rec, m] of pair) {
+    if (!sure.has(rec)) continue;
+    m.at = rec.at;
+    if (rec.steer) m.steered = 'active';
+    const reply = out[out.indexOf(m) + 1];
+    if (reply && reply.role === 'assistant' && rec.done) reply.doneAt = rec.done;
+  }
+  return addTook(out);
 }

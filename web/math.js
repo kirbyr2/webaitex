@@ -176,7 +176,8 @@ export function copyMathSource(e) {
   // A drawn diagram copies its source, whole.
   const drawnIn = drawnAt(at);
   if (drawnIn) { e.clipboardData.setData('text/plain', diagramSource(drawnIn)); e.preventDefault(); return; }
-  for (const el of frag.querySelectorAll('diagram-view')) el.remove();
+  // (Times and dates in the chat are no part of the text.)
+  for (const el of frag.querySelectorAll('diagram-view, .msg-time, .chat-day')) el.remove();
   const drawn = [...frag.querySelectorAll(DRAWN)];
   for (const el of drawn) el.classList.remove('drawn');
   if (!frag.querySelector('.math, .katex, .tex-refs, .file-ref[data-tex]') && !folded.length && !drawn.length) return;

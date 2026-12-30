@@ -691,7 +691,7 @@ export class AntigravitySession extends EventEmitter {
     return out;
   }
 
-  async send(parts) {
+  async send(parts, { at = Date.now() } = {}) {
     if (this.running) throw new Error('A task is already running in this conversation');
     this.running = true;
     this.turnWork = false;
@@ -711,8 +711,9 @@ export class AntigravitySession extends EventEmitter {
     this.emitPermState();
     const first = !!this.fresh;
     this.fresh = false;
-    this.sent = recordSent(this.sessionId, parts);
+    this.sent = recordSent(this.sessionId, parts, { at });
     this.replyAt = null;
+    this.workAt = null; // when the last of the reply arrived
     this.prompt(c, this.input(parts, first));
     return { agent: 'antigravity', cwd: this.repo, sessionId: this.sessionId, model: this.settings.model || '(native default)', effort: this.settings.effort || '(native default)', permissionMode: this.settings.permissionMode || '(native default)', rpc: { method: 'session/prompt', launch: ['acp', ...(LAUNCH[this.settings.permissionMode] || [])] } };
   }
@@ -754,10 +755,11 @@ export class AntigravitySession extends EventEmitter {
     const limit = status === 'interrupted' ? null : this.turnLimit || this.textLimit;
     if (limit && status === 'completed') { status = 'failed'; error = 'Usage limit reached'; }
     // Refused before any reply: Antigravity doesn't keep the message.
-    if (this.sent && !this.replyAt && status === 'failed' && !this.turnWork) noteSent(this.sessionId, this.sent, { dropped: true });
+    const at = Date.now();
+    noteSent(this.sessionId, this.sent, !this.replyAt && status === 'failed' && !this.turnWork ? { dropped: true } : { done: at });
     this.sent = null;
     changed(this.sessionId);
-    this.emit('event', { type: 'turn_completed', status, error, limit: limit || null, didWork: !!this.turnWork });
+    this.emit('event', { type: 'turn_completed', at, status, error, limit: limit || null, didWork: !!this.turnWork });
     this.emitPermState();
     if (this.stopWait) { this.stopWait(); this.stopWait = null; }
   }
@@ -790,6 +792,7 @@ export class AntigravitySession extends EventEmitter {
     const p = m.params || {};
     if (p.sessionId !== this.sessionId || this.replaying) return;
     const u = p.update || {};
+    if (['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan'].includes(u.sessionUpdate)) this.workAt = Date.now();
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
       case 'agent_thought_chunk': {
@@ -935,10 +938,14 @@ export class AntigravitySession extends EventEmitter {
     const more = (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n');
     this.asked += `\n${more}`;
     this.names.message(more);
-    this.sent = recordSent(this.sessionId, parts);
+    const at = Date.now();
+    const doneAt = this.workAt; // the reply so far ends here
+    if (doneAt) noteSent(this.sessionId, this.sent, { done: doneAt });
+    this.sent = recordSent(this.sessionId, parts, { at, steer: true });
     this.replyAt = null;
+    this.workAt = null;
     this.prompt(this.conn, prompt);
-    this.emit('event', { type: 'user_message', clientId, mode: 'active', text: (parts || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n\n') });
+    this.emit('event', { type: 'user_message', at, doneAt, clientId, mode: 'active', text: (parts || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n\n') });
     return { status: 'delivered' };
   }
 

@@ -39,6 +39,7 @@ import * as git from './git.js';
 import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './search.js';
 import { agents, AGENTS } from './agents/index.js';
 import { NATIVE_NAMES } from '../shared/agentnames.js';
+import { whileRunning } from '../shared/chattimes.js';
 import { historyStamp as antigravityStamp } from './agents/antigravity.js';
 import { copyFile as agyImageCopy } from './agents/agysent.js';
 import { sandboxStatus, removeSessionTempDirsSync, sweepOrphanTempDirs } from './sandbox.js';
@@ -1719,7 +1720,9 @@ route('GET', '/api/agents/session', async ({ url }) => {
   const count = (full.messages || []).length;
   const rail = q(url, 'railHave') === String(count) ? {} : { rail: index, railTotal: count };
   const { messages: _all, userIndex: _u, userIndexOf: _o, ...rest } = full;
-  return { ...rest, ...sl, ...rail, messages: sl.messages.map((m) => convpage.lazyImages(m, imageUrl(m.seq))) };
+  const since = agents.turnSince(agent, id);
+  const timed = (m) => (since ? whileRunning(m, since, m.seq === count - 1) : m);
+  return { ...rest, ...sl, ...rail, messages: sl.messages.map((m) => convpage.lazyImages(timed(m), imageUrl(m.seq))) };
 });
 // An image of a batch, on demand. Its address names its content (update39), so the browser keeps it for good.
 route('GET', '/api/agents/session/image', async ({ url, req, res }) => {

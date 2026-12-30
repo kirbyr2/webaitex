@@ -12,6 +12,7 @@ import { createPortal } from 'preact/compat';
 import { ChatRail } from './ChatRail.jsx';
 import { RailButton } from './Rail.jsx';
 import { BarColumn } from './BarColumn.jsx';
+import { FloatingDay } from './ChatTimes.jsx';
 import { MIN_ENTRIES, OPEN_MESSAGES, OPEN_SCREENS } from '../chatrail.js';
 import { chatButtonInBar, findExpands, useRailWithFind } from '../rails.js';
 import { useStore } from '../store.js';
@@ -20,7 +21,7 @@ const BOTTOM_PX = 24;
 const UP_SHOW_MS = 8000;
 const UP_FADE_MS = 8000;
 
-const SKIP_FIND = (el) => el.classList && (el.classList.contains('chat-arrow') || el.classList.contains('msg-tools'));
+const SKIP_FIND = (el) => el.classList && ['chat-arrow', 'msg-tools', 'msg-time', 'chat-day'].some((c) => el.classList.contains(c));
 
 /** Open what hides text inside a message (tool output, folded quotes) so a match can show. */
 function expandWithin(el) {
@@ -132,6 +133,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const collapsedHere = useRef(false); // by the reader, on this way back through the history: it doesn't open by itself
   const inBar = useStore(chatButtonInBar);
   const lastTop = useRef(0);
+  const floatDay = useRef(null);
   const barHeld = useRef(false); // the pointer holds the list's own scroll bar
   const [reading, setReading] = useState(null); // { seq, frac }: the message at the top of the view
 
@@ -225,6 +227,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     const user = barHeld.current || Date.now() - intent.current < 1500;
     const up = el.scrollTop < lastTop.current;
     lastTop.current = el.scrollTop;
+    if (user || railDrag.current) floatDay.current();
     if (paging && paging.jumping) { atBottom.current = false; readPlace(el); setDown(true); return; }
     if (!programmatic.current && user) edges(el);
     // At the end, content that grows (a message settling at its height, the browser keeping its place)
@@ -439,6 +442,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
           </div>
         )}
       </div>
+      <FloatingDay listRef={listRef} control={floatDay} />
       {(down || (paging && paging.bottomCollapsed)) && (
         <button class="chat-arrow down" data-chat-arrow="down" title={t('Jump to the latest message ({k} swaps back)', { k: key })} aria-label={t('Jump to the latest message')} onClick={jumpDown}>
           <IconArrowDown size={16} />

@@ -68,10 +68,11 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
    * context: a browser context from newContext() (its own storage, like
    * another browser profile); languages: the browser's preferred languages
    * (navigator.languages and Accept-Language), e.g. ['de-DE', 'de']; height:
-   * the desktop window's height (900); width: its width (1400).
+   * the desktop window's height (900); width: its width (1400); timezone: the
+   * device's ('Asia/Tokyo'; else this computer's).
    */
   let current = null; // the session of the page in front
-  async function newPage(url, { platform = null, phone = false, touch = phone, init = null, intercept = null, context = null, languages = null, height = 900, width = 1400 } = {}) {
+  async function newPage(url, { platform = null, phone = false, touch = phone, init = null, intercept = null, context = null, languages = null, height = 900, width = 1400, timezone = null } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', ...(context ? { browserContextId: context } : {}) });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     current = null; // (the new one is in front)
@@ -102,6 +103,7 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
     }
     // phone: a 390 × 844 touch screen (the phone layout); touch: a tablet of width × height.
     await call('Emulation.setDeviceMetricsOverride', phone ? { width: 390, height: 844, deviceScaleFactor: 2, mobile: true } : { width, height, deviceScaleFactor: 1, mobile: false });
+    if (timezone) await call('Emulation.setTimezoneOverride', { timezoneId: timezone });
     if (touch) await call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     if (platform === 'mac') await call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', platform: 'MacIntel', ...(languages ? { acceptLanguage: languages.join(',') } : {}) });
     else if (languages) await call('Emulation.setUserAgentOverride', { userAgent: (await send('Browser.getVersion')).userAgent, acceptLanguage: languages.join(',') });

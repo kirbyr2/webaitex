@@ -24,6 +24,7 @@ import { DraftStrip } from './DraftStrip.jsx';
 import { useTouchOnly } from '../touch.js';
 import { closeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
 import { UserMessage, AssistantMessage, RetryDialog } from './ChatMessages.jsx';
+import { dayLines } from './ChatTimes.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
 import { ImageButton } from './NoteEditor.jsx';
 import { useNoTouchPan } from '../touchpan.js';
@@ -957,6 +958,7 @@ export function AgentPanel({ agent }) {
   const historyVersion = `${(chat && chat.autoNotes && chat.autoNotes.length) || 0}:${(chat && chat.messages && chat.messages.length) || 0}:${chat && chat.messages && chat.messages.length ? JSON.stringify(chat.messages[chat.messages.length - 1]).length : 0}:${((chat && chat.approvals) || []).length}:${chat && chat.running ? 1 : 0}`;
 
   const running = !!(chat && chat.running);
+  const dayLine = dayLines(!!chat && !(chat.start > 0));
   const phone = useStore((s) => !!s.mobile);
   const [railSlot, setRailSlot] = useState(null); // where the navigation rail's button goes (the tabs row), if not to the scroll bar
   const approvals = (chat && chat.approvals) || [];
@@ -1156,13 +1158,13 @@ export function AgentPanel({ agent }) {
             <p class="muted small">{t('Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds one sentence to its instructions: compile checks go to its temporary directory.', { a: NATIVE_NAMES[agent] })}</p>
           </div>
         )}
-        {chat && foldNotes(interleaveNotes(msgs, chat.autoNotes)).map(({ msg: m, note, notes }) => {
+        {chat && foldNotes(interleaveNotes(msgs, chat.autoNotes)).flatMap(({ msg: m, note, notes }) => {
           if (notes) return <AutoNotes key={notes[0].id} agent={agent} notes={notes} />;
           if (note) return <AutoNote key={note.id} agent={agent} note={note} />;
           const k = msgs.indexOf(m);
-          return m.role === 'user'
+          return [dayLine(m), m.role === 'user'
             ? <UserMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} />
-            : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />;
+            : <AssistantMessage key={m.id} msg={m} agent={agent} sessionId={sessionId} cwd={chat.cwd || repo.path} later={k < lastAssistant} running={running} model={replyModel(msgs, k, chat)} />];
         })}
         {chat && chat.loaded && historyState}
         {!phone && approvals.map((a) => <ApprovalCard key={a.requestId} agent={agent} sessionId={conversation} req={a} menu={permissions} />)}

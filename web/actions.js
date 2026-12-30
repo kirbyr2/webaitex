@@ -1568,7 +1568,7 @@ export function handleLive(msg) {
       // A limit without a reset time: shown, nothing held.
       updateIn('chats', chatKey(msg.agent, msg.sessionId), (cur) => {
         const msgs = [...((cur && cur.messages) || [])];
-        msgs.push({ id: newId('a'), role: 'assistant', items: [{ id: newId('e'), kind: 'error', text: t('Usage limit reached. No reset time was reported, so nothing is held.') }] });
+        msgs.push({ id: newId('a'), role: 'assistant', doneAt: Date.now(), items: [{ id: newId('e'), kind: 'error', text: t('Usage limit reached. No reset time was reported, so nothing is held.') }] });
         return { ...(cur || {}), messages: msgs };
       });
       break;
@@ -2656,8 +2656,8 @@ function onAgentEvent(msg) {
         const item = queue.find((q) => q.id === msg.clientId);
         const msgs = [...((cur && cur.messages) || [])];
         const last = msgs[msgs.length - 1];
-        if (last && last.role === 'assistant' && last.live) msgs[msgs.length - 1] = { ...last, live: false, items: last.items.map((i) => ({ ...i, streaming: false })) };
-        msgs.push({ id: newId('u'), role: 'user', text: item ? item.text || '' : msg.text || '', images: item ? item.images || [] : [], at: new Date().toISOString(), steered: msg.mode });
+        if (last && last.role === 'assistant' && last.live) msgs[msgs.length - 1] = { ...last, live: false, doneAt: msg.doneAt, items: last.items.map((i) => ({ ...i, streaming: false })) };
+        msgs.push({ id: newId('u'), role: 'user', text: item ? item.text || '' : msg.text || '', images: item ? item.images || [] : [], at: msg.at, steered: msg.mode });
         if (item) setTimeout(() => releaseSentDraft(item.draftId), 0); // the agent took it
         return { ...(cur || {}), messages: msgs, queue: queue.filter((q) => q.id !== msg.clientId), running: true, suggestion: null, typedSince: true };
       });
@@ -2678,7 +2678,7 @@ function onAgentEvent(msg) {
           const items = [...last.items];
           if (msg.status !== 'completed' && msg.error) items.push({ id: newId('e'), kind: 'error', text: msg.error });
           // Tool cards are shown only while their tools run.
-          msgs[msgs.length - 1] = { ...last, live: false, items: items.filter((i) => i.kind !== 'tool').map((i) => ({ ...i, streaming: false })) };
+          msgs[msgs.length - 1] = { ...last, live: false, ...(last.live ? { doneAt: msg.doneAt || msg.at, took: msg.took } : {}), items: items.filter((i) => i.kind !== 'tool').map((i) => ({ ...i, streaming: false })) };
         }
         return { ...(cur || {}), messages: msgs, running: !!msg.continues, approvals: [], suggestion: null, typedSince: !!msg.continues };
       });
@@ -2962,7 +2962,7 @@ async function deliver(agent, key, item) {
     updateIn('chats', info.key, (c) => ({
       ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1,
       details: { ...((c && c.details) || {}), [item.text || '']: details },
-      messages: ((c && c.messages) || []).map((m) => (m.id === userMsg.id ? { ...m, pending: false, details } : m)),
+      messages: ((c && c.messages) || []).map((m) => (m.id === userMsg.id ? { ...m, pending: false, details, at: (r.task && r.task.startedAt) || m.at } : m)),
     }));
     if (r.sessionId && !sessionId) {
       // Codex returns the thread id immediately.
@@ -3127,7 +3127,7 @@ function applyQueueSent(msg) {
     ...(c || {}),
     queue: ((c && c.queue) || []).filter((q) => q.id !== it.id),
     // (The turn may have started, with its message, before this.)
-    messages: withSent((c && c.messages) || [], { id: newId('u'), role: 'user', text: it.text || '', images: it.images || [], at: new Date().toISOString(), task: msg.taskId || null }),
+    messages: withSent((c && c.messages) || [], { id: newId('u'), role: 'user', text: it.text || '', images: it.images || [], at: msg.at, task: msg.taskId || null }),
     running: true, starting: false, suggestion: null, typedSince: true,
   }));
   imagesIn((it.images || []).map((x) => x.id));
@@ -3310,7 +3310,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
   }
   releaseDraft(did);
   if (!here()) { taskChats.delete(clientTaskId); return true; }
-  const userMsg = { id: newId('u'), role: 'user', text: preview.text || '', images: preview.images, pending: false, at: new Date().toISOString(), details: res.details };
+  const userMsg = { id: newId('u'), role: 'user', text: preview.text || '', images: preview.images, pending: false, at: (res.task && res.task.startedAt) || Date.now(), details: res.details };
   showRewritten(key, before, binding.target.turnId || binding.msgId, userMsg, startedTasks.has(clientTaskId));
   updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: false, suggestion: null }));
   if (res.task) { taskChats.set(res.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
@@ -3359,7 +3359,7 @@ export async function retryReply({ agent, sessionId, msgId, settings }) {
     const r = await api.post('/api/agents/rewind-send', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, target, settings: merged, clientTaskId }, sendOpts(clientTaskId));
     if (!here()) { taskChats.delete(clientTaskId); return; }
     const { seq, ...again } = userLive; // (not of the history read before)
-    showRewritten(key, before, userLive.id, { ...again, pending: false, at: new Date().toISOString() }, startedTasks.has(clientTaskId));
+    showRewritten(key, before, userLive.id, { ...again, pending: false, at: (r.task && r.task.startedAt) || Date.now() }, startedTasks.has(clientTaskId));
     if (r.task) { taskChats.set(r.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
   } catch (e) {
     taskChats.delete(clientTaskId);
