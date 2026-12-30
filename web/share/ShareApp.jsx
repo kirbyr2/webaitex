@@ -114,7 +114,12 @@ function GuestReader({ id, info, onBack, onDownload, onStatus }) {
   const findRef = useRef();
   const pdfApi = useRef(null);
   const [denied, setDenied] = useState(0); // the permission message (its time), the reader stays open
-  const [ret, setRet] = useState(null); // PDF: { pos, at } before the last internal-link jump
+  const [ret, setRet] = useState(null); // PDF: { pos, key, swapped, spent } before the last internal-link jump, or the other side of a return
+  const swapReturn = () => {
+    const pos = pdfApi.current?.capturePosition();
+    pdfApi.current?.restorePosition(ret.pos);
+    setRet(pos ? { pos, key: Date.now(), swapped: true, spent: 0 } : null);
+  };
   const deniedTimer = useRef(null);
   const deny = useMemo(() => () => {
     setDenied(Date.now());
@@ -177,7 +182,7 @@ function GuestReader({ id, info, onBack, onDownload, onStatus }) {
   };
   const numZoom = typeof zoom === 'number' ? zoom : 1;
   const pdfPane = <ReadOnlyDocWithApi apiRef={pdfApi} kind="pdf" name={info.name} url={fileUrl} zoom={zoom} onZoom={setZoom} onPage={(p) => setPage(p)} scrollRequest={req}
-    onLinkJump={(pos) => setRet({ pos, at: Date.now() })} onFileLink={deny} />;
+    onLinkJump={(pos) => setRet({ pos, key: Date.now(), swapped: false, spent: 0 })} onFileLink={deny} />;
   const preview = () => {
     if (kind === 'tex') return info.pdf ? pdfPane : <div class="muted pad">{t('The compiled PDF is not available yet')}</div>;
     if (kind === 'pdf') return pdfPane;
@@ -218,7 +223,7 @@ function GuestReader({ id, info, onBack, onDownload, onStatus }) {
           <div class="guest-pane preview-pane">
             {pdfShown && (kind === 'pdf' || info.pdf) && <PdfNavigation url={fileUrl} page={page} onGo={(p) => setReq({ page: p, at: Date.now() })} />}
             {preview()}
-            {pdfShown && ret && <div class="return-corner"><ReturnControl key={ret.at} onReturn={() => { pdfApi.current?.restorePosition(ret.pos); setRet(null); }} onExpire={() => setRet(null)} /></div>}
+            {pdfShown && ret && <div class="return-corner"><ReturnControl key={ret.key} clock={ret} onReturn={swapReturn} onExpire={() => setRet(null)} /></div>}
           </div>
         )}
       </div>

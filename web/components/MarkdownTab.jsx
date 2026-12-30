@@ -12,9 +12,9 @@ import { loadText } from '../doccache.js';
 import { useStore, setState, getState } from '../store.js';
 import { t, uiLocale } from '../i18n.js';
 import { updateTab, openPath, openIndependentPreview, updateNote, getDraft, markMarkdownSeen } from '../actions.js';
-import { ReturnControl } from './ReturnControl.jsx';
+import { ReturnButton } from './ReturnButton.jsx';
 import { BackToTop } from './BackToTop.jsx';
-import { useReturn, getReturn, setReturn, useOffered, useSwapper } from '../returnpos.js';
+import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
 import { sourcePlace, toSourcePlace } from '../sourceplace.js';
 import { SourceReturn } from './SourceReturn.jsx';
 import { useDocRail } from './DocRail.jsx';
@@ -45,7 +45,7 @@ import { lastZone } from '../focuszone.js';
 import { toggleElementSelection } from '../drafts.js';
 import { NoteMarks, sourceNotesOf } from './NoteMarks.jsx';
 import { markerOffsets } from '../notemarks.js';
-import { isMac, keyLabel, keyBinding } from '../prefs.js';
+import { isMac } from '../prefs.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered, handledRequests, doneRequest } from '../readpos.js';
 import { agentName } from '../agentnames.js';
 import { NotePopup } from './NotePopup.jsx';
@@ -93,9 +93,9 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
   const [geom, setGeom] = useState(null);
   const [others, setOthers] = useState([]); // [{ note, box }]: the other Notes of this file (update29)
   const [flash, setFlash] = useState(null);
-  // The return position (per tab, see returnpos.js): { top } before the last internal-link jump.
+  // The return position (per tab, see returnpos.js): { top } before the last internal-link jump, and its button; a place in the source alone needs the source beside it.
   const saved = useReturn(tab.id);
-  const [btnAt, setBtnAt] = useState(null);
+  const returnButton = saved && (saved.pos.top != null || (tab.view === 'split' && saved.pos.source)) ? saved.button : null;
   const swapRef = useRef(null);
   swapRef.current = () => {
     const r = getReturn(tab.id);
@@ -106,12 +106,10 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
     if (r.pos.top != null) el.scrollTop = r.pos.top; // (a place left in the source alone has none)
     const src = tab.view === 'preview' ? null : sourcePlace(tab.id);
     if (src && r.pos.source) toSourcePlace(tab.id, r.pos.source);
-    setReturn(tab.id, { top: cur, ...(src ? { source: src } : {}) }, { show: false });
-    setBtnAt(Date.now());
+    setReturn(tab.id, { top: cur, ...(src ? { source: src } : {}) }, { swapped: true });
     return true;
   };
   useSwapper(tab.id, swapRef);
-  useOffered(saved, setBtnAt);
   // Two factors: the text size breaks the lines anew, the page zoom draws the page larger (update39).
   // `zoom`, both: from the content coordinates Notes are kept in to pixels on screen.
   const textZoom = tab.mdZoom || 1;
@@ -757,7 +755,6 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
     const top = scrollRef.current ? scrollRef.current.scrollTop : 0;
     scrollToY((el.getBoundingClientRect().top - docRef.current.getBoundingClientRect().top) / zoom, false);
     setReturn(tab.id, { top }); // Return to where the link was followed (swappable)
-    setBtnAt(Date.now());
   };
   const followLink = (a, { newTab = false, background = false } = {}) => {
     const href = a.getAttribute('data-href');
@@ -873,8 +870,8 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
       </div>
       <PageZoomBadge percent={page.percent} />
       {bar}
-      {topAt && !(saved && btnAt) && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmatic.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
-      {saved && btnAt && <div class="return-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}
+      {topAt && !returnButton && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmatic.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
+      {returnButton && <div class="return-corner"><ReturnButton tabId={tab.id} button={returnButton} /></div>}
     </div>
   );
 }

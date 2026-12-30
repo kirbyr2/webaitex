@@ -1588,9 +1588,11 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .pdf-return { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent-fill); color: var(--c-button-on-text); box-shadow: var(--shadow); cursor: pointer; font-size: 13px; transition: opacity .6s ease; }
 .pdf-return:hover { background: var(--c-btn-primary-bg); }
 .pdf-return.fading { opacity: 0; }
-/* Return / Back to top: an 8 s fade (still clickable), fully visible again on hover. */
-.pdf-return.return-control.fading { transition: opacity 8s linear; }
-.pdf-return.return-control:hover { opacity: 1; transition: opacity .1s; }
+/* Return / Back to top: an 8 s fade (still clickable; it waits while nobody looks), fully visible again on hover. */
+.pdf-return.return-control.fading { animation: return-fade 8s linear both; }
+.pdf-return.return-control.paused { animation-play-state: paused; }
+.pdf-return.return-control:hover { animation: none; opacity: 1; }
+@keyframes return-fade { from { opacity: 1; } to { opacity: 0; } }
 .page-input { width: 3.2em; text-align: center; }
 
 /* ===== Toolbar: split arrows, build split button ===== */
@@ -1843,7 +1845,6 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .html-capture { position: absolute; inset: 0; z-index: 3; cursor: crosshair; touch-action: none; }
 .md-overlay.html-overlay { left: 0; right: 0; top: 0; height: 0; z-index: 4; }
 .html-overlay { --gap: 44px; }
-.html-return { position: absolute; right: 18px; bottom: 16px; z-index: 6; }
 
 /* DjVu reader. */
 .djvu-pages { display: flex; flex-direction: column; align-items: center; padding-bottom: 24px; }
@@ -1857,7 +1858,6 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .djvu-nav { z-index: 7; }
 .djvu-nav .pdf-nav-head { justify-content: space-between; }
 .djvu-page-list { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px; }
-.djvu-return { position: absolute; right: 22px; bottom: 16px; z-index: 6; }
 .pdf-hl-find { background: var(--c-pdf-hl-find-bg); }
 .pdf-hl-find.current { background: var(--c-cm-search-current-bg); }
 .djvu-page .pdf-link, .djvu-page .pdf-marker, .djvu-page .note-popup, .djvu-page .pdf-note-anchor { z-index: 3; }

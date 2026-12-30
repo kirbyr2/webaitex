@@ -1,12 +1,13 @@
-// The return position of PDF and Markdown tabs: one per tab, the reading
-// position before the last internal-link jump (page memory only). The Return
-// button and the returnSwap shortcut swap it with the current position, so
-// the reader can go back and forth. It survives view and tab switches and is
-// cleared when the tab closes. Hover previews, external links, drags and
-// unresolved destinations never set it.
+// The return position of document tabs: one per tab, the reading position
+// before the last internal-link jump (page memory only). The Return button
+// and the returnSwap shortcut swap it with the current position, so the
+// reader can go back and forth. It survives view and tab switches, with its
+// button and the button's time (update43), and is cleared when the tab
+// closes. Hover previews, external links, drags and unresolved destinations
+// never set it.
 import { useEffect, useState } from 'preact/hooks';
 
-const positions = new Map(); // tabId → { pos, at }
+const positions = new Map(); // tabId → { pos, button: ReturnControl's { key, swapped, spent } or null, offer }
 const swappers = new Map(); // tabId → [() => boolean] (swap in a mounted reader; false when it isn't shown or ready)
 const listeners = new Set();
 const notify = (id) => listeners.forEach((f) => f(id));
@@ -17,23 +18,28 @@ export const hasReturn = (tabId) => positions.has(tabId);
 /** True while what the rail saved last is the position to return to: no swap and no other jump since. */
 export const stillOffered = (tabId) => !!(positions.get(tabId) || {}).offer;
 
-/** Save the position to return to (a successful internal-link jump, or the other side of a swap). */
-export function setReturn(tabId, pos, { show = true } = {}) {
+let shown = 0;
+const button = (swapped) => ({ key: ++shown, swapped, spent: 0 });
+
+/** Save the position to return to and show the Return button: after an internal-link jump, or the other side of a swap. */
+export function setReturn(tabId, pos, { swapped = false } = {}) {
   if (!tabId || pos == null) return;
-  positions.set(tabId, { pos, at: show ? Date.now() : (positions.get(tabId) || {}).at || 0 });
+  positions.set(tabId, { pos, button: button(swapped) });
   notify(tabId);
 }
 
-/** The same from outside the reader (the document's navigation rail): its return control shows (useOffered). null: the position already saved, again. */
+/** The same from outside the reader (the document's navigation rail). null: the position already saved, again. */
 export function offerReturn(tabId, pos) {
   const p = pos || (positions.get(tabId) || {}).pos;
   if (!p) return;
-  positions.set(tabId, { pos: p, at: Date.now(), offer: Date.now() });
+  positions.set(tabId, { pos: p, button: button(false), offer: true });
   notify(tabId);
 }
-export function useOffered(saved, show) {
-  const offer = saved && saved.offer;
-  useEffect(() => { if (offer && Date.now() - offer < 1000) show(offer); }, [offer]);
+
+/** Its time is over: the position stays, for the shortcut. */
+export function hideReturn(tabId) {
+  const p = positions.get(tabId);
+  if (p && p.button) { p.button = null; notify(tabId); }
 }
 
 export function clearReturn(tabId) {

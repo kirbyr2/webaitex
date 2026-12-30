@@ -21,9 +21,11 @@ import { Toolbar } from '../components/DocToolbar.jsx';
 import { openContextMenu } from '../components/ContextMenu.jsx';
 import { lastZone } from '../focuszone.js';
 import { usePreviewGestures } from '../gestures.js';
-import { keyBinding, keyLabel, matchesKey, isMac } from '../prefs.js';
+import { keyBinding, matchesKey, isMac } from '../prefs.js';
+import { getReturn, setReturn, useReturn, useSwapper } from '../returnpos.js';
+import { ReturnButton } from '../components/ReturnButton.jsx';
 import { toggleElementSelection } from '../drafts.js';
-import { IconReturn, IconChevronLeft, IconChevronRight, IconClose } from '../components/icons.jsx';
+import { IconChevronLeft, IconChevronRight, IconClose } from '../components/icons.jsx';
 import { NotePopup } from '../components/NotePopup.jsx';
 import { useNoTouchPan } from '../touchpan.js';
 
@@ -131,7 +133,7 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
   const [height, setHeight] = useState(700);
   const [visible, setVisible] = useState(new Set([0]));
   const [drag, setDrag] = useState(null);
-  const [ret, setRet] = useState(null); // the one return position: scrollTop
+  const saved = useReturn(tab.id); // the one return position of this tab: { top } (returnpos.js)
   // The navigation panel, opened from the document's ⋯ menu (Outline and pages); not saved.
   const nav = useStore((s) => !!s[`pageOutline:${tab.id}`]);
   const mouse = useRef(null);
@@ -275,8 +277,20 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
     }, 150);
   };
 
-  const jump = (page, y = 0) => { setRet(scrollRef.current.scrollTop); scrollToPage(page, y); };
-  const swapReturn = () => { if (ret == null) return; const el = scrollRef.current; const cur = el.scrollTop; el.scrollTop = ret; setRet(cur); updateVisible(); };
+  const jump = (page, y = 0) => { setReturn(tab.id, { top: scrollRef.current.scrollTop }); scrollToPage(page, y); };
+  const swapReturn = () => {
+    const r = getReturn(tab.id);
+    const el = scrollRef.current;
+    if (!r || !el || !el.offsetParent) return false;
+    const cur = el.scrollTop;
+    el.scrollTop = r.pos.top;
+    setReturn(tab.id, { top: cur }, { swapped: true });
+    updateVisible();
+    return true;
+  };
+  const swapRef = useRef(null);
+  swapRef.current = swapReturn;
+  useSwapper(tab.id, swapRef);
   useEffect(() => {
     const onKey = (e) => {
       const z = lastZone();
@@ -429,11 +443,7 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
           </div>
         </aside>
       )}
-      {ret != null && (
-        <button class="pdf-return djvu-return" title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} aria-label={t('Return to the previous reading position')} onClick={swapReturn}>
-          <IconReturn size={14} /> {t('Return')}
-        </button>
-      )}
+      {saved && saved.button && <div class="return-corner"><ReturnButton tabId={tab.id} button={saved.button} /></div>}
       <div class="pdf-scroll" ref={scrollRef} tabIndex={0} onScroll={onScroll} onWheel={cancelPending} onTouchStart={cancelPending} onKeyDown={cancelPending} onPointerDown={(e) => { cancelPending(); onPointerDown(e); }} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
         onPointerCancel={() => { mouse.current = null; setDrag(null); }} onContextMenu={onContextMenu}>
         {!doc && <div class="pane-message">{t('Loading the DjVu decoder…')}</div>}

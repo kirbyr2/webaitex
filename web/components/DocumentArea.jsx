@@ -19,8 +19,8 @@ import { clickTip, keyLabel, keyBinding } from '../prefs.js';
 import { trimmed, marginsWithDefault } from '../pdf/trim.js';
 import { toggleDocFullscreen, toggleFocus, setDocHidden } from '../layoutmodes.js';
 import { IconReturn } from './icons.jsx';
-import { ReturnControl } from './ReturnControl.jsx';
-import { useReturn, getReturn, setReturn, useSwapper, useOffered } from '../returnpos.js';
+import { ReturnButton } from './ReturnButton.jsx';
+import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
 import { sourcePlace, toSourcePlace } from '../sourceplace.js';
 import { SourceReturn } from './SourceReturn.jsx';
 import { BackToTop } from './BackToTop.jsx';
@@ -251,9 +251,9 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
   const trim = trimmed(margins);
   // Until the repository's are loaded, a first opening is not decided (the automatic alignment waits).
   const marginsReady = useStore((s) => !!s.pdfMargins);
-  // The return position (per tab, see returnpos.js) and the Return button's display.
+  // The return position and its button (per tab, see returnpos.js); a place in the source alone needs the source beside it.
   const saved = useReturn(tab.id);
-  const [btnAt, setBtnAt] = useState(null);
+  const returnButton = saved && (saved.pos.page || (tab.view === 'split' && saved.pos.source)) ? saved.button : null;
   const paneRef = useRef(null);
   const swapRef = useRef(null);
   swapRef.current = () => {
@@ -264,12 +264,10 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
     const src = tab.view === 'split' ? sourcePlace(tab.id) : null;
     if (r.pos.page) api.restorePosition(r.pos); // (a place left in the source alone has none)
     if (src && r.pos.source) toSourcePlace(tab.id, r.pos.source);
-    if (cur) setReturn(tab.id, { ...cur, ...(src ? { source: src } : {}) }, { show: false });
-    setBtnAt(Date.now());
+    if (cur) setReturn(tab.id, { ...cur, ...(src ? { source: src } : {}) }, { swapped: true });
     return true;
   };
   useSwapper(tab.id, swapRef);
-  useOffered(saved, setBtnAt);
   // Back to top: offered once when the reader restores a saved position away from the top.
   const [topAt, setTopAt] = useState(() => {
     if (backToTopOffered.has(tab.id) || explicitNavigation(tab)) return null;
@@ -286,8 +284,8 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
     <div class="pdf-pane" ref={paneRef}>
       <div class="pdf-reading-area">
       <PdfNavigation url={url} page={pageInfo.page} shown={navShown} onClose={() => closePageOutline(tab.id)} onGo={(page) => updateTab(tab.id, { scrollRequest: { page, y: 0, top: true, at: Date.now() } })} />
-      {topAt && !(saved && btnAt) && <div class="pdf-corner pdf-corner-bottom"><BackToTop key={topAt} scroller={() => paneRef.current?.querySelector('.pdf-scroll')} ready={() => !!paneRef.current?.querySelector('.pdf-page')} onTop={toTop} onDone={() => setTopAt(null)} /></div>}
-      {saved && btnAt && <div class="pdf-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}
+      {topAt && !returnButton && <div class="pdf-corner pdf-corner-bottom"><BackToTop key={topAt} scroller={() => paneRef.current?.querySelector('.pdf-scroll')} ready={() => !!paneRef.current?.querySelector('.pdf-page')} onTop={toTop} onDone={() => setTopAt(null)} /></div>}
+      {returnButton && <div class="pdf-corner"><ReturnButton tabId={tab.id} button={returnButton} /></div>}
       <PdfViewer
         url={damaged.viewUrl}
         onLoadResult={damaged.onLoadResult}
@@ -319,7 +317,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
         apiRef={apiRef}
         emptyMessage={emptyMessage}
         onUserScroll={onUserScroll}
-        onLinkJump={(pos) => { setReturn(tab.id, pos); setBtnAt(Date.now()); }}
+        onLinkJump={(pos) => setReturn(tab.id, pos)}
         onLinkNewTab={pdfPath ? ({ page, frac }, { background }) => openIndependentPreview(pdfPath, { page, frac, background }) : undefined}
         positionId={tab.id}
         trim={trim}

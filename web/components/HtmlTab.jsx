@@ -30,14 +30,14 @@ import { Toolbar, SplitBody } from './DocToolbar.jsx';
 import { DocFind } from './DocFind.jsx';
 import { lastZone } from '../focuszone.js';
 import { openContextMenu } from './ContextMenu.jsx';
-import { keyBinding, matchesKey, isMac, keyLabel } from '../prefs.js';
+import { keyBinding, matchesKey, isMac } from '../prefs.js';
 import { forwardFrameButton, forwardFrameKey } from '../shortcuts.js';
 import { toggleElementSelection } from '../drafts.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered, handledRequests, doneRequest } from '../readpos.js';
 import { notInPreview } from '../linkplace.js';
-import { ReturnControl } from './ReturnControl.jsx';
+import { ReturnButton } from './ReturnButton.jsx';
+import { getReturn, setReturn, useReturn, useSwapper } from '../returnpos.js';
 import { BackToTop } from './BackToTop.jsx';
-import { IconReturn } from './icons.jsx';
 import { NotePopup } from './NotePopup.jsx';
 import { useNoTouchPan } from '../touchpan.js';
 import { usePageZoom } from '../pagezoom.js';
@@ -140,7 +140,7 @@ export function HtmlPreview({ tab, text }) {
   const [geom, setGeom] = useState(null);
   const [others, setOthers] = useState([]); // [{ note, box }]: the other Notes of this file (update29)
   const [flash, setFlash] = useState(null);
-  const [returnTo, setReturnTo] = useState(null); // the one return position of this tab
+  const saved = useReturn(tab.id); // the one return position of this tab: { top } (returnpos.js)
   const start = useRef(null);
   // Two factors (update39): the text size makes everything larger within the same width, which breaks the lines
   // anew (the frame is laid out narrower and drawn larger); the page zoom draws that page larger.
@@ -252,19 +252,24 @@ export function HtmlPreview({ tab, text }) {
   // Jump within the page; the position left is the return position.
   const jumpTo = (el) => {
     const s = scrollRef.current;
-    setReturnTo(s.scrollTop);
+    setReturn(tab.id, { top: s.scrollTop });
     const b = el.getBoundingClientRect();
     scrollToY(b.top, false);
     setFlash({ y: b.top, h: Math.max(18, b.height), at: Date.now() });
     setTimeout(() => setFlash(null), 1400);
   };
   const swapReturn = () => {
-    if (returnTo == null) return;
+    const r = getReturn(tab.id);
     const s = scrollRef.current;
+    if (!r || !s || !s.offsetParent) return false;
     const cur = s.scrollTop;
-    s.scrollTop = returnTo;
-    setReturnTo(cur);
+    s.scrollTop = r.pos.top;
+    setReturn(tab.id, { top: cur }, { swapped: true });
+    return true;
   };
+  const swapRef = useRef(null);
+  swapRef.current = swapReturn;
+  useSwapper(tab.id, swapRef);
   const anchorTarget = (id) => {
     const d = doc();
     if (!d || !id) return null;
@@ -707,12 +712,8 @@ export function HtmlPreview({ tab, text }) {
         </div>
       </div>
       <PageZoomBadge percent={page.percent} />
-      {topAt && returnTo == null && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmaticAt.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
-      {returnTo != null && (
-        <button class="pdf-return html-return" title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} aria-label={t('Return to the previous reading position')} onClick={swapReturn}>
-          <IconReturn size={14} /> {t('Return')}
-        </button>
-      )}
+      {topAt && !saved && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmaticAt.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
+      {saved && saved.button && <div class="return-corner"><ReturnButton tabId={tab.id} button={saved.button} /></div>}
     </div>
   );
 }
