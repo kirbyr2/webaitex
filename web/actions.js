@@ -205,7 +205,7 @@ async function moveWaiting(key, v, to, tab) {
     labelReplies(id, { agent, sessionId: to });
     return { ...queueItem(id, tab, { agent, conversation: to }), at: draftBinding(id) ? '' : refused(id) };
   });
-  const places = items.map((x) => [x.draftId, takeOutDraft(x.draftId)]);
+  for (const x of items) takeOutDraft(x.draftId);
   const here = chatsHere();
   try {
     await inTurn(key, async () => {
@@ -213,7 +213,7 @@ async function moveWaiting(key, v, to, tab) {
       await api.post('/api/agents/queue', { action: 'move', agent, repo: repo.path, directoryOnly: repo.directoryOnly, sessionId: currentSessionOfKey(key, agent), to, settings: agentSettingsFor(agent, to), page: PAGE_ID, items });
     });
   } catch (e) {
-    if (here()) for (const [id, pos] of places.reverse()) restoreDraftTab(id, pos);
+    if (here()) for (const x of items.reverse()) restoreDraftTab(x.draftId);
     throw e;
   }
   if (here()) for (const id of v.drafts) { setDraftInUse(id, null); setDraftBinding(id, null); }
@@ -2881,11 +2881,11 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   const here = () => getState().repo?.path === s.repo.path && !!getState().repo?.directoryOnly === !!s.repo.directoryOnly;
   // A reply running, a queue, a usage-limit hold, or images to wait for: the server's queue takes it (at the end).
   const queues = needs.length > 0 || sendQueues(getState().chats[key]);
-  const pos = takeOutDraft(did);
+  takeOutDraft(did);
   setState({ popupNoteId: null, activeNoteId: null, elementSelection: null });
   if (!queues) {
     const ok = await deliver(agent, key, item);
-    if (!ok && here()) restoreDraftTab(did, pos);
+    if (!ok && here()) restoreDraftTab(did);
     return ok;
   }
   if (!conversation) key = beginConversation(agent, item.id);
@@ -2906,7 +2906,7 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   } catch (e) {
     if (here()) {
       updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), queue: ((c && c.queue) || []).filter((q) => q.id !== item.id) }));
-      restoreDraftTab(did, pos);
+      restoreDraftTab(did);
       endIfBlank(keyNow(key));
     }
     errorToast(e);
@@ -2993,7 +2993,7 @@ export async function unqueueToDraft(key, id) {
   const item = await takeFromQueue(key, id);
   if (!item) return false;
   // A saved draft comes back as it was; the server's own messages (a continuation, a refused message) as text.
-  if (item.draftId && storeOf().drafts[item.draftId]) restoreDraftTab(item.draftId, null, { replaceEmpty: true });
+  if (item.draftId && storeOf().drafts[item.draftId]) restoreDraftTab(item.draftId);
   else newDraftWithText(item.text || '');
   focusInput();
   return true;
@@ -3277,7 +3277,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
   const preview = draftMessagePreview(did);
   const clientTaskId = newId('task');
   const here = chatsHere();
-  const pos = takeOutDraft(did);
+  takeOutDraft(did);
   const before = new Set((((s.chats[key] || {}).messages) || []).map(turnOf));
   taskChats.set(clientTaskId, { key, agent });
   updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: true })); // (what is sent meanwhile waits behind it)
@@ -3295,7 +3295,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
     if (!here()) { errorToast(e); return false; }
     updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: false }));
     const stage = (e.data && e.data.stage) || (e.status ? 'rewind' : 'unknown');
-    restoreDraftTab(did, pos);
+    restoreDraftTab(did);
     if (stage === 'send') {
       setDraftBinding(did, { ...binding, rewound: true });
       truncateChat(key, binding.target.turnId || binding.msgId);
@@ -3418,8 +3418,7 @@ export async function askSideQuestion(agent, sessionId, question, { draftId = nu
   const key = chatKey(agent, sessionId);
   updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'asking', at: Date.now() } }));
   const here = chatsHere();
-  let pos = null;
-  if (draftId) pos = takeOutDraft(draftId);
+  if (draftId) takeOutDraft(draftId);
   try {
     const r = await api.post('/api/agents/btw', { agent, sessionId, question });
     if (draftId) releaseDraft(draftId);
@@ -3429,7 +3428,7 @@ export async function askSideQuestion(agent, sessionId, question, { draftId = nu
     updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'answered', answer: text } }));
   } catch (e) {
     if (!here()) { errorToast(e); return; }
-    if (draftId) restoreDraftTab(draftId, pos);
+    if (draftId) restoreDraftTab(draftId);
     updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'error', error: e.message } }));
   }
 }

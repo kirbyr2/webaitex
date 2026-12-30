@@ -66,12 +66,14 @@ for (const [device, opts] of [['a phone', { phone: true }], ['a tablet without a
   assert.deepEqual([await text(page), await focused(page), await blurs(page)], ['Half a message', true, 0]);
   await tapTab(page, 'Something else');
   assert.equal(await text(page), 'Something else');
-  // One sent, the other complete.
+  // One sent, the other stays.
   wb.script({ blocks: [{ type: 'text', text: `Done.\n\n${'A line of the reply.\n\n'.repeat(40)}` }] });
   await tap(page, `${P} [data-action=send]`);
   await page.waitFor(`/Done\\./.test(document.querySelector('${P} .messages').textContent)`, 15000);
-  await page.waitFor(`document.querySelector('${BOX}').value === 'Half a message'`);
-  assert.deepEqual(await tabs(page), ['Half a message']);
+  // An empty draft is selected, not the other one (update43 §4).
+  assert.deepEqual([await text(page), await tabs(page)], ['', ['Half a message', 'Empty draft']]);
+  await tapTab(page, 'Half a message');
+  assert.deepEqual([await text(page), await tabs(page)], ['Half a message', ['Half a message']]);
   // The end of the conversation stays in view when the row goes and comes.
   const atEnd = `(() => { const l = document.querySelector('${P} .messages'); return l.scrollHeight - l.scrollTop - l.clientHeight < 3; })()`;
   await page.waitFor(atEnd);

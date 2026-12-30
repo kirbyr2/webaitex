@@ -13,6 +13,7 @@ import { uuid, closeDraftIn, reopenClosedIn } from '../shared/draftmodel.js';
 import { storeOf, writeStore, activeDraftId, draftView, isDraftEmpty, toast, dismissToast, scheduleWorkspaceSave } from './actions.js';
 import { moveUploads } from './imageuploads.js';
 import { keyBinding, keyLabel } from './prefs.js';
+import { touchOnly } from './touch.js';
 
 /** Drafts per workspace, including the selected one. */
 export const MAX_DRAFTS = 11;
@@ -33,7 +34,7 @@ export function draftTitle(v, max = 22) {
 }
 export const tabTitle = (v, max) => draftTitle(v, max) || t('Empty draft');
 
-const inputNow = () => document.querySelector('.agent-panel .draft-editor:not(.big) .general-input') || document.querySelector('.general-input');
+const inputNow = () => document.querySelector('.agent-panel .draft-body:not(.big) .general-input') || document.querySelector('.general-input');
 /** At once, inside the tap: only then does a phone open its keyboard, or keep it open. */
 export const focusInputNow = () => inputNow()?.focus();
 export const focusInput = () => setTimeout(() => {
@@ -53,9 +54,9 @@ const draftEmptyIn = (st, id) => {
   return !d || !d.members.some((m) => m.type !== 'prompt' || ((st.elements[m.uuid] || {}).text || '').trim());
 };
 
-/** Leaving a draft closes it when it is empty (another draft stays). */
+/** Leaving a draft closes it when it is empty (another draft stays; an image on its way counts). */
 function leave(st, fromId, toId) {
-  if (fromId === toId || st.order.length <= 1 || !draftEmptyIn(st, fromId)) return st;
+  if (fromId === toId || st.order.length <= 1 || !isDraftEmpty(fromId)) return st;
   const drafts = { ...st.drafts };
   delete drafts[fromId];
   return { ...st, drafts, order: st.order.filter((x) => x !== fromId) };
@@ -182,7 +183,7 @@ function inAgentPanel() {
 function focusPromptSoon(n = 12) {
   requestAnimationFrame(() => {
     const panel = document.querySelector(`.agent-panel[data-agent="${getState().activity}"]`);
-    const el = panel && panel.querySelector('.draft-editor:not(.big) .general-input, .general-input');
+    const el = panel && panel.querySelector('.draft-body:not(.big) .general-input');
     if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } else if (n > 0) focusPromptSoon(n - 1);
   });
 }
@@ -210,43 +211,57 @@ export function reorderDrafts(id, beforeId) {
   });
 }
 
+let sentAt = 0;
+/** A draft was sent a moment ago: Enter pressed twice meets the new empty draft. */
+export const justSent = () => Date.now() - sentAt < 1500;
+
 /**
- * Sending: the draft leaves the strip (its record stays until the agent
- * takes it). The neighbour is selected; the last tab leaves a blank draft.
- * Returns the position it had.
+ * Sending: the draft leaves the strip (its record stays until the agent takes
+ * it, with the tabs as they were, for its way back). Was it the selected one,
+ * an empty draft is selected, the one there is or a new one at the end, with
+ * the cursor in its input; the others stay closed (update43).
  */
 export function takeOutDraft(id) {
-  let pos = -1;
-  writeStore((s) => {
-    pos = s.order.indexOf(id);
-    if (pos < 0) return null;
+  const selected = activeDraftId() === id;
+  // A touch screen's keyboard stays as it is: open only if it was.
+  const touch = touchOnly();
+  if (selected && touch && document.activeElement?.matches?.('.agent-panel .draft-body :is(textarea, input)')) focusInputNow();
+  writeStore((s, st) => {
+    if (!s.order.includes(id)) return null;
     let order = s.order.filter((x) => x !== id);
-    const drafts = { ...s.drafts, [id]: { ...s.drafts[id], sending: true } };
-    let active = s.active;
-    if (!order.length) { const nid = uuid(); drafts[nid] = { members: [] }; order = [nid]; active = nid; }
-    else if (active === id) active = order[Math.min(pos, order.length - 1)];
+    const drafts = { ...s.drafts, [id]: { ...s.drafts[id], sending: { order: s.order } } };
+    let active = selected ? order.find((x) => isDraftEmpty(x, st)) : s.active;
+    if (!active) { active = uuid(); drafts[active] = { members: [] }; order = [...order, active]; }
     return { ...s, drafts, order, active };
   });
-  return pos;
+  if (!selected) return;
+  sentAt = Date.now();
+  if (!touch) focusInput();
 }
 
-/** A draft that was sent or queued comes back as the selected tab (a failed send, or ×). */
-export function restoreDraftTab(id, pos = null, { replaceEmpty = true } = {}) {
-  writeStore((s) => {
+/** Where a draft that was sent goes back in: beside those it stood between (was: the tabs then). */
+function oldPlace(order, id, was) {
+  const i = was.indexOf(id);
+  if (i < 0) return order.length;
+  const next = was.slice(i + 1).find((x) => order.includes(x));
+  if (next) return order.indexOf(next);
+  const before = was.slice(0, i).findLast((x) => order.includes(x));
+  return before ? order.indexOf(before) + 1 : 0;
+}
+
+/** A draft that was sent or queued comes back as the selected tab, at its old place (a failed send, or ×). The selected empty draft gives way. */
+export function restoreDraftTab(id) {
+  writeStore((s, st) => {
     if (!s.drafts[id]) return null;
     const { sending, ...rec } = s.drafts[id];
     let order = s.order.filter((x) => x !== id);
     const drafts = { ...s.drafts, [id]: rec };
-    // The selected empty draft gives way.
     const cur = s.active;
-    if (replaceEmpty && order.includes(cur) && draftEmptyIn(s, cur)) {
-      const at = order.indexOf(cur);
+    if (order.includes(cur) && isDraftEmpty(cur, st)) {
       order = order.filter((x) => x !== cur);
       delete drafts[cur];
-      if (pos == null || pos < 0) pos = at;
     }
-    const i = pos == null || pos < 0 ? order.length : Math.min(pos, order.length);
-    order.splice(i, 0, id);
+    order.splice(oldPlace(order, id, (sending && sending.order) || []), 0, id);
     return { ...s, drafts, order, active: id };
   });
 }

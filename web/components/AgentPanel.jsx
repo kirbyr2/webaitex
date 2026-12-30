@@ -22,7 +22,7 @@ import { chatReading } from './peekchat.jsx';
 import { ChatHistory } from './ChatHistory.jsx';
 import { DraftStrip } from './DraftStrip.jsx';
 import { useTouchOnly } from '../touch.js';
-import { closeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft } from '../drafts.js';
+import { closeDraft, newDraftWithText, mergeDraft, mergeTargets, tabTitle, selectDraft, justSent } from '../drafts.js';
 import { UserMessage, AssistantMessage, RetryDialog } from './ChatMessages.jsx';
 import { dayLines } from './ChatTimes.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
@@ -983,7 +983,8 @@ export function AgentPanel({ agent }) {
   };
   const onSend = (from) => {
     // With nothing written, Send accepts the visible suggestion and submits it once.
-    if (draftEmpty && convSuggestion) { dismissSuggestion(agent, conversation); setPromptText(convSuggestion); }
+    // (Not the second of two quick presses, which meets the new empty draft.)
+    if (draftEmpty && convSuggestion) { if (justSent()) return; dismissSuggestion(agent, conversation); setPromptText(convSuggestion); }
     doSend(null, from !== 'note');
   };
   // Enter in a Note popup's question field submits this prompt box's draft (update24).
