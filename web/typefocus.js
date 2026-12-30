@@ -25,7 +25,8 @@ export function registerPrompt(agent, api) {
   return () => { if (prompts.get(agent) === api) prompts.delete(agent); };
 }
 
-const enabled = () => (getState().settings || {}).autoFocusPrompt !== false;
+/** Settings → UI → Automatically focus the Prompt. */
+export const autoFocuses = () => (getState().settings || {}).autoFocusPrompt !== false;
 const shown = (el) => !!el && el.getClientRects().length > 0;
 const EDITABLE = 'input:not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select, [contenteditable=""], [contenteditable=true], .cm-editor, .xterm';
 // Whatever is open over the workspace has its own keys.
@@ -54,7 +55,7 @@ const atEnd = (field) => { field.focus({ preventScroll: true }); try { field.set
 
 /** Put the caret at the end of the Prompt, without scrolling anything (a reply has ended: AgentPanel.jsx). */
 export function focusPromptAfterReply(agent) {
-  if (!enabled() || !document.hasFocus()) return;
+  if (!autoFocuses() || !document.hasFocus()) return;
   const to = target();
   if (!to || to.agent !== agent || composing || document.activeElement === to.field || selecting()) return;
   atEnd(to.field);
@@ -86,7 +87,7 @@ function onKey(e) {
     to.api.accept();
     return;
   }
-  if (el === to.field || !enabled()) return;
+  if (el === to.field || !autoFocuses()) return;
   e.preventDefault();
   atEnd(to.field);
   // (The browser's own edit, so that its undo knows it.)
@@ -174,7 +175,7 @@ function arm() {
   queued = true;
   setTimeout(() => {
     queued = false;
-    if (!inputMethodUsed() || !enabled() || buttons || down.size || composing || !document.hasFocus()) return;
+    if (!inputMethodUsed() || !autoFocuses() || buttons || down.size || composing || !document.hasFocus()) return;
     const to = target();
     const a = document.activeElement;
     if (!to) { if (a === catcher) release(); return; }

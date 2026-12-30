@@ -14,6 +14,7 @@ import { storeOf, writeStore, activeDraftId, draftView, isDraftEmpty, toast, dis
 import { moveUploads } from './imageuploads.js';
 import { keyBinding, keyLabel } from './prefs.js';
 import { touchOnly } from './touch.js';
+import { autoFocuses } from './typefocus.js';
 
 /** Drafts per workspace, including the selected one. */
 export const MAX_DRAFTS = 11;
@@ -219,7 +220,8 @@ export const justSent = () => Date.now() - sentAt < 1500;
  * Sending: the draft leaves the strip (its record stays until the agent takes
  * it, with the tabs as they were, for its way back). Was it the selected one,
  * an empty draft is selected, the one there is or a new one at the end, with
- * the cursor in its input; the others stay closed (update43).
+ * the cursor in its input (unless Settings keep the focus where it is); the
+ * others stay closed (update43).
  */
 export function takeOutDraft(id) {
   const selected = activeDraftId() === id;
@@ -236,7 +238,7 @@ export function takeOutDraft(id) {
   });
   if (!selected) return;
   sentAt = Date.now();
-  if (!touch) focusInput();
+  if (!touch && autoFocuses()) focusInput();
 }
 
 /** Where a draft that was sent goes back in: beside those it stood between (was: the tabs then). */

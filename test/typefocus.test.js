@@ -183,7 +183,7 @@ test('a reply ends: the Prompt has the focus again after Send was pressed there;
   assert.equal(await focused(page), false, 'switched off');
   await wb.put('/api/settings', { autoFocusPrompt: true });
   await send('three');
-  await page.eval(`document.querySelector('.agent-panel .conv-new, .agent-panel [data-action=new-conversation]').click()`);
+  await page.click('.agent-panel .conv-new, .agent-panel [data-action=new-conversation]'); // (a press, which takes the cursor out of the new draft)
   await sleep(2200);
   assert.equal(await focused(page), false, 'another conversation');
   assert.deepEqual(page.errors, []);

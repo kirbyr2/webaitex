@@ -410,7 +410,7 @@ for (const swapped of [false, true]) test(`the rails' previews open the conversa
   assert.ok(r.g.x >= other.r || r.g.x + r.g.w <= other.l, 'beside the other rail');
   let e = await toEnd(page, r.at, -1, { step: 1200 });
   assert.ok(e.top < 2);
-  assert.match(e.text, /Question 1Answer 1\./);
+  assert.match(e.text, /Question 1\d\d:\d\d [AP]MAnswer 1\./);
   e = await toEnd(page, r.at, 1, { step: 1800 });
   assert.match(e.text, /Answer 150\./);
   assert.ok(e.rest < 2);

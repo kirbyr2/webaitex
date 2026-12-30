@@ -880,8 +880,11 @@ const CLIPS = {
     await phone.waitFor(`[...document.querySelectorAll('${PHONE_CODEX} .msg')].some((m) => /depends only on the ratio/.test(m.textContent))`, 10000);
     await sleep(900);
     rec.mark('claude');
-    // On the computer: the waiting Note's popup (its send icon in GPT's colour), then the Claude panel,
+    // On the computer: the waiting Note's draft and its popup (its send icon in GPT's colour), then the Claude panel,
     // its own conversation, and the icon takes Claude's colour.
+    await da2.clickOn(`${CODEX} .draft-tab[data-draft-id]`);
+    await desk.waitFor(`!!document.querySelector('${CODEX} .note-card')`, 5000);
+    await sleep(400);
     await da2.clickOn(`${CODEX} .note-card [data-action=locate-note]`);
     await desk.waitFor(`!!document.querySelector('.note-popup [data-action=note-send][data-agent=codex]')`, 10000);
     await sleep(1000);

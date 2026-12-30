@@ -78,6 +78,16 @@ test('the second of four, sent by button and by Enter: an empty draft at the end
   await pick(page, 'one');
   await page.eval(`document.querySelector('${P} .draft-tab.active .draft-tab-close').click()`);
   await are(page, ['four*', 'five']);
+  // With "Automatically focus the Prompt" off, Send takes no focus (Enter leaves the cursor where it is).
+  await wb.put('/api/settings', { autoFocusPrompt: false });
+  wb.script(reply(), reply());
+  await sleep(300);
+  await page.click(SEND);
+  await are(page, ['five', `${E}*`]);
+  await sleep(300);
+  assert.equal(await writing(page), false);
+  await wb.put('/api/settings', { autoFocusPrompt: true });
+  await wb.idle(page);
   assert.deepEqual(page.errors, []);
 });
 
