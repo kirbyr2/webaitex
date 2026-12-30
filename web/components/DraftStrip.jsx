@@ -10,7 +10,7 @@
 // A touch screen cannot hover (update41): there the strip stands above the
 // composer as soon as the only draft holds something. Its tabs are larger,
 // only the selected one has a ×, and + stays in view.
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
@@ -38,7 +38,7 @@ export function DraftStrip({ onTabMenu, touch = false }) {
   const d = useTabs();
   const holds = useStore((s) => touch && !isDraftEmpty(activeDraftId(s), s));
   const since = useRef(0); // when the selected tab, so its ×, came under the finger
-  useEffect(() => { since.current = Date.now(); }, [d.selected]);
+  useLayoutEffect(() => { since.current = Date.now(); }, [d.selected]);
   const drag = useStore((s) => s.elementDrag || null);
   const strip = useRef(null);
   const [hover, setHover] = useState(false);

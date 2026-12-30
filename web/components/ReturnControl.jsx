@@ -8,7 +8,7 @@
 // being looked at (update43): not in another tab, window or app, nor while
 // another document is shown. When the fade ends it calls onExpire (the saved
 // position itself stays: the shortcut still swaps). A new `key` restarts it.
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { IconReturn, IconArrowUp } from './icons.jsx';
 
@@ -32,7 +32,8 @@ export function ReturnControl({ onReturn, onExpire, title, label, ariaLabel, kin
   const hovered = useRef(false);
   const expire = useRef(null);
   expire.current = onExpire;
-  useEffect(() => {
+  // (A layout effect: its clock stops as the button goes, not after the next paint.)
+  useLayoutEffect(() => {
     // A button that appears under a resting pointer counts as hovered until the pointer leaves.
     hovered.current = !!ref.current?.matches(':hover');
     let last = performance.now();

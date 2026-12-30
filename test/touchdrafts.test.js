@@ -159,6 +159,23 @@ test('only a Note and only an image bring the row too; many drafts scroll sidewa
   assert.deepEqual([page.errors, p2.errors], [[], []]);
 });
 
+test('a second tap on a tab before the screen shows it selected closes nothing', { skip, timeout: 60000 }, async () => {
+  const page = await open({ phone: true });
+  await tap(page, BOX);
+  await page.type('One');
+  await tap(page, '.draft-plus');
+  await page.type('Two');
+  assert.deepEqual(await tabs(page), ['One', 'Two']);
+  await sleep(600);
+  // The × comes under the finger with the tab, and is pressed before anything is painted.
+  await page.eval(`(() => { const o = new MutationObserver(() => { const x = document.querySelector('.draft-tab.active .draft-tab-close'); if (!x || !x.parentElement.textContent.includes('One')) return; o.disconnect(); window.__pressed = true; x.click(); }); o.observe(document.querySelector('.draft-strip'), { childList: true, subtree: true, attributes: true }); })()`);
+  await tapTab(page, 'One');
+  await page.waitFor('window.__pressed');
+  await sleep(300);
+  assert.deepEqual([await tabs(page), await text(page)], [['One', 'Two'], 'One']);
+  assert.deepEqual(page.errors, []);
+});
+
 test('with a mouse nothing changes: the row opens on hover only', { skip }, async () => {
   const page = await open({});
   await page.click(BOX);

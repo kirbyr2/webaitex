@@ -163,6 +163,19 @@ describe('the Return button', { concurrency: true, skip, timeout: 120000 }, () =
     assert.deepEqual(page.errors, []);
   });
 
+  test('the button goes just as the window gets the focus: no error', async () => {
+    const { page } = await own('aside.md');
+    await page.waitFor(`!!document.querySelector('.md-doc a[href="#end"]')`);
+    await page.click('.md-doc a[href="#end"]');
+    await page.waitFor(`!!document.querySelector('${RETURN}')`);
+    // The event comes when the button has left the page and nothing has been painted since.
+    await page.eval(`window.__gone = 0; new MutationObserver((l) => { if (l.some((m) => [...m.removedNodes].some((n) => n.nodeType === 1 && (n.matches('${RETURN}') || n.querySelector('${RETURN}'))))) { window.__gone += 1; window.dispatchEvent(new Event('focus')); } }).observe(document.body, { childList: true, subtree: true })`);
+    await page.click(RETURN);
+    await page.waitFor('window.__gone > 0');
+    await sleep(300);
+    assert.deepEqual(page.errors, []);
+  });
+
   test('an HTML page: the same times', async () => {
     const { page } = await own('page.html');
     const F = `document.querySelector('.html-frame')`;
