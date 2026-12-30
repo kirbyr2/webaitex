@@ -152,7 +152,10 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
       for (const f of tunnels) f();
       await browser.close();
       await stop();
-      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // (a program just stopped may still write)
+      // (A program just stopped may still write, or one just starting make its folder anew while this one goes.)
+      for (let i = 0; ; i += 1) {
+        try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); break; } catch (e) { if (i === 10) throw e; await sleep(200); }
+      }
     },
   };
   return wb;
