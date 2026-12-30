@@ -214,6 +214,7 @@ export function PdfViewer({
   onLinkJump, onFileLink, onLinkNewTab, notesDraggable = false, pickedIds = [], rotation = 0, initialFrac = 0, onPosition, positionId = null,
   trim = false, margins = null, marginsReady = false, onMargins = null, onLoadResult = null, renderError = null,
   layoutOf = null, // (page) → a compiled page's head, foot and floats (server/pagelayout.js)
+  bar = null, // on its scroll bar: the navigation rail's button (BarColumn.jsx)
 }) {
   const rot = normRotation(rotation);
   /** A page's displayed size (rotated by a quarter turn: width and height swap). */
@@ -1733,7 +1734,7 @@ export function PdfViewer({
   // A Note rebuilt after its code was edited has no place on this PDF any more (no box, no marker).
   const markerNotes = (p) => notes.filter((n) => n.page === p && !n.pdfRebuilt);
 
-  if (!url) return <div class={`pdf-viewer empty ${className}`}><div class="pdf-empty">{emptyMessage || ''}</div></div>;
+  if (!url) return <div class={`pdf-viewer empty ${className}`}><div class="pdf-empty">{emptyMessage || ''}</div>{bar}</div>;
 
   return (
     <div class={`pdf-viewer ${className} tool-${tool}`}>
@@ -1806,6 +1807,7 @@ export function PdfViewer({
         <span>{t('Two-sided layout detected: the sides are trimmed so the text lines up from page to page.')}</span>
         <button class="btn small" data-action="undo-align" onClick={undoAlign}>{t('Undo')}</button>
       </div>}
+      {bar}
     </div>
   );
 }

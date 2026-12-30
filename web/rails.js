@@ -2,7 +2,8 @@
 // sidebar and the document's on the other side. Each stands between the page
 // and the edge of the document area, on that side's scroll bar never; the
 // page beside it leaves room by --rail-l and --rail-r (styles.css), and a
-// preview or list ends before the other rail.
+// preview or list ends before the other rail. Their buttons stand at the top
+// of the scroll bars (update43, BarColumn), or in the bars above.
 import { useEffect, useRef } from 'preact/hooks';
 import { getState, setState } from './store.js';
 import { settingsInUse } from './prefs.js';
@@ -16,18 +17,37 @@ const OVERLAY_BAR = 12; // a scroll bar that shows only while scrolling (Mac)
 /** The sidebar is on the right. */
 export const sidebarRight = (s = getState()) => (s.sessionSwap != null ? s.sessionSwap : !!settingsInUse(s).swapPanels);
 
-let bar = null;
-/** The width kept free for a scroll bar. */
-export function scrollBarWidth() {
-  if (bar == null) {
-    const d = document.createElement('div');
-    d.style.cssText = 'position:absolute;top:-99px;width:50px;height:50px;overflow:scroll;';
-    document.body.append(d);
-    bar = d.offsetWidth - d.clientWidth || OVERLAY_BAR;
-    d.remove();
-  }
-  return bar;
+/**
+ * Follow the width of the system's scroll bars: state.scrollBar and
+ * --scroll-bar, 0 where they lie over the content and show only while
+ * scrolling. On a Mac a setting or a mouse plugged in changes it, elsewhere
+ * the browser's zoom.
+ */
+export function watchScrollBars() {
+  const d = document.createElement('div');
+  d.style.cssText = 'position:absolute;top:-99px;left:0;width:50px;height:50px;overflow:scroll;visibility:hidden;';
+  const inside = document.createElement('div');
+  inside.style.height = '100%';
+  d.append(inside);
+  document.body.append(d);
+  const read = () => {
+    const w = Math.max(0, Math.round((d.getBoundingClientRect().width - inside.getBoundingClientRect().width) * 100) / 100);
+    if (getState().scrollBar === w) return;
+    document.documentElement.style.setProperty('--scroll-bar', `${w}px`);
+    document.documentElement.classList.toggle('bars-beside', w > 0);
+    setState({ scrollBar: w });
+  };
+  read();
+  new ResizeObserver(read).observe(inside);
 }
+/** The width kept free for a scroll bar. */
+export const scrollBarWidth = () => getState().scrollBar || OVERLAY_BAR;
+
+/** Whether the document's navigation button stands at the top of its scroll bar (update43), else in the toolbar. */
+export const docButtonInBar = (s = getState()) => s.scrollBar > 0 && !sidebarRight(s);
+/** The same for the chat's; else in the row of conversation tabs. */
+export const chatButtonInBar = (s = getState()) => s.scrollBar > 0 && (!sidebarRight(s) || !documentShown(s));
+const documentShown = (s) => !!s.repo && !s.repo.directoryOnly && !s.docHidden;
 
 // ---- place
 

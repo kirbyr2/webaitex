@@ -5375,9 +5375,11 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   assert.deepEqual([latest.railTotal, latest.rail.length, latest.rail[0].seq, latest.rail[0].text, latest.rail[0].ws, latest.rail[74].seq], [150, 75, 0, 'Question 0 about the topic.', [1, 1], 148]);
   const again = await (await fetch(`${base}/api/agents/session?agent=claude&id=${id}&page=before&before=110&railHave=150`)).json();
   assert.deepEqual([again.rail, again.railTotal], [undefined, undefined], 'the index is sent only when the page lacks it');
-  // However far it is scrolled, no rail comes by itself. Its button expands it, just outside the sidebar on the document side.
+  // Two screens up the rail opened by itself (update43), just outside the sidebar on the document side. Its button collapses it.
   const panel = '.agent-panel[data-agent=claude]';
-  assert.equal(await page.eval(`document.querySelector('[data-chat-rail]')`), null, 'scrolling brings no rail');
+  assert.equal(await page.eval(`!!document.querySelector('[data-chat-rail]')`), true, 'scrolling back brings the rail');
+  await page.click('[data-action=chat-rail-toggle]');
+  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
   const geo = () => page.eval(`(() => { const s = document.querySelector('.sidebar').getBoundingClientRect(); const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); const l = document.querySelector('${list}').getBoundingClientRect(); return { side: s.right, left: w.left, right: w.right, top: w.top, listTop: l.top, h: w.height, listH: l.height }; })()`);
   await page.click('[data-action=chat-rail-toggle]');
   await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.chatRail === 'expanded' && !!document.querySelector('.nav-rail-mark')`);
@@ -5449,7 +5451,7 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   assert.deepEqual(page.errors, []);
 });
 
-test('the navigation rail: scrolling never brings it; evenly spaced marks, the position moving within a long turn\'s slot (update33); left of a sidebar on the right; inside the chat with the document hidden, the drag column on the document side; not with the sidebar auto-hidden (update31)', { skip }, async () => {
+test('the navigation rail: scrolling back brings it in a conversation of more than eight messages (update43); evenly spaced marks, the position moving within a long turn\'s slot (update33); left of a sidebar on the right; inside the chat with the document hidden, the drag column on the document side; not with the sidebar auto-hidden (update31)', { skip }, async () => {
   const dir = path.join(tmp, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
   fs.mkdirSync(dir, { recursive: true });
   const write = (id, n, long) => {
@@ -5486,7 +5488,7 @@ test('the navigation rail: scrolling never brings it; evenly spaced marks, the p
     for (let i = 0; i < 80 && (await page.eval(`(() => { const l = document.querySelector('${list}'); return l.scrollTop > 0 && l.scrollHeight - l.scrollTop - l.clientHeight < ${screens} * l.clientHeight; })()`)); i++) { await page.wheel(lr.x, lr.y, 0, -200); await new Promise((r) => setTimeout(r, 60)); }
     await new Promise((r) => setTimeout(r, 200));
   };
-  // Scrolling never brings it (update41); its button is there from two prompts on.
+  // Eight messages: scrolling back doesn't bring it; its button is there from two prompts on.
   await open(short);
   await up(3);
   assert.ok(await page.eval(`document.querySelector('${list}').scrollHeight - document.querySelector('${list}').scrollTop - document.querySelector('${list}').clientHeight > 2 * document.querySelector('${list}').clientHeight`), 'scrolled two screens up');
@@ -5495,7 +5497,6 @@ test('the navigation rail: scrolling never brings it; evenly spaced marks, the p
   // 12 messages, one very long reply.
   await open(longId);
   await up(2.5);
-  await page.click('[data-action=chat-rail-toggle]');
   await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.toward === 'right'`);
   await page.waitFor(`!!document.querySelector('.nav-rail-mark')`);
   const rr = await page.eval(`(() => { const r = document.querySelector('.nav-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);

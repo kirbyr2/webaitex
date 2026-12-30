@@ -161,6 +161,14 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
         for (let i = 1; i <= steps; i += 1) await call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i / steps) });
         await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       },
+      /** Scroll bars that show only while scrolling and take no room, as on a Mac (true), or the usual ones. */
+      async overlayBars(on) {
+        await call('Emulation.setScrollbarsHidden', { hidden: on });
+        // (what is laid out already keeps its bars until it is laid out again; a Mac's own setting does that by itself)
+        for (const zoom of ['1.01', '']) { await this.eval(`document.documentElement.style.zoom = '${zoom}'`); await new Promise((r) => setTimeout(r, 150)); }
+      },
+      /** Light or dark, as the system says. */
+      scheme: (value) => call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }),
       /** The page as painted: a PNG (Buffer) of the whole viewport; scale: of its device pixels (a phone's are 2 per CSS pixel). */
       async screenshot({ scale = null } = {}) {
         await toFront();

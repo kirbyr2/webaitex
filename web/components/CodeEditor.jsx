@@ -406,6 +406,7 @@ export function CodeEditor({ path, value, firstLine = 1, readOnly = false, onCha
     };
     v.scrollDOM.addEventListener('scroll', onScroll, { passive: true });
     if (cbs.current.onReady) cbs.current.onReady();
+    el.dispatchEvent(new CustomEvent('scrollerready', { bubbles: true }));
     return () => {
       clearTimeout(pending);
       v.scrollDOM.removeEventListener('scroll', onScroll);

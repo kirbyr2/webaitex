@@ -82,7 +82,8 @@ const PARTS = `(() => {
   each('.nav-rail', (e, r) => add('rail ' + (e.closest('[data-chat-rail]') ? 'chat' : 'doc'), r));
   each('.pdf-scroll, .md-scroll, .split-a .cm-scroller, ${PANEL} .messages', (e, r) => {
     const w = e.offsetWidth - e.clientWidth || 12;
-    add('bar ' + e.className.split(' ')[0], { left: r.right - w, right: r.right, top: r.top, bottom: r.bottom });
+    const col = [...document.querySelectorAll('.bar-track')].map((t) => t.getBoundingClientRect()).find((t) => Math.abs(t.right - r.right) < 1 && t.bottom <= r.bottom + 1 && t.top >= r.top); // (below the rail's button)
+    add('bar ' + e.className.split(' ')[0], col || { left: r.right - w, right: r.right, top: r.top, bottom: r.bottom });
   });
   each('.pdf-marker, .md-marker', (e, r) => add('number ' + e.textContent, r, e.closest('.pdf-scroll, .md-scroll').getBoundingClientRect()));
   each('.split-a .cm-lineNumbers', (e, r) => add('lines', r, e.closest('.cm-scroller').getBoundingClientRect()));
@@ -223,7 +224,7 @@ test('with both rails there: a Note number opens its Note, the scroll bars and a
   const [PDF, LIST] = ['.pdf-scroll', `${PANEL} .messages`];
   // Nothing lies over the scroll bars and the sidebar's edge.
   const hit = await page.eval(`(() => { const at = (x, y) => document.elementFromPoint(x, y)?.className || ''; const p = document.querySelector('${PDF}').getBoundingClientRect(); const l = document.querySelector('${LIST}').getBoundingClientRect(); const e = document.querySelector('.main-split').getBoundingClientRect(); return [[0.2, 0.5, 0.9].map((f) => at(p.right - 13, p.top + p.height * f)), [0.2, 0.5, 0.9].map((f) => at(l.right - 13, l.top + l.height * f)), [0.1, 0.5, 0.9].map((f) => at(e.left - 2, innerHeight * f))]; })()`);
-  assert.ok(hit[0].every((c) => c.includes('pdf-scroll')) && hit[1].every((c) => c.includes('messages')) && hit[2].every((c) => c.includes('main-split')), JSON.stringify(hit));
+  assert.ok(hit[0].every((c) => c.includes('bar-track')) && hit[1].every((c) => c.includes('bar-track')) && hit[2].every((c) => c.includes('main-split')), JSON.stringify(hit));
   // Dragging each rail: the other side stands still.
   const box = (which) => page.eval(`(() => { const r = document.querySelector('[data-${which}-rail] .nav-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);
   for (const [which, mine, other] of [['doc', PDF, LIST], ['chat', LIST, PDF]]) {

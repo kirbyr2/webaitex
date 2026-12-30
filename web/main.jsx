@@ -22,6 +22,7 @@ import { rememberLoadedVersion } from './serverupdate.js';
 import { UpdateBar } from './components/UpdateBar.jsx';
 import { ShareApp } from './share/ShareApp.jsx';
 import { initLayoutModes } from './layoutmodes.js';
+import { watchScrollBars } from './rails.js';
 import { MobileApp } from './mobile/MobileApp.jsx';
 import { watchMobile } from './mobile/mode.js';
 import { NotificationPopups, PauseLinkDialog, handleNotification, handleNotifyLink, loadNotifications } from './components/Notifications.jsx';
@@ -49,6 +50,7 @@ initState({
   conversations: {}, agentSettings: {}, toasts: [], expandedDirs: {}, selectedDir: '.',
 });
 initLayoutModes();
+watchScrollBars();
 
 async function boot({ manual = false } = {}) {
   decideOpenInApp(); // a direct link opened from outside: offered to the desktop app (before its target opens here)

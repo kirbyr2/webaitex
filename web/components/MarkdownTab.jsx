@@ -77,7 +77,7 @@ function domRange(root, sel) {
   } catch { return null; }
 }
 
-export function MarkdownPreview({ tab, text, onUserScroll }) {
+export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
   const repo = useStore((s) => s.repo);
   const notes = useStore((s) => getDraft(s).notes) || [];
   const activeId = useStore((s) => s.activeNoteId);
@@ -872,13 +872,14 @@ export function MarkdownPreview({ tab, text, onUserScroll }) {
         </div>
       </div>
       <PageZoomBadge percent={page.percent} />
+      {bar}
       {topAt && !(saved && btnAt) && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmatic.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
       {saved && btnAt && <div class="return-corner"><ReturnControl key={btnAt} title={t('Swap with the return position ({k})', { k: keyLabel(keyBinding('returnSwap')) })} onReturn={() => swapRef.current()} onExpire={() => setBtnAt(null)} /></div>}
     </div>
   );
 }
 
-function MdSource({ tab, onText, onUserScroll }) {
+function MdSource({ tab, onText, onUserScroll, bar = null }) {
   const notes = useStore((s) => getDraft(s).notes);
   const popupId = useStore((s) => s.popupNoteId);
   const activeId = useStore((s) => s.activeNoteId);
@@ -900,6 +901,7 @@ function MdSource({ tab, onText, onUserScroll }) {
           onLocate={(n, opts) => locateNote(n, opts)} />
       </div>}
       {tab.view === 'source' && <SourceReturn tab={tab} />}
+      {bar}
     </div>
   );
 }
@@ -965,8 +967,8 @@ export function MarkdownTab({ tab }) {
         source={{ editor: () => editorApis.get(tab.id)?.current?.editor?.() }}
         preview={{ root: () => previewApis.get(tab.id)?.current?.findRoot(), scroller: () => previewApis.get(tab.id)?.current?.scroller(), win: () => window }} />}
       <SplitBody tab={tab} showSource={showSource} showRendered={showPreview}
-        source={<MdSource tab={tab} onText={setText} onUserScroll={() => { rail.moved(); follow('source'); }} />}
-        rendered={text == null ? <div class={`pane-message ${error ? 'error' : ''}`}>{error || t('Loading…')}</div> : <MarkdownPreview tab={tab} text={text} onUserScroll={() => { rail.moved(); follow('preview'); }} />} />
+        source={<MdSource tab={tab} bar={rail.bar('source')} onText={setText} onUserScroll={() => { rail.moved(); follow('source'); }} />}
+        rendered={text == null ? <div class={`pane-message ${error ? 'error' : ''}`}>{error || t('Loading…')}</div> : <MarkdownPreview tab={tab} bar={rail.bar('rendered')} text={text} onUserScroll={() => { rail.moved(); follow('preview'); }} />} />
       {tab.changesOpen && <MarkdownChanges tab={tab} />}
       {rail.rail}
     </div>

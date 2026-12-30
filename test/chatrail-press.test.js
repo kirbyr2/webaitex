@@ -42,6 +42,10 @@ async function start() {
   await page.waitFor(`(() => { const l = document.querySelector('${LIST}'); return !!l.querySelector('.msg[data-seq="119"]') && l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
   const c = await page.center(LIST);
   for (let i = 0; i < 12; i += 1) { await page.wheel(c.x, c.y, 0, -200); await sleep(40); }
+  // Far enough up it has opened by itself (update43): collapsed again for the press.
+  await page.waitFor(`!!document.querySelector('[data-chat-rail] .nav-rail-mark')`);
+  await page.click('[data-action=chat-rail-toggle]');
+  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
   assert.equal(await rail(page), 'collapsed');
   await sleep(300);
   return page;

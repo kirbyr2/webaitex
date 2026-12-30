@@ -36,10 +36,28 @@ function place(el) {
   const h = tipEl.offsetHeight;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  if (el.hasAttribute('data-tip-above')) { placeAbove(el, r); return; }
   let top = r.bottom + 6;
   if (top + h > vh - 4) top = Math.max(4, r.top - h - 6);
   const left = Math.max(4, Math.min(vw - w - 4, r.left + r.width / 2 - w / 2));
   tipEl.style.left = `${left}px`;
+  tipEl.style.top = `${top}px`;
+}
+
+/**
+ * data-tip-above (a navigation rail's button): above it, over the bars there,
+ * within its side of the window, where it covers neither the rail nor what is
+ * being read; above an open Find too. Without room there it isn't shown.
+ */
+function placeAbove(el, r) {
+  const box = (el.closest('.sidebar, .doc-pane') || document.body).getBoundingClientRect();
+  tipEl.style.maxWidth = `${Math.max(80, Math.min(360, box.width - 8))}px`;
+  const { offsetWidth: w, offsetHeight: h } = tipEl;
+  const left = r.left - box.left < box.right - r.right ? Math.max(4, r.left) : Math.min(window.innerWidth - 4, r.right) - w;
+  const above = [...document.querySelectorAll('.findbar, .doc-find')].map((f) => f.getBoundingClientRect()).filter((b) => b.height && b.bottom <= r.top + 4 && b.right > left && b.left < left + w);
+  const top = Math.min(r.top, ...above.map((b) => b.top)) - h - 6;
+  if (top < 4) { hideTip(); return; }
+  tipEl.style.left = `${Math.max(4, left)}px`;
   tipEl.style.top = `${top}px`;
 }
 

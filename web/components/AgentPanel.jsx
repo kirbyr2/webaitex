@@ -811,7 +811,7 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
         })}
       </div>
       <button class="btn icon conv-new" title={t('Start a new conversation')} aria-label={t('Start a new conversation')} onClick={onNew}><IconPlus size={16} /></button>
-      {/* The navigation rail's button (ChatHistory), beside the rail's place. */}
+      {/* The navigation rail's button (ChatHistory) where it isn't at the top of the scroll bar. */}
       {railSlot && <span class="rail-slot" ref={railSlot} />}
     </div>
   );
@@ -958,7 +958,7 @@ export function AgentPanel({ agent }) {
 
   const running = !!(chat && chat.running);
   const phone = useStore((s) => !!s.mobile);
-  const [railSlot, setRailSlot] = useState(null); // where the navigation rail's button goes (the tabs row)
+  const [railSlot, setRailSlot] = useState(null); // where the navigation rail's button goes (the tabs row), if not to the scroll bar
   const approvals = (chat && chat.approvals) || [];
   const permissions = <PermissionsMenu agent={agent} sessionId={conversation} variant="card" />;
   const queue = (chat && chat.queue) || [];

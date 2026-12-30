@@ -10,6 +10,8 @@ import { messageWeight } from '../shared/chatweight.js';
 import { promptLines } from '../shared/promptline.js';
 
 export const MIN_ENTRIES = 2; // fewer prompts, or entries of a document: no button
+export const OPEN_MESSAGES = 8; // in a conversation of more messages than this …
+export const OPEN_SCREENS = 2; // … the rail opens by itself this many screens up from the end
 export const MIN_GAP = 8;
 export const REST_MS = 250; // dragging: an unloaded turn loads once the pointer rests this long
 

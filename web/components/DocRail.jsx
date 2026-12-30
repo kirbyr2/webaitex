@@ -1,7 +1,8 @@
 // The document's navigation rail (update41): the sections, theorems and
 // numbered formulas of a paper, the headings of a Markdown file (Rail.jsx).
-// Its button is in the document's toolbar, the rail in the margin on the side
-// away from the chat. Entries come from the sources as they are now
+// Its button is at the top of the document's scroll bar or in its toolbar
+// (rails.js docButtonInBar), the rail in the margin on the side away from the
+// chat. Entries come from the sources as they are now
 // (POST /api/paper/outline; a Markdown file's from its text here), their
 // numbers and places in the PDF from the last build. Jumping keeps the view;
 // the return control goes back.
@@ -15,12 +16,14 @@ import { offerReturn, stillOffered } from '../returnpos.js';
 import { sourcePlace } from '../sourceplace.js';
 import { notInPdf } from '../linkplace.js';
 import { MIN_ENTRIES } from '../chatrail.js';
-import { edgeBody, railAt, railKinds, setRailKinds, sidebarRight, useRailWithFind } from '../rails.js';
+import { docButtonInBar, edgeBody, railAt, railKinds, setRailKinds, sidebarRight, useRailWithFind } from '../rails.js';
 import { entryHtml } from '../outlinetext.js';
 import { readNumbers } from '../outlinenumbers.js';
 import { loadDocument } from '../pdf/pdf.js';
 import { renderMarkdownDocument } from '../mdrender.js';
 import { Rail, RailButton } from './Rail.jsx';
+import { BarColumn } from './BarColumn.jsx';
+import { splitSwapped } from './DocToolbar.jsx';
 import { pdfReading, pageCorner } from '../pdf/peekpdf.js';
 import { linesPart, fileText, markdownPart } from '../peekpaper.js';
 import { wholeReading } from '../peekread.js';
@@ -113,9 +116,11 @@ export function placeAmong(tops, y, end) {
 }
 
 /**
- * The rail of a tab: { button, rail, moved } for its toolbar, its body and
- * the reader's own scrolling. kind: 'paper' | 'markdown'; find: Find is open;
- * text: a Markdown file's; url: a paper's PDF.
+ * The rail of a tab: { button, bar, rail, moved } for its toolbar, its panes,
+ * its body and the reader's own scrolling. bar('source' | 'rendered'): what
+ * that pane holds, the button at the top of the scroll bar of the outermost
+ * one. kind: 'paper' | 'markdown'; find: Find is open; text: a Markdown
+ * file's; url: a paper's PDF.
  */
 export function useDocRail(tab, { kind, find, text = null, url = null, paneRef }) {
   const on = useStore((s) => !s.mobile) && !tab.guest && !tab.readOnly;
@@ -138,8 +143,13 @@ export function useDocRail(tab, { kind, find, text = null, url = null, paneRef }
   const title = kind === 'paper'
     ? (expanded ? t('Collapse the navigation: sections, theorems and formulas') : t('Expand the navigation: sections, theorems and formulas'))
     : (expanded ? t('Collapse the navigation: the headings of this document') : t('Expand the navigation: the headings of this document'));
+  const inBar = useStore(docButtonInBar);
+  const swapped = useStore((s) => splitSwapped(tab, s));
+  const outer = view === 'split' ? (swapped ? 'source' : 'rendered') : view === 'tex' || view === 'source' ? 'source' : 'rendered';
+  const button = ready ? <RailButton which="doc" inBar={inBar} expanded={expanded} onToggle={toggle} control={control} title={title} /> : null;
   return {
-    button: ready ? <RailButton which="doc" expanded={expanded} onToggle={toggle} control={control} title={title} /> : null,
+    button: inBar ? null : button,
+    bar: (pane) => (button && inBar && pane === outer ? <BarColumn>{button}</BarColumn> : null),
     rail: ready && expanded ? <DocRail key={tab.id} tab={tab} view={view} kind={kind} entries={entries} control={control} picked={picked} paneRef={paneRef} jumped={jumped} settled={paper.settled} url={url} text={text} /> : null,
     moved: () => { if (jumped.current && Date.now() - jumped.at > 1000) jumped.current = null; }, // (not by the jump itself, still loading its file)
   };

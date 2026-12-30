@@ -11,8 +11,10 @@ import { IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconClos
 import { createPortal } from 'preact/compat';
 import { ChatRail } from './ChatRail.jsx';
 import { RailButton } from './Rail.jsx';
-import { MIN_ENTRIES } from '../chatrail.js';
-import { findExpands, useRailWithFind } from '../rails.js';
+import { BarColumn } from './BarColumn.jsx';
+import { MIN_ENTRIES, OPEN_MESSAGES, OPEN_SCREENS } from '../chatrail.js';
+import { chatButtonInBar, findExpands, useRailWithFind } from '../rails.js';
+import { useStore } from '../store.js';
 
 const BOTTOM_PX = 24;
 const UP_SHOW_MS = 8000;
@@ -100,10 +102,14 @@ const NEAR_TOP_PX = 300;
  * Jump to the latest message goes straight to the latest batch.
  *
  * The navigation rail (update31): paging.rail, the turns, from the server's
- * index and what was shown since. Its button is always there with two prompts
- * (update41), in railSlot, the end of the row of conversation tabs; the rail
- * goes once the reader is back at the bottom or sends a message. Opening Find
- * expands it, closing Find puts it back. Desktop only.
+ * index and what was shown since; paging.total, the messages in all. Its
+ * button is always there with two prompts (update41), at the top of the
+ * scroll bar or in railSlot, the end of the row of conversation tabs
+ * (update43). In a conversation of more than OPEN_MESSAGES messages the rail
+ * opens by itself once the reader has scrolled OPEN_SCREENS screens up from
+ * the end, unless it was collapsed on this way back; it goes at the end or
+ * when a message is sent. Opening Find expands it, closing Find puts it back.
+ * Desktop only.
  */
 export function ChatHistory({ agent, chatId, listRef, version, children, onCopy, paging = null, toolClass = '', railSlot = null }) {
   const atBottom = useRef(true);
@@ -123,6 +129,10 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const railControl = useRef(null);
   const wasAway = useRef(false); // the reader has left the end since the rail opened or was last there
   const leaveTimer = useRef(0);
+  const collapsedHere = useRef(false); // by the reader, on this way back through the history: it doesn't open by itself
+  const inBar = useStore(chatButtonInBar);
+  const lastTop = useRef(0);
+  const barHeld = useRef(false); // the pointer holds the list's own scroll bar
   const [reading, setReading] = useState(null); // { seq, frac }: the message at the top of the view
 
   const clearTimers = () => { timers.current.forEach(clearTimeout); timers.current = []; };
@@ -162,6 +172,12 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const anchor = useRef(null);
   const intent = useRef(0);
   const markIntent = () => { intent.current = Date.now(); };
+  // A scroll bar held for a while still scrolls by hand; no event tells of its release but the next move.
+  useEffect(() => {
+    const free = (e) => { if (barHeld.current && !e.buttons) { barHeld.current = false; markIntent(); } };
+    for (const n of ['pointermove', 'pointerup', 'mouseup']) window.addEventListener(n, free, true);
+    return () => { for (const n of ['pointermove', 'pointerup', 'mouseup']) window.removeEventListener(n, free, true); };
+  }, []);
   const readAnchor = (el) => {
     const top = el.getBoundingClientRect().top;
     const first = [...el.querySelectorAll(':scope > .msg[data-seq]')].find((m) => m.getBoundingClientRect().bottom > top + 1);
@@ -183,6 +199,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     setRailExpanded(on);
   };
   const railFind = useRailWithFind('chat', !!(find && paging), railExpanded && !railLeaving, setRail);
+  const railToggle = (on) => { collapsedHere.current = !on && !atBottom.current; railFind.toggle(on); };
   // With a short fade.
   const hideRail = () => {
     if (!railExpanded || railLeaving) return;
@@ -205,7 +222,9 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const onScroll = () => {
     const el = listRef.current;
     if (!el) return;
-    const user = Date.now() - intent.current < 1500;
+    const user = barHeld.current || Date.now() - intent.current < 1500;
+    const up = el.scrollTop < lastTop.current;
+    lastTop.current = el.scrollTop;
     if (paging && paging.jumping) { atBottom.current = false; readPlace(el); setDown(true); return; }
     if (!programmatic.current && user) edges(el);
     // At the end, content that grows (a message settling at its height, the browser keeping its place)
@@ -216,6 +235,9 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     atBottom.current = bottom;
     if (bottom) place.current = []; else readPlace(el);
     if (railExpanded) readPosition(el);
+    // Reading back: only the reader's own way up opens the rail, not what loads or arrives meanwhile.
+    else if (user && up && !programmatic.current && !bottom && railReady && !find && !collapsedHere.current && paging.total > OPEN_MESSAGES
+      && (paging.bottomCollapsed || gap >= OPEN_SCREENS * el.clientHeight)) setRail(true);
     setDown(!bottom);
     // Scrolling away by hand forgets the remembered position.
     if (!bottom && !programmatic.current) setSaved(null);
@@ -270,11 +292,12 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const backAtEnd = () => {
     if (wasAway.current && !find) hideRail();
     wasAway.current = false;
+    collapsedHere.current = false;
   };
   useEffect(() => { if (away) wasAway.current = true; else if (!railDrag.current) backAtEnd(); }, [away]);
   const sent = paging ? paging.sentCount || 0 : 0;
   const sentBefore = useRef(sent);
-  useEffect(() => { if (sent !== sentBefore.current) { sentBefore.current = sent; railFind.forget(); hideRail(); } }, [sent]);
+  useEffect(() => { if (sent !== sentBefore.current) { sentBefore.current = sent; collapsedHere.current = false; railFind.forget(); hideRail(); } }, [sent]);
   useEffect(() => { if (railExpanded && listRef.current) readPosition(listRef.current); }, [railExpanded, paging && paging.jumpVersion, paging && paging.olderVersion]);
   /** The element of turn i's prompt, when loaded. */
   const promptEl = (i) => {
@@ -323,6 +346,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     railFind.forget();
     setRail(!!find && findExpands('chat'));
     wasAway.current = false;
+    collapsedHere.current = false;
     atBottom.current = true;
     setSaved(null);
     setDown(false);
@@ -388,10 +412,14 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
 
   const showUp = saved != null && !down && phase !== 'hidden';
   const key = keyLabel(keyBinding('returnSwap'));
+  const railButton = railReady && (
+    <RailButton which="chat" inBar={inBar} expanded={railExpanded && !railLeaving} control={railControl} onToggle={railToggle}
+      title={railExpanded ? t('Collapse the navigation: your messages in this conversation') : t('Expand the navigation: your messages in this conversation')} />
+  );
   return (
-    <div class={`messages-wrap agent-${agent}`} data-agent={agent}>
+    <div class={`messages-wrap agent-${agent}${railReady && inBar ? ' button-in-bar' : ''}${railReady && railExpanded ? ' rail-open' : ''}`} data-agent={agent}>
       {find && paging && <ChatFind listRef={listRef} focusAt={find} version={version} search={paging.search} goTo={paging.goTo} onClose={() => setFind(null)} />}
-      <div class={`messages${toolClass ? ` ${toolClass}` : ''}`} ref={listRef} onCopy={onCopy} onScroll={onScroll} onWheel={onWheel} onTouchMove={markIntent} onPointerDown={(e) => { if (e.target === e.currentTarget) markIntent(); /* the scroll bar */ }}
+      <div class={`messages${toolClass ? ` ${toolClass}` : ''}`} ref={listRef} onCopy={onCopy} onScroll={onScroll} onWheel={onWheel} onTouchMove={markIntent} onPointerDown={(e) => { if (e.target !== e.currentTarget) return; markIntent(); barHeld.current = e.button === 0 && e.offsetX >= e.currentTarget.clientWidth; }}
         onKeyDown={(e) => { if (/^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(e.key)) markIntent(); }}>
         {paging && paging.start > 0 && (
           <div class="history-edge top" data-history-edge="top">
@@ -414,8 +442,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
           <IconArrowDown size={16} />
         </button>
       )}
-      {railReady && createPortal(<RailButton which="chat" expanded={railExpanded && !railLeaving} control={railControl} onToggle={railFind.toggle}
-        title={railExpanded ? t('Collapse the navigation: your messages in this conversation') : t('Expand the navigation: your messages in this conversation')} />, railSlot)}
+      {railButton && (inBar ? <BarColumn onScrolled={markIntent}>{railButton}</BarColumn> : createPortal(railButton, railSlot))}
       {railReady && railExpanded && (
         <ChatRail reader={paging.reading} turns={rail} leaving={railLeaving} listRef={listRef} reading={reading} isLoaded={(i) => !!promptEl(i)} onGo={railGo} onDrag={railDragging} control={railControl} />
       )}

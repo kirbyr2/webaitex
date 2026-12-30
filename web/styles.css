@@ -2953,6 +2953,20 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .rail-btn:hover { color: var(--text); background: var(--bg-sunken); }
 .rail-btn.on { color: var(--accent); background: var(--accent-soft); }
 .rail-slot { flex: none; display: inline-flex; }
+/* At the top of a scroll bar (update43, BarColumn.jsx): the button as wide as the bar, below it the bar's track, over
+   the content's own bar. The chat's bar ends before the edge that resizes the sidebar (3 px on each side of the line). */
+.bar-col { position: absolute; width: var(--scroll-bar); pointer-events: none; }
+.bar-col > * { pointer-events: auto; }
+.bar-col > .rail-btn { display: flex; width: 100%; height: 24px; border-radius: 0; background: var(--bg-soft); }
+.bar-col > .rail-btn:hover { background: var(--bg-sunken); }
+.bar-col > .rail-btn.on { background: linear-gradient(var(--accent-soft), var(--accent-soft)) var(--bg); }
+.bar-track { position: absolute; left: 0; right: 0; bottom: 0; overflow: hidden scroll; outline: none; background: var(--bg-soft); }
+.bar-track > div { width: 1px; }
+.bars-beside .workbench:not(.swapped, .doc-hidden, .sidebar-auto) .messages-wrap { margin-right: 3px; }
+.tex-pane:has(> .bar-col) .tex-head { padding-right: calc(var(--scroll-bar) + 8px); }
+.messages-wrap.button-in-bar > .chat-find { right: calc(var(--scroll-bar) + 8px); }
+.workbench:not(:has(> .main > .doc-area)) .messages-wrap.rail-open > :is(.chat-find, .chat-arrow) { right: calc(max(var(--scroll-bar), 12px) + 34px); } /* (the rail stands inside the chat) */
+.doc-area.fullscreen.button-in-bar > .tabrow, .doc-area.fullscreen.button-in-bar .doc-pane .toolbar:not(.m-toolbar) { right: var(--scroll-bar); }
 .rail-slot:empty { display: none; }
 .workbench.swapped:not(.doc-hidden) .conv-head > .rail-slot { order: -1; }
 .nav-rail-wrap { position: fixed; z-index: 60; display: flex; flex-direction: column; align-items: stretch; border-radius: 11px; background: color-mix(in srgb, var(--bg-soft) 88%, transparent); box-shadow: 0 1px 6px var(--c-chat-arrow-shadow); animation: nav-rail-in .16s ease; transition: opacity .16s ease; }

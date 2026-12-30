@@ -1,7 +1,8 @@
 // A navigation rail (update31; the document's too since update41): a narrow
 // strip of marks, one per entry, all the same length. Its button stands
-// elsewhere (RailButton: the row of conversation tabs, the document's
-// toolbar) and expands and collapses it. Hovering previews the entry under
+// elsewhere (RailButton: at the top of the scroll bar, or in the row of
+// conversation tabs and the document's toolbar) and expands and collapses it.
+// Hovering previews the entry under
 // the pointer (↑ ↓ step, Enter jumps). Pressing lists the entries beside the
 // rail; releasing without moving jumps to the pressed one, dragging scrubs
 // (an entry not loaded yet is gone to once the pointer rests on it, or on
@@ -12,6 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { railLayout, turnAt, railMarks, isDense, labelledTurns, ranked, REST_MS, LINE_PX, MIN_GAP } from '../chatrail.js';
 import { RAIL_W, keepRoom, quietOthers, registerRail, roomBeside } from '../rails.js';
+import { useStore } from '../store.js';
 import { closePeek, leaver, openPeek } from '../peek.js';
 import { IconOutline } from './icons.jsx';
 
@@ -36,9 +38,12 @@ const keepFocus = (e) => e.preventDefault();
 /**
  * The button. control: the ref a Rail fills with what a press that goes on
  * from the button to the rail does. The collapsed rail opens as the press
- * begins; the click that ends that press doesn't toggle again.
+ * begins; the click that ends that press doesn't toggle again. inBar: at the
+ * top of a scroll bar (BarColumn.jsx), as wide as that. Its tooltip stands
+ * above it: below and beside it are the rail and what is being read.
  */
-export function RailButton({ which, expanded, onToggle, control, title, class: cls = '' }) {
+export function RailButton({ which, expanded, onToggle, control, title, inBar = false }) {
+  const bar = useStore((s) => s.scrollBar);
   const opening = useRef(false); // a press that opened the rail: 'held', then 'released' until its click
   const over = (e, cancelled) => {
     if (opening.current !== 'held') return;
@@ -46,7 +51,7 @@ export function RailButton({ which, expanded, onToggle, control, title, class: c
     control.current?.end(e, cancelled);
   };
   return (
-    <button type="button" class={`rail-btn${expanded ? ' on' : ''} ${cls}`} data-action={`${which}-rail-toggle`} aria-expanded={expanded ? 'true' : 'false'} title={title} aria-label={title}
+    <button type="button" class={`rail-btn${expanded ? ' on' : ''}`} data-action={`${which}-rail-toggle`} aria-expanded={expanded ? 'true' : 'false'} title={title} aria-label={title} data-tip-above
       onMouseDown={keepFocus}
       onPointerDown={(e) => {
         opening.current = false;
@@ -62,7 +67,7 @@ export function RailButton({ which, expanded, onToggle, control, title, class: c
         opening.current = false;
         if (!opened) onToggle(!expanded);
       }}>
-      <IconOutline size={15} />
+      <IconOutline size={inBar ? Math.max(8, Math.min(12, bar - 3)) : 15} />
     </button>
   );
 }

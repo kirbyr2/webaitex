@@ -25,6 +25,7 @@ import { sourcePlace, toSourcePlace } from '../sourceplace.js';
 import { SourceReturn } from './SourceReturn.jsx';
 import { BackToTop } from './BackToTop.jsx';
 import { useDocRail } from './DocRail.jsx';
+import { docButtonInBar } from '../rails.js';
 import { backToTopOffered, explicitNavigation } from '../readpos.js';
 import { returnToChat } from '../filerefs.js';
 import { PdfViewer } from '../pdf/PdfViewer.jsx';
@@ -205,7 +206,7 @@ function useDamagedPdf(tab, url, status) {
   return { viewUrl, onLoadResult, renderError };
 }
 
-function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, status, emptyMessage, findHighlights, onUserScroll }) {
+function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, status, emptyMessage, findHighlights, onUserScroll, bar = null }) {
   const draft = useStore((s) => getDraft(s));
   const activeNoteId = useStore((s) => s.activeNoteId);
   const popupNoteId = useStore((s) => s.popupNoteId);
@@ -325,6 +326,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
         margins={margins}
         marginsReady={marginsReady}
         onMargins={pdfPath ? (m) => savePdfMargins(pdfPath, m) : null}
+        bar={bar}
       />
       </div>
     </div>
@@ -387,7 +389,7 @@ export async function forwardSync(tab, file, line, column = 0) {
   } catch (e) { errorToast(e); return null; }
 }
 
-function TexPane({ tab, sources, searchMarks, onUserScroll }) {
+function TexPane({ tab, sources, searchMarks, onUserScroll, bar = null }) {
   const file = tab.texFile || tab.root;
   const notes = useStore((s) => getDraft(s).notes);
   const popupId = useStore((s) => s.popupNoteId);
@@ -418,6 +420,7 @@ function TexPane({ tab, sources, searchMarks, onUserScroll }) {
           onLocate={(n, opts) => locateNote(n, opts)} />
       </div>}
       {tab.view === 'tex' && <SourceReturn tab={tab} />}
+      {bar}
     </div>
   );
 }
@@ -501,12 +504,12 @@ function PaperTab({ tab }) {
     if (target) updateTab(tab.id, { scrollRequest: { ...target, at: Date.now() } });
   };
 
-  const pdf = <PdfPane tab={tab} url={url} version={version} pdfPath={status && status.pdfRel} round={round} status={status} emptyMessage={emptyMessage} findHighlights={findHl} onUserScroll={() => { rail.moved(); follow('rendered'); }} />;
-  const tex = <TexPane tab={tab} sources={sources} searchMarks={texMarks && texMarks.file === file ? texMarks : null} onUserScroll={() => { rail.moved(); follow('source'); }} />;
   const view = tab.view || 'pdf';
-  const prepared = usePreparedSource(tab, view, url);
   const paneRef = useRef(null);
   const rail = useDocRail(tab, { kind: 'paper', find: !!find, url, paneRef });
+  const pdf = <PdfPane tab={tab} bar={rail.bar('rendered')} url={url} version={version} pdfPath={status && status.pdfRel} round={round} status={status} emptyMessage={emptyMessage} findHighlights={findHl} onUserScroll={() => { rail.moved(); follow('rendered'); }} />;
+  const tex = <TexPane tab={tab} bar={rail.bar('source')} sources={sources} searchMarks={texMarks && texMarks.file === file ? texMarks : null} onUserScroll={() => { rail.moved(); follow('source'); }} />;
+  const prepared = usePreparedSource(tab, view, url);
 
   return (
     <div class="paper-tab" data-tab-pane={tab.id} ref={paneRef}>
@@ -695,10 +698,13 @@ function ChatReturnButton() {
  * screen; see TabBar). In document full screen the tab bar and the toolbars give their
  * height to the documents; hovering within 32 px of the top reveals them (and
  * the controls) as an overlay until the pointer leaves them and menus close.
+ * A navigation rail and its button at the top of a scroll bar don't: they are
+ * used there, and the overlay ends beside the scroll bar (update43).
  */
 function DocShell({ children }) {
   const fullscreen = useStore((s) => !!s.docFullscreen);
   const revealed = useStore((s) => !!s.docBarsRevealed);
+  const inBar = useStore(docButtonInBar);
   const ref = useRef();
   useEffect(() => {
     if (!fullscreen) return undefined;
@@ -710,11 +716,15 @@ function DocShell({ children }) {
     const keep = (e) => {
       const r = el.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right) return false;
+      if (e.target && e.target.closest && e.target.closest('.bar-col, .nav-rail-wrap')) return false;
+      if (!getState().docBarsRevealed && nearInnerButton(e)) return false;
       if (e.clientY >= r.top && e.clientY < r.top + 32) return true; // the reveal band (passes events through)
       const tgt = e.target && e.target.closest ? e.target : null;
       if (tgt && el.contains(tgt) && tgt.closest('.tabbar, .toolbar, .workspace-lights, .menu')) return true;
       return false;
     };
+    // The button of the left one of two documents lies under the overlay: on the way to it nothing comes.
+    const nearInnerButton = (e) => [...el.querySelectorAll('.doc-pane:not(:last-of-type) .bar-col > .rail-btn')].some((b) => { const r = b.getBoundingClientRect(); return e.clientX > r.left - 60 && e.clientX < r.right + 30 && e.clientY < r.bottom + 8; });
     const menuOpen = () => !!el.querySelector('.menu-wrap .menu, .tabbar .menu') || !!document.querySelector('.menu.ctx, .context-menu');
     const onMove = (e) => {
       if (keep(e)) { clearTimeout(hideT); hideT = null; if (!getState().docBarsRevealed) setState({ docBarsRevealed: true }); return; }
@@ -724,7 +734,7 @@ function DocShell({ children }) {
     return () => { clearTimeout(hideT); window.removeEventListener('pointermove', onMove, true); };
   }, [fullscreen]);
   return (
-    <div class={`doc-area ${fullscreen ? 'fullscreen' : ''} ${fullscreen && revealed ? 'revealed' : ''}`} ref={ref}>
+    <div class={`doc-area ${fullscreen ? 'fullscreen' : ''} ${fullscreen && revealed ? 'revealed' : ''} ${inBar ? 'button-in-bar' : ''}`} ref={ref}>
       {children}
     </div>
   );

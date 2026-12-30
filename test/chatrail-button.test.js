@@ -1,5 +1,5 @@
-// The chat's navigation rail within reach (update41 §2): its button at the end
-// of the row of conversation tabs, Find that expands it, its entries' names.
+// The chat's navigation rail within reach (update41 §2, update43 §1): its
+// button at the top of the scroll bar, Find that expands it, its entries' names.
 import './fixtures/pageaddress.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,9 +63,9 @@ test('the button is always there from two prompts on; at the end it expands the 
   assert.equal(await page.eval(`document.querySelectorAll('[data-action=chat-rail-toggle]').length`), 1, 'two prompts');
   await select(page, 'long');
   assert.equal(await rail(page), false);
-  // At the end of the row of tabs, inside the sidebar, beside the rail's place.
-  const g = await page.eval(`(() => { const b = document.querySelector('${BTN}').getBoundingClientRect(); const s = document.querySelector('.sidebar').getBoundingClientRect(); const h = document.querySelector('${PANEL} .conv-head').getBoundingClientRect(); return { right: s.right - b.right, inRow: b.top >= h.top && b.bottom <= h.bottom, after: b.left - document.querySelector('${PANEL} .conv-new').getBoundingClientRect().right }; })()`);
-  assert.ok(g.right >= 0 && g.right < 14 && g.inRow && g.after >= 0, JSON.stringify(g));
+  // At the top of the scroll bar, inside the sidebar, beside the rail's place.
+  const g = await page.eval(`(() => { const b = document.querySelector('${BTN}').getBoundingClientRect(); const s = document.querySelector('.sidebar').getBoundingClientRect(); const l = document.querySelector('${LIST}').getBoundingClientRect(); return { right: s.right - b.right, top: b.top - l.top, bar: b.right - l.right }; })()`);
+  assert.ok(g.right >= 0 && g.right < 14 && Math.abs(g.top) < 1 && Math.abs(g.bar) < 1, JSON.stringify(g));
   await page.click(BTN);
   await page.waitFor(`!!document.querySelector('[data-chat-rail] .nav-rail-mark')`);
   await shot(page, 'rail-chat-end');
