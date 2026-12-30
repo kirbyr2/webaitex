@@ -200,3 +200,35 @@ test('phone: a new conversation whose reply ends while the phone is locked shows
   await sleep(900);
   assert.deepEqual((await shown(page)).map(([, x]) => x), ['Start something', 'Written meanwhile']);
 });
+
+test('at the end the chat stays there also when a message grows between the page\'s own scroll and its event, and right after the arrow down', { skip, timeout: 60000 }, async () => {
+  await conversation();
+  const page = await openChat({});
+  await page.waitFor(`document.querySelectorAll('${LIST} > .msg').length >= 20`);
+  await sleep(500);
+  // The last message grows, the page follows, and it grows again before that scroll's event.
+  const grow = () => page.eval(`new Promise((done) => {
+    const m = [...document.querySelectorAll('${LIST} > .msg')].at(-1);
+    const h = m.getBoundingClientRect().height;
+    const ro = new ResizeObserver(() => {
+      if (m.getBoundingClientRect().height < h + 20) return;
+      ro.disconnect();
+      const c = new MessageChannel();
+      c.port1.onmessage = () => { m.style.minHeight = (h + 120) + 'px'; };
+      c.port2.postMessage(0);
+    });
+    ro.observe(m);
+    m.style.minHeight = (h + 40) + 'px';
+    setTimeout(done, 500);
+  })`);
+  for (let i = 0; i < 3; i += 1) { await grow(); assert.ok((await atEnd(page)).gap < 3, `${(await atEnd(page)).gap} px from the end`); }
+  // The wheel just turned, then the arrow: what the reader scrolled before counts no more.
+  const c = await page.center(LIST);
+  await page.wheel(c.x, c.y, 0, -500);
+  await page.waitFor(`!!document.querySelector('[data-chat-arrow=down]')`);
+  await sleep(350);
+  await page.click('[data-chat-arrow=down]');
+  await grow();
+  assert.ok((await atEnd(page)).gap < 3, `${(await atEnd(page)).gap} px from the end after the arrow`);
+  assert.deepEqual(page.errors, []);
+});

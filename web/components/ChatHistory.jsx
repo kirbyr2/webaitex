@@ -230,7 +230,8 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
     // At the end, content that grows (a message settling at its height, the browser keeping its place)
     // does not leave it: only the reader's own scrolling, or a jump elsewhere, does.
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (atBottom.current && !user && !programmatic.current && gap < 300 && !(paging && paging.bottomCollapsed)) { scrollTo(el.scrollHeight); return; }
+    // (Also when it grew between the page's own scroll to the end and this event of it.)
+    if (atBottom.current && !user && (programmatic.current ? gap >= BOTTOM_PX : gap < 300) && !(paging && paging.bottomCollapsed)) { scrollTo(el.scrollHeight); return; }
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_PX && !(paging && paging.bottomCollapsed);
     atBottom.current = bottom;
     if (bottom) place.current = []; else readPlace(el);
@@ -362,6 +363,7 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const jumpDown = async () => {
     const el = listRef.current;
     if (!el) return;
+    intent.current = 0; // a wheel turned just before is over: the end is followed from here on
     // After a jump: straight to the latest batch, skipping the pages between.
     if (paging && paging.bottomCollapsed) {
       setSaved(null);
