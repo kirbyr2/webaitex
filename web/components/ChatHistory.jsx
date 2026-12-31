@@ -126,6 +126,14 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   const railControl = useRef(null);
   const inBar = useStore(chatButtonInBar);
   const floatDay = useRef(null);
+  const touch = useRef(false); // the last press on the list was a finger's
+  // A finger points at nothing afterwards: the bubble tapped last shows its time and buttons, until a tap elsewhere.
+  const tapped = (msg) => { for (const m of listRef.current?.querySelectorAll('[data-tapped]') || []) if (m !== msg) delete m.dataset.tapped; if (msg) msg.dataset.tapped = ''; };
+  useEffect(() => {
+    const away = (e) => { if (!listRef.current?.contains(e.target)) tapped(null); };
+    window.addEventListener('pointerdown', away, true);
+    return () => window.removeEventListener('pointerdown', away, true);
+  }, []);
   const barHeld = useRef(false); // the pointer holds the list's own scroll bar
   const [reading, setReading] = useState(null); // { seq, frac }: the message at the top of the view
 
@@ -377,7 +385,8 @@ export function ChatHistory({ agent, chatId, listRef, version, children, onCopy,
   return (
     <div class={`messages-wrap agent-${agent}${railReady && inBar ? ' button-in-bar' : ''}${railReady && railExpanded ? ' rail-open' : ''}`} data-agent={agent}>
       {find && paging && <ChatFind listRef={listRef} focusAt={find} version={version} search={paging.search} goTo={paging.goTo} onClose={() => setFind(null)} />}
-      <div class={`messages${toolClass ? ` ${toolClass}` : ''}`} ref={listRef} onCopy={onCopy} onScroll={onScroll} onWheel={onWheel} onTouchMove={markIntent} onPointerDown={(e) => { if (e.target !== e.currentTarget) return; markIntent(); barHeld.current = e.button === 0 && e.offsetX >= e.currentTarget.clientWidth; }}
+      <div class={`messages${toolClass ? ` ${toolClass}` : ''}`} ref={listRef} onCopy={onCopy} onScroll={onScroll} onWheel={onWheel} onTouchMove={markIntent} onPointerDown={(e) => { touch.current = e.pointerType === 'touch'; if (e.target !== e.currentTarget) return; markIntent(); barHeld.current = e.button === 0 && e.offsetX >= e.currentTarget.clientWidth; }}
+        onClick={(e) => { if (touch.current) tapped(e.target.closest('.msg')); }}
         onKeyDown={(e) => { if (/^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End| )$/.test(e.key)) markIntent(); }}>
         {paging && paging.start > 0 && (
           <div class="history-edge top" data-history-edge="top">

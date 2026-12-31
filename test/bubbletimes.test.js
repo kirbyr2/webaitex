@@ -237,6 +237,87 @@ test('the time stands at the left of the bubble\'s last row, the buttons at its 
   }
 });
 
+/** Of the bubbles in view: [seq, its time shows, its buttons show]; `box` too: where each and its text stands. */
+const shown = (page, boxes = false) => page.eval(`(() => { const box = ${RECT}; const l = document.querySelector('${L}'); const v = l.getBoundingClientRect(); const on = (e) => !!e && getComputedStyle(e).opacity === '1';
+  return [...l.querySelectorAll(':scope > .msg')].filter((m) => { const r = m.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }).map((m) => ${boxes} ? [+m.dataset.seq, box(m), box(m.querySelector('.md')), box(m.querySelector('.msg-time'))] : [m.dataset.seq === undefined ? null : +m.dataset.seq, on(m.querySelector('.msg-time')), on(m.querySelector('.msg-actions, .reply-tools'))]); })()`);
+const RAIL = '[data-action=chat-rail-toggle]';
+
+test('the time comes and goes with the bubble\'s buttons, for the pointer and the keyboard; with the navigation rail open every bubble has it, also at the end and after a message; nothing moves', { skip, timeout: 90000 }, async () => {
+  days('days5');
+  const page = await openDays('days5');
+  const away = async () => { await page.mouseTo(1000, 600); await sleep(250); };
+  await away();
+  const still = await shown(page, true);
+  const none = async (what) => assert.ok((await shown(page)).every(([, time, buttons]) => !time && !buttons), `${what}: ${JSON.stringify(await shown(page))}`);
+  await none('nothing pointed at');
+  // Over a message and over a reply.
+  const list = await shown(page);
+  assert.ok(list.length >= 3);
+  for (const user of [true, false]) {
+    const seq = (await page.eval(`(() => { const v = document.querySelector('${L}').getBoundingClientRect(); return [...document.querySelectorAll('${L} > .msg.${user ? 'user' : 'assistant'}')].filter((m) => { const r = m.getBoundingClientRect(); return r.top >= v.top && r.bottom <= v.bottom; }).map((m) => +m.dataset.seq); })()`)).at(-1);
+    const r = await rect(page, `${L} > .msg[data-seq="${seq}"]`);
+    await page.mouseTo(r.l + r.w / 2, r.t + 12);
+    await sleep(250);
+    assert.deepEqual((await shown(page)).filter(([, time, buttons]) => time || buttons), [[seq, true, true]]);
+    assert.deepEqual(await shown(page, true), still, 'nothing moves');
+    await away();
+    await none('left again');
+    // By the keyboard.
+    await page.eval(`document.querySelector('${L} > .msg[data-seq="${seq}"] :is(.msg-actions, .reply-tools) button').focus()`);
+    await sleep(250);
+    assert.deepEqual((await shown(page)).filter(([, time, buttons]) => time || buttons), [[seq, true, true]], 'focus on a button');
+    await page.eval('document.activeElement.blur()');
+    await sleep(250);
+    await none('the focus left');
+  }
+  // The rail open: all times, the buttons as before.
+  await page.click(RAIL);
+  await page.waitFor(`!!document.querySelector('[data-chat-rail]')`);
+  await away();
+  assert.ok((await shown(page)).every(([, time, buttons]) => time && !buttons), JSON.stringify(await shown(page)));
+  assert.deepEqual(await shown(page, true), still);
+  await shot(page, 'times-rail');
+  wb.script({ blocks: [{ type: 'text', text: 'Done.' }] });
+  await send(page, 'claude', 'One more');
+  await page.waitFor(`/Done\\./.test([...document.querySelectorAll('${L} > .msg.assistant')].at(-1).textContent)`, 15000);
+  await settled(page, 'claude');
+  await away();
+  const last = await shown(page);
+  assert.ok(last.every(([, time]) => time), 'after a message, at the end');
+  assert.match(await page.eval(`[...document.querySelectorAll('${L} > .msg.assistant .msg-time')].at(-1).textContent`), / · /, 'the duration of the reply just finished');
+  const before = await shown(page, true);
+  await page.click(RAIL);
+  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
+  await away();
+  await none('collapsed');
+  assert.deepEqual(await shown(page, true), before);
+  assert.deepEqual(page.errors, []);
+});
+
+for (const [name, opts] of [['a phone', { phone: true }], ['a tablet', { touch: true, width: 1180, height: 820 }]]) test(`${name}: a tap on a bubble shows its time and its buttons, on another one those of that one; also in a conversation too short for a rail`, { skip, timeout: 90000 }, async () => {
+  days('days6');
+  const page = await openDays('days6', opts);
+  const tapEach = async () => {
+    for (const kind of ['user', 'assistant']) {
+      const [seq, x, y] = await page.eval(`(() => { const v = document.querySelector('${L}').getBoundingClientRect(); const m = [...document.querySelectorAll('${L} > .msg.${kind}')].filter((e) => { const r = e.getBoundingClientRect(); return r.top >= v.top && r.top + 30 <= v.bottom; }).at(-1); const r = m.getBoundingClientRect(); return [m.dataset.seq === undefined ? null : +m.dataset.seq, r.left + r.width / 2, r.top + 14]; })()`);
+      await page.tap(x, y);
+      await sleep(300);
+      assert.deepEqual((await shown(page)).filter(([, time, buttons]) => time || buttons), [[seq, true, true]], kind);
+    }
+  };
+  assert.ok((await shown(page)).every(([, time]) => !time));
+  await tapEach();
+  // One question and its reply: no rail, the same.
+  await page.eval(`document.querySelector('${P('claude')} .conv-new').click()`);
+  await sleep(300);
+  wb.script({ blocks: [{ type: 'text', text: 'Done.' }] });
+  await send(page, 'claude', 'Short');
+  await page.waitFor(`document.querySelectorAll('${L} > .msg.assistant .msg-time').length === 1`, 15000);
+  await settled(page, 'claude');
+  await tapEach();
+  assert.deepEqual(page.errors, []);
+});
+
 test('the full date and time on hover and in Message details; copied, found and quoted text has no times and dates', { skip, timeout: 90000 }, async () => {
   days('days3');
   const page = await openDays('days3');
