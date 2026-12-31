@@ -13,6 +13,14 @@ import { startWorkbench, paperSkip as skip, sleep, q } from './fixtures/workbenc
 import { PEEK_TEX, PAGES } from './fixtures/peekpaper.mjs';
 
 const LONG_REPLY = Array.from({ length: 60 }, (_, i) => `Sentence ${i + 1} of the long reply says something. ${'It goes on for a while. '.repeat(5)}`).join('\n\n');
+// Things wider than any preview (update44): code, a formula and a table, here and there; in HTML a table in a scroll box, too.
+const FILL = Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1} of the text around it, which goes on for some lines. ${'A few more words. '.repeat(14)}`);
+const LONG_CODE = `start = ${Array.from({ length: 60 }, (_, i) => `value_${i}`).join(' + ')} + the_end`;
+const LONG_SUM = Array.from({ length: 60 }, (_, i) => `x_{${i}}`).join(' + ');
+const CELLS = Array.from({ length: 30 }, (_, i) => `column${i}`);
+const WIDE_MD = `# Wide\n\nGo to [the wide part](#wide-part).\n\n${FILL.join('\n\n')}\n\n## Wide part\n\n\`\`\`\n${LONG_CODE}\n\`\`\`\n\n$$\n${LONG_SUM}\n$$\n\n| ${CELLS.join(' | ')} |\n|${'---|'.repeat(30)}\n| ${CELLS.join(' | ')} |\n\n${FILL.join('\n\n')}\n`;
+const TABLE = `<table><tr>${CELLS.map((c) => `<td>${c}</td>`).join('')}</tr></table>`;
+const WIDE_HTML = `<!doctype html><html><head><style>pre, .formula, .box { overflow-x: auto; } .formula { white-space: nowrap; }</style></head><body><h1>Wide</h1><p>Go to <a href="#wide">the wide part</a>.</p>${FILL.map((x) => `<p>${x}</p>`).join('')}<h2 id="wide">Wide part</h2><pre><code>${LONG_CODE}</code></pre><div class="formula">${LONG_SUM}</div><div class="box">${TABLE}</div><div class="bare">${TABLE}</div>${FILL.map((x) => `<p>${x}</p>`).join('')}</body></html>`;
 let wb = null;
 before(async () => {
   if (skip) return;
@@ -21,6 +29,8 @@ before(async () => {
     'tool.py': Array.from({ length: 900 }, (_, i) => (i === 455 ? `value_${i + 1} = 'a line that is much longer than those around it, so that the preview is wide enough for it'` : `value_${i + 1} = ${i + 1}`)).join('\n'),
     'notes.md': `# Notes\n\nGo to [part 30](#part-30), [the last](#part-60) and [the first](#part-1).\n\n${Array.from({ length: 60 }, (_, i) => `## Part ${i + 1}\n\n${`Words of part ${i + 1} that fill a line. `.repeat(12)}\n`).join('\n')}`,
     'page.html': `<!doctype html><html><body><h1>Page</h1><p>Go to <a href="#p30">thirty</a> or <a href="#p60">the last</a>.</p>${Array.from({ length: 60 }, (_, i) => `<h2 id="p${i + 1}">Part ${i + 1}</h2><p>${`Words of part ${i + 1} that fill a line. `.repeat(12)}</p>`).join('')}</body></html>`,
+    'wide.md': WIDE_MD,
+    'wide.html': WIDE_HTML,
   } });
   await wb.build('paper/main.tex');
   await wb.put('/api/settings', { autoBuild: false }); // (the source test writes in the paper)
@@ -521,4 +531,202 @@ test('a PDF opened through a share link', { skip, timeout: 90000 }, async () => 
     await close(page);
     assert.deepEqual(page.errors, []);
   } finally { await site.close(); }
+});
+
+// ---- long code and formulas (update44)
+
+/** Blocks of the open preview, where they are and how far each is scrolled; view: the preview itself. */
+const blocks = (page, sel, F = 'document', frame = null) => page.eval(`(() => {
+  const d = ${F}; const v = d.querySelector('[data-peek] .peek-view'); if (!v) return null;
+  const f = ${frame ? `document.querySelector('${frame}').getBoundingClientRect()` : '{ left: 0, top: 0 }'};
+  const s = ${JSON.stringify(sel)}; const out = { view: { x: v.scrollLeft, y: v.scrollTop } }; const vb = v.getBoundingClientRect();
+  for (const k of Object.keys(s)) {
+    const e = v.querySelector(s[k]); if (!e) { out[k] = null; continue; }
+    const r = e.getBoundingClientRect();
+    out[k] = { at: { x: f.left + Math.max(r.left, vb.left) + 60, y: f.top + r.top + Math.min(r.height / 2, 14) }, bottom: f.top + r.bottom, left: f.left + r.left, x: e.scrollLeft, rest: e.scrollWidth - e.clientWidth - e.scrollLeft, w: e.clientWidth, sw: e.scrollWidth, bar: e.offsetHeight - e.clientHeight - e.clientTop * 2, seen: r.top >= vb.top && r.bottom <= vb.bottom };
+  }
+  return out;
+})()`);
+/** Sideways over each block: only that one moves, by a trackpad and by Shift and the wheel, to its end and no further. */
+async function sideways(page, sel, own, { F, frame, behind: still }) {
+  const get = () => blocks(page, sel, F, frame);
+  const was = await page.eval(still);
+  for (const k of own) {
+    let b = await get();
+    for (let i = 0; i < 20 && !b[k].seen; i += 1) { const v = await blocks(page, { v: ':scope > *' }, F, frame); await page.wheel(v.v.at.x + 100, await page.eval(`(() => { const r = ${F}.querySelector('[data-peek] .peek-view').getBoundingClientRect(); return ${frame ? `document.querySelector('${frame}').getBoundingClientRect().top` : 0} + r.top + r.height / 2; })()`), 0, 60); await sleep(250); b = await get(); }
+    assert.ok(b[k].seen, `${k} in sight: ${JSON.stringify(b)}`);
+    assert.ok(b[k].rest > 300, `${k} is wide`);
+    const at = b[k].at; const view = b.view;
+    // The trackpad: small steps.
+    for (let i = 0; i < 10; i += 1) { await page.wheel(at.x, at.y, 12, i % 3 ? 0 : 2); await sleep(12); }
+    await sleep(250);
+    b = await get();
+    assert.ok(Math.abs(b[k].x - 120) <= 4, `${k}: ${b[k].x}`);
+    assert.deepEqual(b.view, view, `${k}: the preview stays`);
+    for (const o of own) if (o !== k) assert.equal(b[o].x, 0, `${o} stays while ${k} moves`);
+    // Shift and the wheel, to the end and beyond.
+    for (let i = 0; i < 60 && (await get())[k].rest > 1; i += 1) { await page.wheel(at.x, at.y, 0, 400, 8); await sleep(60); }
+    for (let i = 0; i < 5; i += 1) { await page.wheel(at.x, at.y, 300, 0); await sleep(40); }
+    await sleep(250);
+    b = await get();
+    assert.ok(b[k].rest <= 1, `${k}: its end (${b[k].rest})`);
+    assert.deepEqual(b.view, view, `${k}: at its end the preview stays`);
+    if (process.env.SHOTS) await shot(page, `side-${frame ? 'html' : 'md'}-${k}`);
+    // Back again, so that only one is moved at a time.
+    for (let i = 0; i < 60 && (await get())[k].x > 0; i += 1) { await page.wheel(at.x, at.y, -900, 0); await sleep(60); }
+    // Up and down over it: the whole preview.
+    await sleep(250);
+    await page.wheel(at.x, at.y, 0, 50);
+    await sleep(300);
+    b = await get();
+    assert.ok(b.view.y > view.y + 30, `${k}: the wheel scrolls the preview`);
+    await page.wheel(at.x, at.y, 0, -50);
+    await sleep(300);
+  }
+  assert.equal(await page.eval(still), was, 'the page behind');
+}
+/** Drag a block's scroll bar with the mouse. */
+async function dragBar(page, sel, k, { F, frame } = {}) {
+  const b = (await blocks(page, sel, F, frame))[k];
+  assert.ok(b.bar > 4, `a scroll bar that takes room: ${b.bar}`);
+  const y = b.bottom - b.bar / 2 - 1; const x = b.left + 30;
+  await page.mouseTo(x, y);
+  await page.mouseDown(x, y);
+  for (let i = 1; i <= 10; i += 1) await page.mouseMove(x + i * 10, y);
+  await sleep(60);
+  const half = (await blocks(page, sel, F, frame))[k];
+  assert.ok(Math.abs(half.x - (100 * b.sw) / b.w) < 0.1 * half.x + 4, `the bar follows the mouse: ${half.x} of ${(100 * b.sw) / b.w}`);
+  await page.mouseMove(x + 2000, y + 300); // (far outside: it stays open, and goes to the end)
+  await sleep(500);
+  assert.ok((await blocks(page, sel, F, frame))[k].rest <= 1);
+  await page.mouseMove(x + 40, y);
+  await page.mouseUp(x + 40, y);
+  await sleep(100);
+  return (await blocks(page, sel, F, frame))[k];
+}
+
+const MD_WIDE = { code: 'pre', formula: '.math-display', table: 'table' };
+test('long code and formulas in a Markdown preview scroll sideways by themselves, from a link in the document and from the rail; a wide table moves with the whole preview; the scroll bar can be dragged', { skip, timeout: 150000 }, async () => {
+  const page = await wb.open('wide.md');
+  await page.click('.toolbar [data-view=preview]');
+  await page.waitFor(`document.querySelectorAll('.md-doc .katex').length > 0`);
+  await sleep(300);
+  const r = await readFrom(page, await page.center('.md-doc a[data-href="#wide-part"]'));
+  const o = { F: 'document', frame: null, behind: `document.querySelector('.md-scroll').scrollTop + ',' + document.querySelector('.md-scroll').scrollLeft + ',' + [...document.querySelectorAll('.md-scroll .md-doc pre')].map((e) => e.scrollLeft)` };
+  await sideways(page, MD_WIDE, ['code', 'formula'], o);
+  // The table can't scroll by itself: the preview moves.
+  let b = await blocks(page, MD_WIDE);
+  for (let i = 0; i < 10 && !b.table.seen; i += 1) { await page.wheel(r.at.x, r.at.y, 0, 60); await sleep(250); b = await blocks(page, MD_WIDE); }
+  for (let i = 0; i < 10; i += 1) { await page.wheel(b.table.at.x, b.table.at.y, 30, 0); await sleep(12); }
+  await sleep(300);
+  const after = await blocks(page, MD_WIDE);
+  assert.ok(after.view.x > 200, `the whole preview: ${after.view.x}`);
+  assert.deepEqual([after.code.x, after.formula.x], [0, 0]);
+  for (let i = 0; i < 10; i += 1) { await page.wheel(b.table.at.x, b.table.at.y, -100, 0); await sleep(30); }
+  await sleep(300);
+  await dragBar(page, MD_WIDE, 'code');
+  assert.ok(await peek(page), 'still open');
+  await close(page);
+  // Before anything was scrolled: the bar of the excerpt, and then the wheel keeps its place.
+  const a = await page.center('.md-doc a[data-href="#wide-part"]');
+  await page.mouseTo(a.x + 2, a.y + 90);
+  await page.mouseTo(a.x, a.y);
+  await opened(page);
+  await sleep(300);
+  const c = (await blocks(page, MD_WIDE)).code;
+  await travel(page, a, c.at);
+  const d = await dragBar(page, MD_WIDE, 'code');
+  assert.equal((await peek(page)).read, false);
+  await page.wheel(c.at.x, c.at.y, 0, 3);
+  await page.waitFor(`!!document.querySelector('[data-peek].peek-read')`);
+  await sleep(200);
+  assert.equal((await blocks(page, MD_WIDE)).code.x, d.x, 'grown, the code is where it was');
+  await close(page);
+  // The document's rail: the preview of its entry, scrolled open.
+  await page.click('[data-action=doc-rail-toggle]');
+  await page.waitFor(`document.querySelectorAll('[data-doc-rail] [data-rail-mark]').length === 2`);
+  await sleep(300);
+  const m = await page.eval(`(() => { const r = [...document.querySelectorAll('[data-doc-rail] [data-rail-mark]')][1].getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await page.mouseTo(m.x, m.y);
+  await page.waitFor(`!!document.querySelector('[data-rail-preview="1"]')`);
+  const pre = await page.center('[data-rail-preview="1"]');
+  await travel(page, m, pre);
+  await page.wheel(pre.x, pre.y, 0, 1);
+  await page.waitFor(`!!document.querySelector('[data-peek].peek-read .peek-view pre')`, 8000);
+  await sleep(300);
+  await sideways(page, MD_WIDE, ['code', 'formula'], o);
+  // Dragging its bar is no click on the entry.
+  await dragBar(page, MD_WIDE, 'code');
+  assert.ok(await peek(page), 'still open');
+  assert.equal(await page.eval(`document.querySelector('.md-scroll').scrollTop`), 0);
+  await close(page);
+  assert.deepEqual(page.errors, []);
+});
+
+const HTML_WIDE = { code: 'pre', formula: '.formula', box: '.box', bare: '.bare table' };
+test('in an HTML page\'s preview, code, a formula and a table in a scroll box scroll sideways by themselves, a bare table with the whole preview; the scroll bar can be dragged', { skip, timeout: 150000 }, async () => {
+  const web = await wb.open('wide.html');
+  const o = { F: `document.querySelector('.html-frame').contentDocument`, frame: '.html-frame', behind: `(() => { const s = document.querySelector('.md-scroll'); const d = document.querySelector('.html-frame').contentDocument; return [s.scrollTop, s.scrollLeft, d.documentElement.scrollLeft, d.body.querySelector('pre').scrollLeft].join(); })()` };
+  await web.waitFor(`!!${o.F} && !!${o.F}.querySelector('#wide')`);
+  await sleep(500);
+  const inWindow = (x) => `(() => { const f = document.querySelector('.html-frame').getBoundingClientRect(); const a = ${o.F}.querySelector('${x}').getBoundingClientRect(); return { x: f.left + a.left + a.width / 2, y: f.top + a.top + a.height / 2 }; })()`;
+  const a = await web.eval(inWindow('a[href="#wide"]'));
+  await web.mouseTo(a.x, a.y);
+  await web.waitFor(`!!${o.F}.querySelector('[data-peek]')`);
+  const at = await web.eval(inWindow('[data-peek]'));
+  await travel(web, a, at);
+  await web.wheel(at.x, at.y, 0, 1);
+  await web.waitFor(`!!${o.F}.querySelector('[data-peek].peek-read')`);
+  await sleep(200);
+  await sideways(web, HTML_WIDE, ['code', 'formula', 'box'], o);
+  let b = await blocks(web, HTML_WIDE, o.F, o.frame);
+  for (let i = 0; i < 10 && !b.bare.seen; i += 1) { await web.wheel(at.x, at.y, 0, 60); await sleep(250); b = await blocks(web, HTML_WIDE, o.F, o.frame); }
+  for (let i = 0; i < 10; i += 1) { await web.wheel(b.bare.at.x, b.bare.at.y, 30, 0); await sleep(12); }
+  await sleep(300);
+  b = await blocks(web, HTML_WIDE, o.F, o.frame);
+  assert.ok(b.view.x > 200, `the whole preview: ${b.view.x}`);
+  assert.deepEqual([b.code.x, b.formula.x, b.box.x], [0, 0, 0]);
+  for (let i = 0; i < 10; i += 1) { await web.wheel(at.x, b.bare.at.y, -100, 0); await sleep(30); }
+  await sleep(300);
+  if (process.env.SHOTS) await shot(web, 'side-html-end');
+  await dragBar(web, HTML_WIDE, 'code', o);
+  // A bar that takes no room (macOS): its place at the bottom edge.
+  await web.eval(`${o.F}.querySelector('[data-peek] .formula').style.scrollbarWidth = 'none'`);
+  const f = (await blocks(web, HTML_WIDE, o.F, o.frame)).formula;
+  assert.equal(f.bar, 0);
+  await web.mouseTo(f.left + 20, f.bottom - 4);
+  await web.mouseDown(f.left + 20, f.bottom - 4);
+  for (let i = 1; i <= 10; i += 1) await web.mouseMove(f.left + 20 + i * 10, f.bottom - 4);
+  await web.mouseUp(f.left + 120, f.bottom - 4);
+  assert.ok(Math.abs((await blocks(web, HTML_WIDE, o.F, o.frame)).formula.x - (100 * f.sw) / f.w) < 5);
+  await web.key('Escape', 'Escape', 27);
+  assert.deepEqual(web.errors, []);
+});
+
+test('from the chat, a long formula in a Markdown preview scrolls sideways by itself and code wraps; a PDF\'s preview moves as before', { skip, timeout: 120000 }, async () => {
+  const page = await wb.open('notes.md');
+  await wb.claude(page);
+  const at = WIDE_MD.split('\n').indexOf('## Wide part') + 1;
+  wb.script({ blocks: [{ type: 'text', text: `Look at [md](wide.md:${at}) and [pdf](paper/main.pdf#page=40).` }] });
+  await wb.ask(page, 'go');
+  await page.waitFor(`document.querySelectorAll('${P} .msg.assistant a.file-ref').length >= 2 && !document.querySelector('.msg.assistant .streaming')`, 20000);
+  await sleep(500);
+  const link = (t) => center(page, `${P} .msg.assistant a[data-file-ref^="${t}"]`);
+  await readFrom(page, await link('wide.md'));
+  const o = { F: 'document', frame: null, behind: `document.querySelector('${P} .messages').scrollTop + ',' + document.querySelector('.md-scroll').scrollTop` };
+  const b = await blocks(page, MD_WIDE);
+  assert.ok(b.code.rest <= 1, 'code wraps');
+  await sideways(page, MD_WIDE, ['formula'], o);
+  await close(page);
+  const r = await readFrom(page, await link('paper/main.pdf'));
+  const v = () => page.eval(`(() => { const e = document.querySelector('[data-peek] .peek-view'); return [e.scrollLeft, e.scrollWidth - e.clientWidth, e.scrollTop]; })()`);
+  const was = await v();
+  for (let i = 0; i < 5; i += 1) { await page.wheel(r.at.x, r.at.y, 30, 0); await sleep(20); }
+  await page.wheel(r.at.x, r.at.y, 0, 60);
+  await sleep(400);
+  const now = await v();
+  assert.ok(Math.abs(now[0] - Math.min(was[1], was[0] + 150)) <= 4, q([was, now]));
+  assert.ok(now[2] > was[2] + 40);
+  await close(page);
+  assert.deepEqual(page.errors, []);
 });

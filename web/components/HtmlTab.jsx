@@ -539,7 +539,9 @@ export function HtmlPreview({ tab, text }) {
     // Every press is remembered (also after its release) with the link it started on and
     // whether it crossed the drag threshold: a drag never follows a link.
     let press = null;
+    const onPeek = (e) => !!e.target.closest?.('[data-peek]'); // (a press in the hover preview is its own: a scroll bar)
     d.addEventListener('pointerdown', (e) => {
+      if (onPeek(e)) { down = null; press = null; return; }
       window.dispatchEvent(new CustomEvent('webaitex:zone', { detail: { kind: 'doc', pane: 'preview', tabId: tab.id } }));
       down = { x: e.clientX, y: e.clientY, button: e.button };
       press = { x: e.clientX, y: e.clientY, link: e.altKey ? null : (e.target.closest && e.target.closest('a[href]')) || null, dragged: false };
@@ -589,6 +591,7 @@ export function HtmlPreview({ tab, text }) {
     }, true);
     d.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest && e.target.closest('a[href]')) e.preventDefault(); }, true);
     d.addEventListener('pointerup', (e) => {
+      if (onPeek(e)) return;
       if (e.button === 0 && getToolRef.current() === 'normal') window.dispatchEvent(new CustomEvent('webaitex:preview-action', { detail: tab.id }));
       if (getToolRef.current() !== 'text' || !moved(e)) { down = null; return; }
       down = null;

@@ -11,8 +11,11 @@
 // It shows an excerpt first (`view` as the caller filled it). At the first
 // turn of the wheel it takes a reading (peekread.js, peekpdf.js: the document
 // around the excerpt, prepared meanwhile) and grows, the text under the
-// pointer staying where it is. The wheel is taken here, never by the page.
+// pointer staying where it is. The wheel is taken here, never by the page:
+// sideways it moves the block under the pointer that scrolls by itself (long
+// code, a long formula: peekside.js), else the whole preview.
 import { hold, pin } from './peekread.js';
+import { sideBlock, dragSideBars } from './peekside.js';
 
 const NEAR = 2; // px around the link and the preview that count as on them
 const LEFT_MS = 250; // the pointer is elsewhere: this long until it closes
@@ -20,6 +23,7 @@ const COMING_MS = 400; // … when it was coming nearer (a short rest on the way
 const EDGE = 8; // px kept between the preview and the window's edges
 const GAP = 6; // px between the link and the preview
 const READ_H = 440; // a comfortable reading height
+const TURN_MS = 200; // the wheel turned again within this goes on moving what it moved
 
 let now = null; // the open preview
 let wanted = null; // the link the pointer is on: { key, over, open, delay, timer, on }
@@ -97,7 +101,8 @@ function listen(doc) {
     now.close();
   }, true);
 }
-if (typeof window !== 'undefined') window.addEventListener('blur', () => { drop(); now?.close(); });
+let pressed = -Infinity; // the open preview, last: in an HTML page's frame the window loses the focus to it
+if (typeof window !== 'undefined') window.addEventListener('blur', () => { drop(); if (performance.now() - pressed > 300) now?.close(); });
 
 // ---- the window
 
@@ -126,6 +131,7 @@ export function openPeek({ ask, el, view, rects, room = wholeWindow, above = fal
   let raf = 0;
   let small = false; // … in a trackpad's small steps
   let point = null; // where the wheel is turned
+  let across = null; // what moves sideways: { el (a block of its own, or null: the preview), x, y, at }
   el.setAttribute('data-peek', '');
   el.style.position = 'fixed';
   (parent || doc.body).appendChild(el);
@@ -217,7 +223,7 @@ export function openPeek({ ask, el, view, rects, room = wholeWindow, above = fal
     for (const x of [el, view]) { x.style.maxWidth = 'none'; x.style.maxHeight = 'none'; }
     view.style.flex = 'none';
     el.style.width = `${wide + frame.w}px`;
-    view.replaceChildren(read.el);
+    if (read.el.parentNode !== view || view.childNodes.length > 1) view.replaceChildren(read.el); // (else it stands there: its blocks stay where they were scrolled)
     const all = view.scrollHeight;
     const target = Math.min(r.bottom - r.top - 2 * EDGE - frame.h, Math.max(old.height, height));
     const roomOver = Math.max(0, box.top - r.top - EDGE); const roomUnder = Math.max(0, r.bottom - EDGE - box.bottom);
@@ -244,8 +250,11 @@ export function openPeek({ ask, el, view, rects, room = wholeWindow, above = fal
     view.scrollLeft = below ? x0 : x0 - (box.left - el.getBoundingClientRect().left);
     pin(view, read);
     sizes.observe(read.el);
+    if (across) aim(across.at);
     step();
   }
+  /** What the pointer is on moves sideways. */
+  const aim = (at) => { across = { el: sideBlock(view, point.x, point.y), x: point.x, y: point.y, at }; };
 
   // The wheel, eased as the browser does it; a trackpad's small steps as they come.
   function step() {
@@ -256,9 +265,10 @@ export function openPeek({ ask, el, view, rects, room = wholeWindow, above = fal
     if (read) hold(view, read);
     const part = (v) => (small || Math.abs(v) < 4 ? Math.trunc(v) : Math.sign(v) * Math.ceil(Math.abs(v) * 0.3));
     const d = { x: part(owed.x), y: part(owed.y) };
-    const was = { x: view.scrollLeft, y: view.scrollTop };
-    view.scrollLeft += d.x; view.scrollTop += d.y;
-    const went = { x: view.scrollLeft - was.x, y: view.scrollTop - was.y };
+    const wide = across?.el || view;
+    const was = { x: wide.scrollLeft, y: view.scrollTop };
+    wide.scrollLeft += d.x; view.scrollTop += d.y;
+    const went = { x: wide.scrollLeft - was.x, y: view.scrollTop - was.y };
     owed.x = Math.abs(went.x - d.x) > 1 ? 0 : owed.x - d.x;
     if (Math.abs(went.y - d.y) > 1) { owed.y -= went.y; if (!read || !read.more?.(d.y < 0 ? -1 : 1)) owed.y = 0; } else owed.y -= d.y; // at an end, unless there is more on its way
     if (read) { pin(view, read); read.near?.(view, point && point.y - view.getBoundingClientRect().top); }
@@ -269,17 +279,25 @@ export function openPeek({ ask, el, view, rects, room = wholeWindow, above = fal
     e.stopPropagation();
     if (e.ctrlKey) return; // (a pinch: the preview has no zoom)
     const unit = e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? view.clientHeight : 1;
-    const [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY];
+    let [dx, dy] = e.shiftKey && !e.deltaX ? [e.deltaY, 0] : [e.deltaX, e.deltaY];
+    point = { x: e.clientX, y: e.clientY };
+    if (Math.abs(dx) > Math.abs(dy)) {
+      const was = across;
+      if (was && e.timeStamp - was.at < TURN_MS && Math.hypot(point.x - was.x, point.y - was.y) < 8) was.at = e.timeStamp;
+      else { aim(e.timeStamp); if (was && was.el !== across.el) owed.x = 0; }
+      if (across.el) dy = 0;
+    } else if (across?.el) { across = null; owed.x = 0; dx = 0; }
     if (Math.sign(dy) !== Math.sign(owed.y)) owed.y = 0;
     const limit = 4 * Math.max(300, view.clientHeight); // (what is still loading isn't run past)
     small = e.deltaMode === 0 && Math.abs(dy) < 50 && Math.abs(dx) < 50;
     owed.x += dx * unit;
     owed.y = Math.max(-limit, Math.min(limit, owed.y + dy * unit));
-    point = { x: e.clientX, y: e.clientY };
     if (reading && !me.grown) { prepare(); grow(); return; }
     if (!raf) step();
   };
   el.addEventListener('wheel', me.wheel, { passive: false });
+  el.addEventListener('pointerdown', () => { pressed = performance.now(); }, true);
+  dragSideBars(el, () => view);
   // It is not a place to work in: the selection, the cursor and the keyboard stay where they are.
   el.addEventListener('mousedown', (e) => e.preventDefault());
   return me;
