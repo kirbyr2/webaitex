@@ -16,7 +16,7 @@ import { offerReturn, stillOffered } from '../returnpos.js';
 import { sourcePlace } from '../sourceplace.js';
 import { notInPdf } from '../linkplace.js';
 import { MIN_ENTRIES } from '../chatrail.js';
-import { docButtonInBar, edgeBody, railAt, railKinds, setRailKinds, sidebarRight, useRailWithFind } from '../rails.js';
+import { docButtonInBar, edgeBody, railAt, railKinds, setRailKinds, sidebarRight, useRailOpen } from '../rails.js';
 import { entryHtml } from '../outlinetext.js';
 import { readNumbers } from '../outlinenumbers.js';
 import { loadDocument } from '../pdf/pdf.js';
@@ -33,7 +33,9 @@ const KINDS = ['section', 'theorem', 'formula'];
 const HEAD_H = 60; // the three small buttons
 const RANK = { theorem: 10, formula: 20 };
 
-export const setDocRail = (id, on) => setState((s) => ({ docRails: { ...(s.docRails || {}), [id]: on } }));
+/** Each document's rail as the reader last left it on this page. */
+const documentOf = (tab, s = getState()) => `${s.repo ? s.repo.path : ''}\n${tab.independent ? tab.id : tab.root || tab.path}`; // (a preview beside its document has its own)
+export const setDocRail = (tab, on) => setState((s) => ({ docRails: { ...(s.docRails || {}), [documentOf(tab, s)]: on } }));
 
 // ---- entries
 
@@ -119,12 +121,11 @@ export function placeAmong(tops, y, end) {
  * The rail of a tab: { button, bar, rail, moved } for its toolbar, its panes,
  * its body and the reader's own scrolling. bar('source' | 'rendered'): what
  * that pane holds, the button at the top of the scroll bar of the outermost
- * one. kind: 'paper' | 'markdown'; find: Find is open; text: a Markdown
- * file's; url: a paper's PDF.
+ * one. kind: 'paper' | 'markdown'; text: a Markdown file's; url: a paper's PDF.
  */
-export function useDocRail(tab, { kind, find, text = null, url = null, paneRef }) {
+export function useDocRail(tab, { kind, text = null, url = null, paneRef }) {
   const on = useStore((s) => !s.mobile) && !tab.guest && !tab.readOnly;
-  const expanded = useStore((s) => !!(s.docRails || {})[tab.id]);
+  const { shown: expanded, button: pressed } = useRailOpen(useStore((s) => !!(s.docRails || {})[documentOf(tab, s)]), (v) => setDocRail(tab, v));
   const view = tab.view || (kind === 'paper' ? 'pdf' : 'split');
   const paper = usePaperEntries(on && kind === 'paper', tab, expanded, url);
   const headings = useMarkdownEntries(on && kind === 'markdown', text);
@@ -136,8 +137,6 @@ export function useDocRail(tab, { kind, find, text = null, url = null, paneRef }
     return least > 0 && Number.isFinite(least) ? l.map((e) => ({ ...e, level: e.level - least })) : l;
   }, [all, kind === 'paper' && KINDS.map((k) => +picked[k]).join('')]);
   const control = useRef(null);
-  const setExpanded = (v) => setDocRail(tab.id, v);
-  const { toggle } = useRailWithFind('doc', on && find, expanded, setExpanded);
   const jumped = useRef(null); // the entry gone to, until the reader scrolls: it is where the reader is
   const ready = on && all.length >= MIN_ENTRIES;
   const title = kind === 'paper'
@@ -146,7 +145,7 @@ export function useDocRail(tab, { kind, find, text = null, url = null, paneRef }
   const inBar = useStore(docButtonInBar);
   const swapped = useStore((s) => splitSwapped(tab, s));
   const outer = view === 'split' ? (swapped ? 'source' : 'rendered') : view === 'tex' || view === 'source' ? 'source' : 'rendered';
-  const button = ready ? <RailButton which="doc" inBar={inBar} expanded={expanded} onToggle={toggle} control={control} title={title} /> : null;
+  const button = ready ? <RailButton which="doc" inBar={inBar} {...pressed} control={control} title={title} /> : null;
   return {
     button: inBar ? null : button,
     bar: (pane) => (button && inBar && pane === outer ? <BarColumn>{button}</BarColumn> : null),

@@ -2914,7 +2914,7 @@ export async function sendDraft({ agent, tab, draftId = null }) {
     if (item.gone) { dropAdding(key, item.id); return true; }
     setDraftInUse(item.draftId, null);
     // A queued message is one the user sent in this conversation (the context reminder counts it).
-    updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1, queue: ((c && c.queue) || []).map((q) => (q.id === item.id ? { ...q, adding: false } : q)) }));
+    updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), queue: ((c && c.queue) || []).map((q) => (q.id === item.id ? { ...q, adding: false } : q)) }));
   } catch (e) {
     if (here()) dropAdding(key, item.id, () => back(e));
     errorToast(e);
@@ -2984,7 +2984,7 @@ async function deliver(agent, key, item, { failed = () => {} } = {}) {
     if (r.task && live) taskChats.set(r.task.id, info);
     const details = { ...r.details, text: item.text, images: (item.images || []).map((p) => p.name), locations: item.locations || [] };
     updateIn('chats', info.key, (c) => ({
-      ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1,
+      ...(c || {}),
       details: { ...((c && c.details) || {}), [item.text || '']: details },
       messages: ((c && c.messages) || []).map((m) => (m.id === userMsg.id ? { ...m, pending: false, details, at: (r.task && r.task.startedAt) || m.at } : m)),
     }));
@@ -3176,7 +3176,6 @@ export async function steerQueued(agent, key, id) {
   try {
     await saveWorkspaceAwait();
     await api.post('/api/agents/steer', { agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, draftId: item.draftId, clientId: id });
-    if (here()) updateIn('chats', chatKey(agent, sessionId), (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1 }));
   } catch (e) {
     const k = chatKey(agent, sessionId);
     const still = ((getState().chats[k] || {}).queue || []).some((q) => q.id === id);

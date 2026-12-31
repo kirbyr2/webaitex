@@ -5347,13 +5347,11 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="11"]')`);
   assert.ok(await page.eval(`!document.querySelector('${list} .msg[data-seq="149"]') && !!document.querySelector('${list} [data-history-edge=bottom]')`), 'the newer messages are left unloaded after the jump');
   assert.ok(await page.eval(`document.querySelectorAll('${list} .msg[data-seq]').length < 20`), 'only a few messages around the match');
-  // Find expanded the navigation rail (update41).
-  await page.waitFor(`!!document.querySelector('[data-chat-rail] .nav-rail-mark') && document.querySelector('[data-action=chat-rail-toggle]').getAttribute('aria-expanded') === 'true'`);
-  // Jump to the latest message: the latest batch at once, the pages between skipped. Find closed: the rail is collapsed as before, its button stays.
+  // Jump to the latest message: the latest batch at once, the pages between skipped. Neither Find nor scrolling opens the navigation rail (update44).
   await page.key('Escape', 'Escape', 27);
   await page.click('.agent-panel[data-agent=claude] [data-chat-arrow=down]');
   await page.waitFor(`!!document.querySelector('${list} .msg[data-seq="149"]') && !document.querySelector('${list} [data-history-edge=bottom]')`);
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
+  assert.equal(await page.eval(`document.querySelector('[data-action=chat-rail-toggle]').getAttribute('aria-expanded')`), 'false');
   assert.ok(!(await page.eval(`!!document.querySelector('${list} .msg[data-seq="11"]')`)), 'the pages between are skipped');
   assert.equal(await page.eval(`document.querySelectorAll('${list} .msg[data-seq]').length`), 40);
   await page.waitFor(`(() => { const l = document.querySelector('${list}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
@@ -5375,11 +5373,9 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   assert.deepEqual([latest.railTotal, latest.rail.length, latest.rail[0].seq, latest.rail[0].text, latest.rail[0].ws, latest.rail[74].seq], [150, 75, 0, 'Question 0 about the topic.', [1, 1], 148]);
   const again = await (await fetch(`${base}/api/agents/session?agent=claude&id=${id}&page=before&before=110&railHave=150`)).json();
   assert.deepEqual([again.rail, again.railTotal], [undefined, undefined], 'the index is sent only when the page lacks it');
-  // Two screens up the rail opened by itself (update43), just outside the sidebar on the document side. Its button collapses it.
+  // Its button expands the rail, just outside the sidebar on the document side.
   const panel = '.agent-panel[data-agent=claude]';
-  assert.equal(await page.eval(`!!document.querySelector('[data-chat-rail]')`), true, 'scrolling back brings the rail');
-  await page.click('[data-action=chat-rail-toggle]');
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
+  assert.equal(await page.eval(`!!document.querySelector('[data-chat-rail]')`), false, 'scrolling back opens nothing');
   const geo = () => page.eval(`(() => { const s = document.querySelector('.sidebar').getBoundingClientRect(); const w = document.querySelector('[data-chat-rail]').getBoundingClientRect(); const l = document.querySelector('${list}').getBoundingClientRect(); return { side: s.right, left: w.left, right: w.right, top: w.top, listTop: l.top, h: w.height, listH: l.height }; })()`);
   await page.click('[data-action=chat-rail-toggle]');
   await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.chatRail === 'expanded' && !!document.querySelector('.nav-rail-mark')`);
@@ -5443,15 +5439,17 @@ test('a long conversation opens at its latest batch; scrolling up loads the earl
   // Collapse: only the button remains.
   await page.click('[data-action=chat-rail-toggle]');
   await page.waitFor(`!document.querySelector('[data-chat-rail]') && document.querySelector('[data-action=chat-rail-toggle]').getAttribute('aria-expanded') === 'false'`);
-  // Expanded away from the end, it goes back at the end.
+  // Expanded away from the end, it stays at the end.
   await page.click('[data-action=chat-rail-toggle]');
   await page.waitFor(`!!document.querySelector('[data-chat-rail]')`);
   await page.click(`${panel} [data-chat-arrow=down]`);
-  await page.waitFor(`!document.querySelector('[data-chat-rail]') && !!document.querySelector('[data-action=chat-rail-toggle]')`);
+  await page.waitFor(`(() => { const l = document.querySelector('${list}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(await page.eval(`!!document.querySelector('[data-chat-rail]')`), true);
   assert.deepEqual(page.errors, []);
 });
 
-test('the navigation rail: scrolling back brings it in a conversation of more than eight messages (update43); evenly spaced marks, the position moving within a long turn\'s slot (update33); left of a sidebar on the right; inside the chat with the document hidden, the drag column on the document side; not with the sidebar auto-hidden (update31)', { skip }, async () => {
+test('the navigation rail: scrolling back never brings it (update44); evenly spaced marks, the position moving within a long turn\'s slot (update33); left of a sidebar on the right; inside the chat with the document hidden, the drag column on the document side; not with the sidebar auto-hidden (update31)', { skip }, async () => {
   const dir = path.join(tmp, 'claude', 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'));
   fs.mkdirSync(dir, { recursive: true });
   const write = (id, n, long) => {
@@ -5488,7 +5486,7 @@ test('the navigation rail: scrolling back brings it in a conversation of more th
     for (let i = 0; i < 80 && (await page.eval(`(() => { const l = document.querySelector('${list}'); return l.scrollTop > 0 && l.scrollHeight - l.scrollTop - l.clientHeight < ${screens} * l.clientHeight; })()`)); i++) { await page.wheel(lr.x, lr.y, 0, -200); await new Promise((r) => setTimeout(r, 60)); }
     await new Promise((r) => setTimeout(r, 200));
   };
-  // Eight messages: scrolling back doesn't bring it; its button is there from two prompts on.
+  // Scrolling back doesn't bring it; its button is there from two prompts on.
   await open(short);
   await up(3);
   assert.ok(await page.eval(`document.querySelector('${list}').scrollHeight - document.querySelector('${list}').scrollTop - document.querySelector('${list}').clientHeight > 2 * document.querySelector('${list}').clientHeight`), 'scrolled two screens up');
@@ -5497,6 +5495,8 @@ test('the navigation rail: scrolling back brings it in a conversation of more th
   // 12 messages, one very long reply.
   await open(longId);
   await up(2.5);
+  assert.equal(await page.eval(`document.querySelector('[data-chat-rail]')`), null, 'nor here');
+  await page.click('[data-action=chat-rail-toggle]');
   await page.waitFor(`document.querySelector('[data-chat-rail]')?.dataset.toward === 'right'`);
   await page.waitFor(`!!document.querySelector('.nav-rail-mark')`);
   const rr = await page.eval(`(() => { const r = document.querySelector('.nav-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);

@@ -1,5 +1,6 @@
 // The chat's navigation rail within reach (update41 §2, update43 §1): its
-// button at the top of the scroll bar, Find that expands it, its entries' names.
+// button at the top of the scroll bar, which alone opens and closes it
+// (update44 §1), its entries' names.
 import './fixtures/pageaddress.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -39,7 +40,7 @@ before(async () => {
 after(async () => { if (wb) await wb.close(); });
 
 const shot = async (page, name) => { if (process.env.SHOTS) fs.writeFileSync(`${process.env.SHOTS}/${name}.png`, await page.screenshot()); };
-const rail = (page) => page.eval(`!!document.querySelector('[data-chat-rail]:not(.leaving)')`);
+const rail = (page) => page.eval(`!!document.querySelector('[data-chat-rail]')`);
 const atEnd = `(() => { const l = document.querySelector('${LIST}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 24; })()`;
 async function open(id, opts = {}) {
   const page = await wb.open(opts.file || 'a.md', opts);
@@ -56,7 +57,7 @@ async function select(page, id) {
 }
 const track = (page) => page.eval(`(() => { const r = document.querySelector('[data-chat-rail] .nav-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);
 
-test('the button is always there from two prompts on; at the end it expands the rail by a click and by one press; the rail goes when the reader is back at the end or sends, the button stays', { skip }, async () => {
+test('the button is always there from two prompts on and alone expands the rail; expanded, it stays at the end, after a message and its reply, in another conversation, with another agent and after the file list; a reload closes it', { skip, timeout: 90000 }, async () => {
   const page = await open('one');
   assert.equal(await page.eval(`document.querySelectorAll('[data-action=chat-rail-toggle]').length`), 0, 'one prompt: none');
   await select(page, 'two');
@@ -73,33 +74,56 @@ test('the button is always there from two prompts on; at the end it expands the 
   const t = await track(page);
   const s = await page.eval(`document.querySelector('.sidebar').getBoundingClientRect().right`);
   assert.ok(t.x > s && t.x < s + 24, 'beside the sidebar');
+  const still = async (what) => { await sleep(300); assert.equal(await rail(page), true, what); };
   // Away and back at the end.
   await page.clickAt(t.x, t.top + 2);
   await page.waitFor(`!!document.querySelector('${LIST} .msg[data-seq="0"]')`);
-  assert.equal(await rail(page), true);
   await page.click(`${PANEL} [data-chat-arrow=down]`);
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
-  assert.equal(await page.eval(`document.querySelector('${BTN}').getAttribute('aria-expanded')`), 'false');
-  // One press, dragged onto the rail, to a message not loaded yet.
   await page.waitFor(atEnd);
-  const c = await page.center(BTN);
-  await page.mouseDown(c.x, c.y);
-  await page.waitFor(`!!document.querySelector('[data-chat-rail]')`);
-  await page.mouseMove(t.x, t.top + t.h * 0.5);
-  await page.mouseMove(t.x, t.top + t.h * 0.3);
-  await page.waitFor(`document.querySelector('[data-rail-column] .nav-rail-line.on')?.dataset.railLine === document.querySelector('[data-rail-pos]')?.dataset.railPos`);
-  await page.mouseUp(t.x, t.top + t.h * 0.3);
-  assert.equal(await rail(page), true);
-  assert.equal(await page.eval(atEnd), false);
-  // A message sent.
+  await still('back at the end');
+  // A message sent, its reply.
   wb.script({ blocks: [{ type: 'text', text: 'Done.' }] });
   await wb.ask(page, 'One more question');
-  await page.waitFor(`!document.querySelector('[data-chat-rail]') && !!document.querySelector('${BTN}')`);
+  await still('sent');
+  await page.waitFor(`/Done\\./.test(document.querySelector('${LIST}').textContent)`, 15000);
+  await wb.idle(page);
+  await still('after the reply');
+  // Another conversation; one with a single prompt has neither rail nor button, the next longer one shows it again.
+  await select(page, 'two');
+  await still('another conversation');
+  await select(page, 'one');
+  await sleep(300);
+  assert.deepEqual([await rail(page), await page.eval(`document.querySelectorAll('[data-action=chat-rail-toggle]').length`)], [false, 0]);
+  await select(page, 'long');
+  await still('a longer one again');
+  // Another agent, the file list, and back.
+  await page.click('[data-activity=codex]');
+  await page.waitFor(`!!document.querySelector('.agent-panel[data-agent=codex]')`);
+  await page.click('[data-activity=files]');
+  await page.waitFor(`!document.querySelector('.agent-panel')`);
+  assert.equal(await rail(page), false);
+  await wb.claude(page);
+  await page.waitFor(`!!document.querySelector('${LIST} .msg[data-seq]')`);
+  await still('the sidebar showed something else');
+  // Its button closes it.
+  await page.click(BTN);
+  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
+  await select(page, 'two');
+  await select(page, 'long');
+  assert.equal(await rail(page), false, 'closed stays closed');
+  await page.click(BTN);
+  await still('open');
+  await sleep(900); // (saved, were it)
+  await page.eval('location.reload()');
+  await sleep(500);
+  await page.waitFor(`!!document.querySelector('${BTN}')`, 20000);
+  await sleep(500);
+  assert.equal(await rail(page), false, 'after a reload');
   assert.deepEqual(page.errors, []);
 });
 
-test('Find in the conversation expands the rail before anything is typed, also at the end, where it stays; closing puts it back; collapsing it there is remembered until it is expanded there again', { skip }, async () => {
-  const page = await open('long');
+test('Find leaves the rail alone: closed or expanded it stays as it was, and as the reader sets it meanwhile; what 0.5.7 kept on the device has no effect', { skip, timeout: 90000 }, async () => {
+  const page = await open('long', { init: `localStorage.setItem('webaitex.railFind.chat', '0'); localStorage.setItem('webaitex.railFind.doc', '0');` });
   const find = async () => {
     const c = await page.center(LIST);
     await page.clickAt(c.x, c.y);
@@ -109,47 +133,32 @@ test('Find in the conversation expands the rail before anything is typed, also a
   };
   const close = async () => { await page.eval(`document.querySelector('.chat-find input').focus()`); await page.key('Escape', 'Escape', 27); await page.waitFor(`!document.querySelector('.chat-find')`); await sleep(250); };
   await find();
-  assert.equal(await rail(page), true, 'before typing');
-  assert.ok(await page.eval(atEnd));
+  assert.equal(await rail(page), false);
   await page.type('Question');
   await page.waitFor(`/^1 \\/ \\d+$/.test(document.querySelector('[data-find-count]').textContent)`);
   await sleep(400);
-  assert.equal(await page.eval(atEnd), false, 'the first match is far above');
-  // The last match, at the end: it stays. Enter works with the pointer resting on the rail.
+  assert.deepEqual([await rail(page), await page.eval(atEnd)], [false, false], 'at a match far above');
+  // Expanded meanwhile; the field keeps the focus, and Enter is Find's with the pointer resting on the rail.
+  await page.click(BTN);
+  await page.waitFor(`!!document.querySelector('[data-chat-rail]')`);
+  assert.equal(await page.eval(`document.activeElement === document.querySelector('.chat-find input')`), true);
   const t = await track(page);
   await page.mouseTo(t.x, t.top + t.h * 0.4);
   await page.waitFor(`!!document.querySelector('[data-rail-preview]')`);
   await page.key('Enter', 'Enter', 13);
   await page.waitFor(`/^2 \\/ /.test(document.querySelector('[data-find-count]').textContent)`);
-  await page.key('Enter', 'Enter', 13, 8);
-  await page.key('Enter', 'Enter', 13, 8);
-  await page.waitFor(`(() => { const [a, b] = document.querySelector('[data-find-count]').textContent.split(' / '); return a === b; })()`);
   await page.mouseTo(t.x + 400, t.top + 200);
-  await page.click(`${PANEL} [data-chat-arrow=down]`).catch(() => {});
-  await page.waitFor(atEnd);
-  await sleep(400);
-  assert.equal(await rail(page), true, 'not hidden at the end while Find is open');
   await close();
-  assert.equal(await rail(page), false, 'as it was before');
-  // Collapsed there: not again on this device, until it is expanded there.
+  assert.equal(await rail(page), true, 'expanded there: it stays');
   await find();
   assert.equal(await rail(page), true);
   await page.click(BTN);
   await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
-  assert.equal(await page.eval(`document.activeElement === document.querySelector('.chat-find input')`), true, 'the field keeps the focus');
   await close();
+  assert.equal(await rail(page), false, 'collapsed there: it stays');
   await find();
-  assert.equal(await rail(page), false);
-  await page.click(BTN);
-  assert.equal(await rail(page), true);
   await close();
   assert.equal(await rail(page), false);
-  // Expanded before: expanded after.
-  await page.click(BTN);
-  await find();
-  assert.equal(await rail(page), true);
-  await close();
-  assert.equal(await rail(page), true);
   assert.deepEqual(page.errors, []);
 });
 

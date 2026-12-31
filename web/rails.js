@@ -4,7 +4,7 @@
 // page beside it leaves room by --rail-l and --rail-r (styles.css), and a
 // preview or list ends before the other rail. Their buttons stand at the top
 // of the scroll bars (update43, BarColumn), or in the bars above.
-import { useEffect, useRef } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import { getState, setState } from './store.js';
 import { settingsInUse } from './prefs.js';
 
@@ -127,12 +127,6 @@ export function keepRoom(id, el, side) {
 
 const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage blocked: this page only */ } };
-const noFind = {}; // (kept for the page too, where storage is blocked)
-const findKey = (which) => `webaitex.railFind.${which}`;
-/** Whether Find expands this rail ('chat' or 'doc'). */
-export const findExpands = (which) => (which in noFind ? !noFind[which] : read(findKey(which)) !== '0');
-export function setFindExpands(which, on) { noFind[which] = !on; write(findKey(which), on ? null : '0'); }
-
 const KINDS = 'webaitex.railKinds';
 /** The kinds of entries a paper's rail shows. */
 export function railKinds() {
@@ -142,24 +136,15 @@ export function railKinds() {
 }
 export function setRailKinds(kinds) { write(KINDS, Object.keys(kinds).filter((k) => kinds[k]).join(',')); setState({ railKinds: kinds }); }
 
+// ---- open or closed
+
 /**
- * Find open or closed (open): opening expands the rail, closing puts it back
- * as it was. Returns what the button does: collapsing it while Find is open
- * is remembered, until it is expanded there again.
+ * Whether a rail shows: expanded, by a click on its button, until the next
+ * one; or held, only while a press on the button goes on onto the rail
+ * (update44). Nothing else opens or closes it, and it isn't saved: the
+ * state holds for this page. Returns { shown, button: RailButton's props }.
  */
-export function useRailWithFind(which, open, expanded, setExpanded) {
-  const before = useRef(null);
-  const set = useRef(null);
-  set.current = setExpanded;
-  useEffect(() => {
-    if (!open) return undefined;
-    before.current = !!expanded;
-    if (findExpands(which)) set.current(true);
-    return () => { const was = before.current; before.current = null; if (was != null) set.current(was); };
-  }, [!!open]);
-  return {
-    toggle: (on) => { if (open) setFindExpands(which, on); setExpanded(on); },
-    /** What was before no longer counts (a message sent, another conversation). */
-    forget: () => { if (before.current != null) before.current = false; },
-  };
+export function useRailOpen(expanded, setExpanded) {
+  const [held, setHeld] = useState(false);
+  return { shown: expanded || held, button: { expanded: expanded || held, onToggle: () => setExpanded(!expanded), onHold: setHeld } };
 }

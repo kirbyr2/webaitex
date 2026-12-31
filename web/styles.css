@@ -2979,7 +2979,6 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .rail-slot:empty { display: none; }
 .workbench.swapped:not(.doc-hidden) .conv-head > .rail-slot { order: -1; }
 .nav-rail-wrap { position: fixed; z-index: 60; display: flex; flex-direction: column; align-items: stretch; border-radius: 11px; background: color-mix(in srgb, var(--bg-soft) 88%, transparent); box-shadow: 0 1px 6px var(--c-chat-arrow-shadow); animation: nav-rail-in .16s ease; transition: opacity .16s ease; }
-.nav-rail-wrap.leaving { opacity: 0; pointer-events: none; }
 @keyframes nav-rail-in { from { opacity: 0; } to { opacity: 1; } }
 .nav-rail-step { position: absolute; left: 0; right: 0; height: 18px; border: 0; padding: 0; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .nav-rail-step.down { bottom: 0; }

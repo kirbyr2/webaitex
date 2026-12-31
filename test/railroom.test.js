@@ -57,7 +57,7 @@ after(async () => { if (wb) await wb.close(); });
 const shot = async (name) => { if (process.env.SHOTS) fs.writeFileSync(`${process.env.SHOTS}/${name}.png`, await page.screenshot()); };
 async function tool(name) { await page.waitFor(`!!document.querySelector('.toolbar [data-tool=${name}]')`); await page.click(`.toolbar [data-tool=${name}]`); }
 const setView = async (v) => { await page.click(`.toolbar [data-view=${v}]`); await page.waitFor(`document.querySelector('.toolbar [data-view=${v}]').getAttribute('aria-selected') === 'true'`); };
-const isOpen = (which) => page.eval(`!!document.querySelector('[data-${which}-rail]:not(.leaving)')`);
+const isOpen = (which) => page.eval(`!!document.querySelector('[data-${which}-rail]')`);
 async function rails(on) {
   await page.waitFor(`!!document.querySelector('${CHAT}') && !!document.querySelector('${DOC}')`, 15000);
   for (const [which, sel] of [['chat', CHAT], ['doc', DOC]]) {

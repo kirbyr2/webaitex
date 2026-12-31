@@ -1,5 +1,5 @@
-// The navigation buttons at the top of the scroll bars, and the chat's rail
-// that opens by itself on the way back through a conversation (update43 §1).
+// The navigation buttons at the top of the scroll bars (update43 §1), and
+// rails that nothing else opens or closes (update44 §1).
 import './fixtures/pageaddress.mjs';
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,7 +59,7 @@ async function conversation(page, id) {
 const END = `(() => { const l = document.querySelector('${LIST}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 24; })()`;
 const setView = async (page, v) => { await page.click(`.toolbar [data-view=${v}]`); await page.waitFor(`document.querySelector('.toolbar [data-view=${v}]').getAttribute('aria-selected') === 'true'`); await sleep(400); };
 const swap = async (page, right) => { await wb.put('/api/settings', { swapPanels: right }); await page.waitFor(`!!document.querySelector('.workbench.swapped') === ${right}`); await sleep(250); };
-const railOpen = (page, which) => page.eval(`!!document.querySelector('[data-${which}-rail]:not(.leaving)')`);
+const railOpen = (page, which) => page.eval(`!!document.querySelector('[data-${which}-rail]')`);
 /** A rectangle, to a tenth of a pixel; null: not on screen. */
 const RECT = `(e) => { const r = e && e.getBoundingClientRect(); return r && r.width && r.height ? { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height } : null; }`;
 const rect = (page, sel) => page.eval(`(${RECT})(document.querySelector('${sel}'))`);
@@ -168,10 +168,8 @@ for (const [kind, file, views] of [['paper', ROOT, ['pdf', 'tex', 'split']], ['M
       for (const f of [0.3, 0.5, 0.7]) { await page.mouseMove(r.l + r.w / 2, r.t + r.h * f); await sleep(60); }
       await page.waitFor(`!!document.querySelector('[data-rail-column] .nav-rail-line.on')`);
       await page.mouseUp(r.l + r.w / 2, r.t + r.h * 0.7);
-      await page.waitFor(`!document.querySelector('[data-rail-column]')`);
       await page.waitFor(`document.querySelector('${scroller[v]}').scrollTop > 100`);
-      await page.clickAt(x, y);
-      await page.waitFor(`!document.querySelector('[data-doc-rail]')`);
+      await page.waitFor(`!document.querySelector('[data-doc-rail]')`); // (closed, as before the press)
       await page.mouseTo(500, 500);
     }
     if (kind === 'paper') {
@@ -272,7 +270,7 @@ test('two documents side by side have a button each; in full screen both are pre
 });
 
 for (const agent of ['claude', 'codex', 'antigravity']) {
-  test(`${agent}: no button with one prompt, a button at the end with two; it opens the rail and the thumb below it can be dragged in a longer chat; scrolling back two screens opens the rail`, { skip, timeout: 120000 }, async () => {
+  test(`${agent}: no button with one prompt, a button at the end with two; it opens the rail and the thumb below it can be dragged in a longer chat; scrolling back opens nothing`, { skip, timeout: 120000 }, async () => {
     const P = panel(agent);
     const L = `${P} .messages`;
     const words = 'Many words of a reply that takes some room. '.repeat(30);
@@ -303,12 +301,9 @@ for (const agent of ['claude', 'codex', 'antigravity']) {
     await page.waitFor(`(() => { const l = document.querySelector('${L}'); return l.scrollHeight - l.scrollTop - l.clientHeight < 24 && l.scrollHeight > 3.2 * l.clientHeight; })()`);
     assert.equal(await railOpen(page, 'chat'), false);
     const c = await page.center(L);
-    for (let i = 0; i < 60 && !(await railOpen(page, 'chat')); i += 1) {
-      const before = await page.eval(`(() => { const l = document.querySelector('${L}'); return (l.scrollHeight - l.scrollTop - l.clientHeight) / l.clientHeight; })()`);
-      assert.ok(before < 2, `closed only short of two screens: ${before}`);
-      await page.wheel(c.x, c.y, 0, -90);
-      await sleep(80);
-    }
+    for (let i = 0; i < 40 && (await page.eval(`document.querySelector('${L}').scrollTop`)) > 0; i += 1) { await page.wheel(c.x, c.y, 0, -150); await sleep(50); }
+    assert.equal(await railOpen(page, 'chat'), false);
+    await page.click(CHAT);
     assert.equal(await railOpen(page, 'chat'), true);
     await shot(page, `agent-${agent}`);
     await dragThumb(page, L, CHAT);
@@ -332,125 +327,59 @@ async function wheelTo(page, to) {
 /** What stands at the top of the view: a message and how far it is scrolled past. */
 const reading = (page) => page.eval(`(() => { const l = document.querySelector('${LIST}'); const t = l.getBoundingClientRect().top; const m = [...l.querySelectorAll('.msg[data-seq]')].find((x) => x.getBoundingClientRect().bottom > t + 1); return { seq: +m.dataset.seq, off: Math.round(m.getBoundingClientRect().top - t) }; })()`);
 
-test('reading back opens the rail at two screens, not before; collapsed it stays so until the end was reached; also by the thumb; not in a conversation of eight messages', { skip, timeout: 120000 }, async () => {
+test('reading back never opens the rail, by the wheel, by the thumb, over batches that load above, nor does a reply that arrives; the place being read stays', { skip, timeout: 120000 }, async () => {
   const page = await open('one.md');
   await conversation(page, 'long');
-  const h = await page.eval(`document.querySelector('${LIST}').clientHeight`);
-  await wheelTo(page, 2 - 8 / h);
-  await sleep(300);
-  assert.ok(await screens(page) < 2 && await screens(page) > 1.95, `${await screens(page)}`);
-  assert.equal(await railOpen(page, 'chat'), false, 'just short of two screens');
+  const first = `+document.querySelector('${LIST} .msg[data-seq]').dataset.seq`;
+  const was = await page.eval(first);
+  await wheelTo(page, 6);
   const c = await page.center(LIST);
-  await page.wheel(c.x, c.y, 0, -12);
-  await page.waitFor(`!!document.querySelector('[data-chat-rail] .nav-rail-mark')`, 2000);
-  await shot(page, 'opened');
-  // Collapsed: it stays so on the way back, and the button still opens it.
-  await page.click(CHAT);
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
-  await wheelTo(page, 3.5);
-  await wheelTo(page, 2.5);
-  await wheelTo(page, 4);
+  for (let i = 0; i < 60 && (await page.eval(first)) === was; i += 1) { await page.wheel(c.x, c.y, 0, -300); await sleep(50); }
+  assert.ok((await page.eval(first)) < was, 'older messages have loaded');
+  await sleep(500);
   assert.equal(await railOpen(page, 'chat'), false);
-  await page.click(CHAT);
-  assert.equal(await railOpen(page, 'chat'), true);
-  await page.click(CHAT);
   await page.click(`${panel('claude')} [data-chat-arrow=down]`);
   await page.waitFor(END);
-  await sleep(300);
-  assert.equal(await railOpen(page, 'chat'), false);
-  await wheelTo(page, 2.2);
-  await page.waitFor(`!!document.querySelector('[data-chat-rail]')`, 2000);
-  await page.eval(`document.querySelector('${LIST}').scrollTop = 1e9`);
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
-  // The thumb, held longer than a turn of the wheel counts.
+  await sleep(400); // (the messages that come into view settle at their heights)
+  // The thumb.
   const b = await rect(page, CHAT);
   const x = b.l + b.w / 2;
-  const thumb = await page.eval(`(() => { const t = document.querySelector('.messages-wrap .bar-track').getBoundingClientRect(); return t.bottom - 40; })()`);
+  const thumb = await page.eval(`(() => { const t = document.querySelector('.messages-wrap .bar-track').getBoundingClientRect(); return t.bottom - 22; })()`); // (short now, with all that is loaded)
   await page.mouseDown(x, thumb);
   await page.mouseMove(x, thumb - 5);
-  await sleep(1700);
-  for (let y = thumb - 20; y > thumb - 420 && !(await railOpen(page, 'chat')); y -= 20) { await page.mouseMove(x, y); await sleep(60); }
-  assert.ok(await screens(page) >= 2);
-  assert.equal(await railOpen(page, 'chat'), true, 'by the thumb');
+  for (let y = thumb - 20; y > thumb - 420 && (await screens(page)) < 2.5; y -= 20) { await page.mouseMove(x, y); await sleep(60); }
+  assert.ok((await screens(page)) >= 2, `${await screens(page)}`);
   await page.mouseUp(x, thumb - 420);
-  // The list's own bar (sidebar on the right) too.
-  await page.eval(`document.querySelector('${LIST}').scrollTop = 1e9`);
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
-  await swap(page, true);
-  const l = await rect(page, LIST);
-  await page.mouseDown(l.r - 7, l.b - 40);
-  await page.mouseMove(l.r - 7, l.b - 45);
-  await sleep(1700);
-  for (let y = l.b - 60; y > l.b - 500 && !(await railOpen(page, 'chat')); y -= 20) { await page.mouseMove(l.r - 7, y); await sleep(60); }
-  assert.equal(await railOpen(page, 'chat'), true, 'by its own thumb');
-  await page.mouseUp(l.r - 7, l.b - 300);
-  await swap(page, false);
-  await conversation(page, 'eight');
-  await wheelTo(page, 3);
-  assert.ok(await screens(page) > 2.5);
-  assert.equal(await railOpen(page, 'chat'), false, 'eight messages in all');
-  await conversation(page, 'five');
-  await wheelTo(page, 2.3);
-  assert.equal(await railOpen(page, 'chat'), true, 'ten');
-  assert.deepEqual(page.errors, []);
-});
-
-test('a message sent closes it for another time; what loads above and a reply that arrives open nothing and leave the place being read', { skip, timeout: 120000 }, async () => {
-  const page = await open('one.md');
-  await conversation(page, 'long');
-  await wheelTo(page, 2.4);
-  await page.waitFor(`!!document.querySelector('[data-chat-rail]')`);
-  await page.click(CHAT); // (collapsed by hand: sent, that is over)
-  wb.script({ blocks: [{ type: 'text', text: 'Done.' }] });
-  await wb.ask(page, 'One more');
-  await wb.idle(page);
-  assert.equal(await railOpen(page, 'chat'), false);
-  await wheelTo(page, (await screens(page)) + 0.2); // (sending leaves the reader's place)
-  assert.equal(await railOpen(page, 'chat'), true, 'again after a message sent');
-  wb.script({ blocks: [{ type: 'text', text: 'Done.' }] });
-  await wb.ask(page, 'And one more');
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
-  await wb.idle(page);
+  await sleep(300);
+  assert.equal(await railOpen(page, 'chat'), false, 'by the thumb');
   await page.click(`${panel('claude')} [data-chat-arrow=down]`);
   await page.waitFor(END);
   // A long reply while the reader stands a screen up: the end moves far away, the reader and the rail don't.
-  const go = path.join(wb.tmp, 'go');
-  fs.rmSync(go, { force: true });
-  wb.script({ waitFile: go, blocks: [{ type: 'text', text: `A long reply. ${'Words that take room. '.repeat(900)}` }] });
-  await wb.ask(page, 'A long one');
-  await page.waitFor(`!!document.querySelector('.agent-panel .running-line')`);
-  await page.waitFor(END);
-  await sleep(300);
-  await wheelTo(page, 1.2);
-  const at = await reading(page);
-  fs.writeFileSync(go, '');
-  await page.waitFor(`(${`(() => { const l = document.querySelector('${LIST}'); return (l.scrollHeight - l.scrollTop - l.clientHeight) / l.clientHeight; })()`}) > 2.5`, 20000);
-  await wb.idle(page);
-  await sleep(400);
-  assert.deepEqual([await railOpen(page, 'chat'), await reading(page)], [false, at]);
+  for (const open of [false, true]) {
+    if (open) await page.click(CHAT);
+    const go = path.join(wb.tmp, 'go');
+    fs.rmSync(go, { force: true });
+    wb.script({ waitFile: go, blocks: [{ type: 'text', text: `A long reply. ${'Words that take room. '.repeat(900)}` }] });
+    await wb.ask(page, 'A long one');
+    await page.waitFor(`!!document.querySelector('.agent-panel .running-line')`);
+    await page.waitFor(END);
+    await sleep(300);
+    await wheelTo(page, 1.2);
+    const at = await reading(page);
+    fs.writeFileSync(go, '');
+    await page.waitFor(`(${`(() => { const l = document.querySelector('${LIST}'); return (l.scrollHeight - l.scrollTop - l.clientHeight) / l.clientHeight; })()`}) > 2.5`, 20000);
+    await wb.idle(page);
+    await sleep(400);
+    assert.deepEqual([await railOpen(page, 'chat'), await reading(page)], [open, at]);
+    await page.click(`${panel('claude')} [data-chat-arrow=down]`);
+    await page.waitFor(END);
+    await sleep(300);
+    assert.equal(await railOpen(page, 'chat'), open, 'at the end');
+  }
   assert.deepEqual(page.errors, []);
 });
 
-test('older messages load above within two screens of the end: no rail, the place stays; further up it opens', { skip, timeout: 60000 }, async () => {
-  const page = await open('one.md', { height: 2300 });
-  await conversation(page, 'short');
-  const [first, all] = [`+document.querySelector('${LIST} .msg[data-seq]').dataset.seq`, `document.querySelectorAll('${LIST} .msg[data-seq]').length`];
-  const was = await page.eval(`[${first}, ${all}]`);
-  const top = await page.eval(`(() => { const l = document.querySelector('${LIST}'); return (l.scrollHeight - l.clientHeight) / l.clientHeight; })()`);
-  assert.ok(top < 1.9 && was[0] > 0, `the batch ends within two screens: ${top}`);
-  const c = await page.center(LIST);
-  for (let i = 0; i < 40 && (await page.eval(first)) === was[0]; i += 1) { await page.wheel(c.x, c.y, 0, -120); await sleep(60); }
-  await page.waitFor(`${all} > ${was[1]}`);
-  const at = await reading(page);
-  await sleep(700);
-  assert.deepEqual([await railOpen(page, 'chat'), await reading(page)], [false, at]);
-  assert.ok(at.seq >= was[0] - 1 && (await screens(page)) < 2);
-  await wheelTo(page, 2.2);
-  assert.equal(await railOpen(page, 'chat'), true);
-  assert.deepEqual(page.errors, []);
-});
-
-test('Find in the document and in the chat: each opens its own rail before anything is typed and puts it back; collapsing it there is kept for each on its own; reading back changes nothing of that; Find, button and rail stand clear of each other', { skip, timeout: 120000 }, async () => {
+test('Find in the document and in the chat opens and closes neither rail; Find, button and rail stand clear of each other', { skip, timeout: 120000 }, async () => {
   const page = await open();
   await conversation(page, 'long');
   const FIELD = { chat: '.chat-find input', doc: '.findbar input' };
@@ -460,11 +389,14 @@ test('Find in the document and in the chat: each opens its own rail before anyth
   const both = async () => [await railOpen(page, 'doc'), await railOpen(page, 'chat')];
   const clear = async (sel, others) => { for (const o of others) { const [a, b] = [await rect(page, sel), await rect(page, o)]; assert.ok(a && b && (a.r <= b.l + 0.5 || b.r <= a.l + 0.5 || a.b <= b.t + 0.5 || b.b <= a.t + 0.5), `${sel} × ${o} ${JSON.stringify([a, b])}`); } };
   await find('doc');
-  assert.deepEqual(await both(), [true, false]);
+  assert.deepEqual(await both(), [false, false]);
+  await page.click(DOC);
   assert.equal(await placeOf(page, DOC), 'bar');
   await clear('.findbar', [DOC, '[data-doc-rail] .nav-rail']);
   await find('chat');
-  assert.deepEqual(await both(), [true, true]);
+  assert.deepEqual(await both(), [true, false]);
+  await page.click(CHAT);
+  await page.waitFor(`!!document.querySelector('[data-chat-rail] .nav-rail')`);
   await clear('.chat-find', [CHAT, '[data-chat-rail] .nav-rail']);
   await shot(page, 'find-both');
   // The rail's own tooltip covers none of it.
@@ -478,44 +410,15 @@ test('Find in the document and in the chat: each opens its own rail before anyth
   await clear('.app-tooltip', ['.findbar', '.pdf-scroll', DOC]);
   await page.mouseTo(700, 600);
   await close('doc');
-  assert.deepEqual(await both(), [false, true]);
-  // Collapsed in the chat's Find: kept for the chat, not for the document.
-  await page.click(CHAT);
-  await sleep(200);
-  await wheelTo(page, 3);
-  assert.deepEqual(await both(), [false, false], 'its setting goes before reading back');
-  await close('chat');
-  await page.click(`${panel('claude')} [data-chat-arrow=down]`);
-  await page.waitFor(END);
-  await sleep(300);
-  await wheelTo(page, 2.4);
-  assert.equal(await railOpen(page, 'chat'), true, 'outside Find it opens as always');
-  await page.click(`${panel('claude')} [data-chat-arrow=down]`);
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
-  await find('chat');
-  assert.deepEqual(await both(), [false, false], 'still collapsed in Find');
-  await close('chat');
-  await find('doc');
-  assert.deepEqual(await both(), [true, false], 'the document has its own');
-  await page.click(DOC);
-  await close('doc');
-  await find('chat');
-  await page.click(CHAT);
-  await close('chat');
-  assert.deepEqual(await both(), [false, false]);
-  await find('chat');
-  assert.deepEqual(await both(), [false, true], 'expanded there: again from now on');
-  // A match far above, Find closed: the rail is as it was, the reader stays at the match.
+  assert.deepEqual(await both(), [true, true]);
+  // A match far above, Find closed: both as they were, the reader stays at the match.
+  await page.eval(`document.querySelector('.chat-find input').focus()`);
   await page.type('Question 3');
   await page.waitFor(`/^1 \\/ /.test(document.querySelector('[data-find-count]').textContent)`);
   await sleep(700);
   const was = await reading(page);
   await close('chat');
-  assert.deepEqual([await railOpen(page, 'chat'), await reading(page)], [false, was]);
-  await find('doc');
-  assert.deepEqual(await both(), [false, false]);
-  await page.click(DOC);
-  await close('doc');
+  assert.deepEqual([await both(), await reading(page)], [[true, true], was]);
   // The document hidden: rail and Find both inside the chat.
   await page.click('[data-action=hide-doc]');
   await page.waitFor(`!!document.querySelector('.workbench.doc-hidden')`);

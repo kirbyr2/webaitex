@@ -1081,8 +1081,8 @@ export function AgentPanel({ agent }) {
     start: chat.start || 0, bottomCollapsed: !!chat.bottomCollapsed,
     loadingOlder: !!chat.loadingOlder, olderError: chat.olderError || null, loadingNewer: !!chat.loadingNewer, newerError: chat.newerError || null,
     olderVersion: chat.olderVersion || 0, jumpVersion: chat.jumpVersion || 0, jumping: !!chat.jumping, fillVersion: chat.fillVersion || 0,
-    // The navigation rail (update31): the turns, from the server's index and what was shown since; the messages in all.
-    rail: railTurns(chat.rail, chat.railTotal, msgs), total: Math.max(chat.total || 0, chat.railTotal || 0) + msgs.filter((m) => m.seq == null).length, sentCount: chat.sentCount || 0,
+    // The navigation rail (update31): the turns, from the server's index and what was shown since.
+    rail: railTurns(chat.rail, chat.railTotal, msgs),
     onOlder: () => loadOlder(agent, sessionId), onNewer: () => loadNewer(agent, sessionId), onLatest: () => jumpToLatest(agent, sessionId),
     onTrim: () => trimChatTop(agent, sessionId),
     reading: (turn, width) => chatReading(agent, sessionId, turn, { width, cwd: chat.cwd || repo.path }),

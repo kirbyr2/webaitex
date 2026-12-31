@@ -1,5 +1,6 @@
-// One press on the collapsed navigation rail (update38): the button opens it
-// as the press begins, and dragging onto the track goes on like a press there.
+// One press from the navigation rail's button (update38): a closed rail shows
+// as the press begins, dragging onto the track goes on like a press there, and
+// the rail is as it was afterwards (update44 §1).
 import './fixtures/pageaddress.mjs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,12 +43,8 @@ async function start() {
   await page.waitFor(`(() => { const l = document.querySelector('${LIST}'); return !!l.querySelector('.msg[data-seq="119"]') && l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`);
   const c = await page.center(LIST);
   for (let i = 0; i < 12; i += 1) { await page.wheel(c.x, c.y, 0, -200); await sleep(40); }
-  // Far enough up it has opened by itself (update43): collapsed again for the press.
-  await page.waitFor(`!!document.querySelector('[data-chat-rail] .nav-rail-mark')`);
-  await page.click('[data-action=chat-rail-toggle]');
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
-  assert.equal(await rail(page), 'collapsed');
   await sleep(300);
+  assert.equal(await rail(page), 'collapsed', 'scrolling back opens nothing');
   return page;
 }
 
@@ -65,12 +62,16 @@ async function dragAlong(page, x, entry, stops) {
     assert.equal(s.preview, false, 'the column, not the single preview');
     seen.push(s);
   }
+  const at = await offset(page);
   await page.mouseUp(x, r.top + r.h * stops.at(-1));
   await page.waitFor(`!document.querySelector('[data-rail-column]')`);
   await sleep(700);
-  seen.push({ end: (await state(page)).pos, top: await seqAtTop(page), rail: await rail(page) });
+  assert.deepEqual(await offset(page), at, 'nothing shifts on release');
+  seen.push({ top: await seqAtTop(page) });
   return seen;
 }
+/** The message at the top of the view and how far it is scrolled past, and the text beside it in the document. */
+const offset = (page) => page.eval(`(() => { const l = document.querySelector('${LIST}').getBoundingClientRect(); const m = [...document.querySelectorAll('${LIST} .msg[data-seq]')].find((x) => x.getBoundingClientRect().bottom > l.top + 1); return m && [+m.dataset.seq, Math.round(m.getBoundingClientRect().top - l.top)]; })()`);
 
 test('press the collapsed button, drag onto the track, over several prompts and release: the same column, highlight, scrolling and end as opening it with a click and pressing on the track there', { skip }, async () => {
   const stops = [0.3, 0.55, 0.42];
@@ -90,26 +91,57 @@ test('press the collapsed button, drag onto the track, over several prompts and 
   await b.mouseMove(track.x, track.top + 3);
   const second = await dragAlong(b, track.x, track.top + 3, stops);
   assert.deepEqual(second, first);
-  assert.equal(second.at(-1).rail, 'expanded');
+  assert.deepEqual([await rail(a), await rail(b)], ['expanded', 'collapsed'], 'as it was before the press');
+  // The same from the button of the open rail: it stays open.
+  await a.mouseDown(c.x, c.y);
+  await a.mouseMove(track.x, track.top + 3);
+  assert.deepEqual(await dragAlong(a, track.x, track.top + 3, stops), first);
+  assert.equal(await rail(a), 'expanded');
   assert.ok(second.slice(1, 4).every((s) => s.on === s.pos), JSON.stringify(second));
   assert.deepEqual([a.errors, b.errors], [[], []]);
 });
 
-test('pressed and released on the button: the collapsed rail stays open and nothing moves; a click on the open one collapses it; the keyboard toggles', { skip }, async () => {
+test('a prompt not loaded yet, released at once: it is gone to, the rail closes', { skip }, async () => {
   const page = await start();
-  const top = await page.eval(`document.querySelector('${LIST}').scrollTop`);
   const c = await button(page);
   await page.mouseDown(c.x, c.y);
   await page.waitFor(`!!document.querySelector('[data-chat-rail]')`, 1000);
-  await sleep(500);
-  await page.mouseUp(c.x, c.y);
-  await sleep(300);
-  assert.equal(await rail(page), 'expanded');
+  const t = await page.eval(`(() => { const r = document.querySelector('.nav-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, h: r.height }; })()`);
+  await page.mouseMove(t.x, t.top + t.h * 0.5);
+  await page.mouseMove(t.x, t.top + 5);
+  assert.equal(await page.eval(`!!document.querySelector('${LIST} .msg[data-seq="0"]')`), false);
+  await page.mouseUp(t.x, t.top + 5);
+  await page.waitFor(`!!document.querySelector('${LIST} .msg[data-seq="0"]')`);
+  await sleep(700);
+  assert.deepEqual([await rail(page), await offset(page)], ['collapsed', [0, await page.eval(`(() => { const l = document.querySelector('${LIST}'); return Math.round(l.querySelector('.msg[data-seq="0"]').getBoundingClientRect().top - l.getBoundingClientRect().top); })()`)]]);
+  assert.deepEqual(page.errors, []);
+});
+
+test('pressed and released on the button: a click, nothing scrolls; let go between the button and the rail, or anywhere else: as it was; the keyboard toggles', { skip }, async () => {
+  const page = await start();
+  const top = await page.eval(`document.querySelector('${LIST}').scrollTop`);
+  const same = async (want) => { await sleep(300); assert.deepEqual([await rail(page), await page.eval(`document.querySelector('${LIST}').scrollTop`)], [want, top]); };
+  const c = await button(page);
+  const press = async (x, y) => { await page.mouseDown(c.x, c.y); await page.waitFor(`!!document.querySelector('[data-chat-rail]')`, 1000); await sleep(200); if (x != null) { await page.mouseMove((c.x + x) / 2, (c.y + y) / 2); await page.mouseMove(x, y); } await page.mouseUp(x ?? c.x, y ?? c.y); };
+  const between = await page.eval(`document.querySelector('.sidebar').getBoundingClientRect().right`);
+  // Closed: released beside the button, then on the chat.
+  await press(between - 1, c.y - 14);
+  await same('collapsed');
+  await press(c.x - 200, c.y + 200);
+  await same('collapsed');
+  // On the button, also held for a while.
+  await press();
+  await same('expanded');
+  await press(c.x - 200, c.y + 200);
+  await same('expanded');
+  await press();
+  await same('collapsed');
   await page.click('[data-action=chat-rail-toggle]');
-  await page.waitFor(`!document.querySelector('[data-chat-rail]')`);
-  assert.equal(await page.eval(`document.querySelector('${LIST}').scrollTop`), top);
+  await same('expanded');
+  await page.click('[data-action=chat-rail-toggle]');
+  await same('collapsed');
   await page.eval(`document.querySelector('[data-action=chat-rail-toggle]').focus()`);
   await page.eval(`document.activeElement.click()`); // as Enter does: a click without a press
-  await page.waitFor(`!!document.querySelector('[data-chat-rail]')`);
+  await same('expanded');
   assert.deepEqual(page.errors, []);
 });

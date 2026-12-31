@@ -504,7 +504,7 @@ function PaperTab({ tab }) {
 
   const view = tab.view || 'pdf';
   const paneRef = useRef(null);
-  const rail = useDocRail(tab, { kind: 'paper', find: !!find, url, paneRef });
+  const rail = useDocRail(tab, { kind: 'paper', url, paneRef });
   const pdf = <PdfPane tab={tab} bar={rail.bar('rendered')} url={url} version={version} pdfPath={status && status.pdfRel} round={round} status={status} emptyMessage={emptyMessage} findHighlights={findHl} onUserScroll={() => { rail.moved(); follow('rendered'); }} />;
   const tex = <TexPane tab={tab} bar={rail.bar('source')} sources={sources} searchMarks={texMarks && texMarks.file === file ? texMarks : null} onUserScroll={() => { rail.moved(); follow('source'); }} />;
   const prepared = usePreparedSource(tab, view, url);

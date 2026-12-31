@@ -7,8 +7,8 @@
 // rail; releasing without moving jumps to the pressed one, dragging scrubs
 // (an entry not loaded yet is gone to once the pointer rests on it, or on
 // release). Pressing the button and dragging onto the rail does all that in
-// one press (update38). A line marks the reading position. Dense rails get
-// step arrows. What the entries are is the caller's: ChatRail, DocRail.
+// one press (update38) and leaves the rail as it was, open or closed
+// (update44). A line marks the reading position. Dense rails get step arrows. What the entries are is the caller's: ChatRail, DocRail.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { railLayout, turnAt, railMarks, isDense, labelledTurns, ranked, REST_MS, LINE_PX, MIN_GAP } from '../chatrail.js';
@@ -36,36 +36,41 @@ const within = (r, e) => !!r && e.clientX >= r.left && e.clientX <= r.right && e
 const keepFocus = (e) => e.preventDefault();
 
 /**
- * The button. control: the ref a Rail fills with what a press that goes on
- * from the button to the rail does. The collapsed rail opens as the press
- * begins; the click that ends that press doesn't toggle again. inBar: at the
+ * The button (rails.js useRailOpen). A click expands or collapses the rail.
+ * control: the ref a Rail fills with what a press that goes on from the button
+ * to the rail does: a closed rail shows as the press begins (onHold), and once
+ * it is over the rail is as it was. Released on the button without having been
+ * on the rail it is a click; released elsewhere, nothing. inBar: at the
  * top of a scroll bar (BarColumn.jsx), as wide as that. Its tooltip stands
  * above it: below and beside it are the rail and what is being read.
  */
-export function RailButton({ which, expanded, onToggle, control, title, inBar = false }) {
+export function RailButton({ which, expanded, onToggle, onHold, control, title, inBar = false }) {
   const bar = useStore((s) => s.scrollBar);
-  const opening = useRef(false); // a press that opened the rail: 'held', then 'released' until its click
+  const press = useRef(null); // 'held', then 'over' when its click doesn't count
   const over = (e, cancelled) => {
-    if (opening.current !== 'held') return;
-    opening.current = 'released';
-    control.current?.end(e, cancelled);
+    if (press.current !== 'held') return;
+    const was = control.current?.end(e, cancelled);
+    const click = !was && !cancelled && within(e.currentTarget.getBoundingClientRect(), e);
+    press.current = click ? null : 'over';
+    // (After a click it shows on without a gap: the click comes right after this.)
+    if (click) setTimeout(() => { if (!press.current) onHold(false); }, 0); else onHold(false);
   };
   return (
     <button type="button" class={`rail-btn${expanded ? ' on' : ''}`} data-action={`${which}-rail-toggle`} aria-expanded={expanded ? 'true' : 'false'} title={title} aria-label={title} data-tip-above
       onMouseDown={keepFocus}
       onPointerDown={(e) => {
-        opening.current = false;
-        if (e.button !== 0 || expanded) return;
+        press.current = null;
+        if (e.button !== 0) return;
         e.currentTarget.setPointerCapture?.(e.pointerId);
-        opening.current = 'held';
-        onToggle(true);
+        press.current = 'held';
+        onHold(true);
       }}
-      onPointerMove={(e) => { if (opening.current === 'held') control.current?.move(e); }}
+      onPointerMove={(e) => { if (press.current === 'held') control.current?.move(e); }}
       onPointerUp={(e) => over(e, false)} onPointerCancel={(e) => over(e, true)} onLostPointerCapture={(e) => over(e, false)}
       onClick={(e) => {
-        const opened = opening.current && e.detail !== 0; // (0: the keyboard)
-        opening.current = false;
-        if (!opened) onToggle(!expanded);
+        const counts = press.current !== 'over' || e.detail === 0; // (0: the keyboard)
+        press.current = null;
+        if (counts) onToggle();
       }}>
       <IconOutline size={inBar ? Math.max(8, Math.min(12, bar - 3)) : 15} />
     </button>
@@ -83,7 +88,7 @@ export function RailButton({ which, expanded, onToggle, control, title, inBar = 
  * the pointer holds the rail; reading(i, width) → a promise of what scrolling
  * the preview shows (peek.js); head: what stands on its top, headH px high.
  */
-export function Rail({ which, id = which, n, placeOf, onFrame, position, line, preview, look, isLoaded, onGo, onDrag, reading = null, leaving = false, control, head = null, headH = 0, tips }) {
+export function Rail({ which, id = which, n, placeOf, onFrame, position, line, preview, look, isLoaded, onGo, onDrag, reading = null, control, head = null, headH = 0, tips }) {
   const [place, setPlace] = useState(null);
   const [hover, setHover] = useState(null); // { i, y } the entry previewed and where
   const [column, setColumn] = useState(null); // pressing (update33): 'on', then 'leaving' while it fades
@@ -100,7 +105,7 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
   const trackRef = useRef(null);
   const wrapRef = useRef(null);
   const live = useRef({});
-  live.current = { placeOf, onFrame, leaving };
+  live.current = { placeOf, onFrame };
   // Follow what it stands beside (resizing, sliding in, swapping) frame by frame.
   useLayoutEffect(() => {
     let raf = 0;
@@ -109,7 +114,7 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
       const p = live.current.placeOf();
       const k = p ? `${Math.round(p.x)},${Math.round(p.top)},${Math.round(p.height)},${p.toward}` : '';
       if (k !== last) { last = k; setPlace(p); }
-      const b = p && !live.current.leaving && p.beside;
+      const b = p && p.beside;
       keepRoom(id, b ? b.el : null, b ? b.side : null);
       if (p) live.current.onFrame?.();
       raf = requestAnimationFrame(tick);
@@ -209,9 +214,10 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
     if (isLoaded(i)) { d.shown = i; onGo(i, { flash: false, drag: true }); return; }
     d.rest = setTimeout(() => { if (drag.current === d && d.target === i) { d.shown = i; onGo(i, { flash: false, drag: true }); } }, REST_MS);
   };
+  /** The press is over; whether there was one on the rail. */
   const end = (e, cancelled) => {
     const d = drag.current;
-    if (!d) return;
+    if (!d) return false;
     drag.current = null;
     clearTimeout(d.rest);
     if (!cancelled) {
@@ -221,6 +227,7 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
     if (!within(trackRef.current && trackRef.current.getBoundingClientRect(), e)) setHover(null);
     setColumn('leaving'); clearTimeout(columnT.current); columnT.current = setTimeout(() => setColumn(null), 160);
     onDrag?.(false);
+    return true;
   };
   const press = (e) => {
     const y = yIn(e);
@@ -263,7 +270,7 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
     // A moment to reach the preview (a click there jumps too).
     onPointerLeave: () => { clearTimeout(restT.current); if (!drag.current && !read) leave.current.away(); },
   };
-  // A press on the button that opened the rail, dragged onto it, goes on as one begun there.
+  // A press on the button, dragged onto the rail, goes on as one begun there.
   if (control) {
     control.current = {
       move: (e) => { if (drag.current) track.onPointerMove(e); else if (within(trackRef.current && trackRef.current.getBoundingClientRect(), e)) press(e); },
@@ -326,7 +333,7 @@ export function Rail({ which, id = which, n, placeOf, onFrame, position, line, p
     );
   };
   return createPortal(
-    <div class={`nav-rail-wrap${leaving ? ' leaving' : ''}`} ref={wrapRef} {...{ [`data-${which}-rail`]: 'expanded' }} data-toward={place.toward} onMouseDown={keepFocus}
+    <div class="nav-rail-wrap" ref={wrapRef} {...{ [`data-${which}-rail`]: 'expanded' }} data-toward={place.toward} onMouseDown={keepFocus}
       style={{ left: `${place.x}px`, top: `${place.top}px`, height: `${place.height}px`, width: `${RAIL_W}px` }}>
       {head}
       {dense && arrow(-1)}

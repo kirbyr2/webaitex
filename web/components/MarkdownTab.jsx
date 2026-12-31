@@ -941,7 +941,7 @@ export function MarkdownTab({ tab }) {
   // Find: the source in Source, the rendered text in Preview, the last clicked pane in Split.
   const [find, setFind] = useState(null);
   const paneRef = useRef(null);
-  const rail = useDocRail(tab, { kind: 'markdown', find: !!find, text, paneRef });
+  const rail = useDocRail(tab, { kind: 'markdown', text, paneRef });
   const findPane = () => {
     if (!showPreview) return 'source';
     if (!showSource) return 'preview';

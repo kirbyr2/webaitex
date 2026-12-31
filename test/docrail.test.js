@@ -147,7 +147,8 @@ test('in the PDF: a click goes to the exact place and lights it up, the return c
   await sleep(500);
   y = await inPdf(page, 'Proof of Theorem');
   assert.ok(y > 25 && y < 60, `the appendix: ${y}`);
-  assert.equal(await page.eval(`!!document.querySelector('[data-doc-rail]')`), true);
+  assert.equal(await page.eval(`!!document.querySelector('[data-doc-rail]')`), false, 'closed as before the press');
+  await expand(page);
   // By hand: the line follows.
   await page.eval(`document.querySelector('.pdf-scroll').scrollTop = 0`);
   await sleep(1200);
@@ -213,17 +214,24 @@ test('in TeX the source goes to the line, in an included file too, and the retur
   assert.deepEqual([page.errors, low.errors], [[], []]);
 });
 
-test('Find expands the rail and closing it puts it back, the place stays; collapsed while Find is open it is not expanded again until it was there', { skip, timeout: 90000 }, async () => {
+test('Find leaves the rail alone: closed or expanded it stays as it was, and as the reader sets it meanwhile, and so does the place', { skip, timeout: 90000 }, async () => {
   const page = await openPaper();
   const rail = () => page.eval(`!!document.querySelector('[data-doc-rail]')`);
   const open = async () => { await page.click('.pdf-scroll'); await page.key('f', 'KeyF', 70, mod); await page.waitFor(`document.activeElement === document.querySelector('.findbar input')`); await sleep(300); };
   const close = async () => { await page.eval(`document.querySelector('.findbar input').focus()`); await page.key('Escape', 'Escape', 27); await page.waitFor(`!document.querySelector('.findbar')`); await sleep(300); };
   await open();
-  assert.equal(await rail(), true);
+  assert.equal(await rail(), false);
   await page.type('Deeper');
   await page.waitFor(`document.querySelector('.pdf-scroll').scrollTop > 800`);
+  const kept = await page.eval(`document.querySelector('.pdf-scroll').scrollTop`);
+  await close();
+  assert.ok(Math.abs((await page.eval(`document.querySelector('.pdf-scroll').scrollTop`)) - kept) < 2, 'the place stays');
+  assert.equal(await rail(), false);
+  // Expanded there; Enter with the pointer on the rail is Find's.
+  await open();
+  await page.click(BTN);
+  await page.waitFor(`!!document.querySelector('[data-doc-rail]')`);
   assert.equal(await page.eval(`document.activeElement === document.querySelector('.findbar input')`), true);
-  // Enter with the pointer on the rail is Find's.
   const t = await track(page);
   await page.mouseTo(t.x, t.top + 20);
   await page.waitFor(`!!document.querySelector('[data-rail-preview]')`);
@@ -232,26 +240,83 @@ test('Find expands the rail and closing it puts it back, the place stays; collap
   await sleep(500);
   assert.ok(Math.abs((await page.eval(`document.querySelector('.pdf-scroll').scrollTop`)) - top) < 400, 'not the entry under the pointer');
   await page.mouseTo(t.x - 400, t.top + 300);
-  const kept = await page.eval(`document.querySelector('.pdf-scroll').scrollTop`);
   await close();
-  assert.equal(await rail(), false);
-  assert.ok(Math.abs((await page.eval(`document.querySelector('.pdf-scroll').scrollTop`)) - kept) < 60, 'the place stays');
+  assert.equal(await rail(), true, 'expanded there: it stays');
   await open();
+  assert.equal(await rail(), true);
   await page.click(BTN);
   await page.waitFor(`!document.querySelector('[data-doc-rail]')`);
   await close();
-  await open();
-  assert.equal(await rail(), false, 'collapsed there before');
-  await page.click(BTN);
-  await page.waitFor(`!!document.querySelector('[data-doc-rail]')`);
-  await close();
-  assert.equal(await rail(), false);
-  await expand(page);
-  await open();
-  await close();
-  assert.equal(await rail(), true, 'expanded before, expanded after');
+  assert.equal(await rail(), false, 'collapsed there: it stays');
   assert.deepEqual(page.errors, []);
 });
+
+/** The first line of text in a view's pane, and where it stands; what is at its top in a source. */
+const PLACE = {
+  '.pdf-scroll': `(() => { const b = document.querySelector('.pdf-scroll').getBoundingClientRect(); const e = [...document.querySelectorAll('.pdf-page .textLayer span')].map((x) => [x, x.getBoundingClientRect()]).filter(([x, r]) => r.top > b.top + 4 && x.textContent.trim().length > 3).sort((p, q) => p[1].top - q[1].top)[0]; return [e[0].textContent, Math.round(e[1].top - b.top)]; })()`,
+  '.md-scroll': `(() => { const b = document.querySelector('.md-scroll').getBoundingClientRect(); const e = [...document.querySelectorAll('.md-doc :is(h1, h2, h3, p)')].find((x) => x.getBoundingClientRect().top > b.top); return [e.textContent.slice(0, 30), Math.round(e.getBoundingClientRect().top - b.top)]; })()`,
+  '.cm-scroller': `(() => { const b = document.querySelector('.cm-scroller').getBoundingClientRect(); const e = [...document.querySelectorAll('.cm-line')].find((x) => x.getBoundingClientRect().top > b.top + b.height / 2 - 30 && x.textContent.trim()); return [e.textContent.slice(0, 30), Math.round(e.getBoundingClientRect().top - b.top)]; })()`,
+};
+/** What a view shows once it has come to rest. */
+async function rest(page, scrollers) {
+  let was = null;
+  for (let i = 0; i < 40; i += 1) {
+    const now = JSON.stringify(await Promise.all(scrollers.map((s) => page.eval(`(() => { try { return ${PLACE[s]}; } catch { return null; } })()`)))); // (null: another file is opening)
+    if (now === was && !now.includes('null')) return JSON.parse(now);
+    was = now;
+    await sleep(150);
+  }
+  return JSON.parse(was);
+}
+const LONGMD = `# Title\n\n${Array.from({ length: 24 }, (_, i) => `## Part ${i + 1}\n\n${'Some words of a paragraph that is long enough to fill a line or two in the preview. '.repeat(5)}\n`).join('\n')}`;
+for (const [kind, views] of [['paper', { pdf: ['.pdf-scroll'], tex: ['.cm-scroller'], split: ['.pdf-scroll', '.cm-scroller'] }], ['Markdown file', { preview: ['.md-scroll'], source: ['.cm-scroller'], split: ['.md-scroll', '.cm-scroller'] }]]) {
+  test(`one press from the button of a closed rail over several entries, in each view of a ${kind}: the last one is reached, the rail is closed again and nothing shifts; let go beside the rail, nothing happens; an open rail stays open`, { skip, timeout: 120000 }, async () => {
+    if (kind !== 'paper') wb.write('parts.md', LONGMD);
+    const page = kind === 'paper' ? await openPaper() : await wb.open('parts.md');
+    for (const [view, scrollers] of Object.entries(views)) {
+      await page.click(`.toolbar [data-view=${view}]`);
+      await page.waitFor(`document.querySelector('.toolbar [data-view=${view}]').getAttribute('aria-selected') === 'true'`);
+      await page.waitFor(`!!document.querySelector('${BTN}') && ${scrollers.map((s) => `!!document.querySelector('${s}')`).join(' && ')}`);
+      await sleep(700);
+      const open = () => page.eval(`!!document.querySelector('[data-doc-rail]')`);
+      const press = async (from) => { const c = await page.center(BTN); await page.mouseDown(c.x, c.y); await page.waitFor(`document.querySelectorAll('[data-doc-rail] [data-rail-mark]').length > 3`); await sleep(from ? 250 : 0); return { c, t: await track(page) }; };
+      // Beside the rail: nothing.
+      const before = await rest(page, scrollers);
+      const { c } = await press(true);
+      await page.mouseUp(c.x - 160, c.y + 200);
+      await page.waitFor(`!document.querySelector('[data-doc-rail]')`);
+      assert.deepEqual(await rest(page, scrollers), before, `${view}: let go beside it`);
+      // Onto it, over several entries.
+      for (const at of [0.3, 0.72, 0.5]) {
+        const { t } = await press(true);
+        await page.mouseMove(t.x, t.top + 3);
+        for (const f of [0.2, at + 0.05, at]) { await page.mouseMove(t.x, t.top + t.h * f); await sleep(120); }
+        const name = await page.waitFor(`document.querySelector('[data-rail-column] .nav-rail-line.on')?.textContent.trim()`);
+        const there = await rest(page, scrollers);
+        await page.mouseUp(t.x, t.top + t.h * at);
+        await page.waitFor(`!document.querySelector('[data-doc-rail]')`);
+        await sleep(900);
+        const after = await rest(page, scrollers);
+        if (process.env.SHOW) console.log(kind, view, at, name, JSON.stringify([there, after]));
+        for (const [i, [words, y]] of there.entries()) { assert.equal(after[i][0], words, `${view} ${at} ${name}: ${JSON.stringify([there, after])}`); assert.ok(Math.abs(after[i][1] - y) <= 2, `${view} ${at} ${name}: ${JSON.stringify([there, after])}`); }
+        assert.notDeepEqual(after, before);
+      }
+      // Open before: open afterwards, at the entry.
+      await page.click(BTN);
+      const { t } = await press(true);
+      await page.mouseMove(t.x, t.top + 3);
+      await page.mouseMove(t.x, t.top + t.h * 0.2);
+      await sleep(200);
+      const there = await rest(page, scrollers);
+      await page.mouseUp(t.x, t.top + t.h * 0.2);
+      await sleep(600);
+      assert.deepEqual([await open(), await rest(page, scrollers)], [true, there], view);
+      await page.click(BTN);
+      await page.waitFor(`!document.querySelector('[data-doc-rail]')`);
+    }
+    assert.deepEqual(page.errors, []);
+  });
+}
 
 test('what is written, renamed or removed shows at once; numbers and places follow the next build; an entry not in the PDF says so', { skip, timeout: 120000 }, async (t) => {
   // (An open paper keeps its mode: before it is opened.)
