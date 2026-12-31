@@ -16,7 +16,7 @@
 
 | **Настольное приложение (необязательно)** | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.5/WebAiTeX-0.5.5-linux-aarch64.tar.gz) |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-linux-aarch64.tar.gz) |
 
 Какой выбрать: на Mac **меню Apple → Об этом Mac** показывает чип (*Apple M…* — это Apple Silicon); в Windows **Параметры → Система → О системе → Тип системы** показывает *процессор x64* или *процессор на базе ARM*; в Linux `uname -m` выводит `x86_64` или `aarch64`.
 <!-- /install-table -->
