@@ -1229,59 +1229,7 @@ export function AgentPanel({ agent }) {
         onSend={() => { setPreview(false); doSend(); }}
         onDelete={(id) => { closeDraft(id); setPreview(false); }} />}
       <RetryDialog />
-      <ReleaseSessionDialog />
     </div>
   );
 }
 
-/**
- * Release a Codex conversation's writer lock held by an external Codex CLI:
- * the owner and the exact command are shown first; the command runs only
- * after Confirm and run, and only if the same process still holds the lock.
- */
-function ReleaseSessionDialog() {
-  const d = useStore((s) => s.releaseDialog);
-  const [info, setInfo] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const load = async () => {
-    setInfo(null);
-    try { setInfo(await api.get('/api/agents/codex-lock', { sessionId: d.sessionId })); } catch (e) { setInfo({ error: e.message }); }
-  };
-  useEffect(() => { if (d) load(); }, [d && d.sessionId]);
-  if (!d) return null;
-  const close = () => { setInfo(null); setState({ releaseDialog: null }); };
-  const confirm = async () => {
-    setBusy(true);
-    try {
-      const r = await api.post('/api/agents/codex-lock/release', { sessionId: d.sessionId, pid: info.pid, token: info.token });
-      if (r.status === 'changed') { setInfo({ ...r.owner, changed: true }); return; }
-      toast(r.status === 'free' ? t('The conversation is free; it can be resumed.') : t('Session released. Send your draft again in this conversation.'));
-      close();
-    } catch (e) { setInfo({ ...info, error: e.message }); } finally { setBusy(false); }
-  };
-  return (
-    <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div class="modal release-dialog" role="dialog" aria-label={t('Release session')}>
-        <div class="modal-title">{t('Release session')}</div>
-        {!info && <div class="muted small">{t('Looking up the lock owner…')}</div>}
-        {info && info.status === 'free' && <p>{t('No process holds this conversation now. It can be resumed.')}</p>}
-        {info && info.status === 'unavailable' && <p class="error">{info.reason}</p>}
-        {info && info.status === 'owned' && (
-          <>
-            {info.changed && <p class="file-banner warn small">{t('The lock owner changed. Review the new command before confirming.')}</p>}
-            <p>{t('Codex CLI process {p} holds this conversation’s writer lock. WebAiTeX will ask it to exit normally with:', { p: info.pid })}</p>
-            <pre class="release-cmd" data-command>{info.command}</pre>
-            <p class="muted small">{t('This can interrupt work still running in that CLI.')}</p>
-            {info.processCommand && <p class="muted small">{t('Process: {c}', { c: info.processCommand })}</p>}
-          </>
-        )}
-        {info && info.error && <p class="error">{info.error}</p>}
-        <div class="modal-actions">
-          <span class="spacer" />
-          <button class="btn" onClick={close}>{t('Cancel')}</button>
-          {info && info.status === 'owned' && <button class="btn danger" data-action="confirm-release" disabled={busy} onClick={confirm}>{t('Confirm and run')}</button>}
-        </div>
-      </div>
-    </div>
-  );
-}

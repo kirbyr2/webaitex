@@ -1,98 +1,107 @@
-// Release a Codex conversation's writer lock held by an external Codex CLI
-// process (Linux). Codex keeps one lock file per thread under
-// $CODEX_HOME/thread-writer-locks; the holder is found through /proc/locks
-// (the lock file's inode). Only a confirmed Codex CLI process that holds the
-// lock of this conversation alone is offered, with the exact command
-// WebAiTeX will run (SIGTERM: a normal exit request).
+// Who has a Codex conversation open, for the notice of one that is in use
+// (InUseNotice.jsx). Codex keeps one lock file per conversation under
+// $CODEX_HOME/thread-writer-locks while a program uses it. A Codex in a
+// terminal leaves its conversations to Codex's background service, which holds
+// the locks of several at once: so besides the holder (Linux: /proc/locks) the
+// Codexes running in terminals are listed, for the user to quit the right one.
+// The background service is never named: ending it cuts all of them off.
+// Nothing here ends a process.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 
-const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
-const lockDir = () => path.join(codexHome(), 'thread-writer-locks');
+const codexHome = (home, user) => path.resolve(home || path.join(user || os.homedir(), '.codex'));
+const lockDir = () => path.join(codexHome(process.env.CODEX_HOME), 'thread-writer-locks');
+const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 
-/** Lock files of a thread (their names carry its id). */
+/** Lock files of a conversation (their names carry its id): path → inode. */
 function lockFiles(threadId) {
-  let names = [];
-  try { names = fs.readdirSync(lockDir()); } catch { return []; }
-  return names.filter((n) => n.includes(threadId)).map((n) => path.join(lockDir(), n));
-}
-
-/** pid → inodes it locks, from /proc/locks. */
-function procLocks() {
   const out = new Map();
-  let text = '';
-  try { text = fs.readFileSync('/proc/locks', 'utf8'); } catch { return out; }
-  for (const line of text.split('\n')) {
-    const m = /^\d+:\s+(?:->\s+)?\S+\s+\S+\s+\S+\s+(\d+)\s+([0-9a-f]+):([0-9a-f]+):(\d+)\s/i.exec(line);
-    if (!m) continue;
-    const pid = Number(m[1]);
-    if (!out.has(pid)) out.set(pid, new Set());
-    out.get(pid).add(Number(m[4]));
-  }
+  let names = [];
+  try { names = fs.readdirSync(lockDir()); } catch { return out; }
+  for (const n of names) if (n.includes(threadId)) { const f = path.join(lockDir(), n); try { out.set(f, fs.statSync(f).ino); } catch { /* gone */ } }
   return out;
 }
 
-function cmdline(pid) {
-  try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean); } catch { return null; }
-}
-
-/** The tokens of an owner (so a confirmation cannot apply to a different owner). */
-const tokenOf = (o) => crypto.createHash('sha256').update(`${o.pid}|${o.start}|${o.inode}|${o.threadId}`).digest('hex').slice(0, 24);
-
-function startTime(pid) {
-  try { return fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]; } catch { return null; }
-}
-
-/**
- * The owner of a thread's writer lock:
- *   { status: 'free' } | { status: 'unavailable', reason } |
- *   { status: 'owned', pid, command, processCommand, token }
- * `ownPids`: processes of WebAiTeX itself (its Codex app server), never offered.
- */
-export function lockOwner(threadId, ownPids = []) {
-  if (process.platform !== 'linux') return { status: 'unavailable', reason: 'Releasing a session is available on Linux only.' };
-  if (!/^[\w-]{8,80}$/.test(threadId || '')) return { status: 'unavailable', reason: 'Unknown conversation.' };
-  const files = lockFiles(threadId);
-  if (!files.length) return { status: 'free' };
-  const inodes = new Map();
-  for (const f of files) { try { inodes.set(fs.statSync(f).ino, f); } catch { /* gone */ } }
-  const locks = procLocks();
-  const holders = [...locks.entries()].filter(([, set]) => [...set].some((i) => inodes.has(i)));
-  if (!holders.length) return { status: 'free' };
-  if (holders.length > 1) return { status: 'unavailable', reason: 'Several processes hold this lock; WebAiTeX cannot tell which one to stop.' };
-  const [pid, held] = holders[0];
-  if (ownPids.includes(pid)) return { status: 'unavailable', reason: 'WebAiTeX’s own Codex app server holds this conversation. Stop the running reply instead.' };
-  const argv = cmdline(pid);
-  if (!argv) return { status: 'unavailable', reason: 'The lock owner could not be inspected.' };
-  const isCodex = argv.some((a) => /(^|\/)codex(\.js)?$/.test(a) || /@openai\/codex/.test(a));
-  if (!isCodex) return { status: 'unavailable', reason: `The lock is held by a process that is not a Codex CLI (${argv[0]}).` };
-  // Dedicated to this conversation: it holds no other thread's writer lock.
-  let allThreadInodes = new Set();
-  try { for (const n of fs.readdirSync(lockDir())) { try { allThreadInodes.add(fs.statSync(path.join(lockDir(), n)).ino); } catch { /* gone */ } } } catch { /* none */ }
-  const others = [...held].filter((i) => allThreadInodes.has(i) && !inodes.has(i));
-  if (others.length) return { status: 'unavailable', reason: 'This Codex process also serves other conversations; stopping it would interrupt them.' };
-  if (argv.some((a) => a === 'app-server')) return { status: 'unavailable', reason: 'The lock is held by a Codex app server, which can serve several conversations.' };
-  const inode = [...held].find((i) => inodes.has(i));
-  const owner = { pid, start: startTime(pid), inode, threadId };
-  return { status: 'owned', pid, command: `kill -TERM ${pid}`, processCommand: argv.join(' '), token: tokenOf(owner) };
-}
-
-/**
- * Run the shown command after re-checking that the same process still holds
- * the same lock; then wait until the lock is free.
- */
-export async function releaseLock(threadId, pid, token, ownPids = []) {
-  const now = lockOwner(threadId, ownPids);
-  if (now.status === 'free') return { status: 'free' };
-  if (now.status !== 'owned') return { status: 'unavailable', reason: now.reason };
-  if (now.pid !== Number(pid) || now.token !== token) return { status: 'changed', owner: now };
-  await new Promise((resolve, reject) => execFile('kill', ['-TERM', String(now.pid)], (e) => (e ? reject(new Error(`kill failed: ${e.message}`)) : resolve())));
-  for (let i = 0; i < 50; i += 1) {
-    await new Promise((r) => setTimeout(r, 200));
-    if (lockOwner(threadId, ownPids).status === 'free') return { status: 'released' };
+/** The processes that lock these inodes (Linux). */
+function holders(inodes) {
+  const pids = new Set();
+  for (const line of read('/proc/locks').split('\n')) {
+    const m = /^\d+:\s+(?!->)\S+\s+\S+\s+\S+\s+(\d+)\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/i.exec(line);
+    if (m && inodes.has(Number(m[2]))) pids.add(Number(m[1]));
   }
-  return { status: 'unavailable', reason: 'The process was asked to exit but still holds the lock.' };
+  return [...pids];
+}
+
+const argvOf = (pid) => read(`/proc/${pid}/cmdline`).split('\0').filter(Boolean);
+/** { ppid, tty: whether it has a terminal, start: ms } */
+function statOf(pid) {
+  const s = read(`/proc/${pid}/stat`); const f = s.slice(s.lastIndexOf(')') + 2).split(' ');
+  if (f.length < 20) return null;
+  const boot = Number((/^btime (\d+)$/m.exec(read('/proc/stat')) || [])[1]) || 0;
+  return { ppid: Number(f[1]), tty: Number(f[4]) !== 0, start: (boot + Number(f[19]) / 100) * 1000 };
+}
+/** WebAiTeX's own Codex: a process this server started. */
+function own(pid) {
+  for (let p = pid, i = 0; p > 1 && i < 20; i += 1) { if (p === process.pid) return true; const s = statOf(p); if (!s) return false; p = s.ppid; }
+  return false;
+}
+const isCodex = (argv) => argv.slice(0, 2).some((a) => /(^|\/)codex(\.js)?$/.test(a));
+/** Codex's programs that serve others, not a person at a terminal. */
+const SERVES = new Set(['app-server', 'exec-server', 'mcp-server', 'remote-control']);
+
+/** Whether a process keeps its conversations where WebAiTeX's Codex does. */
+function sameHome(pid) {
+  const env = Object.fromEntries(read(`/proc/${pid}/environ`).split('\0').map((x) => { const i = x.indexOf('='); return [x.slice(0, i), x.slice(i + 1)]; }));
+  return codexHome(env.CODEX_HOME, env.HOME) === codexHome(process.env.CODEX_HOME);
+}
+
+/** The Codexes in terminals under this account: { pid, start, cwd, here (in the conversation's folder) }, the likeliest first. */
+function terminals(threadId, folder) {
+  const uid = process.getuid();
+  const found = new Map();
+  for (const n of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(n)) continue;
+    const pid = Number(n);
+    try { if (fs.statSync(`/proc/${n}`).uid !== uid) continue; } catch { continue; }
+    const argv = argvOf(pid);
+    if (!isCodex(argv) || argv.some((a) => SERVES.has(a))) continue;
+    const st = statOf(pid);
+    if (!st || !st.tty || own(pid) || !sameHome(pid)) continue;
+    let cwd = null;
+    try { cwd = fs.readlinkSync(`/proc/${n}/cwd`); } catch { /* gone */ }
+    found.set(pid, { pid, start: st.start, cwd, here: !!folder && !!cwd && (cwd === folder || cwd.startsWith(`${folder}/`)), named: argv.some((a) => a.includes(threadId)), ppid: st.ppid });
+  }
+  // One Codex that is two processes (npm's starter and the program): the program.
+  for (const x of [...found.values()]) if (found.has(x.ppid)) found.delete(x.ppid);
+  return [...found.values()].sort((a, b) => b.named - a.named || b.here - a.here || b.start - a.start).map(({ named, ppid, ...x }) => x);
+}
+
+const run = (cmd, args) => new Promise((resolve) => { execFile(cmd, args, { timeout: 5000 }, (e, out) => resolve(e && e.code !== 1 ? null : String(out || '').trim())); });
+
+/**
+ * { status, terminals }: 'free' (no program has the conversation open),
+ * 'terminal' (a Codex in a terminal has it itself, the only one listed),
+ * 'service' (a Codex that serves several: one of the terminals, if any runs)
+ * or 'unknown'. folder: the conversation's.
+ */
+export async function lockHolder(threadId, folder = null) {
+  if (!/^[\w-]{8,80}$/.test(threadId || '')) return { status: 'unknown', terminals: [] };
+  const files = lockFiles(threadId);
+  if (process.platform !== 'linux') {
+    if (!files.size) return { status: 'free', terminals: [] };
+    // (A file left behind by a program that is gone is open nowhere.)
+    const pids = await run('lsof', ['-t', '--', ...files.keys()]);
+    return { status: pids === '' ? 'free' : 'unknown', terminals: [] };
+  }
+  const pids = holders(new Set(files.values()));
+  if (!pids.length) return { status: 'free', terminals: [] };
+  let real = folder;
+  try { real = folder && fs.realpathSync(folder); } catch { /* gone */ }
+  const list = terminals(threadId, real);
+  const itself = list.filter((x) => pids.includes(x.pid));
+  if (itself.length) return { status: 'terminal', terminals: itself };
+  const serves = pids.some((p) => !own(p) && isCodex(argvOf(p)));
+  return { status: serves ? 'service' : 'unknown', terminals: list };
 }

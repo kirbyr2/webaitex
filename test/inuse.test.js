@@ -1,15 +1,16 @@
 // A Codex conversation another program is using (update39 §2): the notice
 // above its input stays until a retry is taken or what waits went to a branch,
-// nothing of the message is lost, and Release session… (in Details) shows only
-// when it can work.
+// and nothing of the message is lost. It keeps up while it shows, and Details
+// says which Codex to quit (update44 §5); never the background service.
 import './fixtures/pageaddress.mjs';
-import { spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { startWorkbench, skip, sleep, q } from './fixtures/workbench.mjs';
 import { paste, chips } from './fixtures/images.mjs';
+import { service, terminal, lockFile } from './fixtures/codexholders.mjs';
 
 const P = '.agent-panel[data-agent=codex]';
 const N = `${P} .in-use-notice`;
@@ -18,7 +19,10 @@ before(async () => { if (!skip) wb = await startWorkbench({ files: { 'a.md': '# 
 after(async () => { if (wb) await wb.close(); });
 afterEach(async () => { if (wb) { inUse(wb, []); fs.rmSync(path.join(wb.tmp, 'codex', 'no-fork'), { force: true }); await wb.reset(); } });
 
-const inUse = (w, ids) => { fs.mkdirSync(path.join(w.tmp, 'codex'), { recursive: true }); fs.writeFileSync(path.join(w.tmp, 'codex', 'in-use'), JSON.stringify(ids)); };
+/** These conversations are open in another program: Codex refuses them, and (by default) its background service holds their locks. */
+let held = null;
+const refuse = (w, ids) => { fs.mkdirSync(path.join(w.tmp, 'codex'), { recursive: true }); fs.writeFileSync(path.join(w.tmp, 'codex', 'in-use'), JSON.stringify(ids)); };
+const inUse = (w, ids, opts) => { if (held) held.stop(); held = ids.length ? service(w, ids, opts) : null; refuse(w, ids); return held; };
 const turns = (w) => { try { return fs.readFileSync(path.join(w.tmp, 'codex.log'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const text = (page, sel) => page.eval(`document.querySelector(${q(sel)})?.innerText || ''`);
 const shot = async (page, name) => { if (process.env.SHOTS) fs.writeFileSync(`${process.env.SHOTS}/${name}.png`, await page.screenshot()); };
@@ -76,11 +80,10 @@ test('the notice: reason, Details, still there after 10 s and after a reload; No
   await page.waitFor(`!!document.querySelector('${N} [data-action=branch-in-use]')`);
   assert.deepEqual(await page.eval(`[...document.querySelectorAll('${N} .in-use-actions button')].map((b) => b.textContent)`), ['Retry', 'Branch conversation', 'Details']);
   await details(page);
-  assert.match(await text(page, `${N} .in-use-details`), /^Usually it is ChatGPT, or Codex in a terminal\.\n/);
+  assert.match(await text(page, `${N} .in-use-details`), process.platform === 'linux' ? /^A background service of Codex has it open/ : /^Usually it is ChatGPT, or Codex in a terminal\.\n/);
   assert.match(await text(page, `${N} .in-use-details code`), new RegExp(`thread ${id} already has an active writer`));
   await shot(page, 'in-use-details');
   assert.equal(await page.eval(`!!document.querySelector('.toast.error')`), false, 'no toast of its own');
-  assert.equal(await page.eval(`!!document.querySelector('${N} [data-action=release-session]')`), false, 'no Codex CLI holds it: nothing to release');
   await sleep(10500);
   assert.ok(await page.eval(`!!document.querySelector('${N}')`), 'it stays');
   // In the interface language, after a reload, with the message.
@@ -284,68 +287,131 @@ test('in a folder without Git too: a queued message and one sent to a branch go 
   assert.deepEqual(page.errors, []);
 });
 
-test('no finished reply: no Branch conversation, and the notice does not speak of it', { skip, timeout: 60000 }, async () => {
+const saved = (w, id, change) => fs.writeFileSync(path.join(w.tmp, 'codex', `${id}.json`), JSON.stringify(change(thread(w, id))));
+const buttons = (page) => page.eval(`[...document.querySelectorAll('${N} .in-use-actions button')].map((b) => b.textContent)`);
+const linux = skip || (process.platform !== 'linux' && 'Linux only');
+
+test('the notice keeps up: Branch conversation comes when the first reply is finished, then the conversation is free again and Retry sends once', { skip: linux, timeout: 120000 }, async () => {
   const page = await wb.open('a.md');
   const id = await conversation(page);
-  const t = thread(wb, id);
-  fs.writeFileSync(path.join(wb.tmp, 'codex', `${id}.json`), JSON.stringify({ ...t, turns: t.turns.map((x) => ({ ...x, status: 'interrupted' })) }));
+  saved(wb, id, (t) => ({ ...t, turns: t.turns.map((x) => ({ ...x, status: 'inProgress' })) }));
   inUse(wb, [id]);
-  await say(page, 'Second message');
-  await page.waitFor(`document.querySelector('${N} .in-use-text')?.textContent === 'This conversation is in use by another program, which may still be running in the background. Quit that program completely and try again.'`);
-  assert.deepEqual(await page.eval(`[...document.querySelectorAll('${N} .in-use-actions button')].map((b) => b.textContent)`), ['Retry', 'Details']);
+  await say(page, 'A message that waits');
+  await page.waitFor(`!!document.querySelector('${N} [data-no-branch-yet]')`);
+  assert.match(await text(page, `${N} .in-use-text`), /Quit that program completely and try again\.\s+You can branch this conversation once its first reply is finished\.$/);
+  assert.deepEqual(await buttons(page), ['Retry', 'Details']);
+  await shot(page, 'in-use-no-branch-yet');
+  saved(wb, id, (t) => ({ ...t, turns: t.turns.map((x) => ({ ...x, status: 'completed' })) }));
+  await page.waitFor(`!!document.querySelector('${N} [data-action=branch-in-use]') && !document.querySelector('${N} [data-no-branch-yet]')`, 10000);
+  inUse(wb, []);
+  await page.waitFor(`document.querySelector('${N} .in-use-text')?.textContent === 'This conversation is free again. Retry sends what is waiting.'`, 10000);
+  await shot(page, 'in-use-free');
+  const before = turns(wb).length;
+  await sleep(3500);
+  assert.equal(turns(wb).length, before, 'nothing is sent by itself');
+  // Taken again by another program: the notice follows that too.
+  inUse(wb, [id]);
+  await page.waitFor(`/in use by another program/.test(document.querySelector('${N} .in-use-text')?.textContent)`, 10000);
+  inUse(wb, []);
+  await page.waitFor(`/free again/.test(document.querySelector('${N} .in-use-text')?.textContent)`, 10000);
+  await page.click(`${N} [data-action=retry-in-use]:not(:disabled)`);
+  await page.waitFor(`!document.querySelector('${N}') && document.querySelector('${P} .messages').textContent.includes('Codex reply to: A message that waits')`);
+  assert.equal(turns(wb).filter((x) => x.text.includes('A message that waits')).length, 1);
   assert.deepEqual(page.errors, []);
 });
 
-/** Codex in a terminal (a process of that name) with the conversation's writer lock. */
-async function holdLock(w, id) {
-  const dir = path.join(w.tmp, 'codex-home', 'thread-writer-locks');
-  fs.mkdirSync(dir, { recursive: true });
-  const exe = path.join(w.tmp, 'codex-cli', 'codex');
-  fs.mkdirSync(path.dirname(exe), { recursive: true });
-  fs.writeFileSync(exe, 'import fcntl, sys, time\nf = open(sys.argv[1], "w")\nfcntl.flock(f, fcntl.LOCK_EX)\nprint("held", flush=True)\ntime.sleep(300)\n');
-  const p = spawn('python3', [exe, path.join(dir, `${id}.lock`)], { stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise((r) => p.stdout.once('data', r));
-  return p;
-}
-
-test('Linux, Codex in a terminal holds it: Release session… ends that process, then Retry sends', { skip: skip || (process.platform !== 'linux' && 'Linux only'), timeout: 120000 }, async () => {
+test('Details: every Codex in a terminal with its folder, start and kill command, the conversation’s folder first; the background service is never named', { skip: linux, timeout: 120000 }, async () => {
   const page = await wb.open('a.md');
   const id = await conversation(page);
-  inUse(wb, [id]);
-  const cli = await holdLock(wb, id);
-  const ended = new Promise((r) => cli.once('exit', (c, sig) => r(sig)));
+  const daemon = inUse(wb, [id, 'thread-another-conversation']);
+  const elsewhere = await terminal(wb, { cwd: wb.tmp });
+  const here = await terminal(wb, { cwd: wb.repo, args: ['--model', 'x'] });
+  await sleep(1100);
+  const later = await terminal(wb, { cwd: wb.tmp });
+  const rows = () => page.eval(`[...document.querySelectorAll('${N} [data-codex-terminal]')].map((e) => [Number(e.dataset.codexTerminal), e.querySelector('code').textContent, e.querySelector('span').textContent])`);
   try {
     await say(page, 'After the terminal');
     await page.waitFor(`!!document.querySelector('${N}')`);
-    await sleep(300);
-    assert.equal(await page.eval(`!!document.querySelector('${N} [data-action=release-session]')`), false, 'in Details only');
     await details(page);
-    await page.click(`${N} [data-action=release-session]`);
-    await page.waitFor(`document.querySelector('.release-dialog [data-command]')?.textContent === 'kill -TERM ${cli.pid}'`);
-    await page.click('.release-dialog [data-action=confirm-release]');
-    assert.equal(await ended, 'SIGTERM');
-    await page.waitFor(`!document.querySelector('.release-dialog') && !!document.querySelector('${N}') && !document.querySelector('${N} [data-action=release-session]')`);
-    inUse(wb, []);
-    await page.click(`${N} [data-action=retry-in-use]:not(:disabled)`);
-    await page.waitFor(`!document.querySelector('${N}') && document.querySelector('${P} .messages').textContent.includes('Codex reply to: After the terminal')`);
-  } finally { cli.kill('SIGKILL'); }
+    await page.waitFor(`document.querySelectorAll('${N} [data-codex-terminal]').length === 3`);
+    const list = await rows();
+    assert.deepEqual(list.map((r) => r[0]), [here.pid, later.pid, elsewhere.pid]);
+    assert.deepEqual(list.map((r) => r[1]), list.map((r) => `kill ${r[0]}`));
+    assert.match(list[0][2], /^Started \d.* in .*\/project — the folder of this conversation$/);
+    assert.ok(list[1][2].endsWith(` in ${wb.tmp}`), list[1][2]);
+    const said = await text(page, `${N} .in-use-details`);
+    assert.match(said, /Quit the one that has this conversation open/);
+    assert.match(said, /about a minute/);
+    assert.match(said, /In another terminal, run it as \S+, the account WebAiTeX runs as/);
+    assert.ok(!said.includes(String(daemon.pid)), 'not the service');
+    assert.doesNotMatch(said, /Release session/);
+    await shot(page, 'in-use-terminals');
+    // The command, run as shown, ends that one only.
+    execFileSync('/bin/sh', ['-c', list[0][1]]);
+    await here.ended;
+    await page.waitFor(`document.querySelectorAll('${N} [data-codex-terminal]').length === 2`, 10000);
+    later.stop();
+    await page.waitFor(`/^Codex is running in a terminal on the server\\. Quit it there:/.test(document.querySelector('${N} .in-use-details')?.innerText)`, 10000);
+    elsewhere.stop();
+    // Nobody in a terminal: the service has it, and there is nothing to run.
+    await page.waitFor(`/A background service of Codex has it open/.test(document.querySelector('${N} .in-use-details')?.innerText)`, 10000);
+    const none = await text(page, `${N} .in-use-details`);
+    assert.match(none, /Wait a little and try again, or branch the conversation\./);
+    assert.ok(!/kill/.test(none) && !none.includes(String(daemon.pid)), none);
+    // An unknown program.
+    inUse(wb, [id], { name: 'something-else', args: [] });
+    await page.waitFor(`/Usually it is ChatGPT, or Codex in a terminal\\./.test(document.querySelector('${N} .in-use-details')?.innerText)`, 10000);
+    assert.doesNotMatch(await text(page, `${N} .in-use-details`), /kill|⌘/);
+    // A Codex that has the conversation open itself: only that one.
+    held.stop(); held = null;
+    fs.writeFileSync(lockFile(wb, id), '');
+    const other = await terminal(wb, { cwd: wb.repo }); const itself = await terminal(wb, { cwd: wb.tmp, itself: [id] });
+    try { await wb.until(async () => { const r = await rows(); return r.length === 1 && r[0][0] === itself.pid; }, 10000, 'the holder alone'); } finally { other.stop(); itself.stop(); fs.rmSync(lockFile(wb, id), { force: true }); }
+  } finally { for (const x of [elsewhere, here, later]) x.stop(); }
   assert.deepEqual(page.errors, []);
 });
 
-test('a server on a Mac: ⌘Q is named, and Release session… is not offered even while Codex holds it', { skip, timeout: 120000 }, async () => {
+test('on a phone: the command is to be run on the server', { skip: linux, timeout: 120000 }, async () => {
+  const desk = await wb.open('a.md');
+  const id = await conversation(desk);
+  inUse(wb, [id]);
+  const tty = await terminal(wb, { cwd: wb.repo });
+  try {
+    await say(desk, 'From the desk');
+    await desk.waitFor(`!!document.querySelector('${N}')`);
+    const phone = await wb.open('a.md', { phone: true });
+    await phone.click('[data-action=open-agent]');
+    await phone.waitFor(`!!document.querySelector('.agent-panel')`);
+    if (!(await phone.eval(`!!document.querySelector('${P}')`))) await phone.click('[data-pane=codex]');
+    await phone.waitFor(`!!document.querySelector('${N}')`, 15000);
+    await details(phone);
+    await phone.waitFor(`document.querySelectorAll('${N} [data-codex-terminal]').length === 1`);
+    assert.match(await text(phone, `${N} .in-use-details`), /run its command on the server\. .*\s+Run it on the server as \S+, the account WebAiTeX runs as\./);
+    assert.equal(await text(phone, `${N} [data-codex-terminal] code`), `kill ${tty.pid}`);
+    assert.ok(await phone.eval(`(() => { const r = document.querySelector('${N}').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`));
+    await shot(phone, 'in-use-phone');
+    assert.deepEqual(phone.errors, []);
+  } finally { tty.stop(); }
+});
+
+test('a server on a Mac: only ⌘Q is named, also while a Codex runs in a terminal', { skip, timeout: 120000 }, async () => {
   const mac = await startWorkbench({ files: { 'a.md': '# A\n' }, env: { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent("Object.defineProperty(process, 'platform', { value: 'darwin' });")}` } });
+  let tty = null;
   try {
     const page = await mac.open('a.md');
     const id = await conversation(page, mac);
     inUse(mac, [id]);
-    const cli = await holdLock(mac, id);
-    try {
-      await say(page, 'On the Mac');
-      await page.waitFor(`!!document.querySelector('${N} [data-action=branch-in-use]')`);
-      await details(page);
-      assert.match(await text(page, `${N} .in-use-details`), /ChatGPT, or Codex in a terminal\. ⌘Q quits a program; closing its window is not enough\./);
-      assert.equal(await page.eval(`!!document.querySelector('${N} [data-action=release-session]')`), false);
-      await shot(page, 'in-use-mac');
-    } finally { cli.kill('SIGKILL'); }
-  } finally { await mac.close(); }
+    tty = await terminal(mac, { cwd: mac.repo });
+    await say(page, 'On the Mac');
+    await page.waitFor(`!!document.querySelector('${N} [data-action=branch-in-use]')`);
+    await details(page);
+    await sleep(500);
+    const said = await text(page, `${N} .in-use-details`);
+    assert.match(said, /ChatGPT, or Codex in a terminal\. ⌘Q quits a program; closing its window is not enough\./);
+    assert.doesNotMatch(said, /kill|background service/);
+    await shot(page, 'in-use-mac');
+    // The lock file goes with the program: free.
+    held.stop(); held = null; refuse(mac, []);
+    await page.waitFor(`/free again/.test(document.querySelector('${N} .in-use-text')?.textContent)`, 10000);
+  } finally { if (tty) tty.stop(); if (held) { held.stop(); held = null; } await mac.close(); }
 });

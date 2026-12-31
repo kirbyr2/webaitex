@@ -1047,7 +1047,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 /* Toasts carry no controls: clicks reach what they cover (the Send button sits under them). */
 .toast { background: var(--c-toast-bg); color: var(--c-button-on-text); padding: 9px 14px; border-radius: 8px; box-shadow: var(--shadow); font-size: 13.5px; }
 .toast.error { background: var(--c-toast-error-bg); }
-/* A toast with a button (Release session…) takes clicks on itself only. */
+/* A toast with a button takes clicks on itself only. */
 .toast.has-action { pointer-events: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .toast .toast-text { flex: 1 1 200px; min-width: 0; }
 .toast .toast-link { border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 0; cursor: pointer; }
@@ -1656,11 +1656,15 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .suggestion-key:hover { transform: scale(1.14); color: var(--text); }
 /* A Codex conversation another program is using (InUseNotice.jsx). */
 .in-use-notice { flex: none; display: grid; grid-template-columns: 1fr auto; align-items: start; gap: 6px 8px; margin: 4px 10px; padding: 8px 10px; border: 1px solid var(--border-strong); border-left: 3px solid var(--red); border-radius: 7px; background: var(--bg-soft); font-size: 13px; }
+.in-use-notice.free { border-left-color: var(--green); }
 .in-use-notice > .in-use-actions, .in-use-notice > .in-use-details, .in-use-notice > .in-use-failed { grid-column: 1 / -1; }
 .in-use-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .in-use-failed { color: var(--red); overflow-wrap: anywhere; }
 .in-use-details { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.in-use-details code { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.in-use-details p { margin: 0; }
+.in-use-details ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
+.in-use-details li { display: flex; flex-direction: column; gap: 4px; }
+.in-use-details > code { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 /* Follow-ups queued while a reply runs. */
 .hold-line { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding: 5px 8px; border-radius: 8px; background: var(--amber-soft); color: var(--text); font-size: 13px; flex: none; }
 .hold-line.paused { background: var(--bg-sunken); }
@@ -2104,13 +2108,12 @@ html.phone :is(.md-doc, .md) pre.diagram .code-corner .code-copy { width: 36px; 
 .run-dot.agent-antigravity { background: var(--agy-fill); }
 .session-item { display: flex; align-items: center; }
 
-/* /btw answers, the Codex lock banner, Release session. */
+/* /btw answers, the Codex lock banner. */
 .btw-view { margin: 4px 10px; border: 1px solid var(--border-strong); border-left: 3px solid var(--claude, var(--accent)); border-radius: 7px; padding: 6px 8px; background: var(--bg-soft); max-height: 40%; overflow: auto; }
 .btw-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .btw-btn[disabled] { opacity: .45; }
 .lock-banner { display: flex; align-items: center; gap: 8px; }
-.release-cmd { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-family: var(--mono); white-space: pre-wrap; }
-.retry-dialog .field, .release-dialog .field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.retry-dialog .field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 
 /* Preview & edit message. */
 .preview-editor { max-height: 62vh; overflow: auto; padding: 4px; }

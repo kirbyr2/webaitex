@@ -59,7 +59,7 @@ import { pageLayout } from './pagelayout.js';
 import { paperOutline } from './outline.js';
 import { displayTable, noteTables } from './texdisplay.js';
 import { texIndexActivity } from './texindex.js';
-import { lockOwner, releaseLock } from './codexlock.js';
+import { lockHolder } from './codexlock.js';
 import * as fsops from './fsops.js';
 import * as shares from './shares.js';
 import * as trash from './trash.js';
@@ -1962,18 +1962,14 @@ route('POST', '/api/agents/btw', async ({ body }) => {
   try { return { answer: await agents.sideQuestion({ agent: body.agent, sessionId: body.sessionId, question: body.question }) }; } catch (e) { throw new HttpError(409, e.message); }
 });
 // Release session…: the external Codex CLI that holds a conversation's writer lock.
-const ownCodexPids = () => [process.pid, codexServer.proc && codexServer.proc.pid].filter(Boolean);
 /** Which reply a conversation in use elsewhere is branched from (update39): the last finished one (before: before that turn), or the one a limit cut off when its continuation waits. */
 const branchPoint = (sessionId, before) => ({ before: typeof before === 'string' && before ? before : null, failed: ((queues.get(`codex:${sessionId}`) || {}).items || []).some((i) => i.kind === 'continue') });
-// What the notice of a conversation in use elsewhere needs: who holds it, and whether it can be branched (unknown: trying it says why).
+// What the notice of a conversation in use elsewhere needs, asked again while it shows: who has it, and whether it can be
+// branched (unknown: trying it says why; not asked again once it can: branch=1).
 route('GET', '/api/agents/codex-lock', async ({ url }) => {
   const sessionId = q(url, 'sessionId');
-  const branch = await lastFinishedTurn(sessionId, branchPoint(sessionId, q(url, 'before'))).then((x) => !!x, () => true);
-  return { ...lockOwner(sessionId, ownCodexPids()), platform: process.platform, branch };
-});
-route('POST', '/api/agents/codex-lock/release', async ({ body, session, req }) => {
-  auth.touch(session, clientIp(req), 'Released a Codex session lock');
-  return releaseLock(String(body.sessionId || ''), body.pid, String(body.token || ''), ownCodexPids());
+  const branch = q(url, 'branch') === '1' || await lastFinishedTurn(sessionId, branchPoint(sessionId, q(url, 'before'))).then((x) => !!x, () => true);
+  return { ...(await lockHolder(sessionId, q(url, 'folder'))), platform: process.platform, branch };
 });
 // Stop the whole ongoing execution (goal turns included); answers once it is confirmed.
 route('POST', '/api/agents/stop', async ({ body }) => {
