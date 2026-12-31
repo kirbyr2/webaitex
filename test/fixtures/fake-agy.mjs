@@ -103,7 +103,7 @@ async function runTurn(l, firstText) {
   if (limited) return runLimited(l.s, limited);
   const s = l.s;
   const t = l.turn;
-  const body = firstText.split('\n').filter((x) => !/^WebAiTeX compiles/.test(x)).join('\n').trim();
+  const body = firstText.replace(/^<webaitex-environment>[\s\S]*?<\/webaitex-environment>/, '').trim();
   if (/(?:tools|outside): run/.test(body)) {
     update(s, { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: '$ ls', kind: 'execute', status: 'pending', rawInput: { command: 'ls' } });
     const r = l.mode === 'auto' && !/outside: run/.test(body) ? { outcome: { outcome: 'selected', optionId: 'allow' } } : await ask('session/request_permission', {
@@ -198,7 +198,7 @@ const handlers = {
       if (b.type === 'image' && images === 'drop') continue;
       update(l.s, { sessionUpdate: 'user_message_chunk', content: b.type === 'image' && images === 'uri' ? { type: 'image', mimeType: b.mimeType, data: '', uri: `file://${DIR}/uploaded_media_${l.s.updates.length}.png` } : b });
     }
-    if (!l.s.title) { l.s.title = text.split('\n').filter((x) => !/^WebAiTeX compiles/.test(x)).join(' ').trim().slice(0, 60); saveS(l.s); }
+    if (!l.s.title) { l.s.title = text.trim().slice(0, 2000); saveS(l.s); }
     // During a turn: it joins the turn (steering) and ends with it.
     if (l.turn) { l.turn.steers.push(text); return l.turn.done; }
     const t = { cancelled: false, steers: [] };

@@ -960,6 +960,8 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .messages { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; min-height: 60px; }
 .empty-chat { color: var(--text); padding: 6px 2px; }
 .empty-chat p { margin: 0 0 6px; }
+.environment-row { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.environment-text { margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-soft); font: inherit; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .msg { border-radius: 10px; padding: 9px 11px; position: relative; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .msg.user { background: var(--bg-soft); border: 1px solid var(--border); }
 .msg.user.pending { opacity: .7; }
@@ -2700,7 +2702,7 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .scope-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--accent-soft); border-bottom: 1px solid var(--accent); color: var(--text); }
 .scope-bar-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 12.5px; }
 .scope-bar-sep { color: var(--muted); }
-.scope-bar .link-btn { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.scope-bar .link-btn, .environment .link-btn { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
 .scope-bar .btn { flex: none; }
 .scope-mark { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-inline-end: 4px; padding: 0; border: 0; background: none; font-size: 10px; line-height: 1; vertical-align: middle; flex: none; }
 .scope-mark.none { visibility: hidden; }

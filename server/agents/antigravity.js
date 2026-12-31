@@ -23,7 +23,7 @@ import path from 'node:path';
 import { loadConfig, CONFIG_DIR, writeJsonAtomic } from '../config.js';
 import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { FULL_ACCESS, autoDecision, nativeValue } from '../../shared/permission-modes.js';
-import { COMPILE_INSTRUCTION } from './instructions.js';
+import { markedEnvironment, withoutEnvironment } from './instructions.js';
 import { recordSent, noteSent, mergeSent, REPLY_CHARS } from './agysent.js';
 import { ReplyNames, nameReplies } from './replynames.js';
 import { agyLimitError, agyLimitText } from './ratelimit.js';
@@ -253,8 +253,6 @@ function imagePart(c) {
   return null;
 }
 
-const stripInstruction = (s) => (s.startsWith(COMPILE_INSTRUCTION) ? s.slice(COMPILE_INSTRUCTION.length).replace(/^\s+/, '') : s);
-
 /**
  * Build WebAiTeX's messages from session/update notifications (a replayed
  * history): user chunks make user messages, the rest the assistant's items.
@@ -269,6 +267,7 @@ export class Transcript {
     this.userMid = mid;
     const m = { id: `agy-u${this.n++}`, role: 'user', parts: [], text: '' };
     this.messages.push(m);
+    this.sent = []; // its content as it was sent, which may come in pieces
     this.open = 'user';
     return m;
   }
@@ -288,14 +287,11 @@ export class Transcript {
         const m = this.user(u.messageId || null);
         const c = u.content || {};
         const image = imagePart(c);
-        if (image) m.parts.push(image);
-        else {
-          const s = textOf(c);
-          const last = m.parts[m.parts.length - 1];
-          if (last && last.type === 'text') last.text += s; else m.parts.push({ type: 'text', text: s });
-        }
-        for (const p of m.parts) if (p.type === 'text') p.text = stripInstruction(p.text);
-        m.parts = m.parts.filter((p) => p.type !== 'text' || p.text);
+        const last = this.sent[this.sent.length - 1];
+        if (image) this.sent.push(image);
+        else if (last && last.type === 'text') last.text += textOf(c);
+        else this.sent.push({ type: 'text', text: textOf(c) });
+        m.parts = this.sent.map((p) => (p.type === 'text' ? { type: 'text', text: withoutEnvironment(p.text) } : p)).filter((p) => p.type !== 'text' || p.text);
         m.text = m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n\n');
         break;
       }
@@ -430,7 +426,7 @@ class AcpShared {
       if (s.cwd) this.cwds.set(s.sessionId, s.cwd);
       if (repo && s.cwd && !cwds.includes(s.cwd)) continue;
       const at = Date.parse(s.updatedAt || '') || 0;
-      sessions.push({ id: s.sessionId, agent: 'antigravity', title: plainLinks(s.title || '(untitled)').slice(0, 200), cwd: s.cwd || repo, updatedAt: at });
+      sessions.push({ id: s.sessionId, agent: 'antigravity', title: plainLinks(withoutEnvironment(s.title || '') || '(untitled)').slice(0, 200), cwd: s.cwd || repo, updatedAt: at });
     }
     sessions.sort((a, b) => b.updatedAt - a.updatedAt);
     return { sessions };
@@ -679,8 +675,8 @@ export class AntigravitySession extends EventEmitter {
 
   input(parts, first) {
     const out = [];
-    // WebAiTeX's instruction goes first in a new conversation's first message (ACP has no system prompt); history leaves it out.
-    if (first) out.push({ type: 'text', text: COMPILE_INSTRUCTION });
+    // The environment instructions go first in a new conversation's first message (ACP has no system prompt); history and titles leave them out.
+    if (first) out.push({ type: 'text', text: markedEnvironment(this.repo) });
     for (const p of parts || []) {
       if (p.type === 'text' && p.text) out.push({ type: 'text', text: p.text });
       else if (p.type === 'image' && p.data) out.push({ type: 'image', mimeType: p.mime || 'image/png', data: p.data });

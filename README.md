@@ -4,7 +4,7 @@ WebAiTeX is a self-hosted, PDF-first LaTeX workbench for mathematicians. It runs
 
 You read the typeset paper, mark a step of a proof, and ask **Codex** or **Claude Code** about it. The agent can then edit the source, and you review the typeset result without leaving the PDF.
 
-WebAiTeX drives the official `codex` and `claude` command-line tools you already have. It adds no prompt of its own (only one sentence about where to compile), and it keeps no chat database: conversations are the CLIs' own history, so you can continue any of them in a terminal.
+WebAiTeX drives the official `codex` and `claude` command-line tools you already have. It adds no prompt of its own (only a short text about the environment: [what agents are told](#what-agents-are-told)), and it keeps no chat database: conversations are the CLIs' own history, so you can continue any of them in a terminal.
 
 The interface is available in English, 简体中文, 繁體中文, 日本語, Français, Deutsch and Русский.
 
@@ -548,7 +548,7 @@ The agent panels and Settings show whether each CLI is signed in. **Settings →
 
 - **Antigravity** (Google's Antigravity CLI, `agy`) talks to WebAiTeX over the Agent Client Protocol (`agy acp`), one process per conversation. Its panel works like the others: new conversations, the history (`session/list`), resuming after a reload or in a terminal (`agy --conversation <id>`), streamed replies and thinking, tool cards, approve/deny cards with the CLI's own options (Allow, Always allow, Deny), Stop, the queue and steering, Notes, screenshots, attachments and prompt tabs; its edits go through automatic builds and the before/after review. The models, their effort levels and the modes (Default, Accept edits, Auto, Plan) are the ones the installed CLI reports. **Allow all (in sandbox)** runs it as `agy acp --sandbox` in its Auto mode, or in Accept edits where Auto isn't offered, and approves what it still asks (where the system can't provide `agy`'s sandbox, for example when it restricts user namespaces, `--sandbox` has no effect); **Full access (no sandbox)** is `--dangerously-skip-permissions`. ACP has no rewind, branch, goal, compaction or side questions, so those controls aren't shown for it, and it has no network switch (its own settings, `~/.gemini/antigravity-cli/settings.json`, decide). Its send buttons, the Note's send button, the chat's jump arrows, the effort slider and the running dot use its blue–violet–red gradient (brighter in the dark theme), with violet for the effort name, the speed toggle and borders. A CLI error or an expired sign-in ends the turn with the error in the conversation. Its version is checked like the others' (against Antigravity's release manifest), and the update command is `agy update`.
 
-- **Messages are exactly what you see.** **Send ▾ → Preview & edit message** shows the Markdown and images that will be sent. WebAiTeX adds no system prompt; its only addition to the agents' instructions is one sentence, given at the start of every session (Claude Code: `--append-system-prompt`; Codex: the thread's developer instructions): "WebAiTeX compiles the paper by itself after your changes; to check that it compiles, run latexmk with -outdir in your temporary directory ($TMPDIR), never in the paper's output directory."
+- **Messages are exactly what you see.** **Send ▾ → Preview & edit message** shows the Markdown and images that will be sent. The only thing WebAiTeX adds to the agents' instructions is a short text about the environment they work in ([what agents are told](#what-agents-are-told)); the new conversation page shows it.
   - A Note is a link to its place (`[main.tex:12-14](<main.tex:12-14>)`), the quoted passage as `> ` lines and your question.
   - Several Notes are separated by `---`, and an optional general message comes last.
 - **History is the CLIs' own**: Claude Code sessions in `~/.claude/projects/`, Codex threads through `codex app-server`, and Antigravity's conversations through `agy acp`.
@@ -568,6 +568,43 @@ The agent panels and Settings show whether each CLI is signed in. **Settings →
   - Without a working `bwrap`, Claude Code runs unconfined. That is always the case on macOS, where bubblewrap does not exist. The shield (permissions) menu of the Claude Code panel says which applies.
   - Codex's native sandbox works on Linux, WSL 2 and macOS.
 - A running task stays bound to the paper it started from, even if you switch tabs.
+
+### What agents are told
+
+An agent doesn't know by itself that you read its replies beside the document. WebAiTeX tells it with a short text about its environment, and nothing else. Which one goes by the [type of the repository](#configuration):
+
+| Type | Text |
+|---|---|
+| LaTeX paper | for papers |
+| Markdown notes | for notes |
+| Code or other, and folders without Git | for code or other |
+
+For papers:
+
+```text
+The user reads this project in WebAiTeX, next to your replies. Give places in files as links with the path from the project root, not as bare line numbers: [proof of Lemma 2](<sections/intro.tex:120-135>), [main estimate](<main.pdf#page=3>). Replies render math, mermaid, the paper's own macros, \eqref{…}, \ref{…} and \cite{…}. When editing, don't reflow text you don't change. WebAiTeX compiles the paper by itself; to check a compile yourself, run latexmk with -outdir in $TMPDIR.
+```
+
+For notes:
+
+```text
+The user reads this project in WebAiTeX, next to your replies. Give places in files as links with the path from the project root, not as bare line numbers: [definition of capacity](<notes/capacity.md:40-52>). Replies and Markdown files render math ($…$, $$…$$) and mermaid. When editing, don't reflow text you don't change.
+```
+
+For code or other:
+
+```text
+The user reads this project in WebAiTeX, next to your replies. Give places in files as links with the path from the project root, not as bare line numbers: [the parser](<src/parse.js:120-135>). Replies render math and mermaid. When editing, don't reflow text you don't change.
+```
+
+| | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| New conversation | appended to the system prompt | as developer instructions | at the start of the first message, hidden in the interface |
+| Conversation that exists already | at every start of the process, by the type the repository has then | keeps the text it was started with | not sent |
+
+A conversation has one copy; it doesn't grow with each message. The new conversation page shows the text a project gets and, in a repository, the type it is for; a click there leads to the **Project type** setting.
+
+The texts can't be edited. Your own rules belong in the repository's `AGENTS.md` and `CLAUDE.md`, or in each CLI's personal global file; WebAiTeX neither creates nor changes those files.
 
 ## Where settings live
 

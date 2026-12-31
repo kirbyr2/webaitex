@@ -14,7 +14,7 @@ import { loadConfig } from '../config.js';
 import { sessionTempDir, releaseSessionTempDir } from '../sandbox.js';
 import { FULL_ACCESS, autoDecision, nativeValue, networkOn } from '../../shared/permission-modes.js';
 import { codexLimitError, codexReset } from './ratelimit.js';
-import { COMPILE_INSTRUCTION } from './instructions.js';
+import { environmentText } from './instructions.js';
 import { isBuildCommand } from '../agentbuild.js';
 import { TurnTimes, readTimes, saveTimes, copyTimes } from './turntimes.js';
 import { addTook } from '../../shared/chattimes.js';
@@ -338,13 +338,14 @@ export class CodexSession extends EventEmitter {
       if (this.threadLoaded()) return;
       if (attempt >= 3) throw new Error('Codex could not keep the conversation loaded; try again');
       if (this.sessionId) {
-        const r = await this.server.request('thread/resume', { threadId: this.sessionId, cwd: this.repo, excludeTurns: true, developerInstructions: COMPILE_INSTRUCTION });
+        // (Codex 0.180 keeps the developer instructions a thread was started with; these are for one that takes them.)
+        const r = await this.server.request('thread/resume', { threadId: this.sessionId, cwd: this.repo, excludeTurns: true, developerInstructions: environmentText(this.repo) });
         this.loaded = true;
         this.loadedIn = this.server.generation;
         this.reportSettings(r);
         await this.readGoal().catch(() => {});
       } else {
-        const r = await this.server.request('thread/start', { cwd: this.repo, sandbox: 'workspace-write', developerInstructions: COMPILE_INSTRUCTION });
+        const r = await this.server.request('thread/start', { cwd: this.repo, sandbox: 'workspace-write', developerInstructions: environmentText(this.repo) });
         this.sessionId = r.thread.id;
         this.loaded = true;
         this.loadedIn = this.server.generation;
@@ -397,7 +398,7 @@ export class CodexSession extends EventEmitter {
     if (this.releasing) await this.releasing;
     const { thread: from = {} } = await this.server.request('thread/read', { threadId: sourceId, includeTurns: false });
     const r = await this.server.request('thread/fork', {
-      threadId: sourceId, lastTurnId, cwd: this.repo, excludeTurns: true, developerInstructions: COMPILE_INSTRUCTION,
+      threadId: sourceId, lastTurnId, cwd: this.repo, excludeTurns: true, developerInstructions: environmentText(this.repo),
       ...(from.model ? { model: from.model } : {}), ...(from.reasoningEffort ? { config: { model_reasoning_effort: from.reasoningEffort } } : {}),
     });
     this.sessionId = r.thread.id;

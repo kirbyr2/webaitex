@@ -102,7 +102,6 @@ export default {
   "Match case": "Respecter la casse",
   "Message details": "Détails du message",
   "Message {a}…": "Écrire à {a}…",
-  "Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds one sentence to its instructions: compile checks go to its temporary directory.": "Les messages sont transmis à l’outil en ligne de commande {a} du VPS, dans ce dépôt. WebAiTeX ajoute une seule phrase à ses consignes : vérifier la compilation dans son dossier temporaire.",
   "Model": "Modèle",
   "Model and reasoning effort": "Modèle et effort de raisonnement",
   "More": "Plus",
@@ -2249,4 +2248,9 @@ export default {
   "Templates for new LaTeX papers": "Modèles pour les nouveaux articles LaTeX",
   "Default .gitignore for new LaTeX papers": ".gitignore par défaut des nouveaux articles LaTeX",
   "The New Git Repository screen starts with this text for a LaTeX paper, or with the folder’s existing .gitignore.": "L’écran Nouveau dépôt Git part de ce texte pour un article LaTeX, ou du .gitignore existant du dossier.",
+  "Messages go to the native {a} CLI on the server, which works in this folder. WebAiTeX only adds a short text to its instructions, so that it knows where you read its replies.": "Les messages sont transmis à l’outil en ligne de commande {a} du serveur, qui travaille dans ce dossier. WebAiTeX ajoute seulement un court texte à ses consignes, pour qu’il sache où vous lisez ses réponses.",
+  "Show the text": "Afficher le texte",
+  "Hide the text": "Masquer le texte",
+  "Project type: {x}": "Type de projet : {x}",
+  "Change the project type": "Modifier le type de projet",
 };

@@ -21,7 +21,7 @@ process.env.FAKE_AGY_LOG = path.join(tmp, 'agy.log');
 
 const agy = await import('../server/agents/antigravity.js');
 const { menuModes, autoDecision, modeKind, nativeHint } = await import('../shared/permission-modes.js');
-const { COMPILE_INSTRUCTION } = await import('../server/agents/instructions.js');
+const { markedEnvironment } = await import('../server/agents/instructions.js');
 
 /** Collect a session's events until `until(ev)`. */
 const collect = (s, until, ms = 8000) => new Promise((resolve, reject) => {
@@ -54,7 +54,8 @@ test('a new conversation: its id, the reply streamed then complete, tools hidden
   assert.deepEqual(evs.find((e) => e.type === 'context').context.percent, 12);
   // The instruction is the first block of the first prompt only.
   const prompts = fs.readFileSync(process.env.FAKE_AGY_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.in && l.in.includes('session/prompt')).map((l) => JSON.parse(l.in).params.prompt);
-  assert.equal(prompts[0][0].text, COMPILE_INSTRUCTION);
+  assert.equal(prompts[0][0].text, markedEnvironment(repo));
+  assert.ok(prompts.every((p, i) => p.filter((b) => (b.text || '').includes('<webaitex-environment>')).length === (i ? 0 : 1)));
   // History: the user's message without the instruction, then the reply.
   const h = await agy.readSession(id, repo);
   assert.equal(h.messages[0].role, 'user');

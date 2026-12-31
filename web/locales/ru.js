@@ -103,7 +103,6 @@ export default {
   "Match case": "С учётом регистра",
   "Message details": "Подробности сообщения",
   "Message {a}…": "Сообщение для {a}…",
-  "Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds one sentence to its instructions: compile checks go to its temporary directory.": "Сообщения передаются родному CLI {a} на VPS, рабочий каталог — этот репозиторий. WebAiTeX добавляет к его инструкциям одно предложение: проверочные компиляции выполняются во временном каталоге.",
   "Model": "Модель",
   "Model and reasoning effort": "Модель и уровень рассуждений",
   "More": "Ещё",
@@ -2248,4 +2247,9 @@ export default {
   "Templates for new LaTeX papers": "Шаблоны для новых статей LaTeX",
   "Default .gitignore for new LaTeX papers": ".gitignore по умолчанию для новых статей LaTeX",
   "The New Git Repository screen starts with this text for a LaTeX paper, or with the folder’s existing .gitignore.": "Экран «Новый репозиторий Git» начинается с этого текста для статьи LaTeX или с существующего .gitignore папки.",
+  "Messages go to the native {a} CLI on the server, which works in this folder. WebAiTeX only adds a short text to its instructions, so that it knows where you read its replies.": "Сообщения передаются родному CLI {a} на сервере, который работает в этой папке. WebAiTeX добавляет к его инструкциям только короткий текст, чтобы он знал, где вы читаете его ответы.",
+  "Show the text": "Показать текст",
+  "Hide the text": "Скрыть текст",
+  "Project type: {x}": "Тип проекта: {x}",
+  "Change the project type": "Изменить тип проекта",
 };

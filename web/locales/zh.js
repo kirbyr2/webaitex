@@ -102,7 +102,6 @@ export default {
   "Match case": "区分大小写",
   "Message details": "消息详情",
   "Message {a}…": "给 {a} 发消息…",
-  "Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds one sentence to its instructions: compile checks go to its temporary directory.": "消息发送给 VPS 上原生的 {a} CLI，工作目录为此仓库。WebAiTeX 只在它的指令中添加一句话：检查编译时在它的临时目录中进行。",
   "Model": "模型",
   "Model and reasoning effort": "模型与推理强度",
   "More": "更多",
@@ -2249,4 +2248,9 @@ export default {
   "Templates for new LaTeX papers": "新 LaTeX 论文的模板",
   "Default .gitignore for new LaTeX papers": "新 LaTeX 论文的默认 .gitignore",
   "The New Git Repository screen starts with this text for a LaTeX paper, or with the folder’s existing .gitignore.": "“新建 Git 仓库”界面在类型为 LaTeX 论文时以此文本开始；文件夹已有 .gitignore 时用已有的。",
+  "Messages go to the native {a} CLI on the server, which works in this folder. WebAiTeX only adds a short text to its instructions, so that it knows where you read its replies.": "消息发送给服务器上原生的 {a} CLI，它在此文件夹中工作。WebAiTeX 只在它的指令中加入一小段文字，让它知道你在哪里阅读它的回复。",
+  "Show the text": "显示这段文字",
+  "Hide the text": "隐藏这段文字",
+  "Project type: {x}": "项目类型：{x}",
+  "Change the project type": "更改项目类型",
 };

@@ -530,7 +530,7 @@ function ProjectType() {
     <section id="project-type">
       <h4>{t('Project')}</h4>
       <label class="field"><span>{t('Project type')}</span>
-        <select data-setting="projectType" disabled={!v} value={(v && v.chosen) || ''} onChange={(e) => choose(e.currentTarget.value)}>
+        <select data-setting="projectType" value={(v && v.chosen) || ''} onChange={(e) => choose(e.currentTarget.value)}>
           <option value="">{v ? t('Automatic (now: {x})', { x: repoTypeName(v.found) }) : t('Automatic')}</option>
           {REPO_TYPES.map((x) => <option key={x} value={x}>{repoTypeName(x)}</option>)}
         </select>

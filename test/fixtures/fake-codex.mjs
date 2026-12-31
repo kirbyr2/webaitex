@@ -12,7 +12,8 @@
 // $FAKE_CODEX_DIR/no-fork exists, with its text. thread/revert drops a turn and
 // those after it. turn/steer adds a message to the running reply, which goes on
 // after it. $FAKE_CODEX_LOG: each turn's input,
-// a JSON line ({ threadId, text, images: their data URLs' lengths, model, effort, approval }).
+// a JSON line ({ threadId, text, images: their data URLs' lengths, model, effort,
+// approval, instructions: the developer instructions it was loaded with }).
 // `--version` prints a version. Anything else it doesn't know is an error.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -90,13 +91,14 @@ const threadInfo = (t) => ({ thread: { id: t.id, cwd: t.cwd, preview: t.preview 
 const inUse = (id) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, 'in-use'), 'utf8')).includes(id); } catch { return false; } };
 const mustLoad = (id) => { const t = load(id || ''); if (!t) throw new Error(`thread not found: ${id}`); return t; };
 
+const told = new Map(); // threadId -> developer instructions, as loaded
 const handlers = {
   initialize: () => ({ userAgent: 'fake-codex/0.99.0' }),
   'account/read': () => ({ account: { type: 'chatgpt' }, requiresOpenaiAuth: true }),
   'config/read': () => ({ config: {} }),
   'model/list': () => ({ data: [{ id: MODEL, model: MODEL, displayName: 'GPT-5.5', description: 'Fake model', hidden: false, isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'medium' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'medium', inputModalities: ['text', 'image'], serviceTiers: [] }], nextCursor: null }),
-  'thread/start': (p) => { const t = { id: newId('thread'), cwd: p.cwd, createdAt: now(), updatedAt: now(), preview: '', turns: [] }; save(t); return threadInfo(t); },
-  'thread/resume': (p) => { const t = mustLoad(p.threadId); if (inUse(t.id)) throw new Error(`thread ${t.id} already has an active writer`); return threadInfo(t); },
+  'thread/start': (p) => { const t = { id: newId('thread'), cwd: p.cwd, createdAt: now(), updatedAt: now(), preview: '', turns: [] }; save(t); told.set(t.id, p.developerInstructions); return threadInfo(t); },
+  'thread/resume': (p) => { const t = mustLoad(p.threadId); if (inUse(t.id)) throw new Error(`thread ${t.id} already has an active writer`); told.set(t.id, p.developerInstructions); return threadInfo(t); },
   'thread/read': (p) => { const t = mustLoad(p.threadId); return { thread: { id: t.id, cwd: t.cwd, model: t.model || MODEL, reasoningEffort: t.effort || 'medium', turns: p.includeTurns ? t.turns : [] } }; },
   'thread/fork': (p) => {
     const from = mustLoad(p.threadId);
@@ -121,7 +123,7 @@ const handlers = {
     const t = mustLoad(p.threadId);
     const text = (p.input || []).filter((i) => i.type === 'text').map((i) => i.text).join('\n');
     const images = (p.input || []).filter((i) => i.type === 'image').map((i) => String(i.url));
-    if (process.env.FAKE_CODEX_LOG) fs.appendFileSync(process.env.FAKE_CODEX_LOG, `${JSON.stringify({ threadId: t.id, text, images: images.map((u) => u.length), model: p.model || t.model || MODEL, effort: p.effort || t.effort || 'medium', approval: p.approvalPolicy || null })}\n`);
+    if (process.env.FAKE_CODEX_LOG) fs.appendFileSync(process.env.FAKE_CODEX_LOG, `${JSON.stringify({ threadId: t.id, text, images: images.map((u) => u.length), model: p.model || t.model || MODEL, effort: p.effort || t.effort || 'medium', approval: p.approvalPolicy || null, instructions: told.get(t.id) || null })}\n`);
     if (p.model || p.effort) save(Object.assign(t, { model: p.model || t.model, effort: p.effort || t.effort })); // (kept, as in Codex)
     const turnId = newId('turn');
     setImmediate(() => runTurn(t, turnId, text, images));

@@ -17,7 +17,6 @@ const { isBuildCommand, HOLD_LIMIT_MS } = await import('../server/agentbuild.js'
 const { agents } = await import('../server/agents/index.js');
 const { ClaudeSession } = await import('../server/agents/claude.js');
 const { CodexSession } = await import('../server/agents/codex.js');
-const { COMPILE_INSTRUCTION } = await import('../server/agents/instructions.js');
 const contexts = [];
 after(() => {
   for (const c of contexts) c.dispose();
@@ -181,14 +180,4 @@ test('a build command whose end never arrives holds builds for 10 minutes', () =
     assert.deepEqual(calls, ['hold', 'release']);
     assert.equal(ctx.agentBuilds.size, 0);
   } finally { mock.timers.reset(); }
-});
-
-test('both agents get the compile sentence in their session instructions', async () => {
-  assert.equal(COMPILE_INSTRUCTION, 'WebAiTeX compiles the paper by itself after your changes; to check that it compiles, run latexmk with -outdir in your temporary directory ($TMPDIR), never in the paper\'s output directory.');
-  const args = new ClaudeSession({ repo: tmp, settings: {} }).buildArgs();
-  assert.equal(args[args.indexOf('--append-system-prompt') + 1], COMPILE_INSTRUCTION);
-  const codexSrc = fs.readFileSync(new URL('../server/agents/codex.js', import.meta.url), 'utf8');
-  for (const method of ['thread/start', 'thread/resume', 'thread/fork']) {
-    assert.match(codexSrc, new RegExp(`request\\('${method.replace('/', '\\/')}', \\{[^}]*developerInstructions: COMPILE_INSTRUCTION`), method);
-  }
 });

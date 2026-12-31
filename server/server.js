@@ -1973,7 +1973,6 @@ route('POST', '/api/agents/btw', async ({ body }) => {
   if (typeof body.question !== 'string' || !body.question.trim()) throw new HttpError(400, 'The question is empty');
   try { return { answer: await agents.sideQuestion({ agent: body.agent, sessionId: body.sessionId, question: body.question }) }; } catch (e) { throw new HttpError(409, e.message); }
 });
-// Release session…: the external Codex CLI that holds a conversation's writer lock.
 /** Which reply a conversation in use elsewhere is branched from (update39): the last finished one (before: before that turn), or the one a limit cut off when its continuation waits. */
 const branchPoint = (sessionId, before) => ({ before: typeof before === 'string' && before ? before : null, failed: ((queues.get(`codex:${sessionId}`) || {}).items || []).some((i) => i.kind === 'continue') });
 // What the notice of a conversation in use elsewhere needs, asked again while it shows: who has it, and whether it can be

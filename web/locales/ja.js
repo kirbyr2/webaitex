@@ -102,7 +102,6 @@ export default {
   "Match case": "大文字と小文字を区別",
   "Message details": "メッセージの詳細",
   "Message {a}…": "{a} にメッセージを送る…",
-  "Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds one sentence to its instructions: compile checks go to its temporary directory.": "メッセージは VPS の {a} CLI に送信され、このリポジトリが作業ディレクトリになります。WebAiTeX が指示に加えるのは 1 文だけです：コンパイルの確認は一時ディレクトリで行うこと。",
   "Model": "モデル",
   "Model and reasoning effort": "モデルと推論の強度",
   "More": "その他",
@@ -2249,4 +2248,9 @@ export default {
   "Templates for new LaTeX papers": "新しい LaTeX 論文のテンプレート",
   "Default .gitignore for new LaTeX papers": "新しい LaTeX 論文の既定の .gitignore",
   "The New Git Repository screen starts with this text for a LaTeX paper, or with the folder’s existing .gitignore.": "「新しい Git リポジトリ」画面では、LaTeX 論文の場合にこのテキストから始まります。フォルダに .gitignore があればそれを使います。",
+  "Messages go to the native {a} CLI on the server, which works in this folder. WebAiTeX only adds a short text to its instructions, so that it knows where you read its replies.": "メッセージはサーバーの {a} CLI に送られ、このフォルダで動作します。WebAiTeX が指示に加えるのは、返信がどこで読まれるかを伝える短い文章だけです。",
+  "Show the text": "文章を表示",
+  "Hide the text": "文章を隠す",
+  "Project type: {x}": "プロジェクトの種類：{x}",
+  "Change the project type": "プロジェクトの種類を変更",
 };

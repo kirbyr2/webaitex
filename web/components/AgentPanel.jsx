@@ -37,6 +37,8 @@ import { holdClock, holdDuration, holdWaiting } from '../holdui.js';
 import { openNotificationSettings } from './Notifications.jsx';
 import { openCliVersion } from './Updates.jsx';
 import { InUseNotice } from './InUseNotice.jsx';
+import { ENVIRONMENT } from '../../shared/environment.js';
+import { repoTypeName, useRepoType } from '../repotype.js';
 import { QueuedMessages } from './QueuedMessages.jsx';
 import { isNewConversation, startedId } from '../../shared/convid.js';
 import { uploadBlock } from '../imageuploads.js';
@@ -820,6 +822,26 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
   );
 }
 
+/** On a new conversation's page: the text WebAiTeX adds to the agent's instructions here, and the type of repository it is for. */
+function Environment({ agent, repo }) {
+  const [open, setOpen] = useState(false);
+  const v = useRepoType(repo.directoryOnly ? null : repo.path);
+  const type = repo.directoryOnly ? 'code' : v && v.type;
+  return (
+    <div class="environment" data-environment={type || ''}>
+      <p class="muted small">{t('Messages go to the native {a} CLI on the server, which works in this folder. WebAiTeX only adds a short text to its instructions, so that it knows where you read its replies.', { a: NATIVE_NAMES[agent] })}</p>
+      <p class="muted small environment-row">
+        <button type="button" class="link-btn" data-action="show-environment" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t('Hide the text') : t('Show the text')}</button>
+        {!repo.directoryOnly && v && <>
+          <span aria-hidden="true">·</span>
+          <button type="button" class="link-btn" data-action="open-project-type" title={t('Change the project type')} onClick={() => openSettingsAt('ui', { id: 'project-type', focus: true }, { repoMode: true })}>{t('Project type: {x}', { x: repoTypeName(v.type) })}</button>
+        </>}
+      </p>
+      {open && type && <pre class="environment-text" data-environment-text>{ENVIRONMENT[type]}</pre>}
+    </div>
+  );
+}
+
 export function AgentPanel({ agent }) {
   const repo = useStore((s) => s.repo);
   const tab = useStore((s) => (s.tabs || []).find((x) => x.id === s.activeTabId) || null);
@@ -1161,7 +1183,7 @@ export function AgentPanel({ agent }) {
               )}
             </div>
             <p>{t('Select text in the PDF to add notes, or write a general comment below.')}</p>
-            <p class="muted small">{t('Messages go to the native {a} CLI on the VPS with this repository as its working directory. WebAiTeX adds one sentence to its instructions: compile checks go to its temporary directory.', { a: NATIVE_NAMES[agent] })}</p>
+            <Environment agent={agent} repo={repo} />
           </div>
         )}
         {chat && foldNotes(interleaveNotes(msgs, chat.autoNotes)).flatMap(({ msg: m, note, notes }) => {
