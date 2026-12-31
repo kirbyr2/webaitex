@@ -33,7 +33,7 @@ import { PdfNavigation } from './PdfNavigation.jsx';
 import './document-tools.css';
 import { TextFilePane } from './TextFilePane.jsx';
 import { FindBar } from './FindBar.jsx';
-import { ChangesDock, changeHighlights } from './ChangesView.jsx';
+import { ChangesDock, EmptyDock, changeHighlights } from './ChangesView.jsx';
 import { CompareTab } from './CompareTab.jsx';
 import { NoteEditor } from './NoteEditor.jsx';
 import { createNote, createSourceNote, locateNote } from '../notes.js';
@@ -334,7 +334,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
 function ReviewPanel({ tab, round }) {
   if (!tab.changesOpen) return null;
   if (round) return <ChangesDock tab={tab} round={round} />;
-  return <div class="changes-dock empty"><div class="dock-head"><span class="dock-title">{t('Other changes')}</span></div><div class="muted pad">{t('No agent edits to review yet. Changes appear here after an agent edits this paper.')}</div></div>;
+  return <EmptyDock tab={tab} />;
 }
 
 /**

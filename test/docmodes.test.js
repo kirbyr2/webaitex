@@ -2,6 +2,8 @@
 // on the server while any page has the document open, shared by all devices,
 // starting from the settings; and their switches in the toolbar's dropdowns.
 import './fixtures/pageaddress.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { DocModes } from '../server/docmodes.js';
@@ -60,7 +62,7 @@ test('modes start from the settings in effect when a document opens; they stay w
 
 const paper = (word) => `\\documentclass{article}\n\\begin{document}\n${word} text of the paper.\n\\end{document}\n`;
 let wb = null;
-before(async () => { if (!paperSkip) wb = await startWorkbench({ files: { 'a.tex': paper('Alpha'), 'b.tex': paper('Bravo') } }); });
+before(async () => { if (!paperSkip) wb = await startWorkbench({ files: { 'a.tex': paper('Alpha'), 'b.tex': paper('Bravo'), 'c.tex': paper('Charlie'), 'd.tex': paper('Delta') } }); });
 after(async () => { if (wb) await wb.close(); });
 afterEach(async () => { if (wb) await wb.reset(); });
 
@@ -130,23 +132,38 @@ test('Automatic build: switched off for A only, on every device; the default and
   for (const p of [page, other, phone]) assert.deepEqual(p.errors, []);
 });
 
-test('Review each change: on for A only, from the Review button\'s menu; one turn that edits both: A\'s changes wait for review, B\'s count as direct edits; on another device too, back to the default once closed', { skip: paperSkip }, async () => {
+const SWITCH = '.changes-dock [data-action=review-each-change] input';
+const reviewOn = (page) => page.waitFor(`(() => { const e = document.querySelector('${SWITCH}'); return e && (e.checked ? 'on' : 'off'); })()`);
+const waiting = (page) => page.eval(`document.querySelectorAll('.change-card .btn.icon.accept').length`);
+const roundOf = async (root, id = null) => wb.until(async () => { const r = (await wb.get('/api/review/rounds', { repo: wb.repo })).rounds[root]; return r && r.id !== id && ['ready', 'reviewed', 'applied', 'done'].includes(r.status) && r; }, 40000, `the round of ${root}`);
+
+test('Review each change stands in the review panel (update44): there before any change; on for A only, one turn that edits both: A\'s changes wait, B\'s are applied; switched off, those still wait and the panel stays; the next edits are applied; another device follows, back to the default once closed', { skip: paperSkip }, async () => {
   await wb.build('a.tex');
   await wb.build('b.tex');
   const page = await wb.open('b.tex');
   await wb.file(page, 'a.tex');
-  await openMenu(page, '.changes-chevron');
-  assert.equal(await page.eval(`!!document.querySelector('.context-menu > :first-child [data-action=review-each-change]')`), true);
-  assert.equal(await switchOn(page, 'review-each-change'), 'off');
-  await page.click('.context-menu [data-action=review-each-change]');
+  assert.equal(await page.eval(`!!document.querySelector('.changes-chevron') || document.querySelectorAll('.toolbar .changes-btn').length !== 1`), false, 'one button, no arrow');
+  await page.click('.changes-btn');
+  await page.waitFor(`!!document.querySelector('.changes-dock.empty')`);
+  assert.equal(await page.eval(`document.querySelector('.review-switch').previousElementSibling.classList.contains('review-first')`), true, 'right after the order');
+  assert.equal(await reviewOn(page), 'off');
+  await page.click('.changes-dock [data-action=review-each-change]');
   await wb.until(async () => (await wb.status('a.tex')).reviewMode === 'review');
   assert.equal((await wb.status('b.tex')).reviewMode, 'direct');
-  await closeMenu(page);
-  // The button itself opens the comparison, as before.
+  assert.equal(await reviewOn(page), 'on');
+  assert.ok(await page.eval(`!!document.querySelector('.changes-dock.empty')`), 'the panel stays');
+  // The button closes and opens it; a right-click opens it with the source first.
   await page.click('.changes-btn');
-  await page.waitFor(`document.querySelector('.changes-btn').classList.contains('active')`);
+  await page.waitFor(`!document.querySelector('.changes-dock')`);
+  await page.eval(`document.querySelector('.changes-btn').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await page.waitFor(`document.querySelector('.review-first [aria-checked=true]')?.textContent === 'Source first'`);
+  assert.equal(await page.eval(`!!document.querySelector('.context-menu')`), false);
   await page.click('.changes-btn');
-  await page.waitFor(`!document.querySelector('.changes-btn').classList.contains('active')`);
+  await page.waitFor(`!document.querySelector('.changes-dock')`);
+  // Another device has it open.
+  const other = await wb.open('a.tex');
+  await other.click('.changes-btn');
+  assert.equal(await reviewOn(other), 'on');
   // The turn is asked from B and edits both.
   await wb.tab(page, 'b.tex');
   wb.script({ write: { 'a.tex': paper('Alpha by the agent'), 'b.tex': paper('Bravo by the agent') }, blocks: [{ type: 'text', text: 'Edited both.' }] });
@@ -156,23 +173,95 @@ test('Review each change: on for A only, from the Review button\'s menu; one tur
   assert.deepEqual([rounds['a.tex'].reviewMode, rounds['b.tex'].reviewMode], ['review', 'direct']);
   assert.deepEqual([rounds['a.tex'].items.map((i) => i.file), rounds['b.tex'].items.map((i) => i.file)], [['a.tex'], ['b.tex']]);
   assert.equal(await page.eval(`!!document.querySelector('.changes-btn.active')`), false, 'B: no review opened');
+  // B's switch is its own.
+  await page.click('.changes-btn');
+  assert.equal(await reviewOn(page), 'off');
+  await page.click('.changes-btn');
   await wb.tab(page, 'a.tex');
   await page.waitFor(`!!document.querySelector('.changes-btn.active')`, 10000);
-  // Another device; Settings still says Direct edits.
-  const other = await wb.open('a.tex');
-  await openMenu(other, '.changes-chevron');
-  assert.equal(await switchOn(other, 'review-each-change'), 'on');
-  await other.click('.context-menu [data-action=default-reviewMode]');
+  await page.waitFor(`document.querySelectorAll('.change-card .btn.icon.accept').length > 0`, 10000);
+  // Off with changes waiting: they wait, the panel stays, the other device follows.
+  const n = await waiting(page);
+  await page.click('.changes-dock [data-action=review-each-change]');
+  await other.waitFor(`document.querySelector('${SWITCH}')?.checked === false`);
+  await sleep(600);
+  assert.equal(await waiting(page), n);
+  assert.ok((await wb.get('/api/review/rounds', { repo: wb.repo })).rounds['a.tex'].items.every((i) => i.status === 'pending'));
+  // The next edits are applied at once.
+  wb.script({ write: { 'a.tex': paper('Alpha once more') }, blocks: [{ type: 'text', text: 'Again.' }] });
+  await wb.ask(page, 'And A again.');
+  await wb.idle(page);
+  const next = await roundOf('a.tex', rounds['a.tex'].id);
+  assert.equal(next.reviewMode, 'direct');
+  // The small button: the default in Settings, still Direct edits.
+  assert.equal(await other.eval(`document.querySelector('.changes-dock [data-action=default-reviewMode]').title`), 'Go to default settings');
+  await other.click('.changes-dock [data-action=default-reviewMode]');
   await other.waitFor(`document.activeElement?.matches('[data-setting=reviewMode]')`);
   assert.equal(await other.eval(`document.activeElement.value`), 'direct');
-  // Narrow: the Review button goes into "…", and its switch with it.
-  await other.eval(`(document.querySelector('.main').style.maxWidth = '330px')`);
-  await other.waitFor(`document.querySelector('.toolbar').dataset.level >= 4`);
-  assert.equal(await other.eval(`!!document.querySelector('.toolbar .changes-split')`), false);
-  await other.click('.toolbar .menu-toggle');
-  assert.equal(await switchOn(other, 'review-each-change'), 'on');
-  assert.equal(await other.eval(`!!document.querySelector('.toolbar .menu .changes-btn')`), true);
+  await page.click('.changes-dock [data-action=review-each-change]');
+  await wb.until(async () => (await wb.status('a.tex')).reviewMode === 'review');
   for (const p of [page, other]) await p.eval(`[...document.querySelectorAll('[role=tab][data-tab-id]')].find((e) => e.textContent.includes('a.tex')).querySelector('.tab-close').click()`);
   await wb.until(async () => (await wb.status('a.tex')).reviewMode === 'direct', 5000, 'the default');
   for (const p of [page, other]) assert.deepEqual(p.errors, []);
+});
+
+test('Review each change switched on while a reply runs counts for all its changes; a phone has the switch in "…"', { skip: paperSkip }, async () => {
+  await wb.build('a.tex');
+  const page = await wb.open('a.tex');
+  const go = path.join(wb.tmp, 'go');
+  fs.rmSync(go, { force: true });
+  wb.script({ write: { 'a.tex': paper('Alpha while it runs') }, waitFile: go, blocks: [{ type: 'text', text: 'Done.' }] });
+  await wb.ask(page, 'Edit A.');
+  const phone = await wb.open('a.tex', { phone: true });
+  await phone.click('.menu-toggle');
+  assert.equal(await switchOn(phone, 'review-each-change'), 'off');
+  await phone.click('.menu [data-action=review-each-change]');
+  await wb.until(async () => (await wb.status('a.tex')).reviewMode === 'review');
+  fs.writeFileSync(go, '');
+  await wb.idle(page);
+  const r = await wb.until(async () => { const x = (await wb.get('/api/review/rounds', { repo: wb.repo })).rounds['a.tex']; return x?.status === 'ready' && x; }, 40000, 'the round');
+  assert.deepEqual([r.reviewMode, r.items.every((i) => i.status === 'pending')], ['review', true]);
+  for (const p of [page, phone]) assert.deepEqual(p.errors, []);
+});
+
+for (const [locale, scheme] of [['en', 'light'], ['zh', 'dark']]) test(`the review panel's bar at every width, ${locale}, ${scheme}: the switch keeps its label, Accept all and Reject all stay whole, nothing is cut off; the toolbar has no arrow beside Changes, and "…" no switch`, { skip: paperSkip }, async () => {
+  const file = locale === 'en' ? 'c.tex' : 'd.tex'; // (no round of changes yet)
+  await wb.build(file);
+  const page = await wb.open(file, { width: 1600, languages: locale === 'zh' ? ['zh-CN', 'zh'] : ['en'] });
+  if (scheme === 'dark') await page.scheme('dark');
+  await page.eval(`[...document.querySelectorAll('.toolbar .seg button')].at(-1).click()`);
+  await page.waitFor(`!!document.querySelector('.splitter.h')`);
+  const look = async (name) => {
+    for (const w of [1000, 760, 560, 430, 330]) {
+      await page.eval(`(document.querySelector('.toolbar').closest('.main').style.maxWidth = '${w}px')`);
+      await sleep(350);
+      const bar = await page.eval(`(() => {
+        const head = document.querySelector('.dock-head'); const h = head.getBoundingClientRect();
+        const whole = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= h.left - 1 && r.right <= h.right + 1 && e.scrollWidth <= e.clientWidth + 1 && r.height < 40; };
+        const label = document.querySelector('.review-switch label span'); const seg = document.querySelector('.review-first');
+        return { over: head.scrollWidth - head.clientWidth, all: [label, seg, ...document.querySelectorAll('.dock-decide .btn')].filter((e) => !whole(e)).map((e) => e.outerHTML.slice(0, 80)),
+          besides: Math.abs(label.getBoundingClientRect().top - seg.getBoundingClientRect().top) < 12, lines: Math.round(h.height), label: label.textContent, arrow: !!document.querySelector('.changes-chevron') };
+      })()`);
+      if (process.env.SHOTS) fs.writeFileSync(path.join(process.env.SHOTS, `dock-${locale}-${name}-${w}.png`), await page.screenshot());
+      assert.deepEqual([bar.over > 0, bar.all, bar.arrow], [false, [], false], `${name} ${w}: ${JSON.stringify(bar)}`);
+      assert.equal(bar.label, locale === 'zh' ? '逐条审阅改动' : 'Review each change');
+      if (w >= 760) assert.ok(bar.besides, `${name} ${w}: beside the order`);
+    }
+    await page.eval(`(document.querySelector('.toolbar').closest('.main').style.maxWidth = '280px')`);
+    await page.waitFor(`document.querySelector('.toolbar').dataset.level >= 4`);
+    await page.click('.toolbar .menu-toggle');
+    await page.waitFor(`!!document.querySelector('.toolbar .menu .changes-btn')`);
+    assert.equal(await page.eval(`!!document.querySelector('.toolbar .menu [data-action=review-each-change]')`), false);
+    await page.key('Escape', 'Escape', 27);
+  };
+  await page.click('.changes-btn');
+  await page.waitFor(`!!document.querySelector('.changes-dock.empty')`);
+  await page.click('.changes-dock [data-action=review-each-change]');
+  await look('empty');
+  await page.eval(`(document.querySelector('.toolbar').closest('.main').style.maxWidth = '')`);
+  wb.script({ write: { [file]: paper('Words by the agent') }, blocks: [{ type: 'text', text: 'Edited.' }] });
+  await wb.ask(page, 'Edit A.');
+  await page.waitFor(`document.querySelectorAll('.change-card').length > 0`, 40000);
+  await look('changes');
+  assert.deepEqual(page.errors, []);
 });

@@ -2044,7 +2044,6 @@ export default {
   "Go to default settings": "К настройкам по умолчанию",
   "Only this document, on every device that has it open; the default is in Settings.": "Только этот документ, на всех устройствах, где он открыт; значение по умолчанию — в настройках.",
   "Build now": "Собрать сейчас",
-  "Review options": "Параметры проверки",
   "On: each of the agents’ changes waits for you to accept or reject it. Off: direct edits. Only this document, on every device that has it open; the default is in Settings.": "Вкл.: каждое изменение агентов ждёт, пока вы его примете или отклоните. Выкл.: прямые правки. Только этот документ, на всех устройствах, где он открыт; значение по умолчанию — в настройках.",
   "{f}: the build failed with 1 error.": "{f}: сборка не удалась, 1 ошибка.",
   "{f}: the build failed with {n} errors.": {"var": "n", "one": "{f}: сборка не удалась, {n} ошибка.", "few": "{f}: сборка не удалась, {n} ошибки.", "many": "{f}: сборка не удалась, {n} ошибок.", "other": "{f}: сборка не удалась, {n} ошибки."},

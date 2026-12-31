@@ -691,12 +691,6 @@ html.finger :is(.dock-resizer, .build-panel-grip) { top: -14px; height: 22px; }
 .tb-btn.small { width: 26px; height: 28px; border: 0; }
 .tb-btn:disabled { opacity: .4; }
 .tb-btn .badge { position: absolute; top: -6px; right: -6px; background: var(--accent-fill); color: var(--c-button-on-text); border-radius: 9px; font-size: 10.5px; padding: 0 5px; line-height: 16px; }
-.changes-split { display: inline-flex; align-items: stretch; flex: none; }
-.changes-split > .changes-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.changes-split > .changes-btn .badge { z-index: 1; }
-.changes-chevron { display: inline-flex; align-items: center; padding: 0 5px; height: 34px; border: 1px solid var(--border); border-left: 0; border-radius: 0 8px 8px 0; background: var(--bg); color: inherit; cursor: pointer; }
-.changes-chevron:hover { background: var(--bg-soft); }
-.changes-chevron.active { background: var(--accent-fill); color: var(--c-button-on-text); border-color: var(--accent); }
 .changes-btn.active { background: var(--accent-fill); color: var(--c-button-on-text); border-color: var(--accent); }
 .tb-sep { width: 1px; height: 24px; background: var(--border); flex: none; margin: 0 2px; }
 .pager { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; height: 34px; padding: 0 2px; flex: none; }
@@ -1080,6 +1074,9 @@ html.finger :is(.dock-resizer, .build-panel-grip) { top: -14px; height: 22px; }
 .changes-dock.empty { height: auto; }
 .dock-resizer { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: row-resize; z-index: 2; }
 .dock-head { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.review-switch { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.review-switch label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; white-space: nowrap; cursor: pointer; user-select: none; }
+.dock-decide { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; flex-wrap: wrap; }
 .dock-title { font-size: 17px; color: var(--c-dock-title-text); font-weight: 600; }
 .review-count { font-size: 14px; padding-right: 8px; border-right: 1px solid var(--border); }
 .dock-body { flex: 1; overflow: auto; padding: 10px 14px; }

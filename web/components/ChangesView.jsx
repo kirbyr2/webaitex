@@ -13,7 +13,8 @@ import { useStore } from '../store.js';
 import { t } from '../i18n.js';
 import { errorToast, updateTab, openPath } from '../actions.js';
 import { loadDocument, getTextContent, wordsInRect, diffWords, itemBox } from '../pdf/pdf.js';
-import { IconChevronDown, IconChevronRight, IconCheck, IconClose } from './icons.jsx';
+import { modeSwitch } from './DocToolbar.jsx';
+import { IconChevronDown, IconChevronRight, IconCheck, IconClose, IconSettings } from './icons.jsx';
 
 const wordsCache = new Map();
 
@@ -227,6 +228,41 @@ function ChangeCard({ tab, item, index, collapsed, onToggle, onFocus, onDecide, 
   );
 }
 
+/**
+ * The panel's bar: what comes first, this paper's own "Review each change"
+ * (update44 §13; a phone has it in "…"), and at the right what there is to
+ * decide. Too narrow for one line, that goes below as a whole.
+ */
+function DockHead({ tab, children }) {
+  useStore((s) => (s.paperStatus || {})[tab.root]);
+  const mobile = useStore((s) => s.mobile);
+  const { link, ...review } = modeSwitch(tab.root, 'reviewMode');
+  const first = (which) => {
+    const on = (tab.reviewFirst === 'source') === (which === 'source');
+    return <button role="radio" aria-checked={on} class={on ? 'on' : ''} onClick={() => updateTab(tab.id, { reviewFirst: which })}>{which === 'source' ? t('Source first') : t('PDF first')}</button>;
+  };
+  return (
+    <div class="dock-head">
+      <span class="dock-title">{t('Other changes')}</span>
+      <div class="seg small review-first" role="radiogroup" aria-label={t('Comparison order')}>{first('pdf')}{first('source')}</div>
+      {!mobile && <div class="review-switch">
+        <label data-action={review.action} title={review.title}>
+          <input type="checkbox" role="switch" checked={review.checked} aria-checked={review.checked} onChange={() => review.onChange(!review.checked)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); review.onChange(!review.checked); } }} />
+          <span>{review.label}</span>
+        </label>
+        <button type="button" class="btn icon tiny" data-action={link.action} title={link.label} aria-label={link.label} onClick={link.onClick}><IconSettings size={14} /></button>
+      </div>}
+      {children && <div class="dock-decide">{children}</div>}
+    </div>
+  );
+}
+
+/** The panel before there is anything to compare. */
+export function EmptyDock({ tab }) {
+  return <div class="changes-dock empty"><DockHead tab={tab} /><div class="muted pad">{t('No agent edits to review yet. Changes appear here after an agent edits this paper.')}</div></div>;
+}
+
 export function ChangesDock({ tab, round }) {
   const repo = useStore((s) => s.repo);
   const [height, setHeight] = useState(tab.changesHeight || 300);
@@ -272,18 +308,12 @@ export function ChangesDock({ tab, round }) {
   return (
     <div class="changes-dock" style={{ height: `${height}px` }}>
       <div class="dock-resizer" aria-orientation="horizontal" {...dividerProps(startDrag)} />
-      <div class="dock-head">
-        <span class="dock-title">{t('Other changes')}</span>
-        <div class="seg small review-first" role="radiogroup" aria-label={t('Comparison order')}>
-          <button role="radio" aria-checked={tab.reviewFirst !== 'source'} class={tab.reviewFirst !== 'source' ? 'on' : ''} onClick={() => updateTab(tab.id, { reviewFirst: 'pdf' })}>{t('PDF first')}</button>
-          <button role="radio" aria-checked={tab.reviewFirst === 'source'} class={tab.reviewFirst === 'source' ? 'on' : ''} onClick={() => updateTab(tab.id, { reviewFirst: 'source' })}>{t('Source first')}</button>
-        </div>
-        <span class="spacer" />
+      <DockHead tab={tab}>
         {round.status === 'awaiting-build' && <span class="muted small">{t('Waiting for a successful build…')}</span>}
         <span class="review-count">{t('{a} / {b} reviewed', { a: reviewed, b: items.length })}</span>
         <button class="btn" disabled={!pending.length} onClick={() => decide(pending.map((i) => i.id), 'accept')}><IconCheck size={15} class="accept" /> {t('Accept all ({n})', { n: pending.length })}</button>
         <button class="btn" disabled={!pending.length} onClick={() => decide(pending.map((i) => i.id), 'reject')}><IconClose size={15} class="reject" /> {t('Reject all ({n})', { n: pending.length })}</button>
-      </div>
+      </DockHead>
       <div class="dock-body change-list">
         {items.length ? items.map((it, i) => (
           <ChangeCard key={it.id} tab={tab} item={it} index={i} collapsed={collapsedIds.has(it.id)} onToggle={() => toggle(it.id)} onFocus={() => focus(i)} onDecide={decide} beforeUrl={beforeUrl} afterUrl={afterUrl} />
