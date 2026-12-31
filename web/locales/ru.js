@@ -2252,4 +2252,12 @@ export default {
   "Hide the text": "Скрыть текст",
   "Project type: {x}": "Тип проекта: {x}",
   "Change the project type": "Изменить тип проекта",
+  "A WebAiTeX link opens a repository, and none is open.": "Ссылка WebAiTeX открывает репозиторий, а сейчас ни один не открыт.",
+  "Address": "Адрес",
+  "Copy link": "Скопировать ссылку",
+  "Opens in the desktop app": "Открывается в настольном приложении",
+  "This link may not open on other devices.": "На других устройствах эта ссылка может не открыться.",
+  "Address of {p}": "Адрес: {p}",
+  "Show the address": "Показать адрес",
+  "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "Настольное приложение (в терминале Ctrl+L остаётся за оболочкой)",
 };

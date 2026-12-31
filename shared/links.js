@@ -251,6 +251,14 @@ export function parseDirectLink(text) {
   return { ...a, server };
 }
 
+/** The server of an address that names nothing else (https://server/, its repository list); null for any other text. */
+export function parseServerAddress(text) {
+  let u;
+  try { u = new URL(String(text || '').trim()); } catch { return null; }
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.pathname !== '/' || u.search || u.username || u.password || (u.hash && u.hash !== '#/')) return null;
+  return makeServer(u.protocol, u.hostname, u.port || undefined);
+}
+
 /** A webaitex:// link: webaitex://host:port/open?repo=…&file=…[&tls=1] */
 export function parseWebaitexLink(text) {
   const s = String(text || '').trim();

@@ -6,7 +6,8 @@
 import { api } from './api.js';
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
-import { parseAddress, writeAddress } from '../shared/links.js';
+import { isLoopbackHost, parseAddress, parseLink, parseServerAddress, serverFromUrl, writeAddress } from '../shared/links.js';
+import { desktop } from './desktop.js';
 import { rememberRootState, rootCheck, rootState, urlRepo } from './links.js';
 import {
   activateTab, chooseRepo, closeRepo, endOpening, isChosen, openDirectoryWorkspace, openPath, openPdfAsPaper, openRepo, startOpening, toast, updateTab, validSplit,
@@ -55,6 +56,21 @@ function addressOf(place) {
   // (The server root changed meanwhile: ask again, once; until then its absolute path, which works as well.)
   if (!rootState(place.repo) && !asked.has(place.repo)) { asked.add(place.repo); rootCheck([place.repo]).then(() => setState({})); }
   return `${page}${writeAddress({ repo: urlRepo(place.repo), file: place.file })}`;
+}
+
+/**
+ * What the desktop app's title bar names: { name, repo, file, url }. The file
+ * is what the address names, while its changes are compared as well; an
+ * ordinary folder has no url.
+ */
+export function titlePlace(s = getState()) {
+  const { repo } = s;
+  if (!(s.auth && s.auth.authenticated)) return { name: 'WebAiTeX', url: location.href };
+  if (!repo) return { name: 'WebAiTeX', url: `${location.origin}/` };
+  if (repo.directoryOnly) return { name: repo.name || repo.path };
+  const now = shownPlace(s);
+  const { file = '' } = now ? now.place : (s.tabs || []).find((x) => x.id === s.activeTabId) || {};
+  return { name: repo.name, repo: repo.path, file, url: addressOf({ repo: repo.path, file }) };
 }
 
 /** What lies over the document on a phone, as functions that close it (the topmost last). */
@@ -167,6 +183,27 @@ async function openDocument(r, place = null, shown = null) {
 function followAddress(a) {
   if (!a.ok) { cannotOpen(linkProblem(a.reason, a)); return false; }
   return a.repo ? openTarget(a.repo, a.file, a.place) : closeRepo();
+}
+
+const sameHere = (a, b) => Number(a.port) === Number(b.port) && (a.host === b.host || (isLoopbackHost(a.host) && isLoopbackHost(b.host)));
+
+/**
+ * The desktop app's address field: go to an address or a webaitex:// link, as a
+ * browser's address bar does (so Back returns); another server's goes to the
+ * app. { ok }, or the problem ({ ok: false, reason, … }).
+ */
+export function goToAddress(text) {
+  let s = String(text || '').trim();
+  if (/^\/?#\//.test(s)) s = `${location.origin}/${s.replace(/^\//, '')}`;
+  // (tex.example.org/#/papers/algebra, as a browser takes it)
+  else if (/^[^\s/:]+(:\d+)?\/(#\/|$)/.test(s)) s = `${s.startsWith(`${location.host}/`) ? location.protocol : 'https:'}//${s}`;
+  const server = parseServerAddress(s);
+  const a = server ? { ok: true, server, repo: '' } : parseLink(s);
+  if (!a.ok) return a;
+  if (!sameHere(a.server, serverFromUrl(location.origin))) { desktop.openLink(s); return { ok: true }; }
+  const hash = a.repo ? writeAddress(a) : '#/';
+  if (hash !== location.hash) location.hash = hash; // places.js follows it
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------------------

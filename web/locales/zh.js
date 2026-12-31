@@ -2253,4 +2253,12 @@ export default {
   "Hide the text": "隐藏这段文字",
   "Project type: {x}": "项目类型：{x}",
   "Change the project type": "更改项目类型",
+  "A WebAiTeX link opens a repository, and none is open.": "WebAiTeX 链接用来打开仓库，而现在没有打开仓库。",
+  "Address": "地址",
+  "Copy link": "复制链接",
+  "Opens in the desktop app": "在桌面应用中打开",
+  "This link may not open on other devices.": "此链接在其他设备上可能打不开。",
+  "Address of {p}": "{p} 的地址",
+  "Show the address": "显示地址",
+  "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "桌面应用（在终端中，Ctrl+L 仍归 shell）",
 };

@@ -254,6 +254,14 @@ function parseDirectLink(text) {
   return { ...a, server };
 }
 
+/** The server of an address that names nothing else (https://server/, its repository list); null for any other text. */
+function parseServerAddress(text) {
+  let u;
+  try { u = new URL(String(text || '').trim()); } catch { return null; }
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.pathname !== '/' || u.search || u.username || u.password || (u.hash && u.hash !== '#/')) return null;
+  return makeServer(u.protocol, u.hostname, u.port || undefined);
+}
+
 /** A webaitex:// link: webaitex://host:port/open?repo=…&file=…[&tls=1] */
 function parseWebaitexLink(text) {
   const s = String(text || '').trim();
@@ -410,4 +418,4 @@ function entryContent(dir, repo, file = null) {
   return { content: `${JSON.stringify(obj)}\n`, repository, open: file || null };
 }
 
-module.exports = { MAX_LINK, MAX_PATH, ENTRY_EXT, MAX_ENTRY_BYTES, normalizePosix, relativeTo, completeRepo, checkHost, isLoopbackHost, makeServer, serverOrigin, sameServer, serverFromUrl, encodePath, writePlace, writeAddress, parseAddress, parseDirectLink, parseWebaitexLink, parseLink, writeDirectLink, writeWebaitexLink, convertLink, markdownLink, isEntryName, entryRelative, parseEntry, insideRepo, entryTarget, entryContent };
+module.exports = { MAX_LINK, MAX_PATH, ENTRY_EXT, MAX_ENTRY_BYTES, normalizePosix, relativeTo, completeRepo, checkHost, isLoopbackHost, makeServer, serverOrigin, sameServer, serverFromUrl, encodePath, writePlace, writeAddress, parseAddress, parseDirectLink, parseServerAddress, parseWebaitexLink, parseLink, writeDirectLink, writeWebaitexLink, convertLink, markdownLink, isEntryName, entryRelative, parseEntry, insideRepo, entryTarget, entryContent };

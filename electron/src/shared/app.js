@@ -46,7 +46,7 @@ const { machineArch } = require('./releasefiles');
 const { ensureLauncher, launcherIcon } = require('./linuxlauncher');
 const { createNotice } = require('./notice');
 const { createRegistry, chooseForActivate, offsetFrom, forgetAppPages } = require('./windows');
-const { parseLink, writeDirectLink } = require('./links');
+const { parseLink, parseServerAddress, serverOrigin, writeDirectLink } = require('./links');
 const { routeLink } = require('./linkroute');
 const { openPdf } = require('./printpdf');
 const { createServerList, displayAddress, originOf, urlOf, partitionOf, kindOf, mismatchOf, linkRoot, serverLabel, KINDS, DEFAULT_CHECKOUT } = require('./servers');
@@ -1118,7 +1118,8 @@ function createApp() {
   async function openLink(text, { from = null } = {}) {
     // webaitex://about (a browser's About Server → View version in desktop app): this app's About.
     if (/^webaitex:\/\/about\/?$/i.test(String(text).trim())) { about(); return { ok: true }; }
-    const p = parseLink(text);
+    const alone = parseServerAddress(text); // https://server/: no repository, the server itself
+    const p = alone ? { ok: true, server: alone, repo: '' } : parseLink(text);
     const parent = from && !from.isDestroyed() ? from : focusedWin();
     if (!p.ok) {
       dialog.showMessageBox(parent || undefined, { type: 'warning', title: t('linkInvalidTitle'), message: t('linkInvalidTitle'), detail: `${linkReason(p.reason)}\n\n${String(text).slice(0, 300)}`, buttons: [t('ok')] }).catch(() => {});
@@ -1126,14 +1127,14 @@ function createApp() {
     }
     const target = { server: p.server, repo: p.repo, file: p.file, place: p.place || null };
     const r = routeLink({ target, servers: servers.list(), windows: liveEntries().map((e) => ({ id: e.id, serverId: e.serverId, lastUsed: e.lastUsed })) });
-    if (r.action === 'window') { projects.openTarget(r.serverId, target, { entry: registry.get(r.id) }); return { ok: true }; }
-    if (r.action === 'new') { projects.openTarget(r.serverId, target, { entry: createWindow({ serverId: r.serverId, near: focusedWin() }) }); return { ok: true }; }
+    if (r.action === 'window') { const e = registry.get(r.id); if (alone) showEntry(e); else projects.openTarget(r.serverId, target, { entry: e }); return { ok: true }; }
+    if (r.action === 'new') { const e = createWindow({ serverId: r.serverId, near: focusedWin() }); if (!alone) projects.openTarget(r.serverId, target, { entry: e }); return { ok: true }; }
     const buttons = [t('addServer'), t('openInBrowser'), t('cancel')];
     const choice = await dialog.showMessageBox(parent || undefined, {
       type: 'question', title: t('linkOtherServerTitle'), message: t('linkOtherServerTitle'),
       detail: t('linkOtherServer', { origin: r.origin }), buttons, defaultId: 0, cancelId: 2, noLink: true,
     });
-    if (choice.response === 1) { shell.openExternal(writeDirectLink({ ...target, rel: p.repo }, null)); return { ok: true, browser: true }; }
+    if (choice.response === 1) { shell.openExternal(alone ? `${serverOrigin(alone)}/` : writeDirectLink({ ...target, rel: p.repo }, null)); return { ok: true, browser: true }; }
     if (choice.response === 0) {
       openManager({ add: { address: { protocol: p.server.protocol, host: p.server.host.replace(/^\[(.*)\]$/, '$1'), port: Number(p.server.port) }, run: false } });
       return { ok: false, reason: 'add-server' };
@@ -1143,7 +1144,7 @@ function createApp() {
 
   function openLinkFromClipboard(win) {
     const text = (clipboard.readText() || '').trim();
-    if (/^(webaitex|https?):\/\//i.test(text) && parseLink(text).ok) { openLink(text, { from: win }); return; }
+    if (/^(webaitex|https?):\/\//i.test(text) && (parseServerAddress(text) || parseLink(text).ok)) { openLink(text, { from: win }); return; }
     dialog.showMessageBox(win || undefined, { type: 'info', title: t('openLink'), message: t('openLink'), detail: t('openLinkNoPage'), buttons: [t('ok')] }).catch(() => {});
   }
 

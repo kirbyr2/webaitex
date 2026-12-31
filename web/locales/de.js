@@ -2253,4 +2253,12 @@ export default {
   "Hide the text": "Text ausblenden",
   "Project type: {x}": "Projekttyp: {x}",
   "Change the project type": "Projekttyp ändern",
+  "A WebAiTeX link opens a repository, and none is open.": "Ein WebAiTeX-Link öffnet ein Repository, und es ist keines geöffnet.",
+  "Address": "Adresse",
+  "Copy link": "Link kopieren",
+  "Opens in the desktop app": "Öffnet sich in der Desktop-App",
+  "This link may not open on other devices.": "Dieser Link lässt sich auf anderen Geräten möglicherweise nicht öffnen.",
+  "Address of {p}": "Adresse von {p}",
+  "Show the address": "Adresse anzeigen",
+  "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "Die Desktop-App (im Terminal bleibt Ctrl+L bei der Shell)",
 };

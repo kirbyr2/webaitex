@@ -2253,4 +2253,12 @@ export default {
   "Hide the text": "隱藏這段文字",
   "Project type: {x}": "專案類型：{x}",
   "Change the project type": "變更專案類型",
+  "A WebAiTeX link opens a repository, and none is open.": "WebAiTeX 連結用來開啟儲存庫，而現在沒有開啟儲存庫。",
+  "Address": "網址",
+  "Copy link": "複製連結",
+  "Opens in the desktop app": "在桌面應用程式中開啟",
+  "This link may not open on other devices.": "此連結在其他裝置上可能無法開啟。",
+  "Address of {p}": "{p} 的網址",
+  "Show the address": "顯示網址",
+  "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "桌面應用程式（在終端機中，Ctrl+L 仍歸 shell）",
 };

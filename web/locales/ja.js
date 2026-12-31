@@ -2253,4 +2253,12 @@ export default {
   "Hide the text": "文章を隠す",
   "Project type: {x}": "プロジェクトの種類：{x}",
   "Change the project type": "プロジェクトの種類を変更",
+  "A WebAiTeX link opens a repository, and none is open.": "WebAiTeX リンクはリポジトリを開くためのもので、今は何も開いていません。",
+  "Address": "アドレス",
+  "Copy link": "リンクをコピー",
+  "Opens in the desktop app": "デスクトップアプリで開きます",
+  "This link may not open on other devices.": "このリンクは他のデバイスでは開けないことがあります。",
+  "Address of {p}": "{p} のアドレス",
+  "Show the address": "アドレスを表示",
+  "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "デスクトップアプリ（ターミナルでは Ctrl+L はシェルのまま）",
 };

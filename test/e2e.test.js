@@ -5815,7 +5815,7 @@ test('macOS full screen shows no page title bar: the workspace takes its room, t
   assert.deepEqual(page.errors, []);
 });
 
-test('desktop title bar (a stand-in for the app\'s bridge): the title, the server with its status dot and tooltip, the server menu with Manage Servers…, Reload entire page (update28)', { skip }, async () => {
+test('desktop title bar (a stand-in for the app\'s bridge): the server with its status dot and tooltip, the place, the server menu with Manage Servers…, Reload entire page (update28)', { skip }, async () => {
   // Every other bridge call does nothing (subscriptions return their unsubscribe).
   const init = `window.__calls = []; window.webaitexDesktop = new Proxy({
     version: '0.4.4', titleBar: 'darwin',
@@ -5828,7 +5828,7 @@ test('desktop title bar (a stand-in for the app\'s bridge): the title, the serve
   const page = await newPage(workbench(), { init });
   await page.waitFor('!!document.querySelector(".app-titlebar [data-action=titlebar-servers]")');
   assert.ok(await page.eval(`document.body.classList.contains('has-titlebar') && document.body.classList.contains('titlebar-darwin')`));
-  assert.match(await page.eval(`document.querySelector('.app-titlebar').textContent`), /paper.*vps\.example\.org/);
+  await page.waitFor(`/^vps\\.example\\.org▾.*paper/.test(document.querySelector('.app-titlebar').textContent)`);
   // Connected over the live connection: a green dot; the tooltip says so.
   await page.waitFor(`document.querySelector('.app-titlebar [data-dot]').dataset.dot === 'green'`);
   await page.hover('.app-titlebar [data-action=titlebar-servers]');

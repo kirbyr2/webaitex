@@ -411,7 +411,7 @@ function GestureSettings({ settings }) {
       <div class="key-ref-wrap">
         <table class="key-ref">
           <tbody>
-            {KEY_REFERENCE.map((r) => <tr key={r.keys}><td><kbd>{keyLabel(r.keys)}</kbd></td><td>{t(r.label)}</td><td class="muted small">{t(r.where)}</td></tr>)}
+            {KEY_REFERENCE.filter((r) => !r.desktop || desktop).map((r) => <tr key={r.keys}><td><kbd>{keyLabel(r.keys)}</kbd></td><td>{t(r.label)}</td><td class="muted small">{t(r.where)}</td></tr>)}
           </tbody>
         </table>
       </div>

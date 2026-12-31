@@ -188,6 +188,7 @@ export const KEY_REFERENCE = [
   { label: 'Find', keys: 'Mod+F', where: 'The last clicked view: PDF, TeX, Markdown, HTML, DjVu or the chat history' },
   { label: 'Save the focused source editor', keys: 'Mod+S', where: 'TeX and Markdown source' },
   { label: 'Print', keys: 'Mod+P', where: 'PDF, Markdown and HTML tabs (the browser never prints the workbench)' },
+  { label: 'Show the address', keys: 'Mod+L', where: 'The desktop app (in the terminal, Ctrl+L stays the shell’s)', desktop: true },
   { label: 'Undo', keys: 'Mod+Z', where: 'The focused document: source, preview, PDF or split view' },
   { label: 'Redo', keys: 'Mod+Shift+Z', where: 'The focused document: source, preview, PDF or split view' },
   { label: 'Dismiss a Note popup', keys: 'Escape', where: 'Note popups' },

@@ -2837,9 +2837,19 @@ body.has-titlebar .update-bar { top: calc(var(--titlebar-h) + 8px); }
 body.titlebar-darwin .app-titlebar { padding-left: 80px; }
 /* Windows: inside the area left of the window controls (Window Controls Overlay), the reload button with a small gap before them. */
 body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; width: env(titlebar-area-width, calc(100% - 140px)); padding-right: 8px; }
-.app-titlebar .tb-main { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
-.app-titlebar .tb-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.app-titlebar .tb-server { position: relative; display: inline-flex; align-items: center; min-width: 0; -webkit-app-region: no-drag; }
+.app-titlebar .tb-main { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+/* The server keeps its width and place whatever follows it; some room at the end is always left to drag the window by. */
+.app-titlebar .tb-server { position: relative; display: inline-flex; align-items: center; flex: none; max-width: 45%; -webkit-app-region: no-drag; }
+.app-titlebar .tb-main::after { content: ''; flex: 1 0 64px; }
+.app-titlebar .tb-place { display: inline-flex; min-width: 0; flex: 0 1 auto; padding: 3px 6px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; line-height: 18px; white-space: pre; }
+.app-titlebar button.tb-place { cursor: pointer; -webkit-app-region: no-drag; }
+.app-titlebar button.tb-place:hover { background: var(--bg-sunken); }
+/* Too long: the folders give way first, then the repository's name, then the file's. (So far apart that a name which fits loses no part of a pixel, which would bring its …) */
+.tb-place > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tb-place .tb-repo { font-weight: 600; flex: 0 100000 auto; min-width: 2em; }
+.tb-place .tb-slash { flex: none; color: var(--muted); }
+.tb-place .tb-dir { flex: 0 10000000000 auto; min-width: 1.1em; }
+.tb-place .tb-file { flex: 0 1 auto; }
 .app-titlebar .tb-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
 .app-titlebar .tb-dot.green { background: var(--green); }
 .app-titlebar .tb-dot.yellow { background: var(--yellow); }
@@ -2857,6 +2867,17 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .app-titlebar .tb-menu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
 .app-titlebar .tb-reload { -webkit-app-region: no-drag; flex: none; display: inline-grid; place-items: center; width: 28px; height: 26px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .app-titlebar .tb-reload:hover { background: var(--bg-sunken); color: var(--text); }
+
+/* The address (AddressField.jsx): over the title bar, or at the top of a window without one. */
+.address-field { position: fixed; z-index: 2510; top: 8px; left: 50%; transform: translateX(-50%); width: min(720px, calc(100% - 24px)); display: flex; align-items: center; padding: 5px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-soft); box-shadow: var(--shadow); -webkit-app-region: no-drag; }
+body.has-titlebar:not(.titlebar-fullscreen) .address-field { top: 0; left: 8px; right: 46px; width: auto; height: var(--titlebar-h, 36px); transform: none; padding: 0; border: 0; border-radius: 0; box-shadow: none; }
+body.titlebar-darwin:not(.titlebar-fullscreen) .address-field { left: 80px; }
+body.titlebar-win32 .address-field { left: calc(env(titlebar-area-x, 0px) + 8px); right: auto; width: calc(env(titlebar-area-width, calc(100% - 140px)) - 54px); }
+.address-field input { flex: 1 1 auto; min-width: 0; height: 26px; box-sizing: border-box; padding: 2px 8px; font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--accent); border-radius: 6px; outline: 1px solid var(--accent); }
+.address-field input[aria-invalid=true] { border-color: var(--red); outline-color: var(--red); }
+.address-panel { position: absolute; top: calc(100% + 4px); left: 0; max-width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; font-size: 13px; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); }
+.address-links { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.address-problem { color: var(--red); overflow-wrap: anywhere; }
 
 /* Update checks (Updates.jsx). */
 .update-check { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }

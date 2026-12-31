@@ -1,9 +1,9 @@
 // The desktop app's title bar (update28), drawn by the page where the app
 // hides the native one (macOS keeps its traffic lights, Windows its window
-// controls as an overlay). Repository name, then one button: status dot,
-// server address and ▾, vertically centred side by side (update29), opening
-// the Servers menu (switch this window, Manage Servers…); and ⟳ Reload
-// entire page. The dot follows the kind saved in the app: the connection for
+// controls as an overlay). First one button: status dot, server address and ▾
+// (update29), opening the Servers menu (switch this window, Manage Servers…);
+// then the repository and the file shown, a button for the address (update44,
+// AddressField.jsx); and ⟳ Reload entire page. The dot follows the kind saved in the app: the connection for
 // Another server (green connected, yellow connecting, red disconnected; the
 // round-trip time of one ping on demand), the backend for This computer
 // (running, starting, stopped).
@@ -12,6 +12,7 @@ import { desktop } from '../desktop.js';
 import { live } from '../api.js';
 import { t } from '../i18n.js';
 import { useStore } from '../store.js';
+import { TitlePlace } from './AddressField.jsx';
 
 export const hasTitleBar = () => !!(desktop && (desktop.titleBar === 'darwin' || desktop.titleBar === 'win32'));
 
@@ -87,12 +88,10 @@ export function TitleBar() {
     live.ping().then((ms) => setRtt(ms));
   };
   const status = s ? titleStatus({ local, run: s.run, phase: s.phase, conn, rtt, signedIn }) : null;
-  const title = info.repo || info.appName || 'WebAiTeX';
   const showTip = () => { setTip(true); measure(); };
   return (
     <div class="app-titlebar" ref={barRef} data-titlebar={desktop.titleBar} onDblClick={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}>
       <div class="tb-main">
-        <span class="tb-title">{title}</span>
         {s && (
           <span class="tb-server" onMouseEnter={showTip} onMouseLeave={() => setTip(false)}>
             <button type="button" class="tb-address" data-action="titlebar-servers" aria-haspopup="menu" aria-expanded={menu ? 'true' : 'false'}
@@ -106,6 +105,7 @@ export function TitleBar() {
             {tip && !menu && <span class="tb-tip" role="tooltip" data-titlebar-tip>{status.text}</span>}
           </span>
         )}
+        <TitlePlace />
         {menu && (
           <div class="tb-menu" role="menu" data-titlebar-menu>
             {info.servers.map((x) => (

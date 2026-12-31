@@ -29,12 +29,14 @@ import { NotificationPopups, PauseLinkDialog, handleNotification, handleNotifyLi
 import { TaskSettingsDialog } from './components/GoalTask.jsx';
 import { DesktopProjects, startDesktopProjects } from './components/Projects.jsx';
 import { TitleBar, hasTitleBar } from './components/TitleBar.jsx';
+import { AddressField } from './components/AddressField.jsx';
 import { UpdateNoticesDialog } from './components/Updates.jsx';
 import { HomeScreenDialog } from './components/HomeScreen.jsx';
 import { afterSignIn } from './aftersignin.js';
 import { watchInstall } from './homescreen.js';
 import { PasskeyHandoffPage, PasskeyReminder, openPasskeySettingsFromUrl } from './components/Passkeys.jsx';
 import { startDesktopMenu } from './desktopmenu.js';
+import { desktop } from './desktop.js';
 import { startDraftFieldMemory } from './sendtoagent.js';
 import { startTypeFocus } from './typefocus.js';
 import { followNoteSources } from './notes.js';
@@ -135,7 +137,7 @@ function App() {
   const refused = useStore((s) => s.localRefused || null);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
-  const bar = hasTitleBar() ? <TitleBar /> : null;
+  const bar = desktop && !refused ? <>{hasTitleBar() && <TitleBar />}<AddressField /></> : hasTitleBar() ? <TitleBar /> : null;
   if (refused) return <>{bar}<LocalRefusal refusal={refused} /></>;
   if (!auth) return <>{bar}<div class="boot">WebAiTeX</div></>;
   if (!auth.authenticated) return <>{bar}<HttpWarning /><Login onDone={() => { setState({ revoked: false }); boot({ manual: true }); }} /><Toasts /><OpenInAppPrompt /></>;
