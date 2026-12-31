@@ -9,6 +9,7 @@ import { isMac } from '../prefs.js';
 import { getDraft, activeDraftId, setPromptText, draftMessagePreview, draftBinding, setDraftBinding, currentConversation } from '../actions.js';
 import { currentSelection, clearElementSelection, effectiveSelection } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
+import { noteKey } from '../notekeys.js';
 import { NoteEditor, sendKeyHandler, imageDropProps, pasteImagesInto } from './NoteEditor.jsx';
 import { AttachmentChips, selectionClick, elementContextMenu, confirmDeleteElements } from './DraftElements.jsx';
 import { openLightbox } from './Chrome.jsx';
@@ -150,7 +151,7 @@ export function DraftComposer({ agent, big = false, onSend, suggestion = null, o
       {notes.length > 0 && (
         <div class={`draft-notes ${target && target.noteId == null && drag && drag.types.includes('note') ? 'reordering' : ''}`} data-drop="notes">
           {notes.map((n) => (
-            <NoteEditor key={n.id} note={n} mode="card" total={notes.length}
+            <NoteEditor key={noteKey(n.id)} note={n} mode="card" total={notes.length}
               gapBefore={!!target && !target.noteId && target.before === n.id && drag.types.includes('note')}
               collapsed={!big && n.id !== activeNoteId && (collapsedIds[n.id] === true || (notes.length > 1 && collapsedIds[n.id] !== false))}
               onToggle={(collapse) => {

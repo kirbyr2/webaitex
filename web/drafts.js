@@ -12,6 +12,7 @@ import { skipEnterAnimation, cyclicIndex } from './tabstrip.js';
 import { uuid, closeDraftIn, reopenClosedIn } from '../shared/draftmodel.js';
 import { storeOf, writeStore, activeDraftId, draftView, isDraftEmpty, toast, dismissToast, scheduleWorkspaceSave } from './actions.js';
 import { moveUploads } from './imageuploads.js';
+import { keepAsOwn } from './draftsync.js';
 import { keyBinding, keyLabel } from './prefs.js';
 import { touchOnly } from './touch.js';
 import { autoFocuses } from './typefocus.js';
@@ -266,6 +267,13 @@ export function restoreDraftTab(id) {
     order.splice(oldPlace(order, id, (sending && sending.order) || []), 0, id);
     return { ...s, drafts, order, active: id };
   });
+}
+
+/** A draft the server refused to send as gone (draftsync.js): its text stays, as a draft of this page's own (snap: it as it was sent, should it have gone here meanwhile). */
+export function restoreRefused(id, snap) {
+  keepAsOwn(id);
+  if (snap) writeStore((s) => (s.drafts[id] ? null : { ...s, drafts: { ...s.drafts, [id]: snap.d }, elements: { ...s.elements, ...snap.elements } }));
+  restoreDraftTab(id);
 }
 
 /** A draft that was sent or queued is removed instead: closed, as from its tab (Reopen closed tab brings it back). */

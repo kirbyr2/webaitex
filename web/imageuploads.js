@@ -98,6 +98,13 @@ export function moveUploads(from, to) {
   setState((s) => ({ uploads: Object.fromEntries(Object.entries(s.uploads || {}).map(([id, u]) => [id, u.owner.draftId === from ? { ...u, owner: { draftId: to } } : u])) }));
 }
 
+/** A draft goes on under another id (draftsync.js); note(id): a Note's id now. */
+export function moveDraftUploads(from, to, note) {
+  const { uploads } = getState();
+  if (!uploads || !Object.keys(uploads).length) return;
+  setState({ uploads: Object.fromEntries(Object.entries(uploads).map(([id, u]) => [id, { ...u, owner: u.owner.noteId ? { noteId: note(u.owner.noteId) } : { draftId: u.owner.draftId === from ? to : u.owner.draftId } }])) });
+}
+
 /** × on an image that isn't there yet: its upload ends and it goes. */
 export function cancelUpload(id) {
   const job = jobs.get(id);

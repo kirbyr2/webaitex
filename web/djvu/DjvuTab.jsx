@@ -27,6 +27,7 @@ import { ReturnButton } from '../components/ReturnButton.jsx';
 import { toggleElementSelection } from '../drafts.js';
 import { IconChevronLeft, IconChevronRight, IconClose } from '../components/icons.jsx';
 import { NotePopup } from '../components/NotePopup.jsx';
+import { noteKey } from '../notekeys.js';
 import { useNoTouchPan } from '../touchpan.js';
 
 const GUTTER = 44;
@@ -465,7 +466,7 @@ export function DjvuViewer({ tab, url, version, notes, total, popupNoteId, picke
                 })}
                 {visibleNotes.filter((n) => n.id === popupNoteId && n.page === p).map((n) => {
                   const b = rectToDisplay(rot, sz, noteBounds(n) || { x: 40, y: 40, w: 10, h: 10 });
-                  return <NotePopup key={`p${n.id}`} noteId={n.id} sel={{ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+                  return <NotePopup key={`p${noteKey(n.id)}`} noteId={n.id} sel={{ x: b.x * scale, y: b.y * scale, w: b.w * scale, h: b.h * scale }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
                     <NoteEditor note={n} mode="popup" total={total} onSend={onSend} onLocate={(note, o) => locateNote(note, o)} screenshotFn={screenshotNote} />
                   </NotePopup>;
                 })}

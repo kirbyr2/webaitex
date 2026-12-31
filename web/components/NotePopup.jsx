@@ -38,6 +38,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 import { placeNotePopup, fitNotePopup, slideNotePopup, adjustNotePopup, GAP, POPUP_WIDTH } from '../notepopup.js';
 import { useStore } from '../store.js';
+import { noteKey } from '../notekeys.js';
 import { t } from '../i18n.js';
 import { hint } from '../hint.js';
 
@@ -61,7 +62,7 @@ export function NotePopup({ sel, areaRef, maxWidth = POPUP_WIDTH, noteId = null,
   const bodyRef = useRef(null);
   const mobile = useStore((s) => !!s.mobile);
   const adjustable = !mobile && noteId != null;
-  const [adj, setAdj] = useState(() => (adjustable && adjusted.get(noteId)) || null);
+  const [adj, setAdj] = useState(() => (adjustable && adjusted.get(noteKey(noteId))) || null);
   const [place, setPlace] = useState(null);
   const [fit, setFit] = useState(null);
   const selRef = useRef(sel);
@@ -156,7 +157,7 @@ export function NotePopup({ sel, areaRef, maxWidth = POPUP_WIDTH, noteId = null,
       const pr = (el.offsetParent || el.parentElement).getBoundingClientRect();
       const s0 = selRef.current;
       const next = { x: n.left - pr.left - s0.x, y: n.top - pr.top - s0.y, w: n.width, h: n.height };
-      adjusted.set(noteId, next);
+      adjusted.set(noteKey(noteId), next);
       setAdj(next);
     };
     const up = (ev) => {

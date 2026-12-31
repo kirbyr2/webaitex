@@ -2,7 +2,7 @@
 // live server events, drafts and agent conversations.
 import { texPaperBuilt, texFilesChanged } from './texdisplay.js';
 import { writeClipboard } from './clipboard.js';
-import { newDraftWithText, newBlankDraft, releaseDraft, restoreDraftTab, takeOutDraft, discardDraft, focusInput } from './drafts.js';
+import { newDraftWithText, newBlankDraft, releaseDraft, restoreDraftTab, restoreRefused, takeOutDraft, discardDraft, focusInput } from './drafts.js';
 import { filesChanged, everythingChanged, releaseClosedTabs } from './doccache.js';
 import { filesChanged as historyFilesChanged, historyMessage, historyLost, leaveUnsaved, saveAll, tabSourceFile } from './edithistory.js';
 import { clearDirectoryCache } from './repository-browser/core.js';
@@ -24,6 +24,7 @@ import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
 import { sendQueues, sendButtonState, holdLineState, btwAvailable, uploadBlockText } from './sendstate.js';
+import { openDrafts, leaveDrafts, draftsToSave, draftsDiffer, draftsBody, draftsBodyClosing, draftsSaved, draftsNotSaved, remoteDrafts, refreshDrafts, whenDraftsDiffer, followDraft, unfollow } from './draftsync.js';
 import { addImages, draftUploads, uploadBlock, imageMimeOf, joinUploads, cancelUpload, leaveUploads, imagesIn } from './imageuploads.js';
 import { pictureSrc, namesFromHistory } from './pictures.js';
 import { agentName } from './agentnames.js';
@@ -203,20 +204,21 @@ async function moveWaiting(key, v, to, tab) {
   // (A rewritten message comes first: the branch ends before it.)
   const items = v.drafts.filter((id) => !isDraftEmpty(id)).map((id) => {
     labelReplies(id, { agent, sessionId: to });
-    return { ...queueItem(id, tab, { agent, conversation: to }), at: draftBinding(id) ? '' : refused(id) };
+    return followDraft({ ...queueItem(id, tab, { agent, conversation: to }), at: draftBinding(id) ? '' : refused(id) });
   });
   for (const x of items) takeOutDraft(x.draftId);
   const here = chatsHere();
   try {
     await inTurn(key, async () => {
       await saveWorkspaceAwait();
-      await api.post('/api/agents/queue', { action: 'move', agent, repo: repo.path, directoryOnly: repo.directoryOnly, sessionId: currentSessionOfKey(key, agent), to, settings: agentSettingsFor(agent, to), page: PAGE_ID, items });
+      if (items.length && items.every((x) => x.gone)) return; // (another device has them)
+      await api.post('/api/agents/queue', { action: 'move', agent, repo: repo.path, directoryOnly: repo.directoryOnly, sessionId: currentSessionOfKey(key, agent), to, settings: agentSettingsFor(agent, to), page: PAGE_ID, items: items.filter((x) => !x.gone).map(({ snap, ...x }) => x) });
     });
   } catch (e) {
     if (here()) for (const x of items.reverse()) restoreDraftTab(x.draftId);
     throw e;
-  }
-  if (here()) for (const id of v.drafts) { setDraftInUse(id, null); setDraftBinding(id, null); }
+  } finally { items.forEach(unfollow); }
+  if (here()) for (const id of [...v.drafts, ...items.map((x) => x.draftId)]) { setDraftInUse(id, null); setDraftBinding(id, null); }
 }
 /**
  * An action Codex refused because the conversation is in use elsewhere: the
@@ -409,6 +411,7 @@ export async function openDirectoryWorkspace(path, agent, { prompt = null, choic
     activity: shown, lastAgent: shown, sessionScope: 'repo', treeVersion: 0,
     conversations: {}, agentSettings: {}, draftStore: normalizeStore((r.workspace || {}).draftStore), suggestions: {},
   });
+  openDrafts(r.path, true, getState().draftStore, r.draftsRev);
   workspaceReady = true;
   // The repository-creation request: an editable draft of its own, selected.
   if (prompt) newDraftWithText(prompt);
@@ -471,7 +474,9 @@ function leaveRepo(next = null) {
   leaving = null;
   if (repo && repo.path !== next) { dismissPopupsOf(repo.path); releaseClosedTabs(repo.path, tabs, []); }
   if (repo) leaveUploads(repo);
+  if (draftsDiffer(draftsToSave())) scheduleWorkspaceSave();
   flushWorkspaceSave();
+  leaveDrafts();
   workspaceReady = false;
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -605,8 +610,7 @@ async function openChosen(repo, { choice, then = null, failed = errorToast }) {
       draftStore: normalizeStore(ws.draftStore), suggestions: ws.suggestions || {},
       readingPositions: ws.readingPositions && typeof ws.readingPositions === 'object' ? ws.readingPositions : {},
     });
-    // The drafts as loaded (normalized) are this page's saved state: another page's drafts may replace them.
-    savedParts.draftStore = JSON.stringify(getState().draftStore ?? null);
+    openDrafts(r.repo, false, getState().draftStore, r.draftsRev);
     live.subscribe(r.repo);
     // Re-open paper tabs to get build status.
     for (const tab of getState().tabs) if (tab.type === 'paper') refreshPaper(tab.root);
@@ -634,9 +638,9 @@ export async function closeRepo({ choice = chooseRepo() } = {}) {
 
 let workspaceReady = false;
 let saveTimer = null;
-const WS_KEYS = ['tabs', 'activeTabId', 'docSplit', 'layout', 'activity', 'conversations', 'agentSettings', 'expandedDirs', 'selectedDir', 'draftStore', 'suggestions', 'readingPositions'];
-// A folder without a repository keeps only its drafts.
-const FOLDER_KEYS = ['draftStore'];
+const WS_KEYS = ['tabs', 'activeTabId', 'docSplit', 'layout', 'activity', 'conversations', 'agentSettings', 'expandedDirs', 'selectedDir', 'suggestions', 'readingPositions'];
+// The drafts belong to all devices: only what changed in them is sent (draftsync.js). A folder without a repository keeps nothing else.
+const FOLDER_KEYS = [];
 // Saved together: the active tab and the split name tabs by id, and each page
 // has its own ids, so a patch with only one of them from one page would pair
 // with another page's tabs (no tab shown after a reload).
@@ -651,6 +655,7 @@ let lastSaved = '';
 let savingRepo = null; // the repository pendingSave is for
 let savedParts = {}; // key -> JSON of the last workspace sent in full
 let safeParts = {}; // the same, of the last one that arrived, while a save is on its way (pendingSave)
+let unsaved = false; // the last save failed: again once the connection is back
 const KEEPALIVE_BUDGET = 60000;
 
 function saveWorkspaceNow({ keepalive = false } = {}) {
@@ -665,7 +670,8 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   // A source comparison tab is temporary: it is not saved with the workspace.
   else if (!folder) ws.tabs = (s.tabs || []).filter((x) => x.type !== 'compare').map(({ transient, ...rest }) => rest);
   const json = JSON.stringify(ws);
-  if (json === lastSaved && !(keepalive && pendingSave)) return pendingSave || Promise.resolve();
+  const drafts = draftsToSave();
+  if (json === lastSaved && !draftsDiffer(drafts) && !(keepalive && pendingSave)) return pendingSave || Promise.resolve();
   lastSaved = json;
   const parts = Object.fromEntries(keys.map((k) => [k, JSON.stringify(ws[k] ?? null)]));
   const where = { repo: s.repo.path, directoryOnly: folder || undefined, page: PAGE_ID };
@@ -681,13 +687,17 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
       .map((g) => ({ g, n: g.reduce((n, k) => n + parts[k].length + k.length + 4, 0) })).sort((a, b) => a.n - b.n);
     const patch = {};
     let size = 200 + s.repo.path.length;
-    for (const { g, n } of groups) {
-      if (size + n > KEEPALIVE_BUDGET) continue;
+    const add = ({ g, n }) => {
+      if (size + n > KEEPALIVE_BUDGET) return;
       for (const k of g) patch[k] = ws[k];
       size += n;
-    }
-    if (!Object.keys(patch).length) return Promise.resolve();
-    fetch('/api/repo/workspace/patch', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...where, patch }) }).catch(() => {});
+    };
+    // What was written goes before everything else.
+    const written = drafts && draftsBodyClosing(drafts, KEEPALIVE_BUDGET - size);
+    if (written) size += JSON.stringify(written).length;
+    groups.forEach(add);
+    if (!Object.keys(patch).length && !written) return Promise.resolve();
+    fetch('/api/repo/workspace/patch', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...where, patch, ...(written ? { drafts: written } : {}) }) }).catch(() => {});
     return Promise.resolve();
   }
   // After one full save, later saves send only the keys that changed (a tab
@@ -698,40 +708,24 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   if (!pendingSave) safeParts = prev;
   savedParts = parts;
   // Saves reach the server in order (a patch never overtakes the full save before it).
-  const send = () => (full
-    ? api.put('/api/repo/workspace', { ...where, workspace: ws })
-    : api.post('/api/repo/workspace/patch', { ...where, patch: Object.fromEntries(changed.map((k) => [k, ws[k]])) }));
-  const p = (pendingSave ? pendingSave.then(send) : send()).catch((e) => { savedParts = {}; lastSaved = ''; throw e; });
+  const send = async () => {
+    // (The drafts as they are when it goes out: the answer to the save before this one is in them.)
+    const written = drafts && draftsBody(drafts);
+    const patch = Object.fromEntries(changed.map((k) => [k, ws[k]]));
+    if (!full && !written && !changed.length) return;
+    try {
+      const r = full ? await api.put('/api/repo/workspace', { ...where, workspace: ws, ...(written ? { drafts: written } : {}) }) : await api.post('/api/repo/workspace/patch', { ...where, patch, ...(written ? { drafts: written } : {}) });
+      if (written) draftsSaved(drafts, r.drafts);
+    } catch (e) {
+      if (written) draftsNotSaved(drafts);
+      throw e;
+    }
+  };
+  const p = (pendingSave ? pendingSave.then(send) : send()).then(() => { unsaved = false; }, (e) => { savedParts = {}; lastSaved = ''; unsaved = true; throw e; });
   const tracked = p.then(() => {}, () => {}).then(() => { if (pendingSave === tracked) pendingSave = null; });
   pendingSave = tracked;
   savingRepo = s.repo.path;
   return p;
-}
-/**
- * Another page saved the drafts: take them, so Notes written or deleted there
- * appear or go here too. Unsaved draft edits of this page win instead (its
- * own save follows and reaches the other pages the same way).
- */
-function applyRemoteDrafts(msg) {
-  const s = getState();
-  if (!s.repo || msg.page === PAGE_ID) return;
-  const mine = JSON.stringify(s.draftStore ?? null);
-  if (savedParts.draftStore !== undefined && mine !== savedParts.draftStore) return;
-  const store = normalizeStore(msg.draftStore);
-  const json = JSON.stringify(store);
-  savedParts = { ...savedParts, draftStore: json }; // (also when it is what this page has: nothing of it is unsaved now)
-  if (json !== mine) setState({ draftStore: store });
-}
-/**
- * The agent has a queued message: its draft goes, here as in the saved drafts,
- * which the server took it out of. No edit of this page: counted as one, this
- * page would save its drafts over those written on another meanwhile.
- */
-function releaseSentDraft(id) {
-  const now = () => JSON.stringify(getState().draftStore ?? null);
-  const saved = now() === savedParts.draftStore;
-  releaseDraft(id);
-  if (saved) savedParts = { ...savedParts, draftStore: now() };
 }
 let pendingSave = null;
 
@@ -798,10 +792,19 @@ export function scheduleWorkspaceSave() {
   saveTimer = setTimeout(() => { saveTimer = null; saveWorkspaceNow().catch(() => {}); }, 500);
 }
 
+whenDraftsDiffer(() => { if (workspaceReady) { clearTimeout(saveTimer); saveTimer = setTimeout(() => { saveTimer = null; saveWorkspaceNow().catch(() => {}); }, 0); } });
+/** Connected again, or back in front: the drafts as they are now, and what couldn't be saved is saved. */
+async function backAgain() {
+  await refreshDrafts();
+  if (unsaved && workspaceReady) scheduleWorkspaceSave();
+}
+
 // Closing or reloading the page within the debounce must not lose the last change.
 if (typeof window !== 'undefined') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && workspaceReady) backAgain(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted && workspaceReady) backAgain(); });
   window.addEventListener('pagehide', () => {
-    if ((!saveTimer && !pendingSave) || !workspaceReady) return;
+    if ((!saveTimer && !pendingSave && !unsaved) || !workspaceReady) return;
     clearTimeout(saveTimer);
     saveTimer = null;
     saveWorkspaceNow({ keepalive: true });
@@ -1545,7 +1548,7 @@ export function handleLive(msg) {
       applyPdfMargins(msg.path, msg.margins);
       break;
     case 'drafts':
-      applyRemoteDrafts(msg);
+      remoteDrafts(msg);
       break;
     case 'task-end':
       onTaskEnd(msg);
@@ -1590,6 +1593,7 @@ export function handleLive(msg) {
       setState({ tasks: {} });
       for (const task of msg.tasks || []) onTaskState(task, {});
       for (const conv of msg.queues || []) applyQueue(conv);
+      backAgain(); // (first: what is written next goes into the drafts as they are now)
       if (wasDropped) { wasDropped = false; refreshHistories(); }
       loadMarkdownCounts();
       loadPdfMargins();
@@ -2658,7 +2662,7 @@ function onAgentEvent(msg) {
         const last = msgs[msgs.length - 1];
         if (last && last.role === 'assistant' && last.live) msgs[msgs.length - 1] = { ...last, live: false, doneAt: msg.doneAt, items: last.items.map((i) => ({ ...i, streaming: false })) };
         msgs.push({ id: newId('u'), role: 'user', text: item ? item.text || '' : msg.text || '', images: item ? item.images || [] : [], at: msg.at, steered: msg.mode });
-        if (item) setTimeout(() => releaseSentDraft(item.draftId), 0); // the agent took it
+        if (item) setTimeout(() => releaseDraft(item.draftId), 0); // the agent took it
         return { ...(cur || {}), messages: msgs, queue: queue.filter((q) => q.id !== msg.clientId), running: true, suggestion: null, typedSince: true };
       });
       if (msg.mode === 'next') toast(t('The reply finished before {a} took the message; it was sent as the next message.', { a: agentName(msg.agent) }));
@@ -2876,44 +2880,56 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   labelReplies(did, { agent, sessionId: startedId(conversation) });
   // The images still on their way take their places in the message.
   const id = newId('q');
-  const item = queueItem(did, tab, { agent, conversation: conversation || newConversationId(id), id });
-  const { needs } = item;
+  const item = followDraft(queueItem(did, tab, { agent, conversation: conversation || newConversationId(id), id }));
   const here = () => getState().repo?.path === s.repo.path && !!getState().repo?.directoryOnly === !!s.repo.directoryOnly;
   // A reply running, a queue, a usage-limit hold, or images to wait for: the server's queue takes it (at the end).
-  const queues = needs.length > 0 || sendQueues(getState().chats[key]);
+  const queues = item.needs.length > 0 || sendQueues(getState().chats[key]);
   takeOutDraft(did);
   setState({ popupNoteId: null, activeNoteId: null, elementSelection: null });
+  // (Its draft may go on under another id while it is saved, draftsync.js: item.draftId is its id now.)
+  const back = (e) => {
+    if (!here()) return;
+    if (isDraftGone(e)) restoreRefused(item.draftId, item.snap); else restoreDraftTab(item.draftId);
+  };
   if (!queues) {
-    const ok = await deliver(agent, key, item);
-    if (!ok && here()) restoreDraftTab(did);
+    let why = null;
+    const ok = await deliver(agent, key, item, { failed: (e) => { why = e; } });
+    if (!ok) back(why);
+    unfollow(item);
     return ok;
   }
   if (!conversation) key = beginConversation(agent, item.id);
-  updateIn('chats', key, (c) => ({ ...(c || {}), queue: [...((c && c.queue) || []), { ...item, adding: true }], suggestion: null, typedSince: true }));
+  updateIn('chats', key, (c) => ({ ...(c || {}), queue: [...((c && c.queue) || []), { ...item, snap: undefined, adding: true }], suggestion: null, typedSince: true }));
   try {
     await inTurn(key, async () => {
       await saveWorkspaceAwait();
+      if (item.gone) return;
       const now = keyNow(key);
       await api.post('/api/agents/queue', {
         action: 'add', agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId: currentSessionOfKey(now, agent), fresh: freshOfKey(now, agent) || freshOfKey(key, agent), taskId: runningTaskOf(now), page: PAGE_ID,
-        pendingKey: (getState().chats[now] || {}).pendingKey || null, settings: agentSettingsFor(agent, now.slice(agent.length + 1)), draftId: did, item: { id: item.id, text: item.text, images: item.images, paper: item.paper, locations: item.locations, needs },
+        pendingKey: (getState().chats[now] || {}).pendingKey || null, settings: agentSettingsFor(agent, now.slice(agent.length + 1)), draftId: item.draftId, item: { id: item.id, text: item.text, images: item.images, paper: item.paper, locations: item.locations, needs: item.needs },
       });
     });
     if (!here()) return true;
-    setDraftInUse(did, null);
+    if (item.gone) { dropAdding(key, item.id); return true; }
+    setDraftInUse(item.draftId, null);
     // A queued message is one the user sent in this conversation (the context reminder counts it).
     updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), sentCount: ((c && c.sentCount) || 0) + 1, queue: ((c && c.queue) || []).map((q) => (q.id === item.id ? { ...q, adding: false } : q)) }));
   } catch (e) {
-    if (here()) {
-      updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), queue: ((c && c.queue) || []).filter((q) => q.id !== item.id) }));
-      restoreDraftTab(did);
-      endIfBlank(keyNow(key));
-    }
+    if (here()) dropAdding(key, item.id, () => back(e));
     errorToast(e);
     return false;
-  }
+  } finally { unfollow(item); }
   return true;
 }
+/** A message that did not get into the queue after all. */
+function dropAdding(key, id, then = () => {}) {
+  updateIn('chats', keyNow(key), (c) => ({ ...(c || {}), queue: ((c && c.queue) || []).filter((q) => q.id !== id) }));
+  then();
+  endIfBlank(keyNow(key));
+}
+/** The server's refusal of a draft that was sent already (only as a last resort: a save before it tells drafts apart). */
+const isDraftGone = (e) => !!e && !!e.data && e.data.code === 'draft-gone';
 /** A draft as a message for a conversation; its images still on their way take their places in it (needs). */
 function queueItem(did, tab, { agent, conversation, id = newId('q') }) {
   const needs = joinUploads(did, { agent, conversation });
@@ -2927,8 +2943,8 @@ function queueItem(did, tab, { agent, conversation, id = newId('q') }) {
 }
 const formatNoteLocation = (n) => (n.reply ? n.reply.ref : n.source ? `${n.source.file}:${n.source.startLine}` : `${n.pdfPath}#page=${n.page}`);
 
-/** Start a turn with a saved draft (from the composer or the queue). */
-async function deliver(agent, key, item) {
+/** Start a turn with a saved draft (from the composer or the queue); failed(e): why it did not. */
+async function deliver(agent, key, item, { failed = () => {} } = {}) {
   const s = getState();
   const clientTaskId = newId('task');
   if (key === chatKey(agent, null)) key = beginConversation(agent, clientTaskId);
@@ -2944,6 +2960,7 @@ async function deliver(agent, key, item) {
   try {
     const r = await inTurn(key, async () => {
       await saveWorkspaceAwait();
+      if (item.gone) return null;
       const pendingKey = !sessionId ? ((getState().chats[key] || {}).pendingKey || null) : null;
       return item.goalObjective
         ? api.post('/api/agents/goal', { agent, action: 'set', objective: item.goalObjective, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, fresh, paper: item.paper, settings, clientTaskId }, sendOpts(clientTaskId))
@@ -2951,6 +2968,13 @@ async function deliver(agent, key, item) {
           agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId, fresh, pendingKey, paper: item.paper, draftId: item.draftId, settings, clientTaskId,
         }, sendOpts(clientTaskId));
     });
+    if (!r) {
+      // Another device is sending this draft, or has: it comes from there.
+      taskChats.delete(clientTaskId);
+      updateIn('chats', info.key, (c) => ({ ...(c || {}), running: ((c && c.messages) || []).some((m) => m.live), messages: ((c && c.messages) || []).filter((m) => m.id !== userMsg.id) }));
+      endIfBlank(info.key);
+      return true;
+    }
     // The agent took the message: the draft and its attachments are released.
     if (item.draftId) releaseDraft(item.draftId);
     closeInUse(key); // (free again)
@@ -2975,6 +2999,7 @@ async function deliver(agent, key, item) {
     updateIn('chats', info.key, (c) => ({ ...(c || {}), running: false, messages: ((c && c.messages) || []).filter((m) => m.id !== userMsg.id) }));
     endIfBlank(info.key);
     if (!refusedInUse(agent, sessionId, e, { draftId: item.draftId, again: () => deliver(agent, key, item) })) { if (item.draftId) setDraftInUse(item.draftId, null); errorToast(e); }
+    failed(e);
     return false;
   }
 }
@@ -3131,7 +3156,7 @@ function applyQueueSent(msg) {
     running: true, starting: false, suggestion: null, typedSince: true,
   }));
   imagesIn((it.images || []).map((x) => x.id));
-  if (it.draftId) setTimeout(() => releaseSentDraft(it.draftId), 0);
+  if (it.draftId) setTimeout(() => releaseDraft(it.draftId), 0);
 }
 
 /**
@@ -3277,6 +3302,7 @@ async function sendRewrite({ agent, tab, did, binding }) {
   const preview = draftMessagePreview(did);
   const clientTaskId = newId('task');
   const here = chatsHere();
+  const item = followDraft({ draftId: did, images: preview.images });
   takeOutDraft(did);
   const before = new Set((((s.chats[key] || {}).messages) || []).map(turnOf));
   taskChats.set(clientTaskId, { key, agent });
@@ -3284,18 +3310,20 @@ async function sendRewrite({ agent, tab, did, binding }) {
   let res;
   try {
     await saveWorkspaceAwait();
+    if (item.gone) { taskChats.delete(clientTaskId); updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: false })); return true; }
     res = await api.post('/api/agents/rewind-send', {
       agent, repo: s.repo.path, directoryOnly: s.repo.directoryOnly, sessionId: binding.sessionId,
       // How many sent messages this view shows: native history must not hold later unseen ones.
       target: { ...binding.target, seenUserCount: (((s.chats[key] || {}).messages) || []).filter((m) => m.role === 'user').length },
-      draftId: did, settings: agentSettingsFor(agent, binding.sessionId), clientTaskId,
+      draftId: item.draftId, settings: agentSettingsFor(agent, binding.sessionId), clientTaskId,
     }, sendOpts(clientTaskId));
   } catch (e) {
     taskChats.delete(clientTaskId);
     if (!here()) { errorToast(e); return false; }
     updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: false }));
     const stage = (e.data && e.data.stage) || (e.status ? 'rewind' : 'unknown');
-    restoreDraftTab(did);
+    did = item.draftId;
+    if (isDraftGone(e)) restoreRefused(did, item.snap); else restoreDraftTab(did);
     if (stage === 'send') {
       setDraftBinding(did, { ...binding, rewound: true });
       truncateChat(key, binding.target.turnId || binding.msgId);
@@ -3307,10 +3335,10 @@ async function sendRewrite({ agent, tab, did, binding }) {
       await reconcileRewrite(agent, did, binding, preview.text);
     } else if (!refusedInUse(agent, binding.sessionId, e, { draftId: did })) errorToast(e);
     return false;
-  }
-  releaseDraft(did);
+  } finally { unfollow(item); }
+  releaseDraft(item.draftId);
   if (!here()) { taskChats.delete(clientTaskId); return true; }
-  const userMsg = { id: newId('u'), role: 'user', text: preview.text || '', images: preview.images, pending: false, at: (res.task && res.task.startedAt) || Date.now(), details: res.details };
+  const userMsg = { id: newId('u'), role: 'user', text: preview.text || '', images: item.images, pending: false, at: (res.task && res.task.startedAt) || Date.now(), details: res.details };
   showRewritten(key, before, binding.target.turnId || binding.msgId, userMsg, startedTasks.has(clientTaskId));
   updateIn('chats', key, (c) => ({ ...(c || {}), rewriting: false, suggestion: null }));
   if (res.task) { taskChats.set(res.task.id, taskChats.get(clientTaskId)); taskChats.delete(clientTaskId); }
@@ -3418,19 +3446,20 @@ export async function askSideQuestion(agent, sessionId, question, { draftId = nu
   const key = chatKey(agent, sessionId);
   updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'asking', at: Date.now() } }));
   const here = chatsHere();
+  const item = followDraft({ draftId });
   if (draftId) takeOutDraft(draftId);
   try {
     const r = await api.post('/api/agents/btw', { agent, sessionId, question });
-    if (draftId) releaseDraft(draftId);
+    if (draftId) releaseDraft(item.draftId);
     if (!here()) return;
     const a = r.answer || {};
     const text = typeof a === 'string' ? a : a.answer || a.text || a.response || a.result || JSON.stringify(a);
     updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'answered', answer: text } }));
   } catch (e) {
     if (!here()) { errorToast(e); return; }
-    if (draftId) restoreDraftTab(draftId);
+    if (draftId) restoreDraftTab(item.draftId);
     updateIn('chats', key, (c) => ({ ...(c || {}), btw: { question, status: 'error', error: e.message } }));
-  }
+  } finally { unfollow(item); }
 }
 
 export const dismissSideQuestion = (agent, sessionId) => updateIn('chats', chatKey(agent, sessionId), (c) => (c ? { ...c, btw: null } : c));

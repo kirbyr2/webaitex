@@ -64,7 +64,7 @@ import * as entries from './entries.js';
 import { holdIndex, releaseIndex } from './fileindex.js';
 import { readMargins, writeMargins, validMargins } from './pdfmargins.js';
 import { codexServer, lastFinishedTurn } from './agents/codex.js';
-import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, workspaceDir, withoutDrafts, releaseSavedDraft, imageArrived, missingImages, withArrived } from './draftstore.js';
+import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, draftGone, workspaceDir, withoutDrafts, releaseSavedDraft, imageArrived, missingImages, withArrived, mergeDrafts, currentDrafts, draftsChanged, draftsRev } from './draftstore.js';
 import { createQueues } from './agentqueue.js';
 import { isNewConversation } from '../shared/convid.js';
 import { conversationSettings } from '../web/agentsettings.js';
@@ -1121,8 +1121,8 @@ route('POST', '/api/repo/open', async ({ body, session, req }) => {
   const ctx = getRepoContext(repo);
   auth.touch(session, clientIp(req), `Opened ${path.basename(repo)}`);
   // In-flight drafts come back as tabs before unreferenced attachments are removed.
-  const { workspace } = openWorkspace(localDir(repo, false), { queued: queues.queuedDrafts(repo), sent: queues.sentDrafts(repo) });
-  return { repo, name: path.basename(repo), workspace, settings: ctx.own, papers: await listPapers(repo), ...rootRelation(repo) };
+  const { workspace, draftsRev } = openWorkspace(localDir(repo, false), { queued: outDrafts(repo), sent: queues.sentDrafts(repo) });
+  return { repo, name: path.basename(repo), workspace, draftsRev, settings: ctx.own, papers: await listPapers(repo), ...rootRelation(repo) };
 });
 // Settings → Set for repository (update24): { repo, set: { key: value }, unset: [path] }; the answer is the repository's own settings.
 route('PUT', '/api/repo/settings', async ({ body }) => ({
@@ -1283,42 +1283,50 @@ route('PUT', '/api/pdf/margins', async ({ body }) => {
   return { ok: true };
 });
 route('GET', '/api/repo/workspace', async ({ url }) => ({ workspace: getRepoContext(repoOf(q(url, 'repo'))).loadWorkspace() }));
-route('PUT', '/api/repo/workspace', async ({ body }) => {
-  const ws = body.workspace && typeof body.workspace === 'object' && !Array.isArray(body.workspace) ? body.workspace : {};
+// A page's workspace: all its keys, and what changed in the drafts.
+route('PUT', '/api/repo/workspace', async ({ body }) => saveWorkspace(body, body.workspace, { all: true }));
+// Later, and when it is closing (a keepalive request is limited to 64 KB), only
+// its changed top-level keys; they replace those keys of the saved workspace.
+route('POST', '/api/repo/workspace/patch', async ({ body }) => saveWorkspace(body, body.patch, {}));
+/**
+ * The drafts belong to every device: a page doesn't replace them, it sends what
+ * it changed (`drafts`, draftstore.js mergeDrafts) and gets them as they are now,
+ * with what was written elsewhere. (`draftStore` as a key sets them.)
+ */
+function saveWorkspace(body, values, { all }) {
   const { dir, directoryOnly } = workspaceDir(body);
   const local = localDir(dir, directoryOnly);
-  // A page that has not heard yet that the queue sent a draft must not bring it back.
-  if (ws.draftStore) ws.draftStore = withArrived(local, withoutDrafts(ws.draftStore, queues.sentDrafts(dir)));
-  if (directoryOnly) writeWorkspace(local, { draftStore: ws.draftStore || null });
-  else getRepoContext(dir).saveWorkspace(ws);
-  afterSave(local, ws);
-  if ('draftStore' in ws) broadcastDrafts(dir, ws.draftStore, body.page);
-  return { ok: true };
-});
+  const sent = queues.sentDrafts(dir);
+  const patch = values && typeof values === 'object' && !Array.isArray(values) ? values : {};
+  const keys = Object.keys(patch).filter((k) => /^[A-Za-z][A-Za-z0-9]{0,40}$/.test(k) && (!directoryOnly || k === 'draftStore'));
+  if (!keys.length && !body.drafts && !all) return { ok: true };
+  const saved = readWorkspace(local);
+  const cur = saved && saved !== 'unreadable' ? saved : {};
+  const ws = all ? { draftStore: cur.draftStore } : { ...cur };
+  for (const k of keys) ws[k] = patch[k];
+  const set = keys.includes('draftStore');
+  if (set && ws.draftStore) ws.draftStore = withArrived(local, withoutDrafts(ws.draftStore, sent)); // (a page that has not heard yet that one was sent must not bring it back)
+  const r = body.drafts ? mergeDrafts(local, ws.draftStore, { ...body.drafts, page: body.page }, { sent }) : null;
+  if (r && !r.stale) ws.draftStore = r.store;
+  if (directoryOnly) writeWorkspace(local, { draftStore: ws.draftStore || null }); else getRepoContext(dir).saveWorkspace(ws);
+  if (set) draftsChanged(local);
+  if (set || r) afterSave(local, ws);
+  if (set || (r && !r.stale)) broadcastDrafts(dir, local, ws.draftStore, body.page, r ? r.others : []);
+  return { ok: true, ...(r ? { drafts: { store: r.store, rev: r.rev, moved: r.moved, taken: r.taken, stale: r.stale } } : {}) };
+}
 /**
  * The drafts (and so the Notes shown in documents) changed on one page: the
  * other pages of the repository or folder take them at once (a Note deleted
- * anywhere goes everywhere). `page` names the sender, which ignores it.
+ * anywhere goes everywhere). `page` names the sender, which ignores it; moved:
+ * drafts of the other pages that go on under another id.
  */
-function broadcastDrafts(dir, draftStore, page) {
-  broadcastRepo(dir, { type: 'drafts', page: typeof page === 'string' ? page.slice(0, 64) : null, draftStore: draftStore || null });
+function broadcastDrafts(dir, local, draftStore, page = null, moved = []) {
+  broadcastRepo(dir, { type: 'drafts', page: typeof page === 'string' ? page.slice(0, 64) : null, draftStore: draftStore || null, rev: draftsRev(local), moved });
 }
-// A page that is closing sends only its changed top-level keys (a keepalive
-// request is limited to 64 KB); they replace those keys of the saved workspace.
-route('POST', '/api/repo/workspace/patch', async ({ body }) => {
-  const { dir, directoryOnly } = workspaceDir(body);
-  const local = localDir(dir, directoryOnly);
-  const patch = body.patch && typeof body.patch === 'object' && !Array.isArray(body.patch) ? body.patch : {};
-  const keys = Object.keys(patch).filter((k) => /^[A-Za-z][A-Za-z0-9]{0,40}$/.test(k) && (!directoryOnly || k === 'draftStore'));
-  if (!keys.length) return { ok: true };
-  const cur = readWorkspace(local);
-  const ws = cur && cur !== 'unreadable' ? cur : {};
-  for (const k of keys) ws[k] = patch[k];
-  if (ws.draftStore) ws.draftStore = withArrived(local, withoutDrafts(ws.draftStore, queues.sentDrafts(dir)));
-  if (directoryOnly) writeWorkspace(local, ws); else getRepoContext(dir).saveWorkspace(ws);
-  afterSave(local, ws);
-  if (keys.includes('draftStore')) broadcastDrafts(dir, ws.draftStore, body.page);
-  return { ok: true };
+/** The drafts as they are now, for a page that is connected again or comes back to the front: it may have missed something. */
+route('GET', '/api/drafts', async ({ url }) => {
+  const { dir, directoryOnly } = workspaceDir({ repo: q(url, 'repo'), directoryOnly: q(url, 'directoryOnly') });
+  return currentDrafts(localDir(dir, directoryOnly), { page: q(url, 'page'), seen: Number(q(url, 'seen')) || 0, sent: queues.sentDrafts(dir) });
 });
 
 // Draft image attachments: uploaded originals (pasted or dropped from this
@@ -1337,8 +1345,9 @@ route('POST', '/api/drafts/attachment/copy', async ({ body }) => {
 });
 /** An image is saved: the drafts and the queued messages that were sent without waiting for it have it (update39). */
 function attachmentIn(dir, directoryOnly, id) {
-  const store = imageArrived(localDir(dir, directoryOnly), id);
-  if (store) broadcastDrafts(dir, store, null);
+  const local = localDir(dir, directoryOnly);
+  const store = imageArrived(local, id);
+  if (store) broadcastDrafts(dir, local, store);
   queues.imageIn(id);
 }
 route('GET', '/api/drafts/message', async ({ url }) => {
@@ -1662,7 +1671,8 @@ route('POST', '/api/git/clean', async ({ body }) => { await git.discardUntracked
 // Agents.
 route('POST', '/api/fs/agent-workspace', async ({ body }) => {
   const dir = files.agentDirectory(body.path, true);
-  return { path: dir, workspace: openWorkspace(localDir(dir, true), { queued: queues.queuedDrafts(dir), sent: queues.sentDrafts(dir) }).workspace };
+  const { workspace, draftsRev } = openWorkspace(localDir(dir, true), { queued: outDrafts(dir), sent: queues.sentDrafts(dir) });
+  return { path: dir, workspace, draftsRev };
 });
 // An agent that is signed in now but wasn't at the last look: its model list is read again at once (update28).
 const lastSignedIn = {};
@@ -1791,19 +1801,18 @@ route('POST', '/api/agents/send', async ({ body, session, req }) => {
   if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   // Nothing came of a new conversation's first message: what the page queued behind it doesn't wait for it.
   const failed = (e) => { if (!body.sessionId && typeof body.clientTaskId === 'string') queues.notStarted(body.clientTaskId); throw e; };
-  const msg = await draftMessage(repo, directoryOnly, body.draftId).catch(failed);
-  const ctx = body.paper ? getRepoContext(repo) : null;
-  auth.touch(session, clientIp(req), `Sent a message to ${NATIVE_NAMES[body.agent]}`);
-  try {
+  return sendingDraft(repo, directoryOnly, body.draftId, async (msg) => {
+    const ctx = body.paper ? getRepoContext(repo) : null;
+    auth.touch(session, clientIp(req), `Sent a message to ${NATIVE_NAMES[body.agent]}`);
     const r = await agents.send({
       agent: body.agent, repo, sessionId: body.sessionId || null, fresh: body.fresh, pendingKey: typeof body.pendingKey === 'string' ? body.pendingKey : null, paper: body.paper || null, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId,
       onStart: taskRounds({ repo, directoryOnly, paper: body.paper, agent: body.agent, sessionId: body.sessionId, ctx }),
-    }).catch(failed);
+    });
     // The agent took it: the draft leaves the saved drafts here, as a queued one does, so leaving the
     // project before the page releases it can't bring its Notes back (update36).
     releaseSent(repo, directoryOnly, body.draftId);
     return { sessionId: r.sessionId, tempKey: r.tempKey, task: r.task, details: { ...r.details, images: msg.imageCount } };
-  } finally { msg.release(); }
+  }).catch(failed);
 });
 
 /**
@@ -1904,6 +1913,7 @@ route('POST', '/api/agents/rewind-send', async ({ body, session, req }) => {
   auth.touch(session, clientIp(req), `Rewrote a conversation of ${NATIVE_NAMES[body.agent]}`);
   try {
     const r = await agents.rewindSend({ agent: body.agent, repo, sessionId: body.sessionId, target, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId });
+    releaseSent(repo, directoryOnly, body.draftId);
     return { sessionId: r.sessionId, task: r.task, rewound: true, details: { ...r.details, images: msg.imageCount } };
   } catch (e) {
     throw new HttpError(e.stage === 'send' ? 502 : 409, e.message, { stage: e.stage || 'rewind' });
@@ -2096,32 +2106,46 @@ function queueSettings(conv) {
   const defaults = (loadConfig().agentDefaults || {})[conv.agent] || {};
   return conversationSettings(ws.agentSettings, `${conv.agent}:${conv.sessionId || conv.fresh}`, !conv.sessionId, defaults);
 }
-/** A draft handed to the agent outside the queue: out of the saved drafts, and on the sent list (update36). */
+/** A draft the agent has: out of the saved drafts, on every page too. */
+function releaseQueued(dir, directoryOnly, draftId) {
+  const local = localDir(dir, directoryOnly);
+  const store = releaseSavedDraft(local, draftId);
+  if (store) broadcastDrafts(dir, local, store);
+}
+/** One handed to the agent outside the queue: also on the sent list (update36). */
 function releaseSent(dir, directoryOnly, draftId) {
   if (!draftId) return;
-  try { releaseSavedDraft(localDir(dir, directoryOnly), draftId); } catch (e) { console.error('release draft', e.message); }
   queues.markSent(dir, draftId);
+  try { releaseQueued(dir, directoryOnly, draftId); } catch (e) { console.error('release draft', e.message); }
 }
-/** A queued draft the agent has: out of the saved drafts, and every page takes them so (no page saves this as an edit of its own, web/actions.js releaseSentDraft). */
-function releaseQueued(dir, directoryOnly, draftId) {
-  const store = releaseSavedDraft(localDir(dir, directoryOnly), draftId);
-  if (store) broadcastDrafts(dir, store, null);
+// The drafts on their way to an agent right now: none goes out twice (sent on two devices at once).
+const goingOut = new Set();
+const outKey = (dir, draftId) => `${dir}\n${draftId}`;
+/** The drafts of a workspace that are being sent or wait in a queue: they are in no draft strip. */
+const outDrafts = (dir) => [...queues.queuedDrafts(dir), ...[...goingOut].filter((k) => k.startsWith(`${dir}\n`)).map((k) => k.slice(dir.length + 1))];
+/** Send a saved draft: fn(its message, draftMessage). queued: it comes from the queue. */
+async function sendingDraft(dir, directoryOnly, draftId, fn, { queued = false } = {}) {
+  const key = outKey(dir, draftId);
+  if (goingOut.has(key) || (!queued && queues.queuedDrafts(dir).includes(draftId))) throw draftGone();
+  goingOut.add(key);
+  try {
+    const msg = await draftMessage(dir, directoryOnly, draftId);
+    try { return await fn(msg); } finally { msg.release(); }
+  } finally { goingOut.delete(key); }
 }
 async function sendQueued(conv, item) {
   const { repo, directoryOnly, agent } = conv;
-  let msg = null;
-  let parts;
-  if (item.draftId) { msg = await draftMessage(repo, directoryOnly, item.draftId); parts = msg.parts; }
-  else parts = Array.isArray(item.parts) && item.parts.length ? item.parts : [{ type: 'text', text: item.text || '' }];
   const paper = directoryOnly ? null : item.paper || null;
-  try {
-    const r = await agents.send({
-      agent, repo, sessionId: conv.sessionId || null, fresh: conv.fresh, pendingKey: conv.pendingKey || null, paper, parts, settings: queueSettings(conv), clientTaskId: item.id,
-      onStart: taskRounds({ repo, directoryOnly, paper, agent, sessionId: conv.sessionId }),
-    });
-    if (item.draftId) releaseQueued(repo, directoryOnly, item.draftId);
+  const send = (parts) => agents.send({
+    agent, repo, sessionId: conv.sessionId || null, fresh: conv.fresh, pendingKey: conv.pendingKey || null, paper, parts, settings: queueSettings(conv), clientTaskId: item.id,
+    onStart: taskRounds({ repo, directoryOnly, paper, agent, sessionId: conv.sessionId }),
+  });
+  if (!item.draftId) return send(Array.isArray(item.parts) && item.parts.length ? item.parts : [{ type: 'text', text: item.text || '' }]);
+  return sendingDraft(repo, directoryOnly, item.draftId, async (msg) => {
+    const r = await send(msg.parts);
+    releaseQueued(repo, directoryOnly, item.draftId);
     return r;
-  } finally { if (msg) msg.release(); }
+  }, { queued: true });
 }
 const queues = createQueues({
   agents,
@@ -2158,6 +2182,7 @@ route('POST', '/api/agents/queue', async ({ body }) => {
   switch (body.action) {
     case 'add': {
       if (!isUuid(body.draftId)) throw new HttpError(400, 'Unknown draft');
+      if (queues.sentDrafts(dir).includes(body.draftId) || outDrafts(dir).includes(body.draftId)) throw draftGone();
       const sessionId = typeof body.sessionId === 'string' && body.sessionId ? body.sessionId : null;
       const named = (v) => (typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : null);
       if (!sessionId && !isNewConversation(body.fresh)) throw new HttpError(400, 'Missing conversation');

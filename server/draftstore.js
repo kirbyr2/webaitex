@@ -14,6 +14,7 @@ import { CONFIG_DIR, writeJsonAtomic } from './config.js';
 import { readStateFile } from './localstate.js';
 import { HttpError, LOCAL_DIR, ensureLocalDir, repoPath, agentDirectory } from './files.js';
 import { isUuid, extForMime, imageElement, normalizeStore, recoverPending, pruneElements, referencedFiles, resolveDraft } from '../shared/draftmodel.js';
+import { applyChanges, moveChanges, validChanges } from '../shared/draftsync.js';
 import { buildMessage } from '../shared/message.js';
 import { contentName } from './convpage.js';
 import { imageClass, heicToJpeg, unsupportedImage, HEIC_EXTS, AGENT_IMAGE_EXT } from './heic.js';
@@ -22,6 +23,9 @@ const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
 // An upload is saved before the workspace that references it: keep young
 // unreferenced files for a while.
 const GRACE_MS = 10 * 60_000;
+// The images of a sent draft stay longer: a device that was away may have
+// written on in that draft, which then becomes one of its own (update44).
+const KEEP_SENT_MS = 7 * 24 * 3600_000;
 
 /** The local state directory of a workspace (created on demand). */
 export function localDir(dir, directoryOnly) {
@@ -55,6 +59,68 @@ export function writeWorkspace(local, ws) {
   writeJsonAtomic(wsFile(local), Object.fromEntries(WORKSPACE_KEYS.filter((k) => ws && ws[k] !== undefined).map((k) => [k, ws[k]])), 0o644);
 }
 
+// The drafts on several devices (update44, shared/draftsync.js): each state of
+// a workspace's drafts has a number, and what the pages may not have heard yet
+// is remembered (in memory: after a restart they ask anew).
+const shared = new Map(); // local directory → { rev, pages: { page → { seq, had } }, moved: [{ rev, page, from, to, mine, ids }] }
+const PAGES = 50;
+const MOVED = 100;
+function sharedOf(local) {
+  if (!shared.has(local)) shared.set(local, { rev: Date.now(), pages: new Map(), moved: [] });
+  return shared.get(local);
+}
+/** The number of the drafts as they are saved now. */
+export const draftsRev = (local) => sharedOf(local).rev;
+/** The drafts were changed: their next number (also above those of before a restart). */
+export function draftsChanged(local) { const s = sharedOf(local); s.rev = Math.max(s.rev + 1, Date.now()); return s.rev; }
+/** A page's drafts that go on under another id since the state it has seen. */
+const movedFor = (s, page, seen) => s.moved.filter((x) => x.rev > seen && (x.mine ? x.page === page : x.page !== page)).map(({ from, to, ids }) => ({ from, to, ids }));
+
+/** The drafts for a page that was away or in the background: { store, rev, moved }. */
+export function currentDrafts(local, { page = null, seen = 0, sent = [] } = {}) {
+  const ws = readWorkspace(local) || {};
+  const store = withArrived(local, withoutDrafts(normalizeStore(ws.draftStore), sent));
+  if (JSON.stringify(store) !== JSON.stringify(ws.draftStore)) { writeWorkspace(local, { ...ws, draftStore: store }); draftsChanged(local); }
+  const s = sharedOf(local);
+  return { store, rev: s.rev, moved: movedFor(s, page, seen) };
+}
+
+/**
+ * What a page changed in the drafts goes into the saved ones (update44): body
+ * { page, seq (its saves, in order), seen (the number of the state it changed),
+ * changes }. Returns { store, rev, moved, taken } for that page and, as
+ * others, what the other pages hear; stale: a later save of the page was here
+ * before, and has all of it. The caller writes the store.
+ */
+export function mergeDrafts(local, saved, { page, seq, seen, changes: raw }, { sent = [] } = {}) {
+  let changes = validChanges(raw);
+  if (!changes || typeof page !== 'string' || !Number.isInteger(seq) || typeof seen !== 'number') throw new HttpError(400, 'Invalid drafts');
+  const s = sharedOf(local);
+  const p = s.pages.get(page) || { seq: 0, had: new Map() };
+  s.pages.delete(page);
+  s.pages.set(page, p); // (the last one used at the end)
+  while (s.pages.size > PAGES) s.pages.delete(s.pages.keys().next().value);
+  if (seq <= p.seq) return { stale: true, store: saved ? normalizeStore(saved) : null, rev: s.rev, moved: movedFor(s, page, seen), taken: [] };
+  p.seq = seq;
+  // A page that got no answer to an earlier save: it goes on from what it sent then.
+  for (const m of movedFor(s, page, seen)) changes = moveChanges(changes, m);
+  for (const [id, h] of p.had) if (h.rev <= seen) p.had.delete(id); else if (changes.drafts[id]) changes.drafts[id][0] = h.snap;
+  const r = applyChanges(saved ? normalizeStore(saved) : null, changes, { sent: new Set(sent) });
+  for (const [from, to] of r.files) copyAttachment(local, from, to);
+  const rev = draftsChanged(local);
+  s.moved = [...s.moved, ...r.moved.map((m) => ({ ...m, rev, page }))].slice(-MOVED);
+  const now = r.moved.filter((m) => m.mine).reduce(moveChanges, changes);
+  for (const [id, [, snap]] of Object.entries(now.drafts)) if (snap && !r.taken.includes(id)) p.had.set(id, { rev, snap });
+  return { store: withArrived(local, r.store), rev, moved: movedFor(s, page, seen), others: r.moved.filter((m) => !m.mine).map(({ from, to, ids }) => ({ from, to, ids })), taken: r.taken };
+}
+
+/** An image that is in two drafts now has a file for each. */
+function copyAttachment(local, from, to) {
+  const name = attachmentNames(local).find((n) => n.startsWith(`${from}.`));
+  if (!name) return;
+  try { fs.copyFileSync(path.join(attachDir(local), name), path.join(attachDir(local), `${to}${name.slice(name.indexOf('.'))}`)); } catch (e) { console.error('attachment', e.message); }
+}
+
 /**
  * Opening a workspace: drafts left in flight come back as tabs, then element
  * records and attachment files nothing references are removed.
@@ -63,9 +129,9 @@ export function openWorkspace(local, { queued = [], sent = [] } = {}) {
   const cur = readWorkspace(local) || {};
   const store = withArrived(local, pruneElements(recoverPending(withoutDrafts(normalizeStore(cur.draftStore), sent), queued)));
   const next = { ...cur, draftStore: store };
-  if (JSON.stringify(next) !== JSON.stringify(cur)) writeWorkspace(local, next);
+  if (JSON.stringify(next) !== JSON.stringify(cur)) { writeWorkspace(local, next); draftsChanged(local); }
   gcAttachments(local, store);
-  return { workspace: next, cleaned: true };
+  return { workspace: next, draftsRev: draftsRev(local), cleaned: true };
 }
 
 /** Which images of a draft store are not on the server, of those sent while they were uploading (`pending`, update39). */
@@ -88,6 +154,7 @@ export function imageArrived(local, id) {
   if (!el || !el.pending) return null;
   const store = withArrived(local, normalizeStore(ws.draftStore));
   writeWorkspace(local, { ...ws, draftStore: store });
+  draftsChanged(local);
   return store;
 }
 
@@ -109,6 +176,12 @@ export function releaseSavedDraft(local, draftId) {
   if (!store.drafts[draftId]) return null;
   const next = withoutDrafts(store, [draftId]);
   writeWorkspace(local, { ...ws, draftStore: next });
+  draftsChanged(local);
+  const until = new Date(Date.now() + KEEP_SENT_MS - GRACE_MS);
+  for (const id of referencedFiles({ ...store, drafts: { [draftId]: store.drafts[draftId] } }).keys()) {
+    const name = attachmentNames(local).find((n) => n.startsWith(`${id}.`));
+    if (name) try { fs.utimesSync(path.join(attachDir(local), name), new Date(), until); } catch { /* gone */ }
+  }
   gcAttachments(local, next);
   return next;
 }
@@ -247,6 +320,9 @@ export function attachmentPath(local, id) {
   return path.join(attachDir(local), name);
 }
 
+/** The refusal of a draft that was sent, or is being sent, already: its page keeps the text as a draft of its own (update44). */
+export const draftGone = () => new HttpError(409, 'This draft no longer exists; it may have been sent already.', { code: 'draft-gone' });
+
 /**
  * The message of a saved draft, frozen at this moment: its Markdown body and
  * its images read from the attachment originals and encoded in memory.
@@ -259,7 +335,7 @@ export async function draftMessage(dir, directoryOnly, draftId) {
   const ws = readWorkspace(local);
   if (!ws || !ws.draftStore) throw new HttpError(409, 'The draft is not saved yet. Try again.');
   const store = normalizeStore(ws.draftStore);
-  if (!store.drafts[draftId]) throw new HttpError(409, 'This draft no longer exists; it may have been sent already.');
+  if (!store.drafts[draftId]) throw draftGone();
   const view = resolveDraft(store, draftId);
   const msg = buildMessage(view);
   const ids = msg.images.map((img) => img.id);

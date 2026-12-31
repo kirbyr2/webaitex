@@ -12,6 +12,7 @@ import { loadText } from '../doccache.js';
 import { useStore, setState, getState } from '../store.js';
 import { t, uiLocale } from '../i18n.js';
 import { updateTab, openPath, openIndependentPreview, updateNote, getDraft, markMarkdownSeen } from '../actions.js';
+import { noteKey } from '../notekeys.js';
 import { ReturnButton } from './ReturnButton.jsx';
 import { BackToTop } from './BackToTop.jsx';
 import { useReturn, getReturn, setReturn, useSwapper } from '../returnpos.js';
@@ -859,7 +860,7 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
               onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { toggleElementSelection(active.id, { enter: true }); return; } setState({ popupNoteId: active.id }); }}>{active.num}</button>}
             {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}
             {shown && popupId === active.id && (active.pane === 'preview' || tab.view === 'preview') && (
-              <NotePopup key={active.id} noteId={active.id} class="md-popup" sel={{ x: geom.first.x * zoom, y: geom.first.y * zoom, w: geom.first.w * zoom, h: geom.first.h * zoom }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
+              <NotePopup key={noteKey(active.id)} noteId={active.id} class="md-popup" sel={{ x: geom.first.x * zoom, y: geom.first.y * zoom, w: geom.first.w * zoom, h: geom.first.h * zoom }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>
                 <NoteEditor note={active} mode="popup" rangePatch={rangePatch}
                   onDelete={() => restoreNoteSelection(active, { root: docRef.current, resolve: (root, s) => (active.texSource && quoteRange(active, sentRange(active))) || domRange(root, s) })}
                   onLocate={(n, o) => locateNote(n, o)} />

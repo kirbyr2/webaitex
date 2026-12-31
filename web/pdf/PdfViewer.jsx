@@ -34,6 +34,7 @@ export function rotationTransform(rot, w, h) {
   return undefined;
 }
 import { NotePopup } from '../components/NotePopup.jsx';
+import { noteKey } from '../notekeys.js';
 import { pinchAt, pinchTransform, pinchDirection, handoff, zoomed, MIN_ZOOM, MAX_ZOOM } from './pinch.js';
 import { onPhone } from '../midpos.js';
 /** Page point (unrotated, y down) → display point in the rotated box. */
@@ -1779,7 +1780,7 @@ export function PdfViewer({
                   );
                 })}
                 {notes.filter((n) => n.id === popupNoteId && n.page === p).map((n) => {
-                  return <NotePopup key={`p${n.id}`} noteId={n.id} sel={notePlace(n)} areaRef={scrollRef} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</NotePopup>;
+                  return <NotePopup key={`p${noteKey(n.id)}`} noteId={n.id} sel={notePlace(n)} areaRef={scrollRef} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</NotePopup>;
                 })}
                 </>}
                 onTextReady={() => setTextTick((x) => x + 1)}

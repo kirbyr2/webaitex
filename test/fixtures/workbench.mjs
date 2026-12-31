@@ -76,7 +76,9 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
     script: (...turns) => fs.writeFileSync(scripts, JSON.stringify(turns)),
     /**
      * Another way to the server, which a test can cut: { base (for open's
-     * base), cut(): every connection breaks and none is made, mend() }.
+     * base), cut(): every connection breaks and none is made, mend(), hold():
+     * nothing comes through the connections there are, as for a device asleep,
+     * release(): all of it does }.
      */
     async tunnel() {
       const open = new Set(); let whole = true;
@@ -87,7 +89,7 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
       });
       await new Promise((r) => s.listen(0, '127.0.0.1', r));
       tunnels.push(() => { for (const x of open) x.destroy(); s.close(); });
-      return { base: `http://127.0.0.1:${s.address().port}`, cut() { whole = false; for (const x of open) x.resetAndDestroy(); }, mend() { whole = true; } };
+      return { base: `http://127.0.0.1:${s.address().port}`, cut() { whole = false; for (const x of open) x.resetAndDestroy(); }, mend() { whole = true; }, hold() { for (const x of open) x.pause(); }, release() { for (const x of open) x.resume(); } };
     },
     async restart() { const { port } = new URL(base); await stop(); await start(Number(port)); },
     /** A page on the repository, a file open in it. */

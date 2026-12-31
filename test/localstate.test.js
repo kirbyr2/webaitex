@@ -141,10 +141,10 @@ test('the default trim for new PDFs (update24): global in Settings → Reader de
   for (const bad of ['align', 'x', 1]) await assert.rejects(async () => checkSettings({ trimDefault: bad }, { local: true }), /trimDefault must be one of/);
 });
 
-test('the server and the web app save the same workspace keys', () => {
+test('the server and the web app save the same workspace keys (the drafts belong to all devices: draftsync.js)', () => {
   const src = fs.readFileSync(path.join(ROOT, 'web', 'actions.js'), 'utf8');
   const m = /const WS_KEYS = (\[[^\]]*\]);/.exec(src);
-  assert.deepEqual(JSON.parse(m[1].replace(/'/g, '"')), WORKSPACE_KEYS);
+  assert.deepEqual(JSON.parse(m[1].replace(/'/g, '"')), WORKSPACE_KEYS.filter((k) => k !== 'draftStore'));
 });
 
 test('no migration code is left for older versions', () => {
