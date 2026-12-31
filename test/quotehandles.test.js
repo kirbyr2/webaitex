@@ -60,12 +60,17 @@ const message = async (ok) => wb.until(async () => {
 /** The quotation in what is sent and in the sidebar card's preview. */
 async function shownAndSent(page, want) {
   const quoted = want.split('\n').map((l) => `> ${l}`.trimEnd()).join('\n');
-  const m = await message((x) => x.includes(JSON.stringify(quoted).slice(1, -1)));
-  const text = m.text || (m.message && m.message.text) || JSON.stringify(m);
-  // (The newest Note is the last one.)
-  const blocks = [];
-  text.split('\n').forEach((l, i, all) => { if (!l.startsWith('>')) return; if (i && all[i - 1].startsWith('>')) blocks[blocks.length - 1] += `\n${l}`; else blocks.push(l); });
-  assert.equal(blocks[blocks.length - 1], quoted, 'sent: only that');
+  // (The newest Note is the last one. What an earlier drag had saved may still be there for a moment.)
+  let last = null;
+  await message((x) => {
+    const m = JSON.parse(x);
+    const text = m.text || (m.message && m.message.text) || x;
+    const blocks = [];
+    text.split('\n').forEach((l, i, all) => { if (!l.startsWith('>')) return; if (i && all[i - 1].startsWith('>')) blocks[blocks.length - 1] += `\n${l}`; else blocks.push(l); });
+    last = blocks[blocks.length - 1];
+    return last === quoted;
+  }).catch(() => {});
+  assert.equal(last, quoted, 'sent: only that');
   await page.waitFor(`[...document.querySelectorAll('.agent-panel .note-card')].pop()?.querySelector('.note-preview-text')?.textContent.trim() === ${q(want.trim())}`, 5000);
 }
 async function reset(page, want) {
