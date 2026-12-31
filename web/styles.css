@@ -1241,6 +1241,8 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .new-repo .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .new-repo .field input { padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 8px; }
 .new-repo .btn.ghost { align-self: flex-start; }
+.new-repo .repo-types { align-self: flex-start; max-width: 100%; }
+.new-repo .repo-types button { padding: 6px 12px; }
 .toggle-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 8px; }
 .activity-drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .activity-context { position: fixed; z-index: 130; }

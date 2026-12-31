@@ -116,6 +116,7 @@ const handlers = {
     return { data, nextCursor: null };
   },
   'thread/goal/get': () => ({ goal: null }),
+  'thread/goal/set': (p) => ({ goal: { threadId: mustLoad(p.threadId).id, objective: p.objective || '', status: 'paused' } }), // (it never works on one)
   'turn/start': (p) => {
     const t = mustLoad(p.threadId);
     const text = (p.input || []).filter((i) => i.type === 'text').map((i) => i.text).join('\n');

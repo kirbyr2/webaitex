@@ -13,6 +13,7 @@ import { AGENT_IDS } from '../../shared/activity.js';
 import { FEATURES } from '../../shared/agentfeatures.js';
 import { newTurn, addToTurn, turnSnapshot } from '../../shared/liveturn.js';
 import { CLIS } from '../updates.js';
+import { updateType } from '../repotype.js';
 import { cliProgram, findExecutable, installCommand, signInCommand } from '../cliinstall.js';
 
 export { FEATURES };
@@ -139,6 +140,11 @@ class AgentService extends EventEmitter {
     return this.adopt(agent, repo, new Cls({ repo, sessionId: id || null, settings: settings || {} }));
   }
 
+  /** Before a new conversation's first message: the repository's type as it is now (it decides what the agent is told). */
+  async newConversation(repo) {
+    if (await updateType(repo).catch((e) => { console.warn(`WebAiTeX: project type: ${e.message}`); return false; })) this.emit('repoType', { repo });
+  }
+
   /** Register a live session object (new conversations get a temporary key until their id is known). */
   adopt(agent, repo, session) {
     const id = session.sessionId;
@@ -212,6 +218,7 @@ class AgentService extends EventEmitter {
   async send({ agent, repo, sessionId, fresh = null, pendingKey = null, paper, parts, settings, onStart, clientTaskId, inner = false }) {
     // A rewind of this conversation in progress: deliveries wait until it settles.
     if (sessionId && !inner && this.locks && this.locks.get(this.key(agent, sessionId))) await this.locks.get(this.key(agent, sessionId));
+    if (!sessionId && !pendingKey) await this.newConversation(repo);
     // A Claude Code branch that starts with this message.
     const pending = !sessionId && pendingKey ? this.sessions.get(pendingKey) : null;
     if (!sessionId && pendingKey && !pending) throw new Error('The branch is no longer available; branch the conversation again');
@@ -336,6 +343,7 @@ class AgentService extends EventEmitter {
     if (!FEATURES[agent] || !FEATURES[agent].goal) throw new Error('This agent has no goals');
     if (agent === 'codex') {
       if (!sessionId && action !== 'set') throw new Error('No goal is set in this conversation');
+      if (!sessionId) await this.newConversation(repo);
       const entry = this.getSession(agent, repo, sessionId, settings);
       const goal = await entry.session.goalAction(action, objective);
       return { goal, sessionId: entry.session.sessionId };

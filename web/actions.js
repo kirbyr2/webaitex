@@ -1584,6 +1584,9 @@ export function handleLive(msg) {
     case 'models':
       setState({ caps: msg.capabilities });
       break;
+    case 'repo-type':
+      setState((s) => ({ repoTypeRev: (s.repoTypeRev || 0) + 1 }));
+      break;
     case 'repo-settings':
       updateIn('repo', 'settings', () => msg.settings);
       break;

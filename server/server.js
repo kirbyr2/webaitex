@@ -39,6 +39,8 @@ import { textHash } from './undo.js';
 import { getRepoContext, openRepoContext, allContexts, dropRepoContext } from './repos.js';
 import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
 import * as git from './git.js';
+import { currentType, chooseType, createdAs } from './repotype.js';
+import { REPO_TYPES } from '../shared/repotypes.js';
 import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './search.js';
 import { agents, AGENTS } from './agents/index.js';
 import { NATIVE_NAMES } from '../shared/agentnames.js';
@@ -813,6 +815,7 @@ route('POST', '/api/fs/git-init', async ({ body }) => {
   });
   // The project entry (an empty .webaitex at the root); an existing one is kept.
   const entry = body.entry === true ? await entries.createDefaultEntry(p) : false;
+  createdAs(p, body.type);
   return { path: p, entry };
 });
 // The server root (web Settings → Root): where the repository browser starts,
@@ -1160,6 +1163,15 @@ route('POST', '/api/repo/open', async ({ body, session, req }) => {
 route('PUT', '/api/repo/settings', async ({ body }) => ({
   settings: getRepoContext(repoOf(body.repo)).updateSettings({ set: body.set || {}, unset: body.unset || [] }),
 }));
+// Its type (repotype.js) as it is now, and the user's choice of it: a type, or null for Automatic.
+route('GET', '/api/repo/type', async ({ url }) => currentType(repoOf(q(url, 'repo'))));
+route('PUT', '/api/repo/type', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  if (body.type !== null && !REPO_TYPES.includes(body.type)) throw new HttpError(400, 'Invalid project type');
+  await chooseType(repo, body.type);
+  broadcastRepo(repo, { type: 'repo-type' });
+  return currentType(repo);
+});
 route('GET', '/api/repo/tree', async ({ url }) => ({ entries: await files.listRepoDir(repoOf(q(url, 'repo')), q(url, 'dir') || '.') }));
 route('GET', '/api/repo/file', async ({ url }) => {
   const repo = repoOf(q(url, 'repo'));
@@ -2066,6 +2078,7 @@ agents.on('event', (ev) => {
   broadcastRepo(repo, { type: 'agent', event: rest });
 });
 // An agent's own TeX build holds the repository's builds until it ends.
+agents.on('repoType', ({ repo }) => broadcastRepo(repo, { type: 'repo-type' }));
 agents.on('agentBuild', ({ repo, id, running }) => getRepoContext(repo).agentBuild(id, running));
 // Its tools that write files: whose step a change on the disk belongs to (undo.js).
 agents.on('writes', ({ repo, agent, sessionId, task, id, files: named, running, background }) => {

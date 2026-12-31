@@ -33,6 +33,8 @@ import { AgentIcon, UserMark, userAvatar } from './AgentIcon.jsx';
 import { setDeviceMode } from '../mobile/mode.js';
 import { ipPairValue } from '../../shared/ip.js';
 import { can } from '../../shared/agentfeatures.js';
+import { REPO_TYPES } from '../../shared/repotypes.js';
+import { repoTypeName, useRepoType } from '../repotype.js';
 
 const AGENT_NAME = NATIVE_NAMES;
 const HARNESS_ICONS = { codex: IconCodex, claude: IconClaudeCode, antigravity: IconAntigravity };
@@ -517,6 +519,27 @@ function DeviceModeSetting() {
   );
 }
 
+/** The open repository's type (Set for repository only; there is no global one): found automatically, or the user's choice. */
+function ProjectType() {
+  const scope = useScope();
+  const v = useRepoType(scope.repo.path);
+  const choose = async (type) => {
+    try { await api.put('/api/repo/type', { repo: scope.repo.path, type: type || null }); } catch (e) { errorToast(e); }
+  };
+  return (
+    <section id="project-type">
+      <h4>{t('Project')}</h4>
+      <label class="field"><span>{t('Project type')}</span>
+        <select data-setting="projectType" disabled={!v} value={(v && v.chosen) || ''} onChange={(e) => choose(e.currentTarget.value)}>
+          <option value="">{v ? t('Automatic (now: {x})', { x: repoTypeName(v.found) }) : t('Automatic')}</option>
+          {REPO_TYPES.map((x) => <option key={x} value={x}>{repoTypeName(x)}</option>)}
+        </select>
+      </label>
+      <p class="muted small">{t('It decides what agents are told about working in this project. Automatic works it out again with every new conversation.')}</p>
+    </section>
+  );
+}
+
 function UiPage() {
   const scope = useSettingScope('ui');
   const settings = scope.global;
@@ -525,6 +548,7 @@ function UiPage() {
   return (
     <ScopeProvider scope={scope}>
       <ScopeBar />
+      {scope.repoMode && <ProjectType />}
       <GlobalOnly>
         <DisplaySettings settings={settings} />
         {!desktop && (
@@ -919,8 +943,8 @@ function LatexPage() {
         <p class="muted small">{t('Used for new Markdown files. Changing a default never converts existing files.')}</p>
       </section>
       <GlobalOnly>
-        <h4 class="settings-group-title">{t('Templates for new repositories')}</h4>
-        <TemplateSetting id="gitignore-template" k="gitignoreTemplate" def={defs.gitignore} title={t('Default .gitignore for new repositories')} help={t('The New Git Repository screen starts with this text, or with the folder’s existing .gitignore.')} />
+        <h4 class="settings-group-title">{t('Templates for new LaTeX papers')}</h4>
+        <TemplateSetting id="gitignore-template" k="gitignoreTemplate" def={defs.gitignore} title={t('Default .gitignore for new LaTeX papers')} help={t('The New Git Repository screen starts with this text for a LaTeX paper, or with the folder’s existing .gitignore.')} />
         <TemplateSetting id="latexmkrc-template" k="latexmkrcTemplate" def={defs.latexmkrc} title={t('Starter .latexmkrc')} help={t('Offered by “Create .latexmkrc” on the New Git Repository screen. An existing .latexmkrc is kept unless you edit it there.')} />
       </GlobalOnly>
     </ScopeProvider>
