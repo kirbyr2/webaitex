@@ -1,5 +1,6 @@
 // Workbench layout: sidebar (activity row + panel, including chat) and the
 // document area, resizable side by side or vertically; global shortcuts.
+import { dividerProps } from '../divider.js';
 import { lastZone } from '../focuszone.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { visibleActivities, visibleAgents, activityIds, activityLayout, AGENT_IDS } from '../../shared/activity.js';
@@ -390,17 +391,15 @@ export function Workbench() {
   }, [repo]);
 
   const size = layout.sidebarSize || 400;
-  const startDrag = (e) => {
-    e.preventDefault();
+  const startDrag = () => {
     const rect = rootRef.current.getBoundingClientRect();
-    document.body.classList.add('dragging');
-    const move = (ev) => {
-      const v = swapped ? rect.right - ev.clientX : ev.clientX - rect.left;
-      setState((s) => ({ layout: { ...s.layout, sidebarSize: Math.max(240, Math.min(rect.width - 240, v)) } }));
+    return {
+      move: (ev) => {
+        const v = swapped ? rect.right - ev.clientX : ev.clientX - rect.left;
+        setState((s) => ({ layout: { ...s.layout, sidebarSize: Math.max(240, Math.min(rect.width - 240, v)) } }));
+      },
+      done: scheduleWorkspaceSave,
     };
-    const up = () => { document.body.classList.remove('dragging'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); scheduleWorkspaceSave(); };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
   };
 
   // Drag the sidebar by the empty space of its icon row toward the opposite edge: a dashed outline
@@ -449,7 +448,7 @@ export function Workbench() {
         <ActivityBar onMoveStart={startMove} />
         <div class="sidebar-panel"><SidebarPanel key={repo ? repo.path : ''} /><TerminalPanel visible={activity === 'terminal'} /></div>
       </aside>
-      {!autoHide && !docHidden && <div class="splitter h main-split" onMouseDown={startDrag} />}
+      {!autoHide && !docHidden && <div class="splitter h main-split" aria-orientation="vertical" {...dividerProps(startDrag)} />}
       {(!docHidden || autoHide) && (
         <main class="main">{repo?.directoryOnly ? <HomeBrowser key={repo.path} workspace={repo} /> : repo ? (docHidden ? <RepoOverview /> : <DocumentArea key={repo.path} />) : nativeProjects ? <DesktopHome /> : <HomeBrowser key="home" />}</main>
       )}

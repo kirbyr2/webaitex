@@ -5,6 +5,7 @@
 // After row accepts it. "PDF
 // first" shows the typeset comparison with the source diff folded below;
 // "Source first" shows the diff with the typeset comparison folded below.
+import { dividerProps } from '../divider.js';
 import { openSourceCompare } from './CompareTab.jsx';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
@@ -260,17 +261,17 @@ export function ChangesDock({ tab, round }) {
   };
 
   const startDrag = (e) => {
-    e.preventDefault();
     const y0 = e.clientY; const h0 = height;
-    const move = (ev) => setHeight(Math.max(140, Math.min(window.innerHeight - 160, h0 - (ev.clientY - y0))));
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); updateTab(tab.id, { changesHeight: height }); };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    let h = h0;
+    return {
+      move: (ev) => { h = Math.max(140, Math.min(window.innerHeight - 160, h0 - (ev.clientY - y0))); setHeight(h); },
+      done: () => updateTab(tab.id, { changesHeight: h }),
+    };
   };
 
   return (
     <div class="changes-dock" style={{ height: `${height}px` }}>
-      <div class="dock-resizer" onMouseDown={startDrag} />
+      <div class="dock-resizer" aria-orientation="horizontal" {...dividerProps(startDrag)} />
       <div class="dock-head">
         <span class="dock-title">{t('Other changes')}</span>
         <div class="seg small review-first" role="radiogroup" aria-label={t('Comparison order')}>

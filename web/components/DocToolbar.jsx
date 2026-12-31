@@ -3,6 +3,7 @@
 // The toolbar adapts to the width of its own pane: as space runs out it moves
 // the zoom buttons into the … menu first, then Find, then the comparison and
 // build-status controls, and finally the tool groups and page navigation.
+import { dividerProps } from '../divider.js';
 import { openHtmlInBrowser } from './HtmlTab.jsx';
 import { printTab, canPrint, printTip } from '../print.js';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -101,17 +102,7 @@ const modeSwitch = (root, which, done = null) => {
     : { switch: true, label: t('Review each change'), action: 'review-each-change', checked: status.reviewMode === 'review', title: t('On: each of the agents’ changes waits for you to accept or reject it. Off: direct edits. Only this document, on every device that has it open; the default is in Settings.'), onChange: (on) => setDocMode(root, { reviewMode: on ? 'review' : 'direct' }), link };
 };
 
-export function Splitter({ onDrag }) {
-  const start = (e) => {
-    e.preventDefault();
-    const move = (ev) => onDrag(ev);
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); document.body.classList.remove('dragging'); };
-    document.body.classList.add('dragging');
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
-  };
-  return <div class="splitter h" role="separator" aria-orientation="vertical" onMouseDown={start} />;
-}
+export const Splitter = ({ onDrag }) => <div class="splitter h" aria-orientation="vertical" {...dividerProps(() => onDrag)} />;
 
 /** Whether a tab's Split shows the preview (PDF) on the left: the default order, swapped for this tab. */
 export function splitSwapped(tab, s = getState()) {

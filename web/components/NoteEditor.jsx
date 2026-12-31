@@ -1,6 +1,7 @@
 // The note editor shared by the PDF popup and the sidebar draft card. Both
 // render the same component bound to the same draft state, so the quotation,
 // question and attachments stay synchronised while the user types.
+import { useTouchOnly } from '../touch.js';
 import { AttachmentChips, elementProps, useSelected, selectionClick, confirmDeleteElements } from './DraftElements.jsx';
 import { pressElement } from '../draftdrag.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -46,15 +47,17 @@ export function pasteImagesInto(e, owner) {
 }
 
 /**
- * Phones (update37): the system's photo library and camera, several photos
- * at once; they become attachments like pasted ones (HEIC converted by the
- * server). Nothing on the desktop, where images are pasted or dropped.
+ * Phones (update37) and tablets without a mouse (update44): the system's photo
+ * library and camera, several photos at once; they become attachments like
+ * pasted ones (HEIC converted by the server). Nothing on a computer, where
+ * images are pasted or dropped.
  */
+const usePicksPhotos = () => { const touch = useTouchOnly(); return useStore((s) => !!s.mobile) || touch; };
 export function ImageButton({ owner, className = '' }) {
-  const mobile = useStore((s) => !!s.mobile);
+  const shown = usePicksPhotos();
   const inputRef = useRef();
   const target = useRef(null); // whose photos these are: known when the picker opens
-  if (!mobile) return null;
+  if (!shown) return null;
   return (
     <>
       <button type="button" class={`image-btn ${className}`} data-action="attach-images" title={t('Attach images')} aria-label={t('Attach images')}
@@ -253,9 +256,9 @@ const isMarkdownNote = (note) => typeof note.doc === 'string' && note.doc.starts
  */
 /** A popup's question field with its send icon in the corner; a card's field alone. */
 function InputBox({ popup, owner, children }) {
-  const mobile = useStore((s) => !!s.mobile);
-  if (!popup && !mobile) return children;
-  return <div class={`note-input-box${mobile ? ' with-image' : ''}${popup ? '' : ' no-send'}`}>{children}<ImageButton owner={owner} className="note-image" />{popup && <NoteSendIcon />}</div>;
+  const photos = usePicksPhotos();
+  if (!popup && !photos) return children;
+  return <div class={`note-input-box${photos ? ' with-image' : ''}${popup ? '' : ' no-send'}`}>{children}<ImageButton owner={owner} className="note-image" />{popup && <NoteSendIcon />}</div>;
 }
 
 export function NoteSendIcon() {

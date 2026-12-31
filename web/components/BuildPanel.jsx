@@ -1,6 +1,7 @@
 // The build panel at the bottom of a paper's tab, under whatever the tab
 // shows (PDF, source or both): the last build's errors and warnings, and its
 // log. It belongs to the tab's root document (buildpanel.js).
+import { dividerProps } from '../divider.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
@@ -73,25 +74,19 @@ function OpenBuildPanel({ tab, panel }) {
   useEffect(() => { if (panel.page === 'log' && body.current) body.current.scrollTop = body.current.scrollHeight; }, [panel.page, text]);
   const errors = diags.filter((d) => d.severity === 'error');
   const warnings = diags.filter((d) => d.severity === 'warning');
-  const resize = (e) => {
-    if (e.button) return;
-    e.preventDefault();
+  const resize = () => {
     const box = ref.current.getBoundingClientRect();
     const room = ref.current.parentElement.getBoundingClientRect().height - 120;
-    const grip = e.currentTarget;
-    grip.setPointerCapture(e.pointerId);
-    document.body.classList.add('dragging');
-    const move = (ev) => setState((s) => ({ layout: { ...s.layout, buildPanelHeight: Math.round(Math.max(MIN_HEIGHT, Math.min(room, box.bottom - ev.clientY))) } }));
-    const up = () => { document.body.classList.remove('dragging'); grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up); scheduleWorkspaceSave(); };
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', up);
-    grip.addEventListener('pointercancel', up);
+    return {
+      move: (ev) => setState((s) => ({ layout: { ...s.layout, buildPanelHeight: Math.round(Math.max(MIN_HEIGHT, Math.min(room, box.bottom - ev.clientY))) } })),
+      done: scheduleWorkspaceSave,
+    };
   };
   const state = !status ? null : building ? ['', t('Building…')] : status.ok === false ? ['rejected', t('Build failed')] : status.ok ? ['accepted', t('Build succeeded')] : ['', t('Not built')];
   const pages = [['diagnostics', t('Diagnostics')], ['log', t('Log')]];
   return (
     <section class="build-panel" ref={ref} style={{ height: `${height}px` }} aria-label={t('Build Diagnostics')} data-build-panel={root} data-by={panel.by}>
-      <div class="build-panel-grip" role="separator" aria-orientation="horizontal" onPointerDown={resize} />
+      <div class="build-panel-grip" aria-orientation="horizontal" {...dividerProps(resize)} />
       <div class="build-panel-head">
         <div class="seg" role="tablist" aria-label={t('Build Diagnostics')}>
           {pages.map(([id, label]) => <button key={id} role="tab" data-page={id} aria-selected={panel.page === id} class={panel.page === id ? 'on' : ''} onClick={() => setBuildPage(root, id)}>{label}</button>)}

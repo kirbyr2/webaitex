@@ -585,6 +585,10 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .sidebar-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .splitter.h { width: 5px; cursor: col-resize; background: var(--border); flex: none; position: relative; }
+/* A finger (web/touch.js) may miss the line by a few pixels. */
+.splitter.h, .dock-resizer, .build-panel-grip { touch-action: none; }
+html.finger .splitter.h::after { content: ''; position: absolute; inset: 0 -10px; z-index: 3; }
+html.finger :is(.dock-resizer, .build-panel-grip) { top: -14px; height: 22px; }
 .splitter.v { height: 5px; cursor: row-resize; background: var(--border); flex: none; }
 .splitter.h:hover, .splitter.v:hover { background: var(--c-splitter-h-bg); }
 .workbench .main-split.h { width: 1px; }
@@ -1126,7 +1130,7 @@ html.phone .copy-command .btn { min-width: 44px; min-height: 40px; justify-conte
 .hit-text mark { background: var(--c-hit-text-mark-bg); }
 /* The build panel: the bottom of a paper's tab, as wide as the document area. */
 .build-panel { position: relative; flex: none; display: flex; flex-direction: column; min-height: 90px; max-height: calc(100% - 120px); border-top: 1px solid var(--border-strong); background: var(--bg); }
-.build-panel-grip { position: absolute; top: -5px; left: 0; right: 0; height: 10px; cursor: row-resize; z-index: 2; touch-action: none; }
+.build-panel-grip { position: absolute; top: -5px; left: 0; right: 0; height: 10px; cursor: row-resize; z-index: 2; }
 .build-panel-head { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--bg-soft); flex: none; }
 .build-panel-counts { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .build-panel-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; }
