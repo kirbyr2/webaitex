@@ -7,9 +7,9 @@
 // is in the foreground, not a program it runs.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { HttpError } from './files.js';
+import { userShell } from './shells.js';
 
 const HELPER = String.raw`
 import os, pty, sys, select, struct, fcntl, termios, signal
@@ -74,11 +74,6 @@ export function terminalDirectory(dir) {
   return path.resolve(dir);
 }
 
-function userShell() {
-  const candidates = [process.env.SHELL, (() => { try { return os.userInfo().shell; } catch { return null; } })(), '/bin/bash', '/bin/sh'];
-  return candidates.find((s) => s && path.isAbsolute(s) && fs.existsSync(s));
-}
-
 /** Attach a new shell to a WebSocket. Output is binary; control messages are JSON. */
 export function attachTerminal(ws, { cwd, rows, cols, sessionId }) {
   const dir = terminalDirectory(cwd);
@@ -114,7 +109,7 @@ export function attachTerminal(ws, { cwd, rows, cols, sessionId }) {
   const typeAtPrompt = async (text, id) => {
     let free = await atPrompt();
     while (!free && Date.now() - started < STARTUP_MS && ws.readyState === 1) { await new Promise((r) => setTimeout(r, 150)); free = await atPrompt(); }
-    if (free) proc.stdin.write(text.replace(/[\r\n]+/g, ' '));
+    if (free) proc.stdin.write(text.replace(/[\x00-\x1f\x7f]+/g, ' '));
     if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'typed', id, ok: free }));
   };
   for (const s of [proc.stdio[3], proc.stdio[4], proc.stdin]) s.on('error', () => { /* the shell ended */ });

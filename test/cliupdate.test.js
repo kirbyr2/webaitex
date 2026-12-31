@@ -1,5 +1,7 @@
-// Agent CLI updates (update38 §18): the command that matches the
-// installation, typed into the Terminal and never run, and Reload.
+// Agent CLI updates (update38 §18, update44 §4): the command that matches the
+// installation, typed into the Terminal and never run there; on phones one tap
+// that makes the server run it; and Reload. (termcommands.test.js really runs
+// the commands themselves.)
 import './fixtures/pageaddress.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -12,46 +14,61 @@ import { updateCommand } from '../server/cliinstall.js';
 
 const CLIS = { codex: { pkg: '@openai/codex' }, claude: { pkg: '@anthropic-ai/claude-code', own: 'claude update' }, antigravity: { pkg: undefined, own: 'agy update' } };
 
-test('the update command matches how the CLI was installed, found through the service\'s PATH and links', () => {
+test('the update command matches how the CLI was installed, found through the service\'s PATH and links', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-cli-'));
   let n = 0;
   /** An installation: the executable at `real`, a link (or a script of its own) to it at `bin`. */
-  const how = (agent, name, real, bin, { script = false, canWrite } = {}) => {
+  const how = async (agent, name, real, bin, { script = false, canWrite, there = true, platform = 'darwin' } = {}) => {
     const root = path.join(tmp, String(n++));
     const file = path.join(root, real); const link = path.join(root, bin);
     fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '#!/bin/sh\n', { mode: 0o755 });
     if (link !== file) { fs.mkdirSync(path.dirname(link), { recursive: true }); if (script) fs.writeFileSync(link, '#!/bin/sh\n', { mode: 0o755 }); else fs.symlinkSync(file, link); }
-    const r = updateCommand(agent, CLIS[agent], { executable: name, env: { PATH: `/nonexistent:${path.dirname(link)}` }, ...(canWrite ? { canWrite } : {}) });
-    return [r.method, r.command];
+    // The shells: where the plain names lead to the same programs, and where they don't.
+    const m = /^(.*)\/lib\/node_modules\//.exec(file);
+    const place = { has: () => there, leads: () => there, vars: { CODEX_HOME: process.env.CODEX_HOME || '', CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR || '', BUN_INSTALL: there && real.includes('.bun') ? path.join(root, 'home/me/.bun') : '' }, root: async (pm) => (!there ? '/elsewhere' : pm === 'npm' ? m && m[1] : path.dirname(link)) };
+    const r = await updateCommand(agent, CLIS[agent], { executable: name, env: { PATH: `/nonexistent:${path.dirname(link)}`, CODEX_HOME: process.env.CODEX_HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR }, places: [place, place], platform, ...(canWrite ? { canWrite } : {}) });
+    return [r.method, r.command.replaceAll(root, '')];
   };
   const npm = 'npm install -g @openai/codex@latest';
   try {
     const module = 'lib/node_modules/@openai/codex/bin/codex.js';
-    assert.deepEqual(how('codex', 'codex', `usr/${module}`, 'usr/bin/codex'), ['npm', npm]);
-    assert.deepEqual(how('codex', 'codex', `home/me/.nvm/versions/node/v24.1.0/${module}`, 'home/me/.nvm/versions/node/v24.1.0/bin/codex'), ['npm', npm]);
-    assert.deepEqual(how('codex', 'codex', `opt/homebrew/${module}`, 'opt/homebrew/bin/codex'), ['npm', npm], 'npm of a Homebrew Node');
-    assert.deepEqual(how('claude', 'claude', 'usr/lib/node_modules/@anthropic-ai/claude-code/cli.js', 'usr/bin/claude'), ['npm', 'npm install -g @anthropic-ai/claude-code@latest']);
-    assert.deepEqual(how('codex', 'codex', 'opt/homebrew/Cellar/codex/0.1.0/bin/codex', 'opt/homebrew/bin/codex'), ['homebrew', 'brew upgrade codex']);
-    assert.deepEqual(how('claude', 'claude', 'opt/homebrew/Caskroom/claude-code/2.0.0/claude', 'opt/homebrew/bin/claude'), ['homebrew', 'brew upgrade --cask claude-code']);
-    assert.deepEqual(how('codex', 'codex', 'home/me/.local/share/pnpm/global/5/node_modules/@openai/codex/bin/codex.js', 'home/me/.local/share/pnpm/codex', { script: true }), ['pnpm', 'pnpm add -g @openai/codex@latest']);
-    assert.deepEqual(how('codex', 'codex', 'home/me/.bun/install/global/node_modules/@openai/codex/bin/codex.js', 'home/me/.bun/bin/codex'), ['bun', 'bun add -g @openai/codex@latest']);
-    assert.deepEqual(how('claude', 'claude', 'home/me/.local/share/claude/versions/2.0.1', 'home/me/.local/bin/claude'), ['official', 'claude update']);
-    assert.deepEqual(how('antigravity', 'agy', 'home/me/.local/bin/agy', 'home/me/.local/bin/agy'), ['own', 'agy update']);
+    assert.deepEqual(await how('codex', 'codex', `usr/${module}`, 'usr/bin/codex'), ['npm', npm]);
+    assert.deepEqual(await how('codex', 'codex', `home/me/.nvm/versions/node/v24.1.0/${module}`, 'home/me/.nvm/versions/node/v24.1.0/bin/codex'), ['npm', npm]);
+    assert.deepEqual(await how('codex', 'codex', `opt/homebrew/${module}`, 'opt/homebrew/bin/codex'), ['npm', npm], 'npm of a Homebrew Node');
+    assert.deepEqual(await how('claude', 'claude', 'usr/lib/node_modules/@anthropic-ai/claude-code/cli.js', 'usr/bin/claude'), ['npm', 'npm install -g @anthropic-ai/claude-code@latest']);
+    assert.deepEqual(await how('codex', 'codex', 'opt/homebrew/Cellar/codex/0.1.0/bin/codex', 'opt/homebrew/bin/codex'), ['homebrew', 'brew upgrade codex']);
+    assert.deepEqual(await how('claude', 'claude', 'opt/homebrew/Caskroom/claude-code/2.0.0/claude', 'opt/homebrew/bin/claude'), ['homebrew', 'brew upgrade --cask claude-code']);
+    assert.deepEqual(await how('codex', 'codex', 'home/me/.local/share/pnpm/global/5/node_modules/@openai/codex/bin/codex.js', 'home/me/.local/share/pnpm/codex', { script: true }), ['pnpm', 'pnpm add -g @openai/codex@latest']);
+    assert.deepEqual(await how('codex', 'codex', 'home/me/.bun/install/global/node_modules/@openai/codex/bin/codex.js', 'home/me/.bun/bin/codex'), ['bun', 'bun add -g @openai/codex@latest']);
+    assert.deepEqual(await how('claude', 'claude', 'home/me/.local/share/claude/versions/2.0.1', 'home/me/.local/bin/claude'), ['official', 'claude update']);
+    assert.deepEqual(await how('antigravity', 'agy', 'home/me/.local/bin/agy', 'home/me/.local/bin/agy'), ['own', 'agy update']);
     // A folder the service account cannot write to; Homebrew never runs as root.
     const no = { canWrite: () => false };
-    assert.deepEqual(how('codex', 'codex', `usr/${module}`, 'usr/bin/codex', no), ['npm', `sudo ${npm}`]);
-    assert.deepEqual(how('codex', 'codex', 'opt/homebrew/Cellar/codex/0.1.0/bin/codex', 'opt/homebrew/bin/codex', no), ['homebrew', 'brew upgrade codex']);
+    assert.deepEqual(await how('codex', 'codex', `usr/${module}`, 'usr/bin/codex', no), ['npm', `sudo ${npm}`]);
+    assert.deepEqual(await how('codex', 'codex', 'opt/homebrew/Cellar/codex/0.1.0/bin/codex', 'opt/homebrew/bin/codex', no), ['homebrew', 'brew upgrade codex']);
+    // The plain names lead elsewhere: the CLI's own path, or its package manager told where it is.
+    const far = { there: false };
+    assert.deepEqual(await how('codex', 'codex', `usr/${module}`, 'usr/bin/codex', far), ['npm', 'npm install -g --prefix /usr @openai/codex@latest']);
+    assert.deepEqual(await how('claude', 'claude', 'opt/homebrew/Caskroom/claude-code/2.0.0/claude', 'opt/homebrew/bin/claude', far), ['homebrew', '/opt/homebrew/bin/brew upgrade --cask claude-code']);
+    assert.deepEqual(await how('antigravity', 'agy', 'home/me/.local/bin/agy', 'home/me/.local/bin/agy', far), ['own', '/home/me/.local/bin/agy update']);
+    assert.deepEqual(await how('codex', 'codex', 'home/me/.bun/install/global/node_modules/@openai/codex/bin/codex.js', 'home/me/.bun/bin/codex', far), ['bun', 'env BUN_INSTALL=/home/me/.bun bun add -g @openai/codex@latest']);
     // Not recognized: the default command (the section says so).
-    assert.deepEqual(how('codex', 'codex', 'opt/tools/codex', 'opt/tools/codex', no), [null, npm]);
-    assert.deepEqual(how('claude', 'claude', 'opt/tools/claude', 'opt/tools/claude'), [null, 'claude update']);
+    assert.deepEqual(await how('codex', 'codex', 'opt/tools/codex', 'opt/tools/codex', no), [null, npm]);
+    assert.deepEqual(await how('claude', 'claude', 'opt/tools/claude', 'opt/tools/claude'), [null, 'claude update']);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test('nothing on the server runs an update command', () => {
+test('nothing on the server runs an update command but the one tap, which makes its own', () => {
   const files = (d) => fs.readdirSync(path.join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(d, e.name)) : [path.join(d, e.name)]));
   const naming = files('server').filter((f) => /(claude|agy) update|npm install -g|pnpm add -g|bun add -g|brew upgrade/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
   assert.deepEqual(naming.sort(), ['server/agents/antigravity.js', 'server/cliinstall.js', 'server/updates.js'], 'the first only in what it says to the user');
   assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'server/cliinstall.js'), 'utf8'), /child_process/);
+  const users = files('server').filter((f) => /startUpdate\(/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')));
+  assert.deepEqual(users.sort(), ['server/cliupdate.js', 'server/server.js']);
+  // No page can make the Terminal run something: it types, and Enter is the user's.
+  const web = files('web').filter((f) => /\.jsx?$/.test(f)).map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
+  assert.doesNotMatch(web, /terminalCommand: \{[^}]*run/);
+  assert.equal(web.match(/terminalCommand: \{/g).length, 1, 'only typeInTerminal');
   assert.equal(fs.readFileSync(path.join(ROOT, 'server/updates.js'), 'utf8').match(/execFile\(/g).length, 1, 'only --version is run');
 });
 
@@ -72,7 +89,8 @@ before(async () => {
 after(async () => { if (wb) await wb.close(); if (registry) registry.close(); if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
 afterEach(async () => { if (wb) await wb.reset(); });
 
-const CMD = 'npm install -g @anthropic-ai/claude-code@latest';
+let CMD = ''; // (npm told where this one is: no shell's own npm installs there)
+before(() => { CMD = `npm install -g --prefix ${dir} @anthropic-ai/claude-code@latest`; });
 const SECTION = '#cli-version[data-agent=claude]';
 const state = (page) => page.eval(`document.querySelector('${SECTION} .cli-version')?.dataset.cliState || null`);
 const screenText = (page) => page.eval(`[...document.querySelectorAll('.terminal-host .xterm-rows > div')].map((d) => d.textContent.replace(/\\u00a0/g, ' ').trimEnd()).join('\\n').replace(/\\n+$/, '')`);
@@ -148,8 +166,9 @@ test('from the notice and the model list to the section; the command typed once,
   assert.deepEqual(page.errors, []);
 });
 
-test('a phone: no notice about the CLIs, no command and no update button; the versions, and Reload when it is due', { skip }, async () => {
+test('a phone: no notice about the CLIs and no command; the versions with the update by one tap (clionetap.test.js), and Reload when it is due', { skip }, async () => {
   fs.writeFileSync(versionFile, '2.0.0');
+  await wb.post('/api/updates/check', { target: 'claude' });
   await wb.restart();
   const page = await wb.open('a.md', { phone: true });
   await sleep(2500);
@@ -164,20 +183,19 @@ test('a phone: no notice about the CLIs, no command and no update button; the ve
   if (!(await page.eval(`!!document.querySelector('.settings-cat[data-agent=claude]')`))) await page.eval(`[...document.querySelectorAll('.settings-cat')].find((b) => /Agents/.test(b.textContent)).click()`);
   await page.waitFor(`!!document.querySelector('.settings-cat[data-agent=claude]')`);
   await page.eval(`document.querySelector('.settings-cat[data-agent=claude]').click()`);
-  await page.waitFor(`document.querySelector('${SECTION} .cli-version')?.dataset.cliState === 'current'`);
+  await page.waitFor(`document.querySelector('${SECTION} .cli-version')?.dataset.cliState === 'update'`);
   for (const [w, h] of [[390, 844], [844, 390]]) {
     await page.screen(w, h); await sleep(300);
-    assert.equal(await page.eval(`document.querySelector('${SECTION}').textContent`), 'CLI versionInstalled 2.0.0');
-    assert.equal(await page.eval(`document.querySelectorAll('${SECTION} button').length`), 0);
+    assert.equal(await page.eval(`document.querySelector('${SECTION}').textContent`), 'CLI versionInstalled 2.0.0Latest 2.1.0Update to 2.1.0 Check for updates now');
   }
   await page.screen(390, 844);
   fs.writeFileSync(versionFile, '2.1.0');
   await page.eval(`window.dispatchEvent(new Event('focus'))`);
   await page.waitFor(`!!document.querySelector('${SECTION} [data-action=reload-cli]')`);
-  assert.equal(await page.eval(`document.querySelectorAll('${SECTION} button').length`), 1);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('${SECTION} button')].map((b) => b.dataset.action)`), ['reload-cli', 'check-updates']);
   await page.click(`${SECTION} [data-action=reload-cli]`);
   await page.waitFor(`document.querySelector('${SECTION} .cli-version')?.dataset.cliState === 'current'`);
-  assert.equal(await page.eval(`document.querySelector('${SECTION}').textContent`), 'CLI versionInstalled 2.1.0');
+  assert.equal(await page.eval(`document.querySelector('${SECTION}').textContent`), 'CLI versionInstalled 2.1.0Latest 2.1.0 Check for updates nowUp to date');
 });
 
 /** Copies go to window.__copied; the clicks are real. */
@@ -187,7 +205,7 @@ test('Copy beside the update command: the whole command, "Copied" for a moment, 
   const page = await wb.open('a.md');
   await watchCopies(page);
   // Each CLI's own command, long and with sudo too, as it is shown (every answer has the present one, also one asked for earlier).
-  await page.eval(`(() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if (!String(u).includes('/api/updates/cli')) return r; const v = await r.json(); v.status = { ...v.status, installed: '2.0.0', running: '2.0.0', latest: '2.1.0', update: true, reload: false, how: { method: 'npm', command: window.__command } }; return new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } }); }; })()`);
+  await page.eval(`(() => { const real = window.fetch; window.fetch = async (u, o) => { const r = await real(u, o); if (!String(u).includes('/api/updates/cli')) return r; const v = await r.json(); v.status = { ...v.status, installed: '2.0.0', running: '2.0.0', latest: '2.1.0', update: true, reload: false, how: { method: 'npm', command: window.__command, sudo: window.__command.startsWith('sudo'), terminal: true } }; return new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } }); }; })()`);
   for (const command of [CMD, 'sudo npm install -g @openai/codex@latest', 'brew upgrade --cask antigravity-cli']) {
     await page.eval(`window.__command = ${q(command)}; window.dispatchEvent(new Event('focus'))`);
     await openSection(page);
@@ -225,8 +243,8 @@ test('the recovery commands of a setting that can lock you out: each with its Co
     await page.waitFor(`(() => { const [h, p] = document.querySelectorAll('.listen-address input'); const save = [...document.querySelectorAll('.listen-address button')].find((b) => /Save/.test(b.textContent)); if (h.value === '::1' && p.value === '9555' && !save.disabled) { save.click(); return true; } const set = (el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }; set(h, '::1'); set(p, '9555'); return false; })()`);
     await page.waitFor(`document.querySelectorAll('.modal [data-undo-command]').length === 2`);
     const shown = await page.eval(`[...document.querySelectorAll('.modal [data-undo-command] code')].map((e) => e.textContent)`);
-    assert.match(shown[0], /^webaitex config set host \S+$/);
-    assert.match(shown[1], /^webaitex config set port \d+$/);
+    assert.match(shown[0], /^env WEBAITEX_CONFIG_DIR=\S+ \S*webaitex(\.js)? config set host \S+$/);
+    assert.match(shown[1], /^env WEBAITEX_CONFIG_DIR=\S+ \S*webaitex(\.js)? config set port \d+$/);
     for (const i of [1, 2]) await page.eval(`document.querySelectorAll('.modal [data-undo-command] [data-action=copy-command]')[${i - 1}].click()`);
     await sleep(150);
     assert.deepEqual(await page.eval('window.__copied'), shown);

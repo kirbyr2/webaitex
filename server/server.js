@@ -17,6 +17,9 @@ import { resolveDesktopOpen } from './desktopresolve.js';
 import { saveIcon, iconPath, pruneIcons } from './icons.js';
 import { latestFor, startLatestChecks, checkLatest } from './latest.js';
 import * as updates from './updates.js';
+import { ownUpdateCommand, terminalInfo, webaitexCommand } from './cliinstall.js';
+import { startUpdate, updateJob } from './cliupdate.js';
+import { terminalPlaces } from './shells.js';
 import * as convpage from './convpage.js';
 import * as idempotency from './idempotency.js';
 import { findSessionFile as claudeSessionFile } from './agents/claude.js';
@@ -331,11 +334,40 @@ route('POST', '/api/updates/check', async ({ body }) => {
     return { ok: true, version: VERSION, latest: latestFor(VERSION) };
   }
   if (!updates.CLIS[target]) throw new HttpError(400, 'Unknown update target');
+  await terminalPlaces({ fresh: true }); // (the user may have changed what the names lead to)
   const r = await updates.checkCli(target);
   const status = await updates.cliStatus(target);
   if (!status.installed) return { ok: false, error: 'not-installed', status };
   return r.ok ? { ok: true, status } : { ok: false, error: r.error, status };
 });
+/**
+ * Update a CLI with one tap (phones): the server's own command runs here, in the
+ * background; the body only names the CLI. Then the processes reload, busy ones
+ * once idle. An update that already runs goes on.
+ */
+route('POST', '/api/updates/run', async ({ body }) => {
+  const agent = String((body && body.agent) || '');
+  if (!Object.hasOwn(updates.CLIS, agent)) throw new HttpError(400, 'Unknown agent');
+  if (!startingUpdate.has(agent)) startingUpdate.set(agent, beginUpdate(agent).finally(() => startingUpdate.delete(agent)));
+  await startingUpdate.get(agent);
+  return { status: await updates.cliStatus(agent) };
+});
+const startingUpdate = new Map(); // agent → the request that is starting its update
+async function beginUpdate(agent) {
+  if ((updateJob(agent) || {}).state === 'running') return;
+  const st = await updates.cliStatus(agent);
+  // (An update that failed may have left no CLI: Retry runs its command again.)
+  const cli = updates.CLIS[agent];
+  const how = await ownUpdateCommand(agent, cli, { executable: cli.path() });
+  if (!st.update && !(st.job && st.job.state === 'failed')) throw new HttpError(409, 'There is no update to install.');
+  if (st.installed && (!how.method || how.sudo)) throw new HttpError(409, 'WebAiTeX cannot update this CLI by itself.');
+  startUpdate(agent, {
+    command: st.installed ? how.command : st.job.command, from: st.installed || st.job.from, to: st.latest || st.job.to,
+    installed: () => updates.installedVersion(agent),
+    applied: async () => { await agents.reloadCli(agent).catch((e) => console.error('reload:', e.message)); await updates.markLoaded(agent); },
+    changed: () => broadcastAll({ type: 'cli-update', agent }),
+  });
+}
 /** Reload: restart the CLI's processes WebAiTeX launched (busy ones once idle), then its model list. */
 route('POST', '/api/agents/reload', async ({ body }) => {
   const agent = String((body && body.agent) || '');
@@ -437,7 +469,7 @@ route('POST', '/api/login/request', async ({ req, res, body }) => {
   res.setHeader('Set-Cookie', auth.sessionCookie(r.binding, {
     name: auth.REQUEST_COOKIE, secure: secureCookie(req), maxAgeSec: auth.REQUEST_TTL_MS / 1000,
   }));
-  return { requestId: r.id, expiresAt: r.expiresAt };
+  return { requestId: r.id, expiresAt: r.expiresAt, command: `${await webaitexCommand()} login ${r.id}`, account: terminalInfo().account };
 }, { public: true });
 
 route('GET', '/api/login/status', async ({ req, url }) => {
@@ -599,7 +631,7 @@ route('POST', '/api/passkeys/authorize/request', async ({ req, res, body, sessio
   const previous = auth.parseCookies(req.headers.cookie)[AUTHORIZE_COOKIE];
   const r = auth.startLogin({ ip: clientIp(req), userAgent: req.headers['user-agent'], browserIp: reportedIp(body), peerIp: peerIp(req), purpose: 'passkey', sessionId: session.id }, previous);
   res.setHeader('Set-Cookie', auth.sessionCookie(r.binding, { name: AUTHORIZE_COOKIE, secure: secureCookie(req), maxAgeSec: auth.REQUEST_TTL_MS / 1000 }));
-  return { requestId: r.id, expiresAt: r.expiresAt };
+  return { requestId: r.id, expiresAt: r.expiresAt, command: `${await webaitexCommand()} login ${r.id}`, account: terminalInfo().account };
 });
 route('GET', '/api/passkeys/authorize/status', async ({ req, url }) => {
   noLocalPasskeys();
@@ -667,7 +699,7 @@ route('POST', '/api/logout', async ({ req, res, session }) => {
   return { ok: true };
 });
 
-route('GET', '/api/settings', async () => ({ settings: settingsView(), root: effectiveRoot(), texTools: texStatus(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, checkout: ROOT, listen: listening && { host: listening.host, port: listening.port, overrides: listening.overrides }, home: process.env.HOME, encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
+route('GET', '/api/settings', async () => ({ settings: settingsView(), root: effectiveRoot(), texTools: texStatus(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, checkout: ROOT, listen: listening && { host: listening.host, port: listening.port, overrides: listening.overrides }, home: process.env.HOME, terminal: terminalInfo(), encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
 route('PUT', '/api/settings', async ({ body }) => {
   const patch = await checkSettings(body, { local: LOCAL() });
   const prev = { ...loadConfig() };
@@ -2556,6 +2588,8 @@ export async function startServer({ host, port, local = false } = {}) {
   queues.load();
   // The latest version on GitHub every 6 hours (not under the test runner, or with WEBAITEX_LATEST_CHECK=0).
   updates.markAllLoaded();
+  // What the commands for a terminal lead to there (shells.js), before a page asks.
+  webaitexCommand().catch((e) => console.error('terminal commands:', e.message));
   if (process.env.WEBAITEX_LATEST_CHECK === '1' || (!process.env.NODE_TEST_CONTEXT && process.env.WEBAITEX_LATEST_CHECK !== '0')) { startLatestChecks(); updates.startUpdateChecks(); }
   console.log(`WebAiTeX ${VERSION} listening on ${proto}://${h.includes(':') ? `[${h}]` : h}:${listening.port} (${MODE === 'local' ? 'local mode: no sign-in, this computer only' : 'authenticated mode'})`);
   // Local mode where it looks like a VPS: a prominent warning, and it starts (update37).

@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { shq } from '../shared/shellquote.js';
 
 const args = process.argv.slice(2);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -162,10 +163,8 @@ async function config(rest) {
   if (RESTART_SETTINGS.has(k)) {
     console.log(running ? 'Restart WebAiTeX for this to take effect (systemctl --user restart webaitex, or restart the app).' : 'It takes effect when WebAiTeX starts.');
   } else console.log(running ? 'In effect now.' : 'It takes effect when WebAiTeX starts.');
-  if (LOCKOUT_SETTINGS.has(k)) console.log(`If you cannot reach WebAiTeX afterwards, undo it with: webaitex config set ${k} ${shellQuote(JSON.stringify(r.old[k]))}`);
+  if (LOCKOUT_SETTINGS.has(k)) console.log(`If you cannot reach WebAiTeX afterwards, undo it with: ${process.env.WEBAITEX_CONFIG_DIR ? `env WEBAITEX_CONFIG_DIR=${shq(process.env.WEBAITEX_CONFIG_DIR)} ` : ''}webaitex config set ${k} ${shq(JSON.stringify(r.old[k]))}`);
 }
-
-const shellQuote = (s) => (/^[\w.:/@+-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
 
 function noNewPrivsSet() {
   try { return /NoNewPrivs:\s*1/.test(fs.readFileSync('/proc/self/status', 'utf8')); } catch { return true; }
@@ -309,6 +308,9 @@ async function main() {
   const applied = loadEnvironmentFile(envFile);
   // Names only: values such as proxy URLs may hold credentials.
   if (applied.length) console.log(`Environment from ${envFile}: ${applied.join(', ')}`);
+  // WSL: a Windows npm or CLI in the PATH is never used, nor in the Terminal (the service leaves these folders out too: service.sh).
+  const { onWindowsDrive } = await import('../server/shells.js');
+  process.env.PATH = String(process.env.PATH || '').split(':').filter((d) => !onWindowsDrive(d)).join(':');
   const { startServer } = await import('../server/server.js');
   try {
     await startServer({ host: opt('--host'), port: opt('--port'), local });

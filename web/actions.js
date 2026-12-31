@@ -239,8 +239,11 @@ function refusedInUse(agent, sessionId, e, { draftId = null, again = null, there
 export async function loadSettings() {
   const r = await api.get('/api/settings');
   // The interface language is per browser: a saved choice, else the device preferences.
-  setState({ settings: withLanguage(r.settings), ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, checkout: r.checkout, listen: r.listen || null, home: r.home, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
+  setState({ settings: withLanguage(r.settings), ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, checkout: r.checkout, listen: r.listen || null, home: r.home, terminal: r.terminal || null, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
 }
+
+/** A command for the user, typed at the prompt of the Terminal: it runs when they press Enter there. Not on phones, which have no Terminal. */
+export const typeInTerminal = (text) => setState({ activity: 'terminal', terminalCommand: { text, at: Date.now() } });
 
 /** Download a URL with the browser's normal download flow (its save location preferences apply). */
 export function downloadUrl(url, name = '') {
@@ -1574,6 +1577,9 @@ export function handleLive(msg) {
         msgs.push({ id: newId('a'), role: 'assistant', doneAt: Date.now(), items: [{ id: newId('e'), kind: 'error', text: t('Usage limit reached. No reset time was reported, so nothing is held.') }] });
         return { ...(cur || {}), messages: msgs };
       });
+      break;
+    case 'cli-update': // (its section of the settings reads it again)
+      setState((s) => ({ cliUpdates: { ...s.cliUpdates, [msg.agent]: Date.now() } }));
       break;
     case 'models':
       setState({ caps: msg.capabilities });

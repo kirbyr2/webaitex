@@ -10,7 +10,7 @@ import { t, uiLocale } from '../i18n.js';
 import { errorToast, toast, confirmDialog, promptText } from '../actions.js';
 import { pageOutboundIp } from './Chrome.jsx';
 import { confirmRisky, cliValue } from './risky.jsx';
-import { CopyCommand } from './CopyHelp.jsx';
+import { CopyCommand, RunAs } from './CopyHelp.jsx';
 import { desktop } from '../desktop.js';
 import { setState, useStore } from '../store.js';
 
@@ -234,7 +234,7 @@ function RpConfig({ view, onSaved }) {
     const ok = await confirmRisky({
       title: t('Change the passkey domain and origins?'),
       what: t('Passkeys will work only on {o}. Passkeys registered for another domain stop working, and a page at another address cannot use passkeys.', { o: next.origins.join(', ') || next.rpId }),
-      undo: [view.configured ? `webaitex config set passkey ${cliValue({ rpId: view.config.rpId, origins: view.config.origins })}` : 'webaitex config unset passkey'],
+      undo: [view.configured ? `config set passkey ${cliValue({ rpId: view.config.rpId, origins: view.config.origins })}` : 'config unset passkey'],
     });
     if (!ok) return;
     try {
@@ -322,7 +322,6 @@ function Authorize({ view, onAuthorized }) {
     try { onAuthorized(await api.post('/api/passkeys/authorize', { requestId: req.requestId, code: code.trim() })); } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   };
-  const command = req ? `webaitex login ${req.requestId}` : '';
   return (
     <div class="passkey-authorize" data-passkey-authorize>
       <p class="muted small">{t('Adding a passkey needs a fresh authorization: sign in again within 5 minutes, confirm with a passkey you already have, or approve it in the terminal.')}</p>
@@ -333,7 +332,8 @@ function Authorize({ view, onAuthorized }) {
       {req && (
         <form class="ssh-approval compact" onSubmit={submit}>
           <p class="small">{t('On the server, run:')}</p>
-          <CopyCommand command={command} />
+          <CopyCommand command={req.command} />
+          <RunAs account={req.account} only />
           {state === 'approved' && <div class="login-state ok" role="status">{t('Approved in the terminal. Enter the response code it printed.')}</div>}
           {state === 'denied' && <div class="login-state bad" role="alert">{t('The request was denied in the terminal.')}</div>}
           {(state === 'expired' || state === 'unknown') && <div class="login-state bad" role="alert">{t('This request expired.')}</div>}

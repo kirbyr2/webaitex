@@ -11,9 +11,9 @@ import { t, LANGUAGES, deviceLanguage, uiLocale } from '../i18n.js';
 import { deviceDark, onDeviceSchemeChange } from '../colorscheme.js';
 import { BrowserNotificationSwitch } from './Notifications.jsx';
 import { shareUrl } from './ShareDialog.jsx';
-import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode, resetRepoState } from '../actions.js';
+import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapabilities, clearSuggestions, copyText, signOut, restoreDefaultShortcuts, restoreAllDefaultSettings, refreshTexTools, localMode, resetRepoState, typeInTerminal } from '../actions.js';
 import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconAntigravity, IconClaudeCode, IconTerminal } from './icons.jsx';
-import { CopyCommand } from './CopyHelp.jsx';
+import { CopyCommand, NeedsAdmin, RunAs } from './CopyHelp.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
 import { useSettingScope, ScopeProvider, ScopeBar, Mark, GlobalOnly, useScope, leaveRepoMode } from './SettingScope.jsx';
 import { READER_DEFAULTS, EDITOR_DEFAULTS } from '../prefs.js';
@@ -25,7 +25,7 @@ import { NotificationSettings } from './Notifications.jsx';
 import { PasskeySettings } from './Passkeys.jsx';
 import { CheckForUpdatesButton, CliVersion } from './Updates.jsx';
 import { RestartBackend } from './RestartBackend.jsx';
-import { confirmRisky, cliText, cliValue } from './risky.jsx';
+import { confirmRisky, cliValue } from './risky.jsx';
 import { desktop } from '../desktop.js';
 import { pickAndUploadIcon } from '../iconupload.js';
 import { NATIVE_NAMES, agentListParts } from '../agentnames.js';
@@ -602,24 +602,31 @@ function AgentList() {
   );
 }
 
-/** Sign-in state and controls: run the CLI's sign-in in the Terminal, copy the command, check again. */
+/** Sign-in state and controls: the CLI's sign-in command typed into the Terminal (not on phones, which have none) or copied, and check again. */
 function SignIn({ agent }) {
   const st = useStore((s) => (s.agentAuth || {})[agent]);
+  const phone = useStore((s) => !!s.mobile);
   const [checking, setChecking] = useState(false);
   const check = async () => { setChecking(true); await loadCapabilities(); setChecking(false); };
   if (!st) return <div class="muted small">…</div>;
-  // Not installed (Antigravity reports it): the official installer, run in the Terminal.
-  if (st.installed === false && st.installCommand) {
+  const again = (label) => <button class="btn small" data-action="check-again" disabled={checking} onClick={check}><IconRefresh size={13} /> {checking ? t('Checking…') : label}</button>;
+  // Not installed: how to install it, or the path in Settings that leads nowhere.
+  if (st.installed === false) {
+    const how = st.install;
+    const typed = how && how.terminal && !phone;
     return (
       <section class="agent-signin" id="sign-in" data-installed="false">
         <h4>{t('Installation')}</h4>
         <div class="agent-status"><span class="status-pill rejected">{t('Not installed')}</span></div>
-        <p class="muted small">{t('The {a} CLI is not installed on this server. Install it with the official installer in the Terminal panel, then sign in.', { a: AGENT_NAME[agent] })}</p>
-        <CopyCommand command={st.installCommand} label={t('Copy the install command')} />
-        <p class="muted small">{t('The button types this command into the Terminal panel; it runs when you press Enter there.')}</p>
+        {how ? <>
+          <p class="muted small">{t('The {a} CLI is not installed on this server. Install it with the command below, then sign in.', { a: NATIVE_NAMES[agent] })}</p>
+          <CopyCommand command={how.command} label={how.terminal || phone ? t('Copy the install command') : null} primary={!how.terminal && !phone} />
+          {how.sudo && (phone || !how.terminal) ? <NeedsAdmin phone={phone} /> : <RunAs only={phone} />}
+          {typed && <p class="muted small">{t('The button types this command into the Terminal panel; it runs when you press Enter there.')}</p>}
+        </> : <p class="muted small">{t('There is no program at the path set for it: {p}', { p: st.missingPath })}</p>}
         <div class="row-actions">
-          <button class="btn small primary" data-action="install-cli" onClick={() => setState({ activity: 'terminal', terminalCommand: { text: st.installCommand, run: false, at: Date.now() } })}><IconTerminal size={13} /> {t('Type in the Terminal')}</button>
-          <button class="btn small" disabled={checking} onClick={check}><IconRefresh size={13} /> {checking ? t('Checking…') : t('Check again')}</button>
+          {typed && <button class="btn small primary" data-action="install-cli" onClick={() => typeInTerminal(how.command)}><IconTerminal size={13} /> {t('Type in the Terminal')}</button>}
+          {again(t('Check again'))}
         </div>
       </section>
     );
@@ -631,13 +638,15 @@ function SignIn({ agent }) {
         <span class={`status-pill ${st.signedIn ? 'accepted' : 'rejected'}`}>{st.signedIn ? t('Signed in') : t('Not signed in')}</span>
         {st.detail && <span class="muted small">{st.detail}</span>}
       </div>
-      {!st.signedIn && <p class="muted small">{t('Sign in on the VPS with the command below. It opens in the Terminal panel; follow its instructions, then check again.')}</p>}
+      {!st.signedIn && <p class="muted small">{t('Sign in on the server with the command below, follow its instructions, then check again.')}</p>}
       <CopyCommand command={st.signInCommand} label={t('Copy the sign-in command')} />
+      <RunAs only={phone} />
+      {!phone && <p class="muted small">{t('The button types this command into the Terminal panel; it runs when you press Enter there.')}</p>}
       <div class="row-actions">
-        <button class={`btn small ${st.signedIn ? '' : 'primary'}`} onClick={() => setState({ activity: 'terminal', terminalCommand: { text: st.signInCommand, at: Date.now() } })}>
+        {!phone && <button class={`btn small ${st.signedIn ? '' : 'primary'}`} data-action="sign-in-cli" onClick={() => typeInTerminal(st.signInCommand)}>
           <IconTerminal size={13} /> {st.signedIn ? t('Sign in again in the Terminal') : t('Sign in in the Terminal')}
-        </button>
-        <button class="btn small" disabled={checking} onClick={check}><IconRefresh size={13} /> {checking ? t('Checking…') : t('Check sign-in status')}</button>
+        </button>}
+        {again(phone ? t('Check again') : t('Check sign-in status'))}
       </div>
     </section>
   );
@@ -933,8 +942,8 @@ function ListenAddress({ settings }) {
     const p = Number(port);
     if (!host.trim() || !Number.isInteger(p) || p < 1 || p > 65535) { errorToast(new Error(t('Enter a host name or address and a port between 1 and 65535.'))); return; }
     const undo = [];
-    if (host.trim() !== String(settings.host ?? '')) undo.push(`webaitex config set host ${cliText(settings.host)}`);
-    if (p !== Number(settings.port)) undo.push(`webaitex config set port ${settings.port}`);
+    if (host.trim() !== String(settings.host ?? '')) undo.push(`config set host ${cliValue(String(settings.host))}`);
+    if (p !== Number(settings.port)) undo.push(`config set port ${settings.port}`);
     const ok = await confirmRisky({
       title: t('Change the listening address?'),
       what: <>
@@ -1012,7 +1021,7 @@ function SignInPage() {
         <h4>{t('Browser sign-in')}</h4>
         <p class="muted small">{t('A browser signs in with a one-time code from webaitex login <id> on the VPS, or with a passkey registered below.')}</p>
         <TextSetting k="sessionDays" type="number" min={1} max={3650} settings={settings} label={t('Session lifetime (days)')}
-          confirm={(v, old) => confirmRisky({ title: t('Change the session lifetime?'), what: t('Sessions will last {n} days from their last renewal. A device that is away longer must sign in again with a passkey, a code or SSH.', { n: v }), undo: [`webaitex config set sessionDays ${old}`] })}
+          confirm={(v, old) => confirmRisky({ title: t('Change the session lifetime?'), what: t('Sessions will last {n} days from their last renewal. A device that is away longer must sign in again with a passkey, a code or SSH.', { n: v }), undo: [`config set sessionDays ${old}`] })}
           help={t('Opening the workbench renews the session and its cookie. A browser whose last visit is more than 30 days ago verifies again (code or SSH).')} />
       </section>
       <PasskeySettings />
@@ -1054,7 +1063,7 @@ function SignInPage() {
               title: t('Change secure cookies?'),
               what: v === true ? t('Sign-in cookies will be sent over HTTPS only. Browsers that reach WebAiTeX over plain HTTP can no longer sign in or stay signed in.')
                 : v === false ? t('Sign-in cookies will also be sent without HTTPS. Use this only on a network you trust.') : t('Sign-in cookies will be secure when the request arrives over HTTPS.'),
-              undo: [`webaitex config set cookieSecure ${cliValue(settings.cookieSecure)}`],
+              undo: [`config set cookieSecure ${cliValue(settings.cookieSecure)}`],
             });
             if (!ok) { el.value = String(settings.cookieSecure); return; }
             saveSettings({ cookieSecure: v });

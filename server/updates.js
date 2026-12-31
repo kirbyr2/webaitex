@@ -15,6 +15,7 @@ import { execFile } from 'node:child_process';
 import { loadConfig, CONFIG_DIR, writeJsonAtomic } from './config.js';
 import { compareVersions, CHECK_EVERY } from './latest.js';
 import { updateCommand } from './cliinstall.js';
+import { updateJob } from './cliupdate.js';
 
 // WEBAITEX_NPM_REGISTRY: only for the tests (a local stand-in for the registry).
 const REGISTRY = (process.env.WEBAITEX_NPM_REGISTRY || 'https://registry.npmjs.org').replace(/\/$/, '');
@@ -83,10 +84,12 @@ export async function cliStatus(agent) {
   const latest = typeof s.latest === 'string' ? s.latest : null;
   const running = loaded[agent] || null;
   const update = !!(installed && latest && compareVersions(installed, latest) < 0);
+  const job = updateJob(agent);
   return {
     agent, name: CLIS[agent].name, installed, latest, running, checkedAt: s.checkedAt || null, update,
-    // How to update it, for the user to run (Settings types it into the Terminal).
-    ...(update ? { how: updateCommand(agent, CLIS[agent], { executable: CLIS[agent].path() }) } : {}),
+    // How to update it, for the user to run (Settings types it into the Terminal), and a phone's update by one tap.
+    ...(update ? { how: await updateCommand(agent, CLIS[agent], { executable: CLIS[agent].path() }) } : {}),
+    ...(job ? { job } : {}),
     reload: !!(installed && running && installed !== running),
   };
 }

@@ -12,6 +12,8 @@ import * as antigravity from './antigravity.js';
 import { AGENT_IDS } from '../../shared/activity.js';
 import { FEATURES } from '../../shared/agentfeatures.js';
 import { newTurn, addToTurn, turnSnapshot } from '../../shared/liveturn.js';
+import { CLIS } from '../updates.js';
+import { cliProgram, findExecutable, installCommand, signInCommand } from '../cliinstall.js';
 
 export { FEATURES };
 
@@ -112,11 +114,17 @@ class AgentService extends EventEmitter {
   }
 
   async authStatus() {
-    const [c, x, g] = await Promise.all([claude.authStatus(), codexServer.authStatus(), antigravity.authStatus()]);
-    return {
-      claude: { ...c, signInCommand: 'claude auth login' }, codex: { ...x, signInCommand: 'codex login --device-auth' },
-      antigravity: { ...g, signInCommand: antigravity.SIGN_IN_COMMAND, installCommand: antigravity.INSTALL_COMMAND },
+    const one = async (agent, status) => {
+      const executable = CLIS[agent].path();
+      const st = findExecutable(executable) ? await status() : { signedIn: false, installed: false, detail: 'Not installed' };
+      return {
+        ...st, program: await cliProgram(agent, executable), signInCommand: await signInCommand(agent, executable),
+        // Missing: how to install it, unless Settings names a path of its own (nothing installs there).
+        ...(st.installed !== false ? {} : executable.includes('/') ? { missingPath: executable } : { install: await installCommand(agent, CLIS[agent]) }),
+      };
     };
+    const [c, x, g] = await Promise.all([one('claude', () => claude.authStatus()), one('codex', () => codexServer.authStatus()), one('antigravity', () => antigravity.authStatus())]);
+    return { claude: c, codex: x, antigravity: g };
   }
 
   key(agent, id) { return `${agent}:${id}`; }

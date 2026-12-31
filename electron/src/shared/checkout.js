@@ -6,6 +6,7 @@
 'use strict';
 
 const path = require('node:path');
+const { folderWord } = require('./releasefiles.js');
 
 /** The install guide's section for a server on this computer, in a language (else English). */
 const GUIDE = 'https://github.com/kirbyr2/webaitex/blob/main/docs/install';
@@ -22,7 +23,7 @@ function guideUrl(lang, section = 'this-computer') {
  */
 function checkCheckout(dir, { exists }) {
   const d = String(dir || '').replace(/\/+$/, '') || '~/.local/share/webaitex';
-  const q = /[\s"'$`\\]/.test(d) ? JSON.stringify(d) : d;
+  const q = folderWord(d);
   const at = (p) => path.posix.join(d, p);
   const install = `cd ${q} && scripts/install.sh`;
   if (!exists(at('bin/webaitex.js'))) return { ok: false, missing: 'checkout', command: `git clone https://github.com/kirbyr2/webaitex.git ${q} && ${install}` };

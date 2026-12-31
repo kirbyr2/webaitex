@@ -34,8 +34,6 @@ export function cli() { return loadConfig().antigravityPath || 'agy'; }
 /** ACP error codes Antigravity uses. */
 export const AUTH_REQUIRED = -32000;
 export const SESSION_NOT_FOUND = -32002;
-export const SIGN_IN_COMMAND = 'agy login --no-browser';
-export const INSTALL_COMMAND = process.platform === 'win32' ? 'irm https://antigravity.google/cli/install.ps1 | iex' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
 const NOT_SIGNED_IN = 'Antigravity is not signed in. Sign in with `agy login` (Settings → Agents → Antigravity), then send again.';
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version; } catch { return '0'; } })();
 

@@ -31,8 +31,8 @@ function Shell({ cwd, shown, visible, onExit, command }) {
     // Each command once, also when the shell is replaced (another folder); an ended shell leaves it to the next.
     if (!command || command.at === lastCommand || (ws.current && ws.current.readyState > 1)) return;
     lastCommand = command.at;
-    // run: false types the command at the prompt for the user to read and run with Enter, unless a program runs there.
-    const m = command.run === false ? { type: 'type', text: command.text, id: command.at } : { type: 'input', data: `${command.text}\r` };
+    // Typed at the prompt for the user to read and run with Enter, unless a program runs there.
+    const m = { type: 'type', text: command.text, id: command.at };
     if (ws.current && ws.current.readyState === 1) sendRef.current(m);
     else pendingCommand.current = m;
   }, [command && command.at]);
@@ -57,7 +57,7 @@ function Shell({ cwd, shown, visible, onExit, command }) {
     const send = (m) => { if (sock.readyState === 1) sock.send(JSON.stringify(m)); };
     sendRef.current = send;
     sock.addEventListener('open', () => {
-      // A command handed over before the shell connected (an agent sign-in, or an install command to type).
+      // A command handed over before the shell connected (signing in, installing or updating a CLI).
       const m = pendingCommand.current;
       if (m) { pendingCommand.current = null; setTimeout(() => send(m), 300); }
     });

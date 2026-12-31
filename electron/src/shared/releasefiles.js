@@ -78,15 +78,20 @@ const WHICH_EN = {
 
 // ---- The server's own commands (the only commands people type)
 const DEFAULT_CHECKOUT = '~/.local/share/webaitex';
+/** A folder as one word of a command line, the same in bash, zsh and fish; ~/ stays for the shell to expand. */
+const folderWord = (dir) => {
+  const [, home, rest] = /^(~\/)?(.*)$/s.exec(String(dir));
+  return `${home || ''}${/^[\w./:@%+=-]*$/.test(rest) || (!home && rest === '~') ? rest : `'${rest.replace(/['\\]/g, (c) => `'\\${c}'`)}'`}`;
+};
 /** Update a server: as a service (--service), or the one the desktop app runs (without). */
-const serverUpdateCommand = ({ service = false, dir = DEFAULT_CHECKOUT } = {}) => `cd ${dir} && git pull --ff-only && scripts/install.sh${service ? ' --service' : ''}`;
+const serverUpdateCommand = ({ service = false, dir = DEFAULT_CHECKOUT } = {}) => `cd ${folderWord(dir)} && git pull --ff-only && scripts/install.sh${service ? ' --service' : ''}`;
 /**
  * The update command of a server the app runs, for its platform: { shell, lines }
  * (in WSL on Windows, from PowerShell). checkout: as saved (~/… allowed).
  */
 function serverUpdateLines({ platform, checkout = null }) {
   const cmd = serverUpdateCommand({ dir: checkout || DEFAULT_CHECKOUT });
-  if (platform === 'win32') return { shell: 'powershell', lines: [`wsl.exe -e bash -lc '${cmd}'`] };
+  if (platform === 'win32') return { shell: 'powershell', lines: [`wsl.exe -e bash -lc '${cmd.replace(/'/g, "''")}'`] };
   return { shell: 'sh', lines: [cmd] };
 }
 
@@ -126,5 +131,5 @@ function releaseNotesSection(version) {
 
 module.exports = {
   REPO, PLATFORMS, platformOf, fileName, linuxFolder, machineArch, releaseBase, releasePage, downloadUrl, HOWTO_EN, WHICH_EN,
-  DEFAULT_CHECKOUT, AGENT_PROMPT, INSTALL_AGENT_UPDATE, serverUpdateCommand, serverUpdateLines, SERVER_HEADING, serverNotesSection, NOTES_HEADING, releaseNotesSection,
+  DEFAULT_CHECKOUT, folderWord, AGENT_PROMPT, INSTALL_AGENT_UPDATE, serverUpdateCommand, serverUpdateLines, SERVER_HEADING, serverNotesSection, NOTES_HEADING, releaseNotesSection,
 };

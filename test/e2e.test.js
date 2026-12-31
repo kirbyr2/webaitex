@@ -5710,7 +5710,7 @@ test('Settings → Agents: Type in the Terminal types a missing CLI\'s install c
       const r = await real(url, init);
       if (!String(url).includes('/api/agents/capabilities')) return r;
       const j = await r.json();
-      j.auth.antigravity = { ...j.auth.antigravity, installed: false, signedIn: false, installCommand: 'echo typed-$((40+2))' };
+      j.auth.antigravity = { ...j.auth.antigravity, installed: false, signedIn: false, install: { command: 'echo typed-$((40+2))', sudo: false, terminal: true } };
       return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } });
     };
   })()` });

@@ -2853,7 +2853,7 @@ body.titlebar-win32 .app-titlebar { left: env(titlebar-area-x, 0); right: auto; 
 .cli-versions { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .cli-update, .cli-reload { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .cli-version-link { margin-left: auto; font-weight: normal; font-size: 12px; }
-html.phone .cli-reload .btn { min-height: 44px; padding: 0 16px; }
+html.phone .cli-version .btn:not(.icon) { min-height: 44px; padding: 0 16px; }
 .model-list-stale { padding: 6px 10px; }
 .modal.update-notices { max-width: 520px; }
 .update-notices .update-notice { padding: 10px 0; border-top: 1px solid var(--border); }
@@ -3098,3 +3098,6 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .nav-rail-preview.reading { transform: none; box-sizing: border-box; z-index: 9000; font-size: 13px; }
 .nav-rail-preview.reading > .peek-view { margin-top: 4px; padding-top: 0; border-top: 1px solid var(--border); background: var(--bg); }
 .nav-rail-preview.reading .nav-rail-text { flex: none; }
+/* A one-tap CLI update that failed: its reason, and the command's output to open. */
+.cli-failed summary { cursor: pointer; font-size: 12px; color: var(--muted); padding: 4px 0; }
+.cli-failed pre { margin: 4px 0 0; max-height: 40vh; overflow: auto; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

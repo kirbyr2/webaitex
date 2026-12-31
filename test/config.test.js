@@ -24,7 +24,7 @@ test('set, get and unset without a running server', () => {
   const s = run(dir, 'set', 'port', '9400');
   assert.equal(s.status, 0, s.stderr);
   assert.match(s.stdout, /port: 9328 -> 9400/);
-  assert.match(s.stdout, /undo it with: webaitex config set port 9328/);
+  assert.match(s.stdout, /undo it with: env WEBAITEX_CONFIG_DIR=\S+ webaitex config set port 9328/);
   assert.equal(saved(dir).port, 9400);
   assert.equal(run(dir, 'get', 'port').stdout.trim(), '9400');
   assert.equal(run(dir, 'unset', 'port').status, 0);

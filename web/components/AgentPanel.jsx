@@ -14,6 +14,8 @@ import {
   chatTool, selectChatTool, pinChatTool, togglePinChatTool, chatToolActionDone,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
+import { openSettingsAt } from '../opensettings.js';
+import { shq } from '../../shared/shellquote.js';
 import { clickTip, isMac } from '../prefs.js';
 import { copyMathSource } from '../math.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
@@ -922,10 +924,11 @@ export function AgentPanel({ agent }) {
     if (trimmed === (s0.title || '')) return;
     patchMeta(s0, { title: !trimmed || trimmed === (s0.nativeTitle || '') ? null : trimmed });
   };
-  const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+  const account = useStore((s) => ((s.serverInfo || {}).terminal || {}).account || '');
   const resumeCommand = (s0) => {
     const dir = s0.cwd || repo.path;
-    return `cd ${shq(dir)} && ${agent === 'codex' ? `codex resume ${shq(s0.id)}` : agent === 'antigravity' ? `agy --conversation ${shq(s0.id)}` : `claude --resume ${shq(s0.id)}`}`;
+    const how = { codex: ['codex', 'resume'], antigravity: ['agy', '--conversation'], claude: ['claude', '--resume'] }[agent];
+    return `cd ${shq(dir)} && ${(auth && auth.program) || how[0]} ${how[1]} ${shq(s0.id)}`;
   };
   const openContaining = async (s0) => {
     const dir = s0.cwd;
@@ -945,7 +948,7 @@ export function AgentPanel({ agent }) {
     openContextMenu(e, [
       { label: s0.pinned ? t('Unpin') : t('Pin'), onClick: () => patchMeta(s0, { pinned: !s0.pinned }) },
       { label: t('Rename'), onClick: async () => { const v = await promptText(t('Rename conversation'), s0.title || ''); if (v != null) renameTo(s0, v); } },
-      { label: t('Copy terminal resume command'), disabled: !s0.id, title: s0.id ? resumeCommand(s0) : t('The native conversation id is not available'), onClick: () => copyText(resumeCommand(s0), t('Resume command copied')) },
+      { label: t('Copy terminal resume command'), disabled: !s0.id, title: s0.id ? resumeCommand(s0) : t('The native conversation id is not available'), onClick: () => copyText(resumeCommand(s0), account ? t('Resume command copied. On the server, run it as {u}, the account WebAiTeX runs as.', { u: account }) : t('Resume command copied')) },
       { label: t('Open containing repository'), disabled: !s0.cwd, title: s0.cwd || undefined, onClick: () => openContaining(s0) },
       { sep: true },
       s0.hidden ? { label: t('Restore conversation'), onClick: () => patchMeta(s0, { hidden: false }) } : { label: t('Hide conversation'), onClick: () => patchMeta(s0, { hidden: true }) },
@@ -1121,7 +1124,9 @@ export function AgentPanel({ agent }) {
         onNew={() => newConversation(agent, tab)} railSlot={phone ? null : setRailSlot} />
       {auth && !auth.signedIn && (
         <div class="signin-banner">
-          <b>{t('{a} is not signed in.', { a: NATIVE_NAMES[agent] })}</b> {t('Sign in on the VPS over SSH:')} <code>{auth.signInCommand}</code>
+          {auth.installed === false
+            ? <><b>{t('{a} is not installed on this server.', { a: NATIVE_NAMES[agent] })}</b> <button class="linkish" onClick={() => openSettingsAt(`agent:${agent}`, 'sign-in')}>{t('Go to settings')}</button></>
+            : <><b>{t('{a} is not signed in.', { a: NATIVE_NAMES[agent] })}</b> {t('Sign in on the server as {u}:', { u: account })} <code>{auth.signInCommand}</code></>}
           <button class="btn small" onClick={async () => { const r = await api.get('/api/agents/capabilities'); setState({ caps: r.capabilities, agentAuth: r.auth }); }}>{t('Check again')}</button>
         </div>
       )}

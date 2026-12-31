@@ -75,7 +75,7 @@ test('checkout detection: valid, missing, not installed, not built, each with it
   assert.deepEqual(deps, { ok: false, missing: 'deps', command: 'cd /c && scripts/install.sh' });
   const build = checkCheckout('/c', { exists: (p) => p !== '/c/dist/index.html' });
   assert.deepEqual(build, { ok: false, missing: 'build', command: 'cd /c && scripts/install.sh' });
-  assert.equal(checkCheckout('/my papers/wt', { exists: () => false }).command.includes('"/my papers/wt"'), true, 'a path with a space is quoted');
+  assert.equal(checkCheckout('/my papers/wt', { exists: () => false }).command.includes("'/my papers/wt'"), true, 'a path with a space is quoted');
   // This repository is a valid checkout once installed and built.
   const here = path.resolve(__dirname, '..', '..');
   const r = checkCheckout(here, { exists: fs.existsSync });

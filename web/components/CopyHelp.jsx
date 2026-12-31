@@ -6,6 +6,7 @@
 // `text`: shown as a selectable copy when the full text is not visible.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
+import { useStore } from '../store.js';
 import { isMac } from '../prefs.js';
 import { chromeHttpHelp, writeClipboard } from '../clipboard.js';
 import { IconCopy } from './icons.jsx';
@@ -60,9 +61,10 @@ export function CopyHelp({ text = null, compact = false }) {
  * A shell command in its box with a Copy button at the right end: the whole
  * command is copied, nothing is run, and "Copied" shows for a moment. label:
  * an icon button of that name (Settings and its dialogs), else "Copy" (the
- * sign-in page). code: more attributes of the <code>.
+ * sign-in page), primary where copying is the thing to do. code: more
+ * attributes of the <code>.
  */
-export function CopyCommand({ command, label = null, code = {}, ...rest }) {
+export function CopyCommand({ command, label = null, primary = false, code = {}, ...rest }) {
   const [state, setState] = useState(null); // 'copied' | 'failed'
   const timer = useRef(null);
   useEffect(() => { setState(null); return () => clearTimeout(timer.current); }, [command]);
@@ -79,9 +81,26 @@ export function CopyCommand({ command, label = null, code = {}, ...rest }) {
         <code {...code}>{command}</code>
         {label && !copied
           ? <button type="button" class="btn icon tiny" data-action="copy-command" title={label} aria-label={label} onClick={copy}><IconCopy size={13} /></button>
-          : <button type="button" class={`btn ${label ? 'tiny copied' : 'small'}`} data-action="copy-command" aria-live="polite" onClick={copy}>{t(copied ? 'Copied' : 'Copy')}</button>}
+          : <button type="button" class={`btn ${label ? 'tiny copied' : 'small'}${primary ? ' primary' : ''}`} data-action="copy-command" aria-live="polite" onClick={copy}>{t(copied ? 'Copied' : 'Copy')}</button>}
       </div>
       {state === 'failed' && <CopyHelp compact />}
     </>
   );
 }
+
+/** Under a command for another terminal: the account it has to be run by (another one would sign in or change its own). only: there is no other way to run it from here. */
+export function RunAs({ account = null, only = false }) {
+  const known = useStore((s) => ((s.serverInfo || {}).terminal || {}).account || null);
+  const u = account || known;
+  if (!u) return null;
+  return <p class="muted small run-as" data-run-as={u}>{only
+    ? t('Run it on the server as {u}, the account WebAiTeX runs as.', { u })
+    : t('In another terminal, run it as {u}, the account WebAiTeX runs as.', { u })}</p>;
+}
+
+/** Under a command with `sudo` that can't be run from here: where to run it. */
+export const NeedsAdmin = ({ phone = false }) => (
+  <p class="muted small" data-needs-admin>{phone
+    ? t('Run it on the server, by an account that may use sudo.')
+    : t('This command needs administrator rights, which the built-in Terminal cannot get on this server. Run it in another terminal there, by an account that may use sudo.')}</p>
+);
