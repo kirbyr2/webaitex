@@ -17,6 +17,7 @@ import { isUuid, extForMime, imageElement, normalizeStore, recoverPending, prune
 import { applyChanges, moveChanges, validChanges } from '../shared/draftsync.js';
 import { buildMessage } from '../shared/message.js';
 import { contentName } from './convpage.js';
+import { rememberNames } from './imagenames.js';
 import { imageClass, heicToJpeg, unsupportedImage, HEIC_EXTS, AGENT_IMAGE_EXT } from './heic.js';
 
 const MAX_IMAGE_BYTES = 40 * 1024 * 1024;
@@ -342,14 +343,18 @@ export async function draftMessage(dir, directoryOnly, draftId) {
   const release = hold(local, ids);
   try {
     const parts = [];
+    const sent = [];
     if (msg.text != null) parts.push({ type: 'text', text: msg.text });
     for (const img of msg.images) {
       let file;
       try { file = attachmentPath(local, img.id); } catch { throw new HttpError(409, `An image of this draft is missing (${img.name || img.id}).`); }
-      const data = (await fsp.readFile(file)).toString('base64');
+      const bytes = await fsp.readFile(file);
+      sent.push({ sha: contentName(bytes), name: img.name });
+      const data = bytes.toString('base64');
       parts.push({ type: 'image', mime: img.mime || MIME_BY_EXT[path.extname(file).slice(1)] || 'image/png', name: img.name || path.basename(file), data });
     }
     if (!parts.length) throw new HttpError(400, 'The draft is empty');
+    rememberNames(sent);
     return { parts, text: msg.text, imageCount: msg.images.length, release };
   } catch (e) { release(); throw e; }
 }

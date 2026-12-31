@@ -39,6 +39,7 @@ import { textHash } from './undo.js';
 import { getRepoContext, openRepoContext, allContexts, dropRepoContext } from './repos.js';
 import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
 import * as git from './git.js';
+import { nameOfImage } from './imagenames.js';
 import { currentType, chooseType, createdAs } from './repotype.js';
 import { REPO_TYPES } from '../shared/repotypes.js';
 import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './search.js';
@@ -1776,7 +1777,7 @@ route('GET', '/api/agents/session', async ({ url }) => {
   const { messages: _all, userIndex: _u, userIndexOf: _o, ...rest } = full;
   const since = agents.turnSince(agent, id);
   const timed = (m) => (since ? whileRunning(m, since, m.seq === count - 1) : m);
-  return { ...rest, ...sl, ...rail, messages: sl.messages.map((m) => convpage.lazyImages(timed(m), imageUrl(m.seq))) };
+  return { ...rest, ...sl, ...rail, messages: sl.messages.map((m) => convpage.lazyImages(timed(m), imageUrl(m.seq), nameOfImage)) };
 });
 // An image of a batch, on demand. Its address names its content (update39), so the browser keeps it for good.
 route('GET', '/api/agents/session/image', async ({ url, req, res }) => {

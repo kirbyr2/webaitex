@@ -13,12 +13,13 @@
 import { setState } from './store.js';
 
 const local = new Map(); // attachment id → object URL of the file it was added from
+const heic = new Set(); // … of those that are HEIC
 const ids = new Map(); // content → attachment id
 const loaded = new Map(); // content → the address it was loaded from
 const drawn = new Set(); // addresses that have been shown
 
 /** The local file of an attachment added on this page. */
-export function keepLocal(id, file) { const u = URL.createObjectURL(file); local.set(id, u); return u; }
+export function keepLocal(id, file) { const u = URL.createObjectURL(file); local.set(id, u); if (/hei[cf]/i.test(`${file.type} ${file.name}`)) heic.add(u); return u; }
 /** The server has an attachment: what its content is called. */
 export function knownAs(id, sha) { if (id && sha && !ids.has(sha)) ids.set(sha, id); }
 /**
@@ -42,6 +43,7 @@ export function dropLocal(id) {
   const u = local.get(id);
   if (!u) return false;
   URL.revokeObjectURL(u);
+  heic.delete(u);
   local.delete(id);
   setState((s) => ({ pictures: (s.pictures || 0) + 1 }));
   return true;
@@ -51,6 +53,9 @@ const localOf = (p) => local.get(p.id) || local.get(ids.get(p.sha)) || null;
 const ownOf = (p) => p.url || (p.data ? `data:${p.mime || 'image/png'};base64,${p.data}` : null);
 /** The address to show a picture from now, or null. */
 export const pictureSrc = (p) => localOf(p) || (p.sha && !p.data && loaded.get(p.sha)) || ownOf(p);
+
+/** The address to save a picture from: the one it shows from, or for a HEIC photo the JPEG the server made of it, once there is one. */
+export const pictureToSave = (p) => (heic.has(localOf(p)) && ownOf(p)) || pictureSrc(p);
 
 /** A picture could not be loaded from src: whether there is another place to load it from. */
 export function pictureLost(p, src) {

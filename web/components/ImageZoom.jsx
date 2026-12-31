@@ -8,6 +8,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { placed, zoomTo, putPoint, pointAt, panBy, stepZoom, toggleZoom, MAX_IMAGE_ZOOM } from '../imagezoom.js';
 import { onZoomGesture, isZoomWheel } from '../pinchzoom.js';
+import { downloadUrl } from '../actions.js';
+import { shareable, sharesImages } from '../saveimage.js';
 
 const views = new Map(); // keep → the view of an image shown again (a tab)
 const TAP_MS = 320; // two taps this close are a double tap …
@@ -20,6 +22,21 @@ function zoomKey(e) {
   return KEYS[e.key] || null;
 }
 const KEYS = { '+': 'in', '=': 'in', '-': 'out', '−': 'out', _: 'out', 0: 'fit' };
+
+/** Download in an image's bar. href: the whole image; name: the file it is saved as; src: where its bytes are here, if elsewhere. */
+export function SaveImage({ href, name, src = href }) {
+  const file = useRef(null); // (made beforehand: the share sheet opens only in answer to the tap)
+  const share = sharesImages();
+  useEffect(() => { file.current = share && src ? shareable(src, name) : null; }, [src, name, share]);
+  const click = async (e) => {
+    if (!file.current) return;
+    e.preventDefault();
+    const f = await file.current;
+    if (!f) { downloadUrl(href, name); return; }
+    try { await navigator.share({ files: [f] }); } catch (err) { if (err.name !== 'AbortError') downloadUrl(href, name); }
+  };
+  return <a class="btn small" data-action="download-image" href={href} download={name} onClick={click}>{t('Download')}</a>;
+}
 
 /**
  * keep: a name to remember the zoom by while the image is not shown.

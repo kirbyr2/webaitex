@@ -78,19 +78,21 @@ const LAZY_MIN = 2048; // inline images smaller than this stay inline
  * `data` and an image mime or kind) has its content's name, `sha`; a large one
  * becomes { sha, url, w, h } (its data is served by imageAt).
  * urlFor(path, sha): its address; path: the property path, to find it again.
+ * nameFor(sha): the name it was sent under, for one without its own.
  */
-export function lazyImages(msg, urlFor) {
+export function lazyImages(msg, urlFor, nameFor = () => null) {
+  const named = (v, sha) => { const name = v.name || nameFor(sha); return name ? { name } : {}; };
   const walk = (v, path) => {
     if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}.${i}`));
     if (!v || typeof v !== 'object') return v;
     if (isImage(v)) {
       const { data, ...rest } = v;
       const sha = nameOf(v);
-      if (data.length < LAZY_MIN) return { ...v, sha };
+      if (data.length < LAZY_MIN) return { ...v, sha, ...named(v, sha) };
       const size = imageSize(data);
-      return { ...rest, sha, url: urlFor(path.slice(1), sha), lazy: true, ...(size ? { w: size.w, h: size.h } : {}) };
+      return { ...rest, sha, ...named(v, sha), url: urlFor(path.slice(1), sha), lazy: true, ...(size ? { w: size.w, h: size.h } : {}) };
     }
-    const out = {};
+    const out = v.type === 'image' && v.sha ? named(v, v.sha) : {};
     for (const [k, x] of Object.entries(v)) out[k] = walk(x, `${path}.${k}`);
     return out;
   };

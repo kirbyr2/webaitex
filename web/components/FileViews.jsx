@@ -8,7 +8,7 @@ import { t } from '../i18n.js';
 import { downloadRepoFile } from '../actions.js';
 import { fmtSize } from '../repository-browser/core.js';
 import { typingIn, coveredByOverlay } from '../typefocus.js';
-import { ImageZoom } from './ImageZoom.jsx';
+import { ImageZoom, SaveImage } from './ImageZoom.jsx';
 
 /** The notice in place of an editor. size: asked of the server when not known. */
 export function NoTextNotice({ path, size = null, large = false }) {
@@ -37,7 +37,7 @@ export function NoTextNotice({ path, size = null, large = false }) {
  * not while something is typed, and not once the chat or its draft was clicked
  * after the image was opened (+, − and 0 then begin a message, typefocus.js).
  */
-function ImageTab({ tabId, src, alt, onError }) {
+function ImageTab({ tabId, src, path, download, onError }) {
   const active = useStore((s) => s.activeTabId === tabId);
   const elsewhere = useRef(false);
   useEffect(() => {
@@ -47,7 +47,7 @@ function ImageTab({ tabId, src, alt, onError }) {
     return () => window.removeEventListener('pointerdown', press, true);
   }, [active]);
   const keysOn = (e) => getState().activeTabId === tabId && !elsewhere.current && !typingIn(e.target) && !coveredByOverlay();
-  return <ImageZoom key={src} src={src} alt={alt} keep={tabId} keysOn={keysOn} onError={onError} />;
+  return <ImageZoom key={src} src={src} alt={path} keep={tabId} keysOn={keysOn} onError={onError} after={<SaveImage href={download} src={src} name={path.split('/').pop()} />} />;
 }
 
 /** kind: 'image' | 'video' | 'audio' (mediaKind). What the browser can't show or play gets the notice. */
@@ -60,7 +60,7 @@ export function MediaView({ tabId, path, kind }) {
   const fail = () => setFailed(true);
   return (
     <div class="image-view" data-media={kind}>
-      {kind === 'image' ? <ImageTab tabId={tabId} src={src} alt={path} onError={fail} />
+      {kind === 'image' ? <ImageTab tabId={tabId} src={src} path={path} download={api.url('/api/repo/download', { repo: repo.path, path })} onError={fail} />
         : kind === 'video' ? <video src={src} controls playsInline preload="metadata" onError={fail} />
           : <audio src={src} controls preload="metadata" onError={fail} />}
     </div>

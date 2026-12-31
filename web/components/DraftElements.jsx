@@ -12,7 +12,7 @@ import { storeOf, activeDraftId, attachmentUrl, deleteElements, deleteElementsSa
 import { toggleElementSelection, currentSelection, effectiveSelection, moveElements, tabTitle, MAX_DRAFTS, locate } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 import { uploadsIn, placeByOrder, cancelUpload, retryUpload, reasonText, addAgain } from '../imageuploads.js';
-import { dropLocal } from '../pictures.js';
+import { dropLocal, isLocal } from '../pictures.js';
 import { Picture } from './Picture.jsx';
 
 const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey);
@@ -122,7 +122,7 @@ export function UploadThumb({ up }) {
 }
 
 /** An image on its way (imageuploads.js): its share sent, Processing, or why it stopped with Retry; × cancels or removes it. */
-function UploadChip({ up }) {
+function UploadChip({ up, onOpen }) {
   const failed = up.phase === 'failed' || up.phase === 'lost';
   const processing = up.phase === 'processing';
   const percent = Math.round(up.share * 100);
@@ -131,7 +131,7 @@ function UploadChip({ up }) {
     <span class={`attach-chip uploading ${up.phase}`} data-upload={up.id} data-phase={up.phase} title={failed ? reasonText(up.error) : up.name}
       onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
       <span class="upload-thumb">
-        <UploadThumb up={up} />
+        {isLocal(up) ? <button class="chip-open" title={t('View image')} onClick={onOpen}><UploadThumb up={up} /></button> : <UploadThumb up={up} />}
         {!failed && <span class="upload-bar" role="progressbar" aria-label={up.name || t('Image')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={processing ? undefined : percent}><span class="upload-fill" style={processing ? undefined : { width: `${percent}%` }} /></span>}
       </span>
       {failed ? (
@@ -171,15 +171,18 @@ export function AttachmentChips({ images, owner, className = '' }) {
   if (!list.length && !all.length) return null;
   // (One that was sent while uploading and came back has its place in the list already.)
   const ups = all.filter((up) => !list.some((x) => x.id === up.id));
-  const pic = (x) => ({ id: x.id, sha: x.sha, url: attachmentUrl(x.id) });
-  const shown = list.filter((x) => !x.pending);
-  const gallery = () => shown.map((x) => ({ pic: pic(x), name: x.name }));
+  const pic = (x) => ({ id: x.id, sha: x.sha, mime: x.mime, url: attachmentUrl(x.id) });
   const rows = ups.reduce((all, up) => placeByOrder(all, { id: up.id, up }), list.map((img) => ({ id: img.id, img, up: img.pending && all.find((x) => x.id === img.id) })));
+  // Enlarged: all of them, those still uploading from their local file.
+  const open = (id) => {
+    const shown = rows.filter(({ up, img }) => (up ? isLocal(up) : !img.pending)).map(({ id: x, up, img }) => ({ id: x, name: (up || img).name, pic: up ? { id: x } : pic(img) }));
+    openLightbox(shown, shown.findIndex((x) => x.id === id));
+  };
   return (
     <div class={`attach-chips ${className}`}>
-      {rows.map(({ up, img }) => (up ? <UploadChip key={up.id} up={up} /> : img.pending ? <MissingChip key={img.id} img={img} /> : (
+      {rows.map(({ up, img }) => (up ? <UploadChip key={up.id} up={up} onOpen={() => open(up.id)} /> : img.pending ? <MissingChip key={img.id} img={img} /> : (
         <span class={`attach-chip ${sel && sel.ids.includes(img.id) ? 'el-selected' : ''} ${sel ? 'el-selectable' : ''}`} key={img.id} {...elementProps(img.id, 'image')} title={img.name}>
-          <button class="chip-open" data-drag-ok title={t('View image')} onClick={(e) => { e.stopPropagation(); openLightbox(gallery(), shown.indexOf(img)); }}>
+          <button class="chip-open" data-drag-ok title={t('View image')} onClick={(e) => { e.stopPropagation(); open(img.id); }}>
             {repo && <Picture class="attachment-thumbnail" pic={pic(img)} alt={img.name} draggable={false} />}
           </button>
           <button class="chip-x" title={t('Remove')} aria-label={t('Remove')} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); deleteElements([img.id]); }}><IconClose size={12} /></button>

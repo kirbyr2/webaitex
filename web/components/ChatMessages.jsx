@@ -212,7 +212,7 @@ function AgentImage({ agent, sessionId, cwd, item }) {
   }
   return (
     <figure class="agent-image">
-      <Picture pic={pic} alt={name} loading="lazy" width={item.w || undefined} height={item.h || undefined} style={item.w && item.h ? { aspectRatio: `${item.w} / ${item.h}` } : undefined} onError={() => setFailed(true)} onClick={() => openLightbox([{ pic, name, download }])} title={t('Click to enlarge')} />
+      <Picture pic={pic} alt={name} loading="lazy" width={item.w || undefined} height={item.h || undefined} style={item.w && item.h ? { aspectRatio: `${item.w} / ${item.h}` } : undefined} onError={() => setFailed(true)} onClick={() => openLightbox([{ pic, name, download, file: item.path ? name : undefined }])} title={t('Click to enlarge')} />
       <figcaption>
         <span class="ellipsis">{item.path || name}</span>
         <a class="btn tiny" href={download} download={name}>{t('Download')}</a>

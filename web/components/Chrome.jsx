@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
 import { holdToast, dismissToast } from '../actions.js';
-import { ImageZoom } from './ImageZoom.jsx';
-import { pictureSrc, pictureLost } from '../pictures.js';
+import { ImageZoom, SaveImage } from './ImageZoom.jsx';
+import { imageFileName } from '../saveimage.js';
+import { pictureSrc, pictureLost, pictureToSave } from '../pictures.js';
 import { t } from '../i18n.js';
 import { publicIp } from '../../shared/ip.js';
 import { PasskeyChoice } from './Passkeys.jsx';
@@ -402,6 +403,7 @@ export function Lightbox() {
   if (!gallery) return null;
   const cur = gallery.images[gallery.index] || gallery.images[0];
   const src = cur.pic ? pictureSrc(cur.pic) : cur.src;
+  const saved = cur.pic ? pictureToSave(cur.pic) : cur.src;
   const close = () => setState({ lightbox: null });
   return (
     <div class="lightbox" role="dialog" aria-modal="true" aria-label={t('Image viewer')}>
@@ -413,7 +415,7 @@ export function Lightbox() {
           {cur.name && <span class="lightbox-name" title={cur.name}>{cur.name}</span>}
         </>}
         after={<>
-          {cur.download && <a class="btn small" href={cur.download} download={cur.file || true}>{t('Download')}</a>}
+          <SaveImage href={cur.download || saved} src={saved} name={cur.file || imageFileName(cur.name, cur.pic && cur.pic.mime)} />
           <button class="btn small" data-action="close-image" onClick={close}>{t('Close')}</button>
         </>} />
     </div>
