@@ -1,10 +1,10 @@
-// Phones (update29): the page itself never zooms, only the PDF does; and the
+// Phones (update29): the page itself never zooms, only the document in it does; and the
 // interface is always laid out to the height the browser reports as visible
 // (update37).
 //
 // - Pinching and double-tapping never zoom the page: the viewport says so
 //   (Android Chrome), and iOS Safari, which ignores that, has its gesture
-//   events and two-finger moves cancelled outside the PDF, plus
+//   events and two-finger moves cancelled outside the document, plus
 //   touch-action: manipulation against double-tap zoom (styles.css).
 // - Fields use text of at least 16px on phones (styles.css), so iOS doesn't
 //   zoom into a focused field.
@@ -37,8 +37,8 @@ export function visibleBox({ innerHeight, vvHeight, vvTop = 0, scale = 1 }) {
 /** How far a drag may move the interface while typing: { min, max } (px). */
 export const panLimits = (innerHeight) => ({ min: -Math.round(innerHeight * 0.6), max: Math.round(innerHeight * 0.3) });
 
-/** Whether a two-finger touch move at `target` may go on: only on the PDF, which zooms itself. */
-export const pinchAllowedAt = (target) => !!(target && target.closest && target.closest('.pdf-scroll'));
+/** Whether a two-finger touch move at `target` may go on: only on a PDF, a Markdown or an HTML preview, which zoom themselves. */
+export const pinchAllowedAt = (target) => !!(target && target.closest && target.closest('.pdf-scroll, .md-scroll'));
 
 const NOT_TEXT = /^(?:checkbox|radio|range|button|submit|reset|file|color|image)$/;
 /** Whether an element takes typed text (a keyboard shows for it). */
@@ -75,8 +75,8 @@ export function phoneViewport(on, win = window, { small = false } = {}) {
   if (!on) { if (installed) { installed(); installed = null; } return; }
   if (installed) return;
   const cancel = (e) => { if (e.cancelable) e.preventDefault(); };
-  // iOS Safari's own page zoom gestures: never (the PDF zooms through its touch events),
-  // except an inward pinch on a page already shown whole: Safari's tab overview (pdf/pinch.js).
+  // iOS Safari's own page zoom gestures: never (the documents zoom through their touch events),
+  // except an inward pinch on a page already as small as it gets: Safari's tab overview (pdf/pinch.js).
   const gesture = (e) => { if (!(handoff.on && (e.scale == null || e.scale <= 1))) cancel(e); };
   const root = doc.documentElement;
   const vv = win.visualViewport;
@@ -121,7 +121,7 @@ export function phoneViewport(on, win = window, { small = false } = {}) {
 
   const touchstart = (e) => {
     const p = e.touches && e.touches.length === 1 ? e.touches[0] : null;
-    drag = p && typing() && !pinchAllowedAt(e.target) ? { x: p.clientX, y: p.clientY, at: Date.now(), from: pan, target: e.target, own: null } : null;
+    drag = p && typing() && !(e.target.closest && e.target.closest('.pdf-scroll')) ? { x: p.clientX, y: p.clientY, at: Date.now(), from: pan, target: e.target, own: null } : null;
   };
   const touchmove = (e) => {
     if (e.touches && e.touches.length > 1) { drag = null; if (!pinchAllowedAt(e.target)) cancel(e); return; }

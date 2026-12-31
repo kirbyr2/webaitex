@@ -12,6 +12,7 @@ import { rememberRootState } from './links.js';
 import { inOnePlace, correctPlace } from './places.js';
 import { api, live } from './api.js';
 import { getState, setState, updateIn, subscribe } from './store.js';
+import { forgetPhoneZooms, movePhoneZooms } from './phonezoom.js';
 import { buildFailed, buildSucceeded, forgetBuildPanel } from './buildpanel.js';
 import { resetStateText } from './repostate.js';
 import { t, withLanguage } from './i18n.js';
@@ -677,7 +678,7 @@ function saveWorkspaceNow({ keepalive = false } = {}) {
   if (json === lastSaved && !draftsDiffer(drafts) && !(keepalive && pendingSave)) return pendingSave || Promise.resolve();
   lastSaved = json;
   const parts = Object.fromEntries(keys.map((k) => [k, JSON.stringify(ws[k] ?? null)]));
-  const where = { repo: s.repo.path, directoryOnly: folder || undefined, page: PAGE_ID };
+  const where = { repo: s.repo.path, directoryOnly: folder || undefined, page: PAGE_ID, phone: s.mobile ? true : undefined };
   if (keepalive) {
     // The page is going away, and with it a save still on its way (a slow
     // connection): the request must outlive it, and a keepalive
@@ -851,6 +852,7 @@ export async function applyStateReset(repoPath) {
   workspaceReady = false;
   lastSaved = '';
   savedParts = {};
+  forgetPhoneZooms(repoPath);
   setState({
     tabs: [], activeTabId: null, docSplit: null, reviews: {}, markdownRound: null, markdownCounts: null, pdfMargins: null, deletedFiles: {}, paperStatus: {}, buildPanels: {},
     elementSelection: null, elementDrag: null, activeNoteId: null, popupNoteId: null,
@@ -950,6 +952,7 @@ export function updateTab(id, patch) {
 // the tab and its released rendering cache; a workspace reset forgets it.
 
 // A Markdown or HTML document also keeps its page zoom and its text size (update39), when they are not the usual ones.
+// The page zoom is the computers' and tablets': a phone has its own (phonezoom.js) and leaves it as it is.
 const POSITION_FIELDS = { pdf: ['page', 'pageFrac'], paper: ['page', 'pageFrac'], markdown: ['readPos', 'pageZoom', 'mdZoom'], html: ['readPos', 'pageZoom', 'mdZoom'] };
 const SIZE_FIELDS = ['pageZoom', 'mdZoom'];
 const MAX_POSITIONS = 300;
@@ -967,9 +970,9 @@ function rememberPosition(id) {
   if (!key || tab.readOnly) return;
   const rec = {};
   const usual = { pageZoom: 1, mdZoom: readerDefaults(s).mdZoom };
-  for (const f of POSITION_FIELDS[tab.type]) if (tab[f] != null && tab[f] !== usual[f]) rec[f] = tab[f];
   const all = s.readingPositions || {};
   const old = all[key];
+  for (const f of POSITION_FIELDS[tab.type]) { const v = f === 'pageZoom' && s.mobile ? old && old[f] : tab[f]; if (v != null && v !== usual[f]) rec[f] = v; }
   if (!old && !Object.keys(rec).length) return;
   if (old && POSITION_FIELDS[tab.type].every((f) => JSON.stringify(old[f]) === JSON.stringify(rec[f]))) return;
   keepReadAt(key, rec);
@@ -1171,6 +1174,7 @@ export function retargetTabs(map) {
     }
     return p;
   };
+  const moveKey = (k) => { const i = k.indexOf(':'); return `${k.slice(0, i)}:${move(k.slice(i + 1))}`; }; // (of readingKey)
   const papers = [];
   correctPlace();
   setState((s) => {
@@ -1186,7 +1190,7 @@ export function retargetTabs(map) {
       if (p === tab.path) return tab;
       return { ...tab, path: p, ...(tab.independent ? {} : { title: basename(p) }) };
     });
-    const positions = s.readingPositions ? Object.fromEntries(Object.entries(s.readingPositions).map(([k, v]) => { const i = k.indexOf(':'); return [`${k.slice(0, i)}:${move(k.slice(i + 1))}`, v]; })) : s.readingPositions;
+    const positions = s.readingPositions ? Object.fromEntries(Object.entries(s.readingPositions).map(([k, v]) => [moveKey(k), v])) : s.readingPositions;
     const deletedFiles = s.deletedFiles ? Object.fromEntries(Object.entries(s.deletedFiles).filter(([p]) => move(p) === p)) : s.deletedFiles;
     return {
       tabs, readingPositions: positions, deletedFiles,
@@ -1196,6 +1200,7 @@ export function retargetTabs(map) {
   });
   scheduleWorkspaceSave();
   const repo = getState().repo;
+  if (repo) movePhoneZooms(repo.path, moveKey);
   for (const file of papers) {
     if (!repo) break;
     api.post('/api/paper/open', { repo: repo.path, file }).then((r) => { if (isOpen(repo)) applyPaperStatus(r.root, r.status); }).catch(() => {});

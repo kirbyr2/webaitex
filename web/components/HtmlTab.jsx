@@ -42,7 +42,7 @@ import { BackToTop } from './BackToTop.jsx';
 import { NotePopup } from './NotePopup.jsx';
 import { useNoTouchPan } from '../touchpan.js';
 import { usePageZoom } from '../pagezoom.js';
-import { onZoomGesture } from '../pinchzoom.js';
+import { onTwoFingers, onZoomGesture } from '../pinchzoom.js';
 import { anchorContent, anchoredRect, nodePath, resolvePath } from '../rectanchor.js';
 import { PageZoomBadge } from './PageZoomBadge.jsx';
 import { askPeek, closePeek, openPeek } from '../peek.js';
@@ -50,7 +50,7 @@ import { wholeReading } from '../peekread.js';
 import { dropIds, fewBlocks, quietCopy } from '../peekpaper.js';
 
 const PREVIEW_STYLE = `
-html { overflow-y: hidden !important; }
+html { overflow-y: hidden !important; touch-action: manipulation; }
 ::highlight(doc-find) { background-color: rgba(255, 213, 79, .55); }
 ::highlight(doc-find-current) { background-color: rgba(255, 140, 0, .75); }
 ::highlight(html-note) { background-color: rgba(26, 95, 240, .22); }
@@ -149,7 +149,8 @@ export function HtmlPreview({ tab, text }) {
   const pageRef = useRef();
   const widthRef = useRef(); // as wide as the page is by itself
   const [width, setWidth] = useState(0);
-  const page = usePageZoom({ tab, scrollRef, frameRef: pageRef, fit: () => {}, onScrolled: () => { programmaticAt.current = performance.now() + 250; restore.current.user = true; } });
+  const page = usePageZoom({ tab, scrollRef, frameRef: pageRef, fit: () => {}, onScrolled: () => { programmaticAt.current = performance.now() + 250; restore.current.user = true; },
+    leftOf: (w, view) => 44 + Math.max(0, (view - 72 - w) / 2), onPinch: () => { start.current = null; setDrag(null); } }); // (its margins: .html-page)
   const zoom = textZoom * page.k;
   useLayoutEffect(() => {
     const measure = () => { const w = widthRef.current ? widthRef.current.getBoundingClientRect().width : 0; if (w) setWidth(w); };
@@ -215,7 +216,7 @@ export function HtmlPreview({ tab, text }) {
     programmaticAt.current = performance.now() + 250;
     scrollRef.current.scrollTop = top;
   };
-  useMidKept(scrollRef, () => { const d = doc(); return d && d.body; }, blockTop, zoom, () => { programmaticAt.current = performance.now() + 250; restore.current.user = true; }, !!srcdoc && !!loaded);
+  useMidKept(scrollRef, pageRef, () => { const d = doc(); return d && d.body; }, blockTop, zoom, () => { programmaticAt.current = performance.now() + 250; restore.current.user = true; }, !!srcdoc && !!loaded);
   const toContent = (clientX, clientY) => { const r = frameRect(); return { x: (clientX - r.left) / zoom, y: (clientY - r.top) / zoom }; };
   // Frame client coordinates → content coordinates (the frame is as tall as its content).
   const frameContent = (x, y) => { const d = doc(); const se = d && d.scrollingElement; return { x: x + (se ? se.scrollLeft : 0), y: y + (se ? se.scrollTop : 0) }; };
@@ -252,10 +253,10 @@ export function HtmlPreview({ tab, text }) {
 
   // Jump within the page; the position left is the return position.
   const jumpTo = (el) => {
-    const s = scrollRef.current;
-    setReturn(tab.id, { top: s.scrollTop });
+    setReturn(tab.id, page.place());
     const b = el.getBoundingClientRect();
     scrollToY(b.top, false);
+    revealStart(el);
     setFlash({ y: b.top, h: Math.max(18, b.height), at: Date.now() });
     setTimeout(() => setFlash(null), 1400);
   };
@@ -263,9 +264,9 @@ export function HtmlPreview({ tab, text }) {
     const r = getReturn(tab.id);
     const s = scrollRef.current;
     if (!r || !s || !s.offsetParent) return false;
-    const cur = s.scrollTop;
-    s.scrollTop = r.pos.top;
-    setReturn(tab.id, { top: cur }, { swapped: true });
+    const cur = page.place();
+    page.goTo(r.pos);
+    setReturn(tab.id, cur, { swapped: true });
     return true;
   };
   const swapRef = useRef(null);
@@ -281,6 +282,15 @@ export function HtmlPreview({ tab, text }) {
   const revealAcross = (left, right) => {
     const s = scrollRef.current; const r = s.getBoundingClientRect(); const o = frameRect().left - r.left;
     if (o + left < 0 || o + right > s.clientWidth) s.scrollLeft += o + left - Math.max(20, (s.clientWidth - (right - left)) / 2);
+  };
+  // A place gone to, at the left of such a page: where its text begins too.
+  const revealStart = (el) => {
+    const s = scrollRef.current;
+    if (page.k === 1 || s.scrollWidth <= s.clientWidth) return;
+    const r = el.ownerDocument.createRange();
+    r.selectNodeContents(el);
+    const b = r.getBoundingClientRect();
+    revealAcross(b.left * zoom, Math.min(b.right * zoom, b.left * zoom + s.clientWidth - 40));
   };
   const api0 = {
     findRoot: () => doc() && doc().body,
@@ -298,6 +308,7 @@ export function HtmlPreview({ tab, text }) {
       const b = el.getBoundingClientRect();
       const bottom = Math.max(b.bottom, endLine > line ? elementForLine(endLine).getBoundingClientRect().bottom : 0);
       scrollToY(b.top + Math.min(b.height, 40) / 2);
+      if (doFlash) revealStart(el);
       if (doFlash) { setFlash({ y: b.top, h: Math.max(16, bottom - b.top), at: Date.now() }); setTimeout(() => setFlash(null), 1600); }
       return true;
     },
@@ -329,7 +340,7 @@ export function HtmlPreview({ tab, text }) {
     if (doneRequest(req)) return undefined;
     const id = setTimeout(() => {
       handledRequests.add(req);
-      if (req.block) { restore.current.user = false; applySaved(); restore.current.user = true; return; } // (where it was read before)
+      if (req.block) { restore.current.user = false; applySaved(); restore.current.user = true; scrollRef.current.scrollLeft = req.left || 0; return; } // (where it was read before)
       if (req.anchor) { api0.anchor(req.anchor); return; }
       if (req.line && !api0.scrollToLine(req.line, { flash: req.flash !== false, endLine: req.endLine }) && req.link && tab.view === 'preview') notInPreview(tab, req);
     }, 40);
@@ -488,7 +499,9 @@ export function HtmlPreview({ tab, text }) {
     setOthers(rest);
   }, [marksKey, loaded, textZoom, width, height]);
 
-  // The frame: size, events (links, Notes, keys), the zone for Find.
+  // The frame: size, events (links, Notes, keys), the zone for Find. Its listeners outlive this drawing: what they do is asked of the last one (its zoom, view and Notes).
+  const now = useRef({});
+  now.current = { jumpTo, textNote, revealSource, swapReturn, api0 };
   const onLoad = () => {
     const f = frameRef.current;
     const d = f && f.contentDocument;
@@ -518,7 +531,9 @@ export function HtmlPreview({ tab, text }) {
       }
     }
     // A pinch or Ctrl/Cmd + wheel over the frame, at its place in the window.
-    onZoomGesture(d, (k, x, y) => { const r = f.getBoundingClientRect(); pageStep.current(k, r.left + x * zoomRef.current, r.top + y * zoomRef.current); });
+    const inWindow = (x, y) => { const r = f.getBoundingClientRect(); const k = r.width / f.offsetWidth; return { x: r.left + x * k, y: r.top + y * k }; };
+    onZoomGesture(d, (k, x, y) => { const p = inWindow(x, y); page.step(k, p.x, p.y); });
+    onTwoFingers(d, page.fingers, inWindow);
     let down = null;
     const hidePreview = () => closePeek(peeks.current);
     // Every press is remembered (also after its release) with the link it started on and
@@ -545,7 +560,8 @@ export function HtmlPreview({ tab, text }) {
       if (u.host !== 'repo.invalid') { window.open(a.href, '_blank', 'noopener,noreferrer'); return; }
       const rel = href.startsWith('#') ? tab.path : decodeURIComponent(u.pathname.slice(1));
       const anchor = u.hash ? decodeURIComponent(u.hash.slice(1)) : null;
-      if (rel === tab.path && !newTab) { if (anchor) { const el = anchorTarget(anchor); if (el) jumpTo(el); } return; }
+      hidePreview();
+      if (rel === tab.path && !newTab) { if (anchor) { const el = anchorTarget(anchor); if (el) now.current.jumpTo(el); } return; }
       if (tab.readOnly) { if (tab.guest && tab.onDenied && rel !== tab.path) tab.onDenied(rel); return; } // a single shared or previewed page
       if (newTab) openIndependentPreview(rel, { anchor, background });
       else openPath(rel, { anchor });
@@ -561,7 +577,7 @@ export function HtmlPreview({ tab, text }) {
       }
       // Option / Alt ignores links: no navigation and no browser download; the off-link action applies.
       if (a) e.preventDefault();
-      if (mod && !moved(e)) { const l = lineOf(e.target); if (l) revealSource(l); }
+      if (mod && !moved(e)) { const l = lineOf(e.target); if (l) now.current.revealSource(l); }
     }, true);
     d.addEventListener('auxclick', (e) => {
       if (e.button !== 1 || e.altKey) return;
@@ -576,7 +592,7 @@ export function HtmlPreview({ tab, text }) {
       if (e.button === 0 && getToolRef.current() === 'normal') window.dispatchEvent(new CustomEvent('webaitex:preview-action', { detail: tab.id }));
       if (getToolRef.current() !== 'text' || !moved(e)) { down = null; return; }
       down = null;
-      setTimeout(() => textNote(), 0);
+      setTimeout(() => now.current.textNote(), 0);
     }, true);
     d.addEventListener('contextmenu', (e) => {
       const sel = d.getSelection();
@@ -584,8 +600,8 @@ export function HtmlPreview({ tab, text }) {
       e.preventDefault();
       const r = f.getBoundingClientRect();
       openContextMenu({ x: r.left + e.clientX * zoomRef.current, y: r.top + e.clientY * zoomRef.current }, [
-        { label: t('Create Note'), onClick: () => textNote() },
-        { label: t('Show source'), onClick: () => { const l = api0.selectionLine(); if (l) revealSource(l); } },
+        { label: t('Create Note'), onClick: () => now.current.textNote() },
+        { label: t('Show source'), onClick: () => { const l = now.current.api0.selectionLine(); if (l) now.current.revealSource(l); } },
       ]);
     });
     // Same-page anchors preview on hover, and scrolling there the whole page (update42): in the frame, with the page's own styles.
@@ -626,8 +642,8 @@ export function HtmlPreview({ tab, text }) {
     d.addEventListener('keydown', (e) => {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.altKey && !e.shiftKey && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); window.dispatchEvent(new CustomEvent('webaitex:find', { detail: tab.id })); return; }
-      if (matchesKey(e, keyBinding('returnSwap'))) { e.preventDefault(); swapReturn(); return; }
-      if (matchesKey(e, keyBinding('sync'))) { e.preventDefault(); const l = api0.selectionLine() || api0.centerLine(); if (l) revealSource(l); return; }
+      if (matchesKey(e, keyBinding('returnSwap'))) { e.preventDefault(); now.current.swapReturn(); return; }
+      if (matchesKey(e, keyBinding('sync'))) { e.preventDefault(); const l = now.current.api0.selectionLine() || now.current.api0.centerLine(); if (l) now.current.revealSource(l); return; }
       forwardFrameKey(e);
     });
     d.addEventListener('mouseup', forwardFrameButton);
@@ -639,8 +655,6 @@ export function HtmlPreview({ tab, text }) {
   getToolRef.current = () => tool;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
-  const pageStep = useRef(null);
-  pageStep.current = page.step;
 
   // The return shortcut after a click in this preview (outside the frame).
   useEffect(() => {
@@ -712,7 +726,7 @@ export function HtmlPreview({ tab, text }) {
           </div>
         </div>
       </div>
-      <PageZoomBadge percent={page.percent} />
+      <PageZoomBadge badge={page.badge} />
       {topAt && !saved && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmaticAt.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
       {saved && saved.button && <div class="return-corner"><ReturnButton tabId={tab.id} button={saved.button} /></div>}
     </div>

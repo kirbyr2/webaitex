@@ -29,13 +29,13 @@ export function documentPlace() {
   flushPosition(tab.id);
   const now = activeTab();
   const viewer = viewerOf(tab.id);
-  return { id: tab.id, pos: (viewer && viewer.capturePosition && viewer.capturePosition()) || (now.readPos ? { block: now.readPos } : { page: now.page || 1, frac: now.pageFrac || 0 }) };
+  return { id: tab.id, pos: (viewer && viewer.capturePosition && viewer.capturePosition()) || (now.readPos ? { block: now.readPos, left: document.querySelector('.m-doc .md-scroll')?.scrollLeft || 0 } : { page: now.page || 1, frac: now.pageFrac || 0 }) };
 }
 /** Bring a document back to where it was read (documentPlace). */
 export function putBack(id, pos) {
   if (!pos) return;
   const at = Date.now();
-  if (pos.block) updateTab(id, { readPos: pos.block, previewReveal: { block: pos.block, at } });
+  if (pos.block) updateTab(id, { readPos: pos.block, previewReveal: { block: pos.block, left: pos.left, at } });
   else updateTab(id, { ...(pos.zoom ? { zoom: pos.zoom } : {}), scrollRequest: { page: pos.page, frac: pos.frac, left: pos.left, at, smooth: false, waits: true } });
 }
 

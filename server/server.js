@@ -70,7 +70,7 @@ import * as entries from './entries.js';
 import { holdIndex, releaseIndex } from './fileindex.js';
 import { readMargins, writeMargins, validMargins } from './pdfmargins.js';
 import { codexServer, lastFinishedTurn } from './agents/codex.js';
-import { localDir, openWorkspace, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, draftGone, workspaceDir, withoutDrafts, releaseSavedDraft, imageArrived, missingImages, withArrived, mergeDrafts, currentDrafts, draftsChanged, draftsRev } from './draftstore.js';
+import { localDir, openWorkspace, positionsFromPhone, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, draftGone, workspaceDir, withoutDrafts, releaseSavedDraft, imageArrived, missingImages, withArrived, mergeDrafts, currentDrafts, draftsChanged, draftsRev } from './draftstore.js';
 import { createQueues } from './agentqueue.js';
 import { isNewConversation } from '../shared/convid.js';
 import { conversationSettings } from '../web/agentsettings.js';
@@ -1349,6 +1349,7 @@ function saveWorkspace(body, values, { all }) {
   const cur = saved && saved !== 'unreadable' ? saved : {};
   const ws = all ? { draftStore: cur.draftStore } : { ...cur };
   for (const k of keys) ws[k] = patch[k];
+  if (body.phone && keys.includes('readingPositions')) ws.readingPositions = positionsFromPhone(cur.readingPositions, patch.readingPositions);
   const set = keys.includes('draftStore');
   if (set && ws.draftStore) ws.draftStore = withArrived(local, withoutDrafts(ws.draftStore, sent)); // (a page that has not heard yet that one was sent must not bring it back)
   const r = body.drafts ? mergeDrafts(local, ws.draftStore, { ...body.drafts, page: body.page }, { sent }) : null;

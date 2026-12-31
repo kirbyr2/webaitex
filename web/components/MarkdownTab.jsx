@@ -102,19 +102,19 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
     const r = getReturn(tab.id);
     const el = scrollRef.current;
     if (!r || !el || !el.offsetParent) return false;
-    const cur = el.scrollTop;
+    const cur = page.place();
     programmatic.current = performance.now() + 300;
-    if (r.pos.top != null) el.scrollTop = r.pos.top; // (a place left in the source alone has none)
+    if (r.pos.top != null) page.goTo(r.pos); // (a place left in the source alone has none)
     const src = tab.view === 'preview' ? null : sourcePlace(tab.id);
     if (src && r.pos.source) toSourcePlace(tab.id, r.pos.source);
-    setReturn(tab.id, { top: cur, ...(src ? { source: src } : {}) }, { swapped: true });
+    setReturn(tab.id, { ...cur, ...(src ? { source: src } : {}) }, { swapped: true });
     return true;
   };
   useSwapper(tab.id, swapRef);
   // Two factors: the text size breaks the lines anew, the page zoom draws the page larger (update39).
   // `zoom`, both: from the content coordinates Notes are kept in to pixels on screen.
   const textZoom = tab.mdZoom || 1;
-  const page = usePageZoom({ tab, scrollRef, frameRef, fit: () => fitRef.current(), onScrolled: () => { programmatic.current = performance.now() + 250; restore.current.user = true; } });
+  const page = usePageZoom({ tab, scrollRef, frameRef, fit: () => fitRef.current(), onScrolled: () => { programmatic.current = performance.now() + 250; restore.current.user = true; }, onPinch: () => { start.current = null; setDrag(null); } });
   const zoom = textZoom * page.k;
   const tool = tab.tool || 'normal';
   useNoTouchPan(scrollRef, tool === 'rect');
@@ -387,7 +387,7 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
     scrollRef.current.scrollTop = top;
   }, [textZoom]);
 
-  useMidKept(scrollRef, () => docRef.current, blockTop, zoom, () => { programmatic.current = performance.now() + 250; restore.current.user = true; }, !!html);
+  useMidKept(scrollRef, frameRef, () => docRef.current, blockTop, zoom, () => { programmatic.current = performance.now() + 250; restore.current.user = true; }, !!html);
 
   const scrollToY = (y, center = true) => {
     const el = scrollRef.current;
@@ -403,6 +403,16 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
     if (o + x * zoom < 0 || o + (x + w) * zoom > el.clientWidth) el.scrollLeft += o + x * zoom - Math.max(20, (el.clientWidth - w * zoom) / 2);
   };
 
+  // A place gone to, at the left of such a page: where its text begins too.
+  const revealStart = (el) => {
+    const s = scrollRef.current;
+    if (page.k === 1 || !el || s.scrollWidth <= s.clientWidth) return;
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    const b = r.getBoundingClientRect();
+    revealAcross((b.left - docRef.current.getBoundingClientRect().left) / zoom, Math.min(b.width, s.clientWidth - 40) / zoom);
+  };
+
   // Reveal requests (clicking a note in chat, navigation from the source).
   useEffect(() => {
     const req = tab.previewReveal;
@@ -411,7 +421,7 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
       if (req.noteId && req.noteId === active?.id && geom) { scrollToY(geom.y + geom.h / 2); revealAcross(geom.x, geom.w); return; }
       if (req.noteId || doneRequest(req)) return; // (a Note's waits for its geometry)
       handledRequests.add(req);
-      if (req.block) { restore.current.user = false; applySaved(); restore.current.user = true; return; } // (where it was read before)
+      if (req.block) { restore.current.user = false; applySaved(); restore.current.user = true; scrollRef.current.scrollLeft = req.left || 0; return; } // (where it was read before)
       if (req.anchor) {
         const el = docRef.current.querySelector(`[id="${String(req.anchor).replace(/"/g, '')}"]`);
         const l = el && Number((el.closest('[data-line]') || el).dataset.line);
@@ -441,7 +451,7 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
       return { line: Math.floor(pos), frac: pos - Math.floor(pos) };
     },
     /** Where the reader is, for the return control. */
-    position: () => (scrollRef.current ? { top: scrollRef.current.scrollTop } : null),
+    position: () => (scrollRef.current ? page.place() : null),
     /** How far down in the view's content the headings at these lines are (null: none there). */
     tops(lines) {
       const at = new Map();
@@ -460,6 +470,7 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
       const b = target.getBoundingClientRect();
       const within = Math.min(1, Math.max(0, (line - g.start + frac) / (g.end - g.start + 1)));
       scrollToY((b.top - o.top + b.height * within) / zoom, !top);
+      if (doFlash) revealStart(target);
       const last = (endLine > line && blocks.filter((el) => { const x = range(el); return x.start > g.start && x.start <= endLine; }).pop()) || target;
       if (doFlash) { setFlash({ y: (b.top - o.top) / zoom, h: (last.getBoundingClientRect().bottom - b.top) / zoom, at: Date.now() }); setTimeout(() => setFlash(null), 1600); }
     },
@@ -753,9 +764,10 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
   const jump = (id) => {
     const el = anchorEl(id);
     if (!el) return;
-    const top = scrollRef.current ? scrollRef.current.scrollTop : 0;
+    const left = page.place();
     scrollToY((el.getBoundingClientRect().top - docRef.current.getBoundingClientRect().top) / zoom, false);
-    setReturn(tab.id, { top }); // Return to where the link was followed (swappable)
+    revealStart(el);
+    setReturn(tab.id, left); // Return to where the link was followed (swappable)
   };
   const followLink = (a, { newTab = false, background = false } = {}) => {
     const href = a.getAttribute('data-href');
@@ -869,7 +881,7 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
           </div>
         </div>
       </div>
-      <PageZoomBadge percent={page.percent} />
+      <PageZoomBadge badge={page.badge} />
       {bar}
       {topAt && !returnButton && <div class="return-corner"><BackToTop key={topAt} scroller={() => scrollRef.current} moved={() => restore.current.user} onTop={() => { restore.current.user = true; programmatic.current = performance.now() + 250; if (scrollRef.current) scrollRef.current.scrollTop = 0; setTopAt(null); }} onDone={() => setTopAt(null)} /></div>}
       {returnButton && <div class="return-corner"><ReturnButton tabId={tab.id} button={returnButton} /></div>}

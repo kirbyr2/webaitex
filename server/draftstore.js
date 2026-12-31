@@ -56,6 +56,22 @@ export function readWorkspace(local) {
   return readStateFile(wsFile(local), { fields: WORKSPACE_KEYS, localDir: local });
 }
 
+/**
+ * Where a phone read each document, into what is saved: the later place of each.
+ * The page zoom in it is the computers' (a phone has its own, web/phonezoom.js):
+ * a phone that loaded the workspace earlier must not bring an older one back.
+ */
+export function positionsFromPhone(saved, sent) {
+  const out = { ...(saved || {}) };
+  for (const [key, rec] of Object.entries(sent || {})) {
+    const was = out[key];
+    if (!rec || typeof rec !== 'object' || (was && (was.at || 0) > (rec.at || 0))) continue;
+    const { pageZoom, ...rest } = rec;
+    out[key] = was && was.pageZoom != null ? { ...rest, pageZoom: was.pageZoom } : rest;
+  }
+  return out;
+}
+
 export function writeWorkspace(local, ws) {
   writeJsonAtomic(wsFile(local), Object.fromEntries(WORKSPACE_KEYS.filter((k) => ws && ws[k] !== undefined).map((k) => [k, ws[k]])), 0o644);
 }

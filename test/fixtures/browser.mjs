@@ -157,10 +157,11 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
         await call('Input.insertText', { text });
       },
       /** Two fingers from the points a to the points b (each [x, y, x, y]). */
-      async pinch(a, b, steps = 8) {
+      async pinch(a, b, steps = 8, during = null) { // (during(): while both fingers are still down)
         const at = (k) => [0, 1].map((i) => ({ x: a[2 * i] + (b[2 * i] - a[2 * i]) * k, y: a[2 * i + 1] + (b[2 * i + 1] - a[2 * i + 1]) * k, id: i }));
         await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
         for (let i = 1; i <= steps; i += 1) await call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i / steps) });
+        if (during) await during();
         await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       },
       /** Scroll bars that show only while scrolling and take no room, as on a Mac (true), or the usual ones. */

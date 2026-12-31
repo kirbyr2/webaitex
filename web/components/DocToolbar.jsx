@@ -14,6 +14,7 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { copyLink, linkable, outsideTip, sharingAvailable } from '../links.js';
 import { openShareDialog } from './ShareDialog.jsx';
+import { pageZoomOf, setPageZoom } from '../pagezoom.js';
 import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRepoFile, downloadUrl, copyText, openNoteAgent, selectTool, togglePinTool, pinTool, savePdfMargins, openPageOutline, trimDefaultOf, discardReviewRounds, setDocMode } from '../actions.js';
 import { trimCommand, trimKindOf, marginsWithDefault } from '../pdf/trim.js';
 import { viewerApis } from '../panes.js';
@@ -400,6 +401,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const zoomLabels = sourceOnly ? [t(md ? 'Decrease source font size' : 'Decrease TeX font size'), t(md ? 'Increase source font size' : 'Increase TeX font size')]
     : md ? [t('Smaller text'), t('Larger text')] : [t('Zoom out PDF'), t('Zoom in PDF')];
   const textSize = md && !sourceOnly; // a preview's text; its page zooms by a pinch (pagezoom.js)
+  const pageZoom = useStore((s) => (md ? pageZoomOf(tab, s) : 1));
   const rotatable = kind === 'pdf' || kind === 'djvu';
   const rotate = (dir) => updateTab(tab.id, { rotation: (((tab.rotation || 0) + dir * 90) % 360 + 360) % 360 });
   const zoom = (
@@ -481,6 +483,8 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   // The view buttons' tooltips name their shortcut.
   if (views) for (const v of views) if (v[2]) v[2] = `${v[2]} (${keyLabel(keyBinding(v[0] === 'tex' || v[0] === 'source' ? 'viewSource' : 'viewPreview'))})`;
 
+  const resetPageZoom = md && showRendered && <MenuItem role="menuitem" data-action="reset-page-zoom" disabled={pageZoom === 1} onClick={() => { setMenu(false); setPageZoom(tab, 1); }}>{t('Reset page zoom')}</MenuItem>;
+
   if (mobile) {
     const rect = (tab.tool || 'normal') === 'rect';
     const filePath = isPaper ? (tab.texFile || tab.root) : tab.path;
@@ -498,8 +502,9 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
             {!wideHeader && <>
               {onFind && <MenuItem role="menuitem" data-action="find" onClick={() => { setMenu(false); onFind(); }}><IconSearch size={14} /> {t('Find in document')}</MenuItem>}
               <div class="menu-row zoom-row m-zoom-row"><span>{t(textSize ? 'Text size' : 'Zoom')}</span>{zoom}</div>
-              <div class="menu-sep" />
             </>}
+            {resetPageZoom}
+            {(!wideHeader || resetPageZoom) && <div class="menu-sep" />}
             {rotatable && <><MenuItem role="menuitem" data-action="rotate" onClick={() => { setMenu(false); rotate(1); }}><IconRotate size={14} /> {t('Rotate clockwise')}</MenuItem><div class="menu-sep" /></>}
             {editable && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
             {outlineItem}
@@ -584,7 +589,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
               <div class="menu-sep" />
             </>
           )}
-          {md && showRendered && <><MenuItem role="menuitem" data-action="reset-page-zoom" disabled={(tab.pageZoom || 1) === 1} onClick={() => { setMenu(false); updateTab(tab.id, { pageZoom: null }); }}>{t('Reset page zoom')}</MenuItem><MenuItem role="menuitem" data-action="reset-text-size" disabled={(tab.mdZoom || 1) === readerDefaults().mdZoom} onClick={() => { setMenu(false); updateTab(tab.id, { mdZoom: readerDefaults().mdZoom }); }}>{t('Reset text size')}</MenuItem><div class="menu-sep" /></>}
+          {resetPageZoom && <>{resetPageZoom}<MenuItem role="menuitem" data-action="reset-text-size" disabled={(tab.mdZoom || 1) === readerDefaults().mdZoom} onClick={() => { setMenu(false); updateTab(tab.id, { mdZoom: readerDefaults().mdZoom }); }}>{t('Reset text size')}</MenuItem><div class="menu-sep" /></>}
           {/* Repository settings… opens Settings → LaTeX in repository mode (update24). */}
           {inRepo && (
             <>
