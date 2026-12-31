@@ -152,3 +152,41 @@ test('a Note\'s question box: its images show their progress in the Note, and it
     await wb.reset();
   }
 });
+
+test('sent with a photo to convert, and the connection cut for a moment (update44): its line says how much is sent, then "Processing images", never 100%; another device only that it waits', { skip, timeout: 90000 }, async () => {
+  const line = await wb.tunnel();
+  const page = await wb.open('a.md', { base: line.base });
+  await wb.claude(page);
+  // (A turn runs: the message waits after its images are in, too.)
+  const go = path.join(wb.tmp, 'go');
+  fs.rmSync(go, { force: true });
+  wb.script({ waitFile: go, blocks: [{ type: 'text', text: 'First.' }] });
+  await wb.ask(page, 'Before');
+  await page.waitFor(`!!document.querySelector('${P} .running-line') && !!document.querySelector('${P} [data-conv-tab]:not([data-conv-tab^="new"])')`, 15000);
+  const other = await wb.open('a.md');
+  await wb.claude(other);
+  await other.waitFor(`!!document.querySelector('${P} .running-line')`, 15000);
+  const label = `document.querySelector('${P} [data-queue-id] .queued-label')?.textContent`;
+  for (const p of [page, other]) await p.eval(`(() => { window.__L = []; const f = () => { const s = ${label}; if (s && __L.at(-1) !== s) __L.push(s); }; new MutationObserver(f).observe(document.body, { subtree: true, childList: true, characterData: true }); })()`);
+  await page.mouseTo(5, 5); // (in front again)
+  await page.network({ up: 60000 });
+  await paste(page, `${P} .general textarea`, [['a.png', 60], ['IMG_1.HEIC', 180]]);
+  await page.eval(`document.querySelector('${P} .general textarea').focus()`);
+  await page.type('Two of them');
+  await page.key('Enter', 'Enter', 13);
+  await page.waitFor(`/^Uploading images 1\\/2 · \\d+%, sends when done$/.test(${label})`, 20000);
+  await line.cut();
+  await page.waitFor(`!!document.querySelector('${P} .queued-image.lost')`, 20000);
+  assert.match(await page.eval(label), /^Uploading images 1\/2 · \d+%, sends when done$/);
+  await line.mend();
+  await page.waitFor(`${label} === 'Processing images'`, 40000);
+  await shot(page, 'label-processing');
+  await page.waitFor(`${label} === 'Queued'`, 20000);
+  const [mine, theirs] = [await page.eval('__L'), await other.eval('__L')];
+  assert.ok(mine.every((x) => /^(Uploading images [01]\/2 · \d\d?%, sends when done|Processing images|Queued)$/.test(x)), q(mine));
+  assert.deepEqual(theirs, ['Waiting for images', 'Queued']);
+  fs.writeFileSync(go, '');
+  await page.waitFor(`document.querySelectorAll('${P} .msg.user').length === 2`, 20000);
+  await wb.idle(page);
+  assert.deepEqual([page.errors, other.errors].flat().filter((e) => !/Failed to (fetch|load)|ERR_|WebSocket/.test(e)), []);
+});

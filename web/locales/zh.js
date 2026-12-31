@@ -2153,7 +2153,6 @@ export default {
   "Interrupted": "已中断",
   "Waiting for images": "等待图片上传",
   "Uploading images": "正在上传图片",
-  "Uploading images, sends when done": "正在上传图片，传完自动发送",
   "Remove from the queue": "从队列中删除",
   "Add the image again": "重新添加图片",
   "Send without this image": "不带这张图发送",
@@ -2261,4 +2260,6 @@ export default {
   "Address of {p}": "{p} 的地址",
   "Show the address": "显示地址",
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "桌面应用（在终端中，Ctrl+L 仍归 shell）",
+  ", sends when done": "，传完自动发送",
+  "Processing images": "正在处理图片",
 };

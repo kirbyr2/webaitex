@@ -55,10 +55,31 @@ const jobs = new Map(); // id → { repo, file | rel, mime, body, abort, settle,
 const waiting = []; // ids to start
 let active = 0;
 const order = new Map(); // id → its place among all images added in this page
+const sizes = new Map(); // id → its bytes to send (0: from the repository), for the images added in this page
 
 const uploadOf = (id) => (getState().uploads || {})[id] || null;
 const patch = (id, p) => setState((s) => (s.uploads && s.uploads[id] ? { uploads: { ...s.uploads, [id]: { ...s.uploads[id], ...p } } } : null));
 const forget = (id) => { jobs.delete(id); setState((s) => { const { [id]: _gone, ...uploads } = s.uploads || {}; return { uploads }; }); };
+
+/**
+ * How far this page is with a message's images (all: every one of it; needs:
+ * those the server hasn't yet): { of, in: on the server, percent of all their
+ * bytes, sent: nothing is left to send }. null: it uploads none of them.
+ */
+export function uploadProgress(all, needs, s = getState()) {
+  const ups = s.uploads || {};
+  if (!needs.some((id) => sizes.has(id))) return null;
+  const ids = [...new Set([...all, ...needs])];
+  // (No upload any more: it is in, the queue just hasn't heard.)
+  const share = (id) => (!needs.includes(id) ? 1 : ups[id] ? (ups[id].phase === 'processing' ? 1 : ups[id].share) : sizes.has(id) ? 1 : 0);
+  const known = ids.filter((id) => sizes.has(id));
+  const usual = known.reduce((n, id) => n + sizes.get(id), 0) / known.length; // (one added elsewhere: like the others)
+  const size = (id) => (sizes.has(id) ? sizes.get(id) : usual);
+  const total = ids.reduce((n, id) => n + size(id), 0);
+  const sent = ids.every((id) => share(id) === 1);
+  const percent = total ? Math.round((ids.reduce((n, id) => n + size(id) * share(id), 0) / total) * 100) : 0;
+  return { of: ids.length, in: ids.filter((id) => !needs.includes(id) || (!ups[id] && sizes.has(id))).length, percent: sent ? 100 : Math.min(99, percent), sent };
+}
 
 /** The uploads that belong to a draft, its Notes' included. */
 export function draftUploads(draftId, s = getState()) {
@@ -150,6 +171,7 @@ export function addAgain(id, file) {
   if (!s.repo || !at || !mime) return;
   if (!attachableImage(mime)) { toast(unsupported(), 'error', 9000); return; }
   order.set(id, order.size);
+  sizes.set(id, file.size);
   jobs.set(id, { file, mime, joined: true, repo: s.repo, abort: new AbortController(), settle: () => {} });
   const up = { id, owner: at.noteId ? { noteId: at.noteId } : { draftId: at.draftId }, name: file.name || '', preview: keepLocal(id, file), phase: 'uploading', share: 0, error: null };
   setState((st) => ({ uploads: { ...(st.uploads || {}), [id]: up } }));
@@ -291,6 +313,7 @@ export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
     const id = uuid();
     const preview = job.file ? keepLocal(id, job.file) : address;
     order.set(id, order.size);
+    sizes.set(id, job.file ? job.file.size : 0);
     const done = new Promise((settle) => { jobs.set(id, { ...job, repo: r, abort: new AbortController(), settle }); });
     uploads[id] = { id, owner: to, name, preview, phase: 'uploading', share: 0, error: null };
     waiting.push(id);

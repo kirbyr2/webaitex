@@ -42,8 +42,8 @@ const field = (agent) => `${panel(agent)} textarea.general-input`;
 const type = async (page, agent, text) => { await page.eval(`document.querySelector('${field(agent)}').focus()`); await page.type(text); };
 const enter = (page) => page.key('Enter', 'Enter', 13);
 const sendState = (page, agent) => page.eval(`(() => { const b = document.querySelector('${panel(agent)} [data-action=send]'); return [b.textContent, b.disabled]; })()`);
-/** The queue as the page shows it: [label, text, images: [state]] each. */
-const queue = (page, agent) => page.eval(`[...document.querySelectorAll('${panel(agent)} [data-queue-id]')].map((e) => [e.querySelector('.queued-label').textContent, e.querySelector('.queued-md')?.innerText.trim() || '', [...e.querySelectorAll('[data-awaits]')].map((x) => x.className.replace('queued-image ', ''))])`);
+/** The queue as the page shows it: [label (without its numbers), text, images: [state]] each. */
+const queue = (page, agent) => page.eval(`[...document.querySelectorAll('${panel(agent)} [data-queue-id]')].map((e) => [e.querySelector('.queued-label').textContent.replace(/ (\\d\\/\\d · )?\\d+%/, ''), e.querySelector('.queued-md')?.innerText.trim() || '', [...e.querySelectorAll('[data-awaits]')].map((x) => x.className.replace('queued-image ', ''))])`);
 const queued = (page, agent, n) => page.waitFor(`document.querySelectorAll('${panel(agent)} [data-queue-id]').length === ${n}`, 20000);
 const got = (agent) => Object.values(received(wb, agent)).filter((l) => l.length);
 const gotAll = (agent, n) => wb.until(() => { const l = got(agent); return l.flat().length >= n && l; }, 40000, `${n} messages at ${agent}`);
@@ -176,7 +176,7 @@ test('while the agent is replying, from a Note, and with Force send now during a
   assert.equal((await queue(page, agent))[0][0], 'Uploading images');
   const before = got(agent).flat().length;
   await page.eval(`[...document.querySelectorAll('${panel(agent)} button')].find((b) => b.textContent === 'Force send now').click()`);
-  await page.waitFor(`document.querySelector('${panel(agent)} [data-queue-id] .queued-label')?.textContent === 'Uploading images, sends when done'`);
+  await page.waitFor(`/^Uploading images (\\d\\/\\d · )?\\d+%, sends when done$/.test(document.querySelector('${panel(agent)} [data-queue-id] .queued-label')?.textContent)`);
   assert.equal(got(agent).flat().length, before, 'never without its images');
   [c] = await gotAll(agent, before + 1);
   assert.deepEqual([words(c.at(-1)), c.at(-1).images], ['Held and forced', ['red', 'blue']]);
@@ -535,3 +535,78 @@ test('without images: the next message right after the first of a new conversati
   assert.equal(await page.eval(`document.querySelector('${field(agent)}').value`), 'Not sent yet');
   assert.deepEqual(page.errors, []);
 });
+
+/** What the first line of a message says while its images upload, each time it changes, with what of it is seen without scrolling the queue further than to it. */
+const watchLabel = (page, agent, id) => page.eval(`(() => { const L = window.__L = []; const sel = '${panel(agent)} [data-queue-id="${id}"]'; const f = () => {
+  const m = document.querySelector(sel); const l = m && m.querySelector('.queued-label'); const list = m && m.closest('.queued-list');
+  if (l) { const [a, b, c] = [l, list, m.querySelector('.queued-text')].map((e) => e.getBoundingClientRect()); const cut = (e) => { const r = e.getBoundingClientRect(); return !r.width || r.top >= a.bottom - 1 || e.scrollWidth > e.clientWidth + 1; };
+    const [first, rest] = l.children; const n = l.querySelector('b'); const r = n && n.getBoundingClientRect();
+    const x = { text: l.textContent, one: a.height < 20, first: a.bottom <= c.top + 1, numbers: n ? r.right <= a.right + 1 && r.bottom <= a.bottom + 1 && r.left >= a.left : null, words: first ? !cut(first.firstChild) : null, rest: rest ? !cut(rest) : null };
+    if (JSON.stringify(L.at(-1)) !== JSON.stringify(x)) L.push(x); }
+  if (window.__L === L) requestAnimationFrame(f); }; f(); })()`);
+const said = (page) => page.eval('__L');
+const toFirstLine = (page, agent, id) => page.eval(`(() => { const m = document.querySelector('${panel(agent)} [data-queue-id="${id}"]'); m.closest('.queued-list').scrollTop = 0; m.querySelector('.queued-label').scrollIntoView({ block: 'nearest' }); const a = m.querySelector('.queued-label').getBoundingClientRect(); const b = m.closest('.queued-list').getBoundingClientRect(); return [a.top >= b.top - 1 && a.bottom <= b.bottom + 1, m.querySelector('.queued-images').getBoundingClientRect().top < b.bottom - 4]; })()`);
+const idOf = (page, agent, text) => page.eval(`[...document.querySelectorAll('${panel(agent)} [data-queue-id]')].find((m) => m.textContent.includes(${q(text)})).dataset.queueId`);
+
+for (const phone of [false, true]) {
+  test(`the first line of a waiting message counts its images up, ${phone ? 'on a phone' : 'also in a narrow sidebar'}: one image, three behind it with a long text, while the agent is replying`, { skip, timeout: 180000 }, async () => {
+    const agent = 'claude';
+    const page = await wb.open('a.md', phone ? { phone } : {});
+    if (phone) {
+      await page.eval(`document.querySelector('.m-drawer-btn').click()`);
+      await page.waitFor(`!!document.querySelector('.m-panes [data-pane=${agent}]')`);
+      await page.eval(`document.querySelector('.m-panes [data-pane=${agent}]').click()`);
+      await page.waitFor(`!!document.querySelector('${field(agent)}')`);
+    } else await show(page, agent);
+    const go = path.join(wb.tmp, 'go');
+    fs.rmSync(go, { force: true });
+    wb.script({ waitFile: go, blocks: [{ type: 'text', text: 'First.' }] });
+    await type(page, agent, 'Before them');
+    if (phone) await page.click(`${panel(agent)} [data-action=send]`); else await enter(page);
+    await page.waitFor(`!!document.querySelector('.agent-panel .running-line')`, 15000);
+    await page.network({ up: SLOW });
+    const send = async (text, images) => { await paste(page, field(agent), images); await type(page, agent, text); if (phone) await page.click(`${panel(agent)} [data-action=send]`); else await enter(page); };
+    await send('One photo', [['one.png', 260, IMAGES.red]]);
+    await queued(page, agent, 1);
+    const one = await idOf(page, agent, 'One photo');
+    await watchLabel(page, agent, one);
+    await sleep(1500);
+    const first = await said(page);
+    assert.ok(first.length > 3 && first.every((x) => /^Uploading images \d+%, sends when done$/.test(x.text) && x.one && x.first && x.numbers), q(first.slice(0, 4)));
+    assert.ok(first.some((x) => x.rest), 'all of the sentence where there is room');
+    await shot(page, `label-one-${phone}`);
+    // Three of different sizes, behind it, with a long text: its first line is all that is seen of it.
+    await send(`Three photos. ${'A long question about them that goes on and on. '.repeat(12)}`, [['a.png', 30, IMAGES.red], ['b.png', 60, IMAGES.green], ['c.png', 200, IMAGES.blue]]);
+    await queued(page, agent, 2);
+    const three = await idOf(page, agent, 'Three photos');
+    assert.deepEqual(await toFirstLine(page, agent, three), [true, false], 'the label in view, the bars not');
+    await watchLabel(page, agent, three);
+    if (!phone) { // the sidebar as narrow as it gets
+      const e = await page.eval(`(() => { const r = document.querySelector('.main-split').getBoundingClientRect(); return { x: r.left - 1, y: r.top + r.height / 2 }; })()`);
+      await page.mouseDown(e.x, e.y);
+      for (let x = e.x; x > 60; x -= 30) await page.mouseMove(x, e.y);
+      await page.mouseUp(60, e.y);
+      await sleep(300);
+      const narrow = await page.eval(`document.querySelector('${panel(agent)}').getBoundingClientRect().width`);
+      assert.ok(narrow < 330, String(narrow));
+      await toFirstLine(page, agent, three);
+    }
+    await page.waitFor(`__L.some((x) => /^Uploading images 1\\/3 · /.test(x.text))`, 60000);
+    await shot(page, `label-three-${phone}`);
+    await page.waitFor(`!document.querySelector('${panel(agent)} [data-awaits]')`, 60000);
+    const all = await said(page);
+    const counted = all.map((x) => /^Uploading images (\d)\/3 · (\d+)%(, sends when done)?$/.exec(x.text)).filter(Boolean).map((m) => [Number(m[1]), Number(m[2])]);
+    assert.ok(counted.length > 6 && counted.every(([n, p], i) => p < 100 && (!i || (n >= counted[i - 1][0] && p >= counted[i - 1][1]))), `up only, never 100%: ${q(counted)}`);
+    assert.deepEqual([...new Set(counted.map((x) => x[0]))], [0, 1, 2]);
+    const c2 = counted.find((x) => x[0] === 2)[1];
+    assert.ok(c2 >= 30 && c2 < 100, `by size, not by number: ${c2}`);
+    const waits = all.filter((x) => x.text !== 'Queued');
+    assert.ok(waits.every((x) => x.one && x.first && x.numbers !== false), q(waits.filter((x) => !x.one || !x.first || x.numbers === false).slice(0, 3)));
+    if (!phone) assert.ok(all.some((x) => x.rest === false && x.words), 'in the narrow one its end is left out, not its beginning');
+    assert.ok(all.every((x) => /^(Uploading images \d\/3 · \d+%, sends when done|Processing images|Queued)$/.test(x.text)), q([...new Set(all.map((x) => x.text.replace(/\d+/g, 'n')))]));
+    fs.writeFileSync(go, '');
+    const l = await gotAll(agent, 3);
+    assert.deepEqual(l.flat().map((m) => m.images), [[], ['red'], ['red', 'green', 'blue']]);
+    assert.deepEqual(page.errors, []);
+  });
+}

@@ -1694,6 +1694,11 @@ html.finger :is(.dock-resizer, .build-panel-grip) { top: -14px; height: 22px; }
 .queued-msg { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 6px 5px 8px; border: 1px dashed var(--border-strong); border-radius: 8px; background: var(--bg-soft); font-size: 13px; }
 .queued-label { flex: none; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--accent); }
 .queued-msg.failed .queued-label, .queued-msg.steerFailed .queued-label { color: var(--red); }
+/* Images uploading: a line of its own, before the text. What doesn't fit goes to a second line, which is not shown; the numbers stay. */
+.queued-msg.images .queued-label { flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; height: 1.5em; line-height: 1.5; overflow: hidden; white-space: pre; }
+.queued-progress { display: flex; min-width: 0; max-width: 100%; }
+.queued-progress > span { overflow: hidden; text-overflow: ellipsis; }
+.queued-progress > b { flex: none; font: inherit; font-variant-numeric: tabular-nums; }
 .queued-text { flex: 1 1 120px; min-width: 0; overflow: hidden; max-height: 9.5em; display: flex; flex-direction: column; gap: 2px; }
 .queued-md { font-size: 13px; }
 .queued-md > p { margin: 0; }

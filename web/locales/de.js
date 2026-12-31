@@ -2153,7 +2153,6 @@ export default {
   "Interrupted": "Unterbrochen",
   "Waiting for images": "Wartet auf Bilder",
   "Uploading images": "Bilder werden hochgeladen",
-  "Uploading images, sends when done": "Bilder werden hochgeladen, danach wird gesendet",
   "Remove from the queue": "Aus der Warteschlange entfernen",
   "Add the image again": "Bild erneut hinzufügen",
   "Send without this image": "Ohne dieses Bild senden",
@@ -2261,4 +2260,6 @@ export default {
   "Address of {p}": "Adresse von {p}",
   "Show the address": "Adresse anzeigen",
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "Die Desktop-App (im Terminal bleibt Ctrl+L bei der Shell)",
+  ", sends when done": ", danach wird gesendet",
+  "Processing images": "Bilder werden verarbeitet",
 };

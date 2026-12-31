@@ -2152,7 +2152,6 @@ export default {
   "Interrupted": "Прервано",
   "Waiting for images": "Ждёт изображения",
   "Uploading images": "Загрузка изображений",
-  "Uploading images, sends when done": "Загрузка изображений, затем отправка",
   "Remove from the queue": "Убрать из очереди",
   "Add the image again": "Добавить изображение снова",
   "Send without this image": "Отправить без этого изображения",
@@ -2260,4 +2259,6 @@ export default {
   "Address of {p}": "Адрес: {p}",
   "Show the address": "Показать адрес",
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "Настольное приложение (в терминале Ctrl+L остаётся за оболочкой)",
+  ", sends when done": ", затем отправка",
+  "Processing images": "Обработка изображений",
 };

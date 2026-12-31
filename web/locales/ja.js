@@ -2153,7 +2153,6 @@ export default {
   "Interrupted": "中断",
   "Waiting for images": "画像のアップロード待ち",
   "Uploading images": "画像をアップロード中",
-  "Uploading images, sends when done": "画像をアップロード中、完了後に送信",
   "Remove from the queue": "キューから削除",
   "Add the image again": "画像をもう一度追加",
   "Send without this image": "この画像なしで送信",
@@ -2261,4 +2260,6 @@ export default {
   "Address of {p}": "{p} のアドレス",
   "Show the address": "アドレスを表示",
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "デスクトップアプリ（ターミナルでは Ctrl+L はシェルのまま）",
+  ", sends when done": "、完了後に送信",
+  "Processing images": "画像を処理中",
 };

@@ -2153,7 +2153,6 @@ export default {
   "Interrupted": "已中斷",
   "Waiting for images": "等待圖片上傳",
   "Uploading images": "正在上傳圖片",
-  "Uploading images, sends when done": "正在上傳圖片，傳完自動發送",
   "Remove from the queue": "從佇列中刪除",
   "Add the image again": "重新新增圖片",
   "Send without this image": "不帶這張圖發送",
@@ -2261,4 +2260,6 @@ export default {
   "Address of {p}": "{p} 的網址",
   "Show the address": "顯示網址",
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "桌面應用程式（在終端機中，Ctrl+L 仍歸 shell）",
+  ", sends when done": "，傳完自動發送",
+  "Processing images": "正在處理圖片",
 };

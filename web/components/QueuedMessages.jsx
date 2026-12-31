@@ -1,13 +1,14 @@
 // The queued messages above the input (agentqueue.js on the server). One whose
 // images are still uploading (update39) shows each with its progress on the
-// page that uploads it, and only that it waits for them on others; when one
-// can't be uploaded, why, and what to do about it.
+// page that uploads it, and all together in its first line (update44); on
+// others only that it waits for them; when one can't be uploaded, why, and
+// what to do about it.
 import { useRef } from 'preact/hooks';
 import { t } from '../i18n.js';
 import { useStore } from '../store.js';
 import { agentName } from '../agentnames.js';
 import { chatKey, steerQueued, retryQueued, unqueueToDraft, removeQueued, sendWithoutImages } from '../actions.js';
-import { addAgain, canRetryUpload, reasonText, retryUpload } from '../imageuploads.js';
+import { addAgain, canRetryUpload, reasonText, retryUpload, uploadProgress } from '../imageuploads.js';
 import { UploadThumb } from './DraftElements.jsx';
 import { FileRefMarkdown } from './ChatMessages.jsx';
 import { queuedError } from './InUseNotice.jsx';
@@ -34,6 +35,17 @@ function AwaitedImage({ x }) {
   );
 }
 
+/** The first line of a message whose images are uploading: how many are in and how much of all is sent. In a narrow place the end of the sentence goes first, never the numbers. */
+function UploadLabel({ progress: p, held }) {
+  if (p.sent) return t('Processing images');
+  return (
+    <>
+      <span class="queued-progress"><span>{t('Uploading images')}</span><b>{` ${p.of > 1 ? `${p.in}/${p.of} · ` : ''}${p.percent}%`}</b></span>
+      {!held && <span>{t(', sends when done')}</span>}
+    </>
+  );
+}
+
 function QueuedMessage({ q, agent, conversation, chat, running }) {
   const key = chatKey(agent, conversation);
   const uploads = useStore((s) => s.uploads || {});
@@ -41,10 +53,10 @@ function QueuedMessage({ q, agent, conversation, chat, running }) {
   const images = awaited(q, uploads);
   const lost = images.filter((x) => x.why);
   const status = !images.length ? q.status : lost.length ? 'failed' : 'images';
-  const mine = images.some((x) => x.up);
+  const progress = status === 'images' ? uploadProgress((q.images || []).map((x) => x.id).filter(Boolean), q.needs, { uploads }) : null;
   const held = chat.hold && chat.hold.phase === 'waiting' && !q.forced;
   const label = status === 'steering' ? t('Steering…') : status === 'failed' ? t('Not sent')
-    : status !== 'images' ? t('Queued') : !mine ? t('Waiting for images') : held ? t('Uploading images') : t('Uploading images, sends when done');
+    : status !== 'images' ? t('Queued') : !progress ? t('Waiting for images') : <UploadLabel progress={progress} held={held} />;
   const again = lost.filter((x) => canRetryUpload(x.id));
   const gone = lost.find((x) => !canRetryUpload(x.id));
   const taken = status === 'steering';
