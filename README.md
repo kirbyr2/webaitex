@@ -32,8 +32,11 @@ The review: the agent's edit of formula (1) is built and shown before and after,
 ![Several Notes across draft tabs, and the agent's suggestion as a new tab](https://github.com/kirbyr2/webaitex/raw/demo/drafts.gif)
 Several Notes across draft tabs, and the agent's suggestion as a new tab: two Notes selected together go onto ＋ as a draft of their own and one comes back; after the reply, the suggested next message opens in a new tab and the Notes stay where they are.
 
-![Following a reference and returning to the text](https://github.com/kirbyr2/webaitex/raw/demo/navigation.gif)
-Following a reference without losing your place: the navigation rail scrubs a long conversation to a prompt, and the link in its reply moves the PDF to Theorem 2; there, hovering over the reference to (1) previews the formula of an earlier page, a click goes to it, and the return control comes back to the line you were reading.
+![Dragging along the two navigation rails, and returning to the text](https://github.com/kirbyr2/webaitex/raw/demo/navigation.gif)
+Dragging along the two navigation rails: one press from a rail's button onto the rail lists what is there, and the view follows until you let go. First the prompts of a long conversation, to a reply whose link moves the PDF to Theorem 2; then the paper's sections and theorems, back to Theorem 1. The return control comes back to the line you were reading.
+
+![A Mermaid diagram in the chat, with formulas in its labels](https://github.com/kirbyr2/webaitex/raw/demo/diagram.gif)
+A Mermaid diagram of how the paper's results depend on each other, with formulas in its labels: the source turns into a drawing as soon as the reply has it complete, a button switches between the two, and a click enlarges it.
 
 ![One backend, several devices and agents](https://github.com/kirbyr2/webaitex/raw/demo/devices.gif)
 The backend runs apart from its windows: a question to GPT (Codex) from the phone shows on the computer at once, and Claude keeps its own conversation.
@@ -698,7 +701,7 @@ WEBAITEX_SERVICE_NAME=webaitex-dev WEBAITEX_CONFIG_DIR=~/.cache/wtx-dev scripts/
 WEBAITEX_SERVICE_NAME=webaitex-dev scripts/service.sh uninstall
 ```
 
-The README's animations (`docs/demo/*.gif`, ignored on `main`) are kept on the orphan branch `demo`, in a single commit that each new recording replaces, so the branch never holds more than the current five. To record them and replace that commit:
+The README's animations (`docs/demo/*.gif`, ignored on `main`) are kept on the orphan branch `demo`, in a single commit that each new recording replaces, so the branch never holds more than the current six. To record them and replace that commit:
 
 ```sh
 npm run build && npm run demo-gifs             # into docs/demo/ (scripts/demo-gifs.mjs)

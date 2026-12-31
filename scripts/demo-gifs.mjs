@@ -15,9 +15,9 @@
 // small). The devices clip records a computer page and a phone page at once
 // and joins each pair of frames side by side. Needs latexmk, Chrome or
 // Chromium (CHROME=…) and the dev dependencies gifenc and pngjs.
-// Clips: note, review, navigation, devices, drafts (all by default, in this order:
-// review continues note's conversation, whose last message it waits for;
-// drafts is independent of the others).
+// Clips: note, review, navigation, diagram, devices, drafts (all by default, in
+// this order: review continues note's conversation, whose last message it waits
+// for; diagram and drafts are independent of the others).
 // DEMO_FRAMES=dir also saves six frames of each clip there as PNG (DEMO_FRAMES_N: how many);
 // DEMO_DEBUG=dir prints the time of each step and saves a few extra screenshots there.
 import '../test/fixtures/pageaddress.mjs';
@@ -578,6 +578,22 @@ const wordRect = (page, word, { pageNo = 1, after = null } = {}) => page.waitFor
 const DRAFTS_REPLY = 'The conformal map is φ(z) = 2z − 1 + 2√(z(z − 1)) from (3): it takes Ω onto the exterior of the unit disc and opens the tip 0 like a square root. The same comparison works for slits in arbitrary positions.';
 const DRAFTS_SUGGESTION = 'Write out the comparison of the two images as a lemma';
 
+/** The diagram clip's reply: how the paper's results depend on each other. */
+const DIAGRAM_REPLY = String.raw`Everything rests on the map and the Poisson integral:
+
+`+'```'+String.raw`mermaid
+flowchart TD
+  map["Map (3): $$\varphi(z) = 2z - 1 + 2\sqrt{z(z-1)}$$"] --> lem["Lemma 1: $$|\varphi(z) + 1| \approx \sqrt{|z|}$$"]
+  poi["Poisson integral (4)"] --> one
+  lem --> one["Theorem 1: $$\omega \le C\sqrt{\varepsilon/|z|}$$"]
+  one --> two["Theorem 2: $$\omega \le C_n\sqrt{\varepsilon/|z-a_k|}$$"]
+  max["Maximum principle"] --> two
+`+'```'+String.raw`
+
+Only Theorem 2 needs the maximum principle.`;
+/** The navigation clip's way along the document's rail (its lines counted from 0), to Theorem 1. */
+const DOC_STOPS = [{ line: 2, ms: 500, rest: 600 }, { line: 3, ms: 500, rest: 1000 }, { line: 5, ms: 800, rest: 900 }, { line: 1, ms: 1100, rest: 1300 }];
+
 const CLIPS = {
   /**
    * Ask where you point, in the paper and in the reply: a box around Theorem 1
@@ -677,7 +693,7 @@ const CLIPS = {
       return null; })()`);
     await a.drag(sel.x0, sel.y0, sel.x1, sel.y1, 800);
     await sleep(300);
-    await a.click((sel.x0 + sel.x1) / 2, sel.y1, { button: 'right' });
+    await a.click(sel.x1 - 40, sel.y1, { button: 'right' }); // (on the selected words, which may span two lines)
     // The Note opens in the draft with its question field focused (a Note on a reply has no popup).
     await page.waitFor(`document.activeElement?.matches('${PANEL} .note-card .note-input')`, 10000);
     await sleep(400);
@@ -725,93 +741,147 @@ const CLIPS = {
   },
 
   /**
-   * Following a reference and coming back: the navigation rail of a long
-   * conversation, scrubbed to a prompt whose reply links to a place in the
-   * paper; there, equation (1) on an earlier page in the preview of its
-   * cross-reference, a click to it, and the return control back to the line.
+   * Both navigation rails, and the way back. One press from the button of the
+   * chat's rail onto it, past the prompts of a long conversation to the one
+   * about Theorem 2; its reply's link moves the PDF there. The same with the
+   * document's rail: along the sections, theorems and formulas, the PDF
+   * following, to Theorem 1. The return control leads back to the same line.
    */
   async navigation(browser, srv) {
     const longId = writeLongConversation(srv.tmp, srv.repo);
-    // Beside a narrow code pane, a PDF wide enough to read (its margins trimmed), scrolling together.
+    // The PDF as wide as its pane, the margins trimmed: easy to read.
     await srv.api('PUT', '/api/settings', { trimDefault: 'auto' });
-    await (await openPaper(browser, srv, 'split')).close();
+    await (await openPaper(browser, srv)).close();
     let tabs = [];
     for (let i = 0; i < 40 && !tabs.some((x) => x.type === 'paper'); i++) { await sleep(100); tabs = (await srv.workspace()).tabs || []; }
-    await srv.patch({ draftStore: null, tabs: tabs.map((x) => (x.type === 'paper' ? { ...x, view: 'split', splitRatio: 0.28, zoom: 'fit-width', syncScroll: true } : x)) });
-    const page = await openPaper(browser, srv, 'split');
+    await srv.patch({ draftStore: null, tabs: tabs.map((x) => (x.type === 'paper' ? { ...x, view: 'pdf', zoom: 'fit-width' } : x)) });
+    const page = await openPaper(browser, srv);
     await openClaude(page);
     const list = `${PANEL} .messages`;
+    await page.eval(`document.querySelector('${PANEL} button[aria-label="Start a new conversation"]').click()`);
+    await page.waitFor(`!!document.querySelector('${PANEL} .sessions-list [data-session=${JSON.stringify(longId)}]')`, 10000);
+    await page.eval(`document.querySelector('${PANEL} .sessions-list [data-session=${JSON.stringify(longId)}]').click()`);
+    await page.waitFor(`(() => { const l = document.querySelector('${list}'); return !!l && !!l.querySelector('.msg[data-seq]') && l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`, 10000);
+    await page.waitFor(`document.querySelectorAll('[data-action=chat-rail-toggle], [data-action=doc-rail-toggle]').length === 2`, 20000);
+    await sleep(800);
     const a = actor(page);
     const rec = recorder(page);
-    await a.to(760, 420, 10);
+    /** Press the rail's button, drag onto the rail in the same press and along the lines `stops`, each { line, ms, rest }; release at the last. */
+    const alongRail = async (button, rail, stops) => {
+      const c = await center(page, button);
+      await a.to(c.x, c.y, 600);
+      await sleep(250);
+      await page.eval(`window.__demo.ring(${c.x}, ${c.y})`);
+      await page.mouseDown(c.x, c.y);
+      const r = await page.waitFor(`(() => { const e = document.querySelector('${rail}'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top }; })()`, 3000);
+      await sleep(350);
+      await a.to(r.x, r.top + 6, 250, 1);
+      await page.waitFor(`!!document.querySelector('[data-rail-column] [data-rail-line]')`, 3000);
+      let y = 0;
+      for (const { line, ms, rest = 0 } of stops) {
+        y = await page.waitFor(`(() => { const l = document.querySelector('[data-rail-column] [data-rail-line="${line}"]'); if (!l) return null; const b = l.getBoundingClientRect(); return b.top + b.height / 2; })()`, 3000);
+        await a.to(r.x, y, ms, 1);
+        await page.waitFor(`!!document.querySelector('[data-rail-line="${line}"].on')`, 3000);
+        await sleep(rest);
+      }
+      await page.mouseUp(r.x, y);
+      await page.waitFor(`!document.querySelector('[data-rail-column]') && !document.querySelector('${rail}')`, 3000); // (closed again)
+    };
+    await a.to(700, 420, 10);
     await a.show();
-    await a.clickOn(`${PANEL} button[aria-label="Start a new conversation"]`);
-    await page.waitFor(`!!document.querySelector('${PANEL} .sessions-list [data-session=${JSON.stringify(longId)}]')`, 10000);
-    await sleep(400);
-    await a.clickOn(`${PANEL} .sessions-list [data-session=${JSON.stringify(longId)}]`);
-    await page.waitFor(`(() => { const l = document.querySelector('${list}'); return !!l && !!l.querySelector('.msg[data-seq]') && l.scrollHeight - l.scrollTop - l.clientHeight < 40; })()`, 10000);
     rec.start();
-    await sleep(500);
-    rec.mark('scroll');
-    await a.clickOn('[data-action=chat-rail-toggle]');
-    await page.waitFor(`!!document.querySelector('.nav-rail-mark')`, 5000);
     await sleep(900);
-    rec.mark('rail');
-    // Press on the rail: every prompt beside it; drag to the one asked about Theorem 2, release.
-    const rr = await page.eval(`(() => { const r = document.querySelector('.nav-rail').getBoundingClientRect(); return { x: r.left + r.width / 2, top: r.top, bottom: r.bottom }; })()`);
-    const y0 = rr.bottom - 40;
-    await a.to(rr.x, y0, 500);
-    await page.eval(`window.__demo.ring(${rr.x}, ${y0})`);
-    await page.mouseDown(rr.x, y0);
-    await page.waitFor(`!!document.querySelector('[data-rail-column]')`, 3000);
-    await sleep(700);
-    const ty = await page.waitFor(`(() => { const l = document.querySelector('[data-rail-line="${TARGET}"]'); if (!l) return null; const r = l.getBoundingClientRect(); return r.top + r.height / 2; })()`, 3000);
-    await a.to(rr.x, ty, 1300, 1);
-    await page.waitFor(`!!document.querySelector('[data-rail-line="${TARGET}"].on')`, 3000).catch(() => {});
-    await sleep(700);
-    await page.mouseUp(rr.x, ty);
-    await page.waitFor(`!document.querySelector('[data-rail-column]')`, 3000);
-    await sleep(1200);
+    rec.mark('chat rail');
+    await alongRail('[data-action=chat-rail-toggle]', '.nav-rail', [{ line: 4, ms: 600, rest: 100 }, { line: 15, ms: 1300, rest: 200 }, { line: TARGET, ms: 1200, rest: 800 }]);
+    await sleep(900);
+    await debugShot(page, 'navigation-chat');
     rec.mark('link');
     // The reply's link into the paper: the PDF moves to Theorem 2.
-    const link = await page.waitFor(`(() => { const l = [...document.querySelectorAll('${list} a.file-ref')].find((x) => x.dataset.fileRef === 'paper/paper.tex:${SEVERAL_LINE}'); if (!l) return null; const r = l.getBoundingClientRect(); const lr = document.querySelector('${list}').getBoundingClientRect(); return r.top > lr.top && r.bottom < lr.bottom ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`, 5000);
-    await a.to(link.x, link.y, 600);
-    await sleep(500);
-    await a.click(link.x, link.y, { ms: 150 });
-    // The cross-reference to equation (1) in its proof: the PDF link whose target is there.
-    const REF = `(() => {
+    const link = await page.waitFor(`(() => { const l = [...document.querySelectorAll('${list} a.file-ref')].find((x) => x.dataset.fileRef === 'paper/paper.tex:${SEVERAL_LINE}'); if (!l) return null; const r = l.getBoundingClientRect(); const lr = document.querySelector('${list}').getBoundingClientRect(); return r.top > lr.top && r.bottom < lr.bottom ? { x: r.left + Math.min(60, r.width / 2), y: r.top + r.height / 2 } : null; })()`, 5000);
+    await a.click(link.x, link.y, { ms: 600 });
+    /** Where the statement of Theorem 2 is on the screen. */
+    const AT2 = `(() => {
       const box = document.querySelector('.pdf-scroll').getBoundingClientRect();
-      const text = (r) => { const c = document.caretRangeFromPoint(r.left + r.width / 2, r.top + r.height / 2); return c ? (c.startContainer.textContent || '').slice(Math.max(0, c.startOffset - 3), c.startOffset + 3) : ''; };
-      const n = [...document.querySelectorAll('.pdf-page .pdf-link.internal')].map((e) => e.getBoundingClientRect())
-        .filter((r) => r.top > box.top + box.height * 0.55 && r.bottom < box.bottom - 40).find((r) => r.width < 20 && /\\(\\s*1\\s*\\)/.test(text(r)));
-      return n ? { x: n.left + n.width / 2, y: n.top + n.height / 2 } : null;
+      const s = [...document.querySelectorAll('.pdf-page .textLayer span')].filter((x) => /^Theorem 2/.test(x.textContent)).map((x) => x.getBoundingClientRect()).find((r) => r.top > box.top && r.bottom < box.bottom);
+      return s ? { x: s.left, y: s.top } : null;
     })()`;
-    const ref = await page.waitFor(REF, 8000).catch(async (e) => { await debugShot(page, 'navigation-fail'); throw e; });
-    await sleep(1200);
-    rec.mark('hover');
-    await a.to(ref.x, ref.y, 900);
-    await page.waitFor(`!!document.querySelector('.link-preview img')`, 8000);
-    await sleep(2300);
-    await debugShot(page, 'navigation-hover');
-    rec.mark('jump');
-    await a.click(ref.x, ref.y, { ms: 150 });
+    await page.waitFor(AT2, 8000).catch(async (e) => { await debugShot(page, 'navigation-fail'); throw e; });
+    const doc = await page.eval(`(() => { const r = document.querySelector('.pdf-scroll').getBoundingClientRect(); return { x: r.left + r.width * 0.6, y: r.top + r.height * 0.6 }; })()`);
+    await a.to(doc.x, doc.y, 700);
+    await sleep(1900); // (the place is remembered)
+    const was = await page.eval(AT2);
+    await debugShot(page, 'navigation-theorem2');
+    rec.mark('document rail');
+    await alongRail('[data-action=doc-rail-toggle]', '[data-doc-rail] .nav-rail', DOC_STOPS);
     await page.waitFor(`!!document.querySelector('.pdf-return')`, 5000);
-    await sleep(1300);
-    const doc = await page.eval(`(() => { const r = document.querySelector('.pdf-scroll').getBoundingClientRect(); return { x: r.left + r.width * 0.6, y: r.top + r.height * 0.55 }; })()`);
-    await a.to(doc.x, doc.y, 500);
-    for (let i = 0; i < 12; i++) { await page.wheel(doc.x, doc.y, 0, -14); await sleep(60); }
+    await sleep(700);
+    rec.mark('read on');
+    await a.to(doc.x, doc.y, 600);
+    for (let i = 0; i < 12; i++) { await page.wheel(doc.x, doc.y, 0, 12); await sleep(60); }
     await sleep(1100);
-    await debugShot(page, 'navigation-equation');
+    await debugShot(page, 'navigation-theorem1');
     rec.mark('return');
     await a.clickOn('.pdf-return');
-    const back = await page.waitFor(REF, 5000);
-    await sleep(400);
-    const end = await page.eval(REF) || back;
-    if (Math.abs(end.y - ref.y) > 3 || Math.abs(end.x - ref.x) > 3) throw new Error(`the return control came back to another position: ${JSON.stringify({ ref, end })}`);
-    await sleep(2300);
+    await page.waitFor(AT2, 5000);
+    await sleep(500);
+    const end = await page.eval(AT2);
+    if (!end || Math.abs(end.y - was.y) > 2 || Math.abs(end.x - was.x) > 2) throw new Error(`the return control came back to another position: ${JSON.stringify({ was, end })}`);
+    await sleep(1400);
     rec.mark('end');
     await debugShot(page, 'navigation-end');
     await srv.api('PUT', '/api/settings', { trimDefault: 'whole' });
+    const frames = await rec.stop();
+    await page.close();
+    return frames;
+  },
+
+  /**
+   * A Mermaid diagram in the chat: how the paper's results depend on each
+   * other. Its source while the reply is written, then the drawing with its
+   * formulas typeset; the source and back; enlarged until it can be read.
+   */
+  async diagram(browser, srv) {
+    fs.writeFileSync(srv.scripts, JSON.stringify([{ pause: 60, blocks: [{ type: 'text', pieces: DIAGRAM_REPLY.match(/[\s\S]{1,22}/g), every: 90 }] }]));
+    await srv.patch({ draftStore: null });
+    const page = await openPaper(browser, srv);
+    await openClaude(page);
+    const a = actor(page);
+    const rec = recorder(page);
+    await a.show();
+    rec.start();
+    await sleep(700);
+    rec.mark('ask');
+    await a.clickOn(`${PANEL} textarea.general-input`);
+    await a.type('Draw how the results of this paper depend on each other.', 5);
+    await sleep(300);
+    await a.clickOn(`${PANEL} [data-action=send]`);
+    const pre = `${PANEL} .msg.assistant pre.diagram`;
+    await page.waitFor(`!!document.querySelector('${PANEL} .msg.assistant pre')`, 15000);
+    rec.mark('source');
+    await page.waitFor(`document.querySelector('${pre}')?.classList.contains('drawn') && !document.querySelector('${PANEL} .running-line')`, 30000);
+    rec.mark('drawn');
+    await page.eval(`document.querySelector('${pre}').scrollIntoView({ block: 'nearest', behavior: 'smooth' })`);
+    await sleep(2300);
+    await debugShot(page, 'diagram-drawn');
+    // The source and back.
+    await a.clickOn(`${pre} [data-diagram-toggle]`, { ms: 700 });
+    await sleep(1700);
+    await debugShot(page, 'diagram-source');
+    await a.clickOn(`${pre} [data-diagram-toggle]`, { ms: 200 });
+    await sleep(900);
+    rec.mark('enlarge');
+    await a.clickOn(`${pre} diagram-view`, { ms: 600 });
+    await page.waitFor(`!!document.querySelector('.lightbox .zoom-stage[data-zoom]')`, 5000);
+    await sleep(900);
+    for (let i = 0; i < 2; i++) await a.clickOn('[data-action=image-zoom-in]', { ms: i ? 80 : 500 });
+    await a.to(1200, 640, 500);
+    await sleep(3200);
+    await debugShot(page, 'diagram-large');
+    rec.mark('close');
+    await a.clickOn('.lightbox [data-action=close-image], .lightbox [aria-label="Close"]', { ms: 500 });
+    await page.waitFor(`!document.querySelector('.lightbox')`, 3000);
+    await sleep(900);
+    rec.mark('end');
     const frames = await rec.stop();
     await page.close();
     return frames;
