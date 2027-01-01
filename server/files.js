@@ -3,6 +3,7 @@
 import { HttpError, LOCAL_DIR } from './basics.js';
 import { ownWrite } from './ownwrites.js';
 import { assertText, assertTextWritable } from './filekind.js';
+import { isPrivatePath } from '../shared/explain.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -36,10 +37,15 @@ export function agentDirectory(dir, directoryOnly) {
   return real;
 }
 
-/** Resolve a repo-relative path without leaving the repository lexically. */
+/**
+ * Resolve a repo-relative path, as a page, a link or an address names it,
+ * without leaving the repository lexically. WebAiTeX's own state is never
+ * named, but for the pages in explain/ (shared/explain.js).
+ */
 export function repoPath(repo, rel) {
   const p = path.resolve(repo, rel || '.');
   if (p !== repo && !p.startsWith(repo + path.sep)) throw new HttpError(400, 'Path escapes the repository');
+  if (isPrivatePath(relPath(repo, p))) throw new HttpError(404, 'File not found');
   return p;
 }
 
@@ -88,7 +94,10 @@ export async function listDirectory(dir) {
     throw new HttpError(e.code === 'ENOENT' ? 404 : 403, `Cannot read ${abs}: ${e.code || e.message}`);
   }
   const out = [];
+  const repo = isGitRepo(abs);
   for (const e of entries) {
+    // A folder without Git has one only for the pages an agent wrote there (explain/): it stays out of the list, as out of a repository's tree.
+    if (e.name === LOCAL_DIR && !repo) continue;
     const p = path.join(abs, e.name);
     let isDir = e.isDirectory();
     let link = false;
@@ -102,7 +111,7 @@ export async function listDirectory(dir) {
     out.push({ name: e.name, path: p, isDir, link, isRepo: isDir && isGitRepo(p), size, mtime });
   }
   out.sort((a, b) => (b.isDir - a.isDir) || a.name.localeCompare(b.name));
-  return { path: abs, parent: path.dirname(abs) !== abs ? path.dirname(abs) : null, isRepo: isGitRepo(abs), entries: out };
+  return { path: abs, parent: path.dirname(abs) !== abs ? path.dirname(abs) : null, isRepo: repo, entries: out };
 }
 
 export function validName(name) {

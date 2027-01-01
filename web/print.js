@@ -10,16 +10,18 @@ import { renderMarkdownDocument, resolveRelative } from './mdrender.js';
 import { drawForPrint } from './diagrams.js';
 import { flushPendingSaves } from './components/TextFilePane.jsx';
 import { loadText } from './doccache.js';
+import { isPage } from './pages.js';
 
 const statusOf = (tab, s = getState()) => (tab && tab.type === 'paper' ? (s.paperStatus || {})[tab.root] || null : null);
 
 /** Whether the tab (default: the one the keys target) can be printed now. */
 export function canPrint(tab = targetTab(), s = getState()) {
-  return !!(s.repo && printability(tab, statusOf(tab, s)).ok);
+  return !!(s.repo && !isPage(tab, s) && printability(tab, statusOf(tab, s)).ok);
 }
 
 /** The tooltip of a disabled Print…, or undefined. */
 export function printTip(tab, s = getState()) {
+  if (isPage(tab, s)) return t('A page that runs its scripts can be printed after Open in browser');
   const p = printability(tab, statusOf(tab, s));
   if (p.ok) return undefined;
   if (p.reason === 'djvu') return t('Download the file to print it');
@@ -32,7 +34,7 @@ export async function printTab(tab = targetTab()) {
   const s = getState();
   const status = statusOf(tab, s);
   const p = printability(tab, status);
-  if (!p.ok || !s.repo) return false;
+  if (!p.ok || !s.repo || isPage(tab, s)) return false;
   try {
     if (p.kind === 'pdf') await printPdf(tab, status, s.repo.path);
     else if (p.kind === 'markdown') await printMarkdown(tab, s.repo.path);

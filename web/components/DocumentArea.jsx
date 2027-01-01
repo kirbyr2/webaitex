@@ -50,6 +50,7 @@ export { viewerApis, editorApis };
 export { syncMarkdown } from './MarkdownTab.jsx';
 export { syncHtml } from './HtmlTab.jsx';
 import { HtmlTab } from './HtmlTab.jsx';
+import { isExplainPage } from '../../shared/explain.js';
 import { DjvuTab } from '../djvu/DjvuTab.jsx';
 import { hint } from '../hint.js';
 import { sourceNotesOf } from './NoteMarks.jsx';
@@ -78,7 +79,7 @@ function tabMenu(e, tab) {
   const others = (s.tabs || []).filter((x) => !keep.has(x.id));
   openContextMenu(e, [
     { label: t('Move to other pane'), disabled: (s.tabs || []).length < 2, onClick: () => splitTab(tab.id, target) },
-    { label: t('Reveal in file tree'), onClick: () => revealInTree(rel) },
+    !isExplainPage(rel) && { label: t('Reveal in file tree'), onClick: () => revealInTree(rel) }, // (.webaitex-local/ is not in the tree)
     { label: t('Copy relative path'), onClick: () => copyText(rel) },
     { sep: true },
     { label: t('Close other tabs'), disabled: !others.length, onClick: async () => { await flushPendingSaves(); for (const x of others) closeTab(x.id); activateTab(tab.id); } },
@@ -126,8 +127,8 @@ export function TabBar() {
           const side = split && (split.left === tab.id ? 'left' : split.right === tab.id ? 'right' : null);
           return (
             <div key={tab.id} {...a} role="tab" aria-selected={tab.id === activeId} data-tab-id={tab.id} class={`${a.class} ${side ? `in-pane pane-${side}` : ''}`} draggable
-              onDragStart={(e) => { draggingTab = tab.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(TAB_MIME, tab.id); e.dataTransfer.setData('text/plain', tab.title); }}
-              onDragEnd={() => { draggingTab = null; window.dispatchEvent(new CustomEvent('webaitex:tabdragend')); }}
+              onDragStart={(e) => { draggingTab = tab.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData(TAB_MIME, tab.id); e.dataTransfer.setData('text/plain', tab.title); document.body.classList.add('tab-dragging'); }}
+              onDragEnd={() => { draggingTab = null; document.body.classList.remove('tab-dragging'); window.dispatchEvent(new CustomEvent('webaitex:tabdragend')); }}
               onDragOver={(e) => { if (draggingTab) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
               onDrop={(e) => { e.preventDefault(); if (draggingTab && draggingTab !== tab.id) moveTab(draggingTab, tab.id); draggingTab = null; }}
               onClick={() => activateTab(tab.id)} onAuxClick={(e) => { if (e.button === 1) closeTab(tab.id); }} onContextMenu={(e) => tabMenu(e, tab)}

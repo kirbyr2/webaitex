@@ -9,6 +9,7 @@ import { DocModes } from './docmodes.js';
 import { UndoHistory } from './undo.js';
 import { BuildReports } from './buildreport.js';
 import { LOCAL_DIR, ensureLocalDir, relPath, writeText, walkFiles } from './files.js';
+import { watchPages } from './folderwatch.js';
 import { loadConfig, writeJsonAtomic } from './config.js';
 import { indexChanged } from './fileindex.js';
 import { TexIndex } from './texindex.js';
@@ -124,6 +125,8 @@ export class RepoContext extends EventEmitter {
     this.watchTree('');
     // Git: only the files that signal commits, staging and branch changes.
     for (const d of ['.git', path.join('.git', 'refs', 'heads')]) this.watchDir(d);
+    // WebAiTeX's own folder: only the interactive pages in explain/, whose open tabs follow them.
+    this.pages = watchPages(this.repo, (paths) => this.emit('broadcast', { type: 'fs', paths }));
   }
 
   watchDir(rel) {
@@ -275,6 +278,7 @@ export class RepoContext extends EventEmitter {
   dispose() {
     for (const w of (this.dirWatchers || new Map()).values()) { try { w.close(); } catch { /* closed */ } }
     this.dirWatchers = new Map();
+    this.pages.close();
     for (const t of this.agentBuilds.values()) clearTimeout(t);
     this.agentBuilds.clear();
     this.modes.dispose();

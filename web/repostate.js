@@ -14,6 +14,7 @@ export function resetStateText(repoPath, summary = {}) {
     `• ${t('the repository’s settings (they return to the defaults)')}`,
     `• ${t('review snapshots and build caches')}`,
   ];
+  if (summary.pages > 0) lines.push(`• ${t('the interactive pages agents wrote ({n})', { n: summary.pages })}`);
   const warn = [];
   if (summary.unreviewed > 0) warn.push(t('{n} changes from agents have not been reviewed: their comparison will be lost.', { n: summary.unreviewed }));
   if (summary.drafts > 0) warn.push(t('{n} unsent drafts will be deleted.', { n: summary.drafts }));

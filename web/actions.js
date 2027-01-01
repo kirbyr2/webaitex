@@ -21,6 +21,8 @@ import { newConversationId, isNewConversation, startedId } from '../shared/convi
 import { replyLabel } from './replylabel.js';
 import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { readerDefaults, newViewPrefs, newTabView, KEY_SET } from './prefs.js';
+import { isExplainPage } from '../shared/explain.js';
+import { goToAnchor, htmlView, isPage } from './pages.js';
 import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
@@ -1026,6 +1028,10 @@ export function switchView(tabId, which) {
   const map = tab.type === 'paper' ? { source: 'tex', preview: 'pdf', split: 'split' }
     : tab.type === 'markdown' || tab.type === 'html' ? { source: 'source', preview: 'preview', split: 'split' } : null;
   if (!map) return false;
+  if (isPage(tab)) { // (an interactive page has no Split: update46)
+    if (which !== 'split' && htmlView(tab) !== which) updateTab(tabId, { view: which });
+    return true;
+  }
   if ((tab.view || (tab.type === 'paper' ? 'pdf' : 'split')) !== map[which]) updateTab(tabId, { view: map[which] });
   return true;
 }
@@ -1142,7 +1148,7 @@ async function runDeletedCheck() {
   deletedCheck.paths.clear();
   if (!repo || !paths.length) return;
   let r;
-  try { r = await api.post('/api/repo/exists', { repo: repo.path, paths }); } catch { return; }
+  try { r = await api.post('/api/repo/exists', { repo: repo.path, directoryOnly: repo.directoryOnly, paths }); } catch { return; }
   if (!isOpen(repo)) return;
   setDeleted(Object.fromEntries(paths.filter((p) => p in r.exists).map((p) => [p, !r.exists[p]])));
 }
@@ -1300,6 +1306,7 @@ export async function openPath(rel, { line, endLine = null, column = null, view,
   const s = getState();
   const revealAt = () => ({ file: rel, line, ...(endLine ? { endLine } : {}), ...(column ? { column: column - 1 } : {}), at: Date.now() });
   if (s.mobile) background = false; // (a phone shows one document)
+  if (s.repo && s.repo.directoryOnly && !isExplainPage(rel)) return null; // (all that a folder without Git opens in a tab: update46)
   const lower = rel.toLowerCase();
   // DjVu: a desktop reader like the standalone PDF one.
   if (/\.djvu?$/.test(lower)) {
@@ -1316,12 +1323,14 @@ export async function openPath(rel, { line, endLine = null, column = null, view,
     if (found) {
       const patch = {};
       if (line) patch.reveal = revealAt();
-      if (anchor) patch.previewReveal = { anchor, at: Date.now() };
+      if (anchor && isPage(found)) goToAnchor(found.id, anchor); else if (anchor) patch.previewReveal = { anchor, at: Date.now() };
       if (Object.keys(patch).length) updateTab(found.id, patch);
       if (!background) activateTab(found.id);
       return found;
     }
-    const tab = { id: newId('tab'), type: 'html', path: rel, title: basename(rel), view: newTabView('markdown', { view, line }), tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', openAnchor: anchor || null, reveal: line ? revealAt() : null, ...newViewPrefs('markdown'), ...savedPosition('html', rel, !anchor && !line) };
+    // An interactive page opens running (update46); a link to one of its lines shows that line.
+    const first = isExplainPage(rel) ? (line && !link ? 'source' : 'preview') : newTabView('markdown', { view, line });
+    const tab = { id: newId('tab'), type: 'html', path: rel, title: basename(rel), view: first, tool: 'normal', pinnedTool: 'normal', sourceTool: 'edit', openAnchor: anchor || null, reveal: line ? revealAt() : null, ...newViewPrefs('markdown'), ...savedPosition('html', rel, !anchor && !line) };
     setState({ tabs: [...getState().tabs, tab] });
     if (!background) activateTab(tab.id);
     return tab;

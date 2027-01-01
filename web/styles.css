@@ -511,6 +511,27 @@ html, body, #app { height: 100%; margin: 0; }
 html, body { overscroll-behavior-x: none; }
 body { font-family: var(--font); font-size: 14px; color: var(--text); background: var(--bg); overflow: hidden; }
 body.dragging { user-select: none; cursor: col-resize; }
+/* Interactive pages (update46, PageFrames.jsx): over the layout, below its menus and bars. What is dragged passes over them. */
+.page-frames { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 1; }
+.page-frame { position: absolute; display: flex; flex-direction: column; background: var(--c-html-frame-bg); }
+.page-frame.away { visibility: hidden; }
+.page-frame > iframe { flex: 1; min-height: 0; width: 100%; border: 0; display: block; }
+.page-frame > .page-stuck { flex: none; }
+:is(body.dragging, body.tab-dragging) .page-frame { pointer-events: none; }
+/* (The handle beside it is as wide as ever, on this side only: on the other is the chat's scroll bar.) */
+.workbench:has(.page-frame:not(.away)) .main-split.h::after { left: 0; z-index: 3; }
+.workbench.swapped:has(.page-frame:not(.away)) .main-split.h::after { left: -3px; right: 0; }
+/* (Full screen: the pointer at the upper edge brings the bars; inside the frame the workbench doesn't see it.) */
+.page-edge { display: none; position: absolute; left: 0; right: 0; top: 0; height: 6px; z-index: 1; }
+.workbench:has(> .main > .doc-area.fullscreen:not(.revealed)) .page-edge.top { display: block; }
+.page-edge.side { top: 0; bottom: 0; right: auto; width: 6px; height: auto; }
+.workbench.swapped .page-edge.side { left: auto; right: 0; }
+.workbench.sidebar-auto:not(.sidebar-peek) .page-edge.side { display: block; }
+.page-slot { flex: 1; min-width: 0; min-height: 0; background: var(--c-html-frame-bg); }
+.page-ask { flex: 1; display: grid; place-items: center; align-content: center; gap: 12px; padding: 24px; text-align: center; color: var(--muted); }
+.page-ask p { margin: 0; max-width: 46ch; }
+.run-page { flex: none; white-space: nowrap; }
+.frp-page { font-weight: 600; overflow-wrap: anywhere; }
 button { font: inherit; color: inherit; }
 input, textarea, select { font: inherit; color: inherit; }
 code, pre { font-family: var(--mono); }
@@ -2334,6 +2355,8 @@ html.phone :is(.md-doc, .md) pre.diagram .code-corner .code-copy { width: 36px; 
 .m-dir-head code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-doc { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .m-doc > * { flex: 1; min-height: 0; }
+.m-doc.page-over-chat > .agent-panel { visibility: hidden; }
+.m-doc > .m-folder-page { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
 .m-doc .paper-tab, .m-doc .md-tab, .m-doc .html-tab { display: flex; flex-direction: column; min-height: 0; }
 .m-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; }
 /* One header row: the title gives way first, the tools and buttons keep their size. */

@@ -36,6 +36,7 @@ import { agentName } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
 import { openSettingsAt } from '../opensettings.js';
+import { PageFrames } from './PageFrames.jsx';
 
 const ACTIVITY_MIME = 'application/x-webaitex-activity';
 
@@ -323,6 +324,7 @@ export function Workbench() {
     return () => { clearTimeout(showT); clearTimeout(hideT); window.removeEventListener('pointermove', onMove, true); document.removeEventListener('mouseout', onOut); setState({ sidebarPeek: false }); };
   }, [autoHide]);
   const docHidden = useStore((s) => !!s.docHidden) && !!repo && !repo.directoryOnly;
+  const folderTab = useStore((s) => !!(s.repo && s.repo.directoryOnly && s.activeTabId)); // an interactive page in a folder without Git (update46)
   // Undo histories follow the open document tabs (released with their tabs or the repository).
   const tabs = useStore((s) => s.tabs || []);
   useEffect(() => { syncOpenTabs(repo && repo.path, repo ? tabs : []); }, [repo && repo.path, tabs]);
@@ -443,6 +445,7 @@ export function Workbench() {
 
   return (
     <div class={`workbench ${swapped ? 'swapped' : ''} ${moving ? 'moving-sidebar' : ''} ${autoHide ? 'sidebar-auto' : ''} ${autoHide && peek ? 'sidebar-peek' : ''} ${docHidden ? 'doc-hidden' : ''}`} ref={rootRef}>
+      <PageFrames />
       <aside class="sidebar" ref={asideRef} style={{ width: `${size}px` }} aria-hidden={autoHide && !peek ? 'true' : undefined}>
         <SidebarEdgeStrip onMoveStart={startMove} />
         <ActivityBar onMoveStart={startMove} />
@@ -450,7 +453,7 @@ export function Workbench() {
       </aside>
       {!autoHide && !docHidden && <div class="splitter h main-split" aria-orientation="vertical" {...dividerProps(startDrag)} />}
       {(!docHidden || autoHide) && (
-        <main class="main">{repo?.directoryOnly ? <HomeBrowser key={repo.path} workspace={repo} /> : repo ? (docHidden ? <RepoOverview /> : <DocumentArea key={repo.path} />) : nativeProjects ? <DesktopHome /> : <HomeBrowser key="home" />}</main>
+        <main class="main">{repo?.directoryOnly && !folderTab ? <HomeBrowser key={repo.path} workspace={repo} /> : repo ? (docHidden ? <RepoOverview /> : <DocumentArea key={repo.path} />) : nativeProjects ? <DesktopHome /> : <HomeBrowser key="home" />}</main>
       )}
       {docHidden && (
         <ExpandButton />

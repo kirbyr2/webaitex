@@ -2261,4 +2261,13 @@ export default {
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "桌面應用程式（在終端機中，Ctrl+L 仍歸 shell）",
   ", sends when done": "，傳完自動發送",
   "Processing images": "正在處理圖片",
+  "Run": "執行",
+  "Something from the internet was blocked: this page runs without network access.": "已攔截來自網際網路的內容：此頁面在沒有網路存取的環境中執行。",
+  "This link leads to another site:": "此連結指向另一個網站：",
+  "This page may have stopped responding, so it does not start by itself.": "此頁面可能曾失去回應，因此不會自動啟動。",
+  "This page does not respond.": "此頁面沒有回應。",
+  "Stop the page’s scripts and go back to the static preview": "停止頁面指令碼，返回靜態預覽",
+  "Run the page’s scripts, shut in and without network access": "執行頁面指令碼（隔離執行，無法存取網路）",
+  "A page that runs its scripts can be printed after Open in browser": "正在執行指令碼的頁面可以先「在瀏覽器中開啟」再列印",
+  "the interactive pages agents wrote ({n})": "代理程式編寫的互動頁面（{n}）",
 };

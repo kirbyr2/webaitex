@@ -82,6 +82,8 @@ function overlays(s = getState()) {
     // (With no document the chat or the files are what is shown: Back leaves them.)
     repo && !repo.directoryOnly && s.activeTabId && s.mobileDrawer && (() => setState({ mobileDrawer: false })),
     ...Array(chat ? (s.chatTrail || []).length : 0).fill(backInChat),
+    // (A folder without Git shows its chat; an interactive page lies over it: update46.)
+    repo && repo.directoryOnly && s.activeTabId && (() => setState({ activeTabId: null })),
     s.mobileSheet && (() => setState({ mobileSheet: null })),
   ].filter(Boolean);
 }

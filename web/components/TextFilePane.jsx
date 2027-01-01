@@ -8,6 +8,7 @@ import { NoTextNotice } from './FileViews.jsx';
 import { editorDefaults, viewPref } from '../prefs.js';
 import { CodeEditor } from './CodeEditor.jsx';
 import { settled, saveEditor, refreshFile, resolveConflict, lf } from '../edithistory.js';
+import { fileParams } from '../doccache.js';
 import { IconLock } from './icons.jsx';
 
 const AUTOSAVE_MS = 900;
@@ -32,7 +33,7 @@ async function readFile(repo, path) {
   const k = `${repo}\n${path}`;
   const pre = prefetched.get(k);
   prefetched.delete(k);
-  return (pre && await pre) || api.get('/api/repo/file', { repo, path });
+  return (pre && await pre) || api.get('/api/repo/file', fileParams(repo, path));
 }
 
 // Panes with unsaved edits, so downloads and "Close other tabs" can save first.

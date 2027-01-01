@@ -23,6 +23,7 @@ import { Annotation, ChangeSet, EditorSelection, Text, Transaction } from '@code
 import { EditorView } from '@codemirror/view';
 import { useEffect, useState } from 'preact/hooks';
 import { api } from './api.js';
+import { fileParams } from './doccache.js';
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
 import { nameKind } from '../shared/filekind.js';
@@ -193,7 +194,7 @@ function load(e) {
   if (!e.doc && !e.editors.size && !e.ready) {
     e.ready = (async () => {
       try {
-        const r = await api.get('/api/repo/file', { repo: e.repo, path: e.path });
+        const r = await api.get('/api/repo/file', fileParams(e.repo, e.path));
         if (entries.get(e.key) !== e) return;
         if (!e.doc && !e.editors.size) { e.doc = textOf(r.text); e.unsaved = new Unsaved(e.doc, r.rev); }
         learn(e, r);
@@ -380,7 +381,7 @@ function saveStored(e) {
   return save(e, unsaved, () => { if (e.unsaved === unsaved) doc = e.doc; return doc; }).catch(async (err) => {
     // Both changed the same place, and no pane is there to ask: the disk version stays, the edit is reported.
     if (err.status === 409 && e.unsaved === unsaved && !e.editors.size) {
-      const r = await api.get('/api/repo/file', { repo: e.repo, path: e.path }).catch(() => null);
+      const r = await api.get('/api/repo/file', fileParams(e.repo, e.path)).catch(() => null);
       if (r) { const next = textOf(r.text); const ch = minimalChange(e.doc.toString(), next.toString()); unsaved.reset(next, r.rev); if (ch) { const set = ChangeSet.of({ ...ch, insert: textOf(ch.insert) }, e.doc.length); const before = e.doc; e.doc = next; fileEdited(e.repo, e.path, set, before, next); } learn(e, r); }
     }
     throw err;
@@ -456,7 +457,7 @@ function put(e, unsaved, r, { show = false } = {}) {
 async function refresh(e) {
   await e.chain;
   let r;
-  try { r = await api.get('/api/repo/file', { repo: e.repo, path: e.path }); } catch { return null; } // deleted
+  try { r = await api.get('/api/repo/file', fileParams(e.repo, e.path)); } catch { return null; } // deleted
   if (entries.get(e.key) !== e || r.mtimeMs < e.mtimeMs) return null;
   learn(e, r);
   for (const u of unsavedOf(e)) if (!u.dirty) put(e, u, r);
@@ -479,7 +480,7 @@ export async function refreshFile(repo, path) {
 /** The pane's answer to a conflict: 'mine' keeps the document (saved over the disk's version next), 'disk' takes the disk's. */
 export async function resolveConflict(repo, path, ed, which) {
   const e = entry(repo, path);
-  const r = await api.get('/api/repo/file', { repo, path });
+  const r = await api.get('/api/repo/file', fileParams(repo, path));
   learn(e, r);
   if (which === 'mine') { ed.unsaved.onto(textOf(r.text), ed.view.state.doc, r.rev); return r; }
   const doc = ed.view.state.doc;
@@ -580,7 +581,7 @@ async function run(e, dir) {
     for (const u of unsavedOf(e)) {
       const show = !!front && front.unsaved === u;
       if (r.changes && r.from === u.rev) { put(e, u, r, { show }); continue; }
-      full = full || await api.get('/api/repo/file', { repo: e.repo, path: e.path }).catch(() => null);
+      full = full || await api.get('/api/repo/file', fileParams(e.repo, e.path)).catch(() => null);
       if (full) put(e, u, full, { show });
     }
   }

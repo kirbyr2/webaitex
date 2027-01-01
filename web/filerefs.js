@@ -23,6 +23,7 @@ import { selectFromLink } from './gestures.js';
 import { followOnPhone } from './mobile/linktrip.js';
 import { askPeek, closePeek, openPeek } from './peek.js';
 import { passageReading, wholeReading } from './peekread.js';
+import { isExplainPage, titleOf } from '../shared/explain.js';
 import { fileText, htmlTextPart, linesPart, markdownPart, pagePart, regionPart, sourcePart } from './peekpaper.js';
 
 export { parseFileRef, repoRelative };
@@ -103,6 +104,15 @@ async function goToFile(anchorEl, background, wanted) {
   const chatCwd = anchorEl.closest('[data-chat-cwd]')?.dataset.chatCwd || s.repo.path;
   const rel = repoRelative(ref.path, s.repo.path, chatCwd);
   if (!rel || rel === '.') { toast(t('{p} is not a file of this repository', { p: ref.path }), 'error'); return null; }
+  const r = await goToPlace(ref, rel, background, wanted);
+  if (r && !background) arrived(spot, r.tab.id, fromTabId);
+  return r;
+}
+/** Show a file of the repository at a link's place (shared/fileref.js). */
+async function goToPlace(ref, rel, background, wanted) {
+  const s = getState();
+  // A folder without Git has the interactive pages only (update46); its other files are not opened in WebAiTeX.
+  if (s.repo.directoryOnly && !isExplainPage(rel)) { toast(t('This link can’t be opened here: {p}', { p: ref.path }), 'error'); return null; }
   // A folder ([figures/](figures/)): shown in the Files tree.
   if (/\/$/.test(ref.path)) {
     const parts = rel.split('/');
@@ -115,7 +125,7 @@ async function goToFile(anchorEl, background, wanted) {
   const open = existingTab(rel);
   // A file that isn't there says so instead of opening an empty tab.
   if (!open) {
-    const there = await api.post('/api/repo/exists', { repo: s.repo.path, paths: [rel] }).catch(() => null);
+    const there = await api.post('/api/repo/exists', { repo: s.repo.path, directoryOnly: s.repo.directoryOnly, paths: [rel] }).catch(() => null);
     if (!isOpen(s.repo) || !wanted()) return null;
     if (there && there.exists && there.exists[rel] === false) { toast(t('{p} does not exist', { p: rel }), 'error'); return null; }
   }
@@ -135,8 +145,20 @@ async function goToFile(anchorEl, background, wanted) {
     // (A compiled PDF opens as its paper: openPath.)
     tab = await openPath(rel, { line: ref.line || undefined, page: ref.page || undefined, background });
   }
-  if (tab && !background) arrived(spot, tab.id, fromTabId);
   return tab && { tab, went: await went };
+}
+/**
+ * A link the user clicked in an interactive page (update46): as in a reply the
+ * path starts at the project's root; a file that isn't there, beside the page.
+ */
+export async function openPageLink(page, href, background = false) {
+  const { repo } = getState();
+  const ref = parseFileRef(href);
+  const rels = !repo || !ref ? [] : [...new Set([repo.path, `${repo.path}/${page.slice(0, page.lastIndexOf('/') + 1)}`].map((cwd) => repoRelative(ref.path, repo.path, cwd)))].filter((p) => p && p !== '.');
+  if (!rels.length) { toast(t('This link can’t be opened here: {p}', { p: href }), 'error'); return; }
+  const r = rels.length > 1 && await api.post('/api/repo/exists', { repo: repo.path, directoryOnly: repo.directoryOnly, paths: rels }).catch(() => null);
+  if (!isOpen(repo)) return;
+  await goToPlace(ref, (r && r.exists && rels.find((p) => r.exists[p])) || rels[0], background, () => true);
 }
 /** The way back to the message, and the focus at the destination (keys go to the reader, not the composer). */
 function arrived(spot, tabId, fromTabId) {
@@ -256,6 +278,8 @@ async function excerptOf(rel, ref) {
     }
   }
   const text = await fileText(repo, rel);
+  // An interactive page: what it is called; its content would be a page without life (update46).
+  if (isExplainPage(rel)) return { html: `<div class="frp-page">${escHtml(titleOf(text) || rel.split('/').pop())}</div>` };
   if (kind === 'md') return markdownPart(repo, rel, text, ref);
   let line = ref.line || 1;
   if (!ref.line && ref.anchor && kind === 'html') line = Math.max(0, text.split('\n').findIndex((l) => l.includes(`id="${ref.anchor}"`) || l.includes(`name="${ref.anchor}"`))) + 1;
@@ -321,6 +345,7 @@ function showExcerpt(ask, a) {
   if (!ref || !s.repo) return;
   const rel = repoRelative(ref.path, s.repo.path, roots[1] || s.repo.path);
   if (!rel || rel === '.') return;
+  if (isExplainPage(rel)) { showCard(ask, a, rel.split('/').pop(), () => excerptOf(rel, ref)); return; }
   showCard(ask, a, `${rel}${ref.line ? `:${ref.line}${ref.endLine ? `-${ref.endLine}` : ''}` : ref.page ? `#page=${ref.page}` : ref.anchor ? `#${ref.anchor}` : ''}`, () => excerptOf(rel, ref));
 }
 

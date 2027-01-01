@@ -56,6 +56,23 @@ for (const f of ['djvu_rs.js', 'LICENSE', 'THIRD_PARTY_NOTICES', 'scalar/djvu_rs
   fs.copyFileSync(path.join(djvu, f), path.join(djvuOut, f));
 }
 
+// KaTeX for the interactive pages (server/pages.js): its script, and its styles with the fonts in them, since a page's
+// sandbox loads none by address. Their names change with their content; page.json says what they are.
+const katexDist = path.join(root, 'node_modules/katex/dist');
+const katexCss = fs.readFileSync(path.join(katexDist, 'katex.min.css'), 'utf8').replace(/src:url\(fonts\/([\w-]+\.woff2)\) format\("woff2"\)(?:,url\([^)]*\) format\("[^"]*"\))*/g,
+  (_m, f) => `src:url(data:font/woff2;base64,${fs.readFileSync(path.join(katexDist, 'fonts', f)).toString('base64')}) format("woff2")`);
+if (/url\((?!data:)/.test(katexCss)) throw new Error('KaTeX has a font this build does not put into its styles');
+const pageOut = path.join(assets, 'page');
+fs.mkdirSync(pageOut);
+const pageFiles = {};
+for (const [kind, text] of [['js', fs.readFileSync(path.join(katexDist, 'katex.min.js'), 'utf8')], ['css', katexCss]]) {
+  const name = `katex-${crypto.createHash('sha256').update(text).digest('hex').slice(0, 12)}.${kind}`;
+  fs.writeFileSync(path.join(pageOut, name), text);
+  pageFiles[kind] = `/assets/page/${name}`;
+}
+fs.copyFileSync(path.join(root, 'node_modules/katex/LICENSE'), path.join(pageOut, 'LICENSE'));
+fs.writeFileSync(path.join(dist, 'page.json'), JSON.stringify(pageFiles));
+
 const html = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8').replaceAll('%BUILD%', String(Date.now()));
 fs.writeFileSync(path.join(dist, 'index.html'), html);
 // The logo (branding/): the small mark is the favicon, the medium one the sign-in page logo.

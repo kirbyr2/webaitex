@@ -72,8 +72,30 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
    * device's ('Asia/Tokyo'; else this computer's).
    */
   let current = null; // the session of the page in front
-  async function newPage(url, { platform = null, phone = false, touch = phone, init = null, intercept = null, context = null, languages = null, height = 900, width = 1400, timezone = null } = {}) {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank', ...(context ? { browserContextId: context } : {}) });
+  // The documents of a frame's process, each with its own context for scripts.
+  const attached = new Map();
+  const contextsOf = (targetId) => {
+    if (!attached.has(targetId)) attached.set(targetId, (async () => {
+      const { sessionId: session } = await send('Target.attachToTarget', { targetId, flatten: true });
+      const all = new Map(); // frame id -> context id
+      listeners.add((m) => {
+        if (m.sessionId !== session) return;
+        if (m.method === 'Runtime.executionContextCreated' && m.params.context.auxData?.isDefault) all.set(m.params.context.auxData.frameId, m.params.context.id);
+        if (m.method === 'Runtime.executionContextDestroyed') for (const [k, v] of all) if (v === m.params.executionContextId) all.delete(k);
+      });
+      await send('Runtime.enable', {}, session);
+      const me = { session, async find(part, not) {
+        const { frameTree } = await send('Page.getFrameTree', {}, session);
+        const list = (n) => [n.frame, ...(n.childFrames || []).flatMap(list)];
+        const f = list(frameTree).find((x) => x.url.includes(part) && !(not && x.url.includes(not)) && all.has(x.id));
+        return f ? { url: f.url, id: all.get(f.id), contexts: me } : null;
+      } };
+      return me;
+    })());
+    return attached.get(targetId);
+  };
+  async function newPage(url, { tab = null, platform = null, phone = false, touch = phone, init = null, intercept = null, context = null, languages = null, height = 900, width = 1400, timezone = null } = {}) {
+    const { targetId } = tab ? { targetId: tab } : await send('Target.createTarget', { url: 'about:blank', ...(context ? { browserContextId: context } : {}) });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     current = null; // (the new one is in front)
     const call = (method, params) => send(method, params, sessionId);
@@ -138,6 +160,40 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
           if (Date.now() > end) throw new Error(`timed out waiting for ${expression}`);
           await new Promise((r) => setTimeout(r, 80));
         }
+      },
+      /** A frame in a process of its own (a sandboxed one), or one within it, also in a tab the page opened, by a part of its address (not: one it doesn't have): { eval, waitFor, url }. */
+      async frame(part, { ms = 15000, not = null } = {}) {
+        const locate = async () => {
+          for (const target of (await send('Target.getTargets')).targetInfos.filter((x) => x.type === 'iframe' || (x.type === 'page' && x.url.includes('/x/')))) {
+            const it = await contextsOf(target.targetId).then((c) => c.find(part, not), () => null);
+            if (it) return it;
+          }
+          return null;
+        };
+        const end = Date.now() + ms;
+        let first = await locate();
+        while (!first) {
+          if (Date.now() > end) throw new Error(`no frame at ${part}`);
+          await new Promise((r) => setTimeout(r, 80));
+          first = await locate();
+        }
+        const run = async (expression) => {
+          const now = await locate(); // (it may have moved to another process, or loaded again)
+          if (!now) throw new Error(`the frame at ${part} is gone`);
+          const r = await send('Runtime.evaluate', { expression, contextId: now.id, awaitPromise: true, returnByValue: true }, now.contexts.session);
+          if (r.exceptionDetails) throw new Error(`${expression}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+          return r.result.value;
+        };
+        return { url: first.url, eval: run, waitFor: async (expression, wait = 15000) => {
+          const until = Date.now() + wait;
+          for (;;) {
+            let v;
+            try { v = await run(expression); } catch { v = null; }
+            if (v) return v;
+            if (Date.now() > until) throw new Error(`timed out waiting for ${expression} in ${first.url}`);
+            await new Promise((r) => setTimeout(r, 80));
+          }
+        } };
       },
       /** The center of the first element matching the selector (scrolled into view), or null. */
       async center(selector) {
@@ -325,7 +381,7 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
         await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers });
       },
     };
-    await page.goto(url);
+    if (!tab) await page.goto(url);
     return page;
   }
 
@@ -344,5 +400,16 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
     return browserContextId;
   }
 
-  return { newPage, newContext, close };
+  /** A tab that a page opened, by a part of its address: as a page of its own. */
+  async function tabAt(part, ms = 15000) {
+    for (const end = Date.now() + ms; ;) {
+      const list = (await send('Target.getTargets')).targetInfos.filter((x) => x.type === 'page');
+      const it = list.find((x) => x.url.includes(part));
+      if (it) return newPage(null, { tab: it.targetId });
+      if (Date.now() > end) throw new Error(`no tab at ${part}, only ${list.map((x) => x.url).join(', ')}`);
+      await new Promise((r) => setTimeout(r, 80));
+    }
+  }
+
+  return { newPage, newContext, tabAt, close };
 }

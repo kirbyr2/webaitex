@@ -2261,4 +2261,13 @@ export default {
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "Die Desktop-App (im Terminal bleibt Ctrl+L bei der Shell)",
   ", sends when done": ", danach wird gesendet",
   "Processing images": "Bilder werden verarbeitet",
+  "Run": "Ausführen",
+  "Something from the internet was blocked: this page runs without network access.": "Inhalte aus dem Internet wurden blockiert: Diese Seite läuft ohne Netzwerkzugriff.",
+  "This link leads to another site:": "Dieser Link führt zu einer anderen Website:",
+  "This page may have stopped responding, so it does not start by itself.": "Diese Seite hat möglicherweise nicht mehr reagiert und startet deshalb nicht von selbst.",
+  "This page does not respond.": "Diese Seite reagiert nicht.",
+  "Stop the page’s scripts and go back to the static preview": "Skripte der Seite anhalten und zur statischen Vorschau zurückkehren",
+  "Run the page’s scripts, shut in and without network access": "Skripte der Seite ausführen, abgeschottet und ohne Netzwerkzugriff",
+  "A page that runs its scripts can be printed after Open in browser": "Eine Seite mit laufenden Skripten lässt sich nach „Im Browser öffnen“ drucken",
+  "the interactive pages agents wrote ({n})": "die interaktiven Seiten der Agenten ({n})",
 };

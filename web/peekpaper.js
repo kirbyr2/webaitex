@@ -2,6 +2,7 @@
 // them shows (update42): a region of a paper's PDF with the PDF around it,
 // lines of a file with the whole file, a Markdown file.
 import { api } from './api.js';
+import { fileParams } from './doccache.js';
 import { preWidth, textReading } from './peekread.js';
 import { renderMarkdownDocument, resolveRelative } from './mdrender.js';
 
@@ -36,7 +37,7 @@ export async function pagePart(doc, page, width) {
   return { node, reading: (peek) => pdfReading(doc, { page: n, scale: w / vp.width, label: numberWhenRead(peek, pageCorner) }) };
 }
 
-export const fileText = async (repo, file) => String((await api.get('/api/repo/file', { repo, path: file })).text || '');
+export const fileText = async (repo, file) => String((await api.get('/api/repo/file', fileParams(repo, file))).text || '');
 
 /** Lines of a text: { node: a <pre> of `count` lines from `line`, reading }. mark: [first, last]. */
 export function linesPart(text, line, count, { mark = null, className = '' } = {}) {

@@ -25,7 +25,10 @@ import * as idempotency from './idempotency.js';
 import { findSessionFile as claudeSessionFile } from './agents/claude.js';
 import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, recentRepositories, removeRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
 import { compareHost } from '../shared/hostcheck.js';
-import { relativeTo, completeRepo } from '../shared/links.js';
+import { relativeTo, completeRepo, writeAddress } from '../shared/links.js';
+import { isExplainPage } from '../shared/explain.js';
+import { pageFile, servePage } from './pages.js';
+import { holdFolder, releaseFolder } from './folderwatch.js';
 import { parseReplyRef, replyRef } from '../shared/replyref.js';
 import { checkSettings, applySettings } from './settings.js';
 import * as files from './files.js';
@@ -1059,7 +1062,7 @@ route('GET', '/api/fs/resolve', async ({ url }) => {
 /** A document of a repository for a link or entry: { repo, file, fileStatus (ok, missing or outside), paperRoot }. */
 async function resolveRepoFile(p, file) {
   let rel;
-  try { rel = path.relative(p, repoPath(p, file)).split(path.sep).join('/'); } catch { return { repo: p, file, fileStatus: 'outside' }; }
+  try { rel = path.relative(p, repoPath(p, file)).split(path.sep).join('/'); } catch (e) { return { repo: p, file, fileStatus: e.status === 404 ? 'missing' : 'outside' }; }
   let fst = null;
   try { fst = fs.statSync(path.join(p, rel)); } catch { /* missing */ }
   let paperRoot = null;
@@ -1080,6 +1083,7 @@ route('POST', '/api/shares', async ({ body }) => {
   const abs = repoPath(repo, body.path);
   try { fs.accessSync(abs, fs.constants.R_OK); if (!fs.statSync(abs).isFile()) throw new Error('x'); } catch { throw new HttpError(404, 'File not found or not readable'); }
   const rel = path.relative(repo, abs).split(path.sep).join('/');
+  if (isExplainPage(rel)) throw new HttpError(400, 'Shared pages run no scripts: this page can’t be shared'); // (update46)
   let root = null;
   if (/\.tex$/i.test(rel)) { try { root = await findRoot(repo, rel); } catch { root = rel; } }
   const s = shares.createShare({ repo, rel, lifetime: body.lifetime || '24h', root });
@@ -1093,6 +1097,7 @@ route('POST', '/api/shares/for-path', async ({ body }) => {
   if (!files.isGitRepo(dir)) throw new HttpError(400, 'Only files inside a Git repository can be shared');
   try { fs.accessSync(abs, fs.constants.R_OK); } catch { throw new HttpError(404, 'File not found or not readable'); }
   const rel = path.relative(dir, abs).split(path.sep).join('/');
+  if (isExplainPage(rel) || isPrivatePath(rel)) throw new HttpError(400, 'Files of .webaitex-local can’t be shared');
   let root = null;
   if (/\.tex$/i.test(rel)) { try { root = await findRoot(dir, rel); } catch { root = rel; } }
   const s = shares.createShare({ repo: dir, rel, lifetime: body.lifetime || '24h', root });
@@ -1175,15 +1180,26 @@ route('PUT', '/api/repo/type', async ({ body }) => {
 });
 route('GET', '/api/repo/tree', async ({ url }) => ({ entries: await files.listRepoDir(repoOf(q(url, 'repo')), q(url, 'dir') || '.') }));
 route('GET', '/api/repo/file', async ({ url }) => {
-  const repo = repoOf(q(url, 'repo'));
-  const abs = repoPath(repo, q(url, 'path'));
+  const { repo, abs, folder } = await namedFile({ repo: q(url, 'repo'), path: q(url, 'path'), directoryOnly: q(url, 'directoryOnly') });
   const r = await files.readText(abs, { repo });
+  if (folder) return { ...r, kind: 'source', writable: false, realPath: null }; // (read there; its history is a repository's)
   let real = abs;
   try { real = fs.realpathSync(abs); } catch { /* keep */ }
   const kind = await fileKind(repo, abs);
   const version = kind === 'source' ? { rev: textHash(r.text), history: getRepoContext(repo).undo.state(relPath(repo, abs)) } : {};
   return { ...r, ...version, kind, writable: kind !== 'build' && canWrite(repo, abs), realPath: real !== abs ? real : null };
 });
+/**
+ * The file a page reads: { repo, abs, folder }. In a folder without Git
+ * (directoryOnly) only the interactive pages an agent wrote there.
+ */
+async function namedFile({ repo: dir, path: rel, directoryOnly }) {
+  const folder = directoryOnly === true || directoryOnly === 'true';
+  const repo = files.agentDirectory(dir, folder);
+  const abs = repoPath(repo, rel);
+  if (folder || isExplainPage(relPath(repo, abs))) await pageFile(repo, rel, { folder });
+  return { repo, abs, folder };
+}
 route('PUT', '/api/repo/file', async ({ body }) => {
   const repo = repoOf(body.repo);
   const abs = repoPath(repo, body.path);
@@ -1212,12 +1228,12 @@ route('POST', '/api/repo/undo', async ({ body }) => {
 });
 // Whether files still exist (an open tab whose file was deleted): { exists: { path: bool } }.
 route('POST', '/api/repo/exists', async ({ body }) => {
-  const repo = repoOf(body.repo);
+  const { dir: repo } = workspaceDir(body);
   const paths = Array.isArray(body.paths) ? body.paths.filter((p) => typeof p === 'string').slice(0, 500) : [];
   const exists = {};
   for (const p of paths) {
     let abs;
-    try { abs = repoPath(repo, p); } catch { continue; }
+    try { abs = repoPath(repo, p); } catch (e) { if (e.status === 404) exists[p] = false; continue; }
     exists[p] = fs.existsSync(abs);
   }
   return { exists };
@@ -1427,7 +1443,7 @@ route('POST', '/api/repo/state/reset', async ({ body }) => {
 
 function contextSettings(repo) { return [...sockets].some((s) => s.repo === repo) ? getRepoContext(repo).own : null; }
 
-/** What a reset would delete: { exists, drafts: unsent drafts, unreviewed: changes awaiting review }. */
+/** What a reset would delete: { exists, drafts: unsent drafts, unreviewed: changes awaiting review, pages: interactive pages }. */
 function repoStateSummary(repo) {
   const dir = path.join(repo, LOCAL_DIR);
   const exists = fs.existsSync(dir);
@@ -1446,7 +1462,9 @@ function repoStateSummary(repo) {
     const r = readJson(path.join(dir, 'temfile', d, 'round.json'));
     if (r && Array.isArray(r.items) && r.status !== 'reviewed') unreviewed += r.items.filter((i) => i && i.status === 'pending' && !i.undone).length;
   }
-  return { exists, drafts, unreviewed, queued: queues.queuedCount(repo) };
+  let pages = 0;
+  try { pages = fs.readdirSync(path.join(dir, 'explain'), { recursive: true }).filter((f) => /\.html?$/i.test(f)).length; } catch { /* none */ }
+  return { exists, drafts, unreviewed, pages, queued: queues.queuedCount(repo) };
 }
 route('GET', '/api/repo/search', async ({ url }) => searchRepo(repoOf(q(url, 'repo')), q(url, 'q'), { regex: q(url, 'regex') === '1', caseSensitive: q(url, 'case') === '1', wholeWord: q(url, 'word') === '1' }));
 route('GET', '/api/repo/papers', async ({ url }) => ({ papers: await listPapers(repoOf(q(url, 'repo'))) }));
@@ -1457,6 +1475,8 @@ route('GET', '/api/raw', async ({ url, req, res }) => {
   const repo = q(url, 'repo');
   if (repo && !path.isAbsolute(abs)) abs = repoPath(repoOf(repo), abs);
   if (!abs || !path.isAbsolute(abs)) throw new HttpError(400, 'Path required');
+  // A document that could run scripts never gets WebAiTeX's own origin, also when its address is opened by itself.
+  if (/\.(x?html?|svg|xml|xsl)$/i.test(abs)) res.setHeader('Content-Security-Policy', 'sandbox');
   await streamFile(req, res, abs, { download: q(url, 'download') === '1' });
   return undefined;
 });
@@ -2016,6 +2036,7 @@ function broadcastAll(msg) {
 }
 
 /** To the pages that have this repository open. The message names it: a page that has gone to another one meanwhile drops it (update39). */
+const pagesChanged = (dir, paths) => broadcastRepo(dir, { type: 'fs', paths });
 function broadcastRepo(repo, msg) {
   const data = JSON.stringify({ ...msg, repo });
   for (const s of sockets) if (s.repo === repo && s.ws.readyState === 1) s.ws.send(data);
@@ -2093,6 +2114,7 @@ agents.on('models', (caps) => broadcastAll({ type: 'models', capabilities: caps 
 // A task the agent started by itself (a goal it continues): shown as running;
 // its change review starts now (the paper of the request that resumed it).
 agents.on('taskStart', ({ repo, agent, sessionId, task, turn }) => {
+  if (!files.isGitRepo(repo)) holdFolder(repo, pagesChanged, task.id); // (its first page is kept out of Syncthing also with no browser open)
   openRepoContext(repo)?.reports.taskStarted(task.id);
   broadcastRepo(repo, { type: 'task-start', agent, sessionId, task, turn });
   if (!task.auto) return;
@@ -2103,6 +2125,7 @@ agents.on('taskStart', ({ repo, agent, sessionId, task, turn }) => {
 });
 agents.on('taskEnd', async ({ repo, agent, sessionId, task, status, stopReason }) => {
   if (task) openRepoContext(repo)?.reports.taskEnded(task.id);
+  if (task) releaseFolder(repo, task.id);
   if (task) for (const c of allContexts()) if (c.repo === repo || c.undo.claims.some((x) => x.task.id === task.id)) c.undo.taskEnded(task.id).catch((e) => console.error('undo history', e));
   broadcastRepo(repo, { type: 'task-end', agent, sessionId, task, status, stopReason: stopReason || null });
   // One net comparison per task, recorded when it finished or was stopped (not when it failed).
@@ -2324,6 +2347,7 @@ async function handle(req, res) {
     if (url.pathname === '/api/shares' || url.pathname.startsWith('/api/shares/')) return send(res, 403, { error: 'Share links are not available in local mode.' });
   }
   if (url.pathname.startsWith('/r/')) return serveRepoResource(req, res, url);
+  if (url.pathname.startsWith('/x/')) return servePage(req, res, url, { of: checkPageToken, streamFile, dist: DIST, address: addressOf });
   if (!url.pathname.startsWith('/api/')) return serveStatic(req, res, url);
   const r = routes.find((x) => x.method === req.method && x.pattern === url.pathname);
   if (!r) return send(res, 404, { error: 'Not found' });
@@ -2405,7 +2429,7 @@ function checkResourceToken(token) {
   if (want.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(want), Buffer.from(sig))) return null;
   let v;
   try { v = JSON.parse(Buffer.from(payload, 'base64url').toString()); } catch { return null; }
-  if (!v || Date.now() > v.e) return null;
+  if (!v || Date.now() > v.e || v.page) return null;
   if (v.share) {
     const r = shares.resolveShare(v.share);
     if (!r.share) return null;
@@ -2415,6 +2439,30 @@ function checkResourceToken(token) {
   if (!auth.activeSessionById(v.s)) return null;
   return v;
 }
+
+// A page that runs (server/pages.js): one HTML file, with a token of its own kind.
+function pageToken(sessionId, { repo, rel, folder }) {
+  const payload = Buffer.from(JSON.stringify({ page: rel, s: sessionId, r: repo, d: folder || undefined, e: Date.now() + RESOURCE_TTL_MS })).toString('base64url');
+  return `${payload}.${crypto.createHmac('sha256', resourceSecret()).update(payload).digest('base64url')}`;
+}
+function checkPageToken(token) {
+  const [payload, sig] = String(token || '').split('.');
+  if (!payload || !sig) return null;
+  const want = crypto.createHmac('sha256', resourceSecret()).update(payload).digest();
+  const got = Buffer.from(sig, 'base64url');
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  const v = JSON.parse(Buffer.from(payload, 'base64url').toString());
+  if (!v.page || Date.now() > v.e || !auth.activeSessionById(v.s)) return null;
+  return { repo: v.r, rel: v.page, folder: !!v.d };
+}
+route('POST', '/api/page/token', async ({ body, session }) => {
+  const folder = body.directoryOnly === true;
+  const repo = files.agentDirectory(body.repo, folder);
+  const { rel } = await pageFile(repo, body.path, { folder });
+  return { frame: `/x/${pageToken(session.id, { repo, rel, folder })}/frame`, ttlMs: RESOURCE_TTL_MS };
+});
+/** Where WebAiTeX shows a place of a file (its address). */
+const addressOf = ({ repo, file, place }) => { const w = rootRelation(repo); return `/${writeAddress({ repo: w.inRoot ? w.rel : repo, file, place })}`; };
 
 const SANDBOX_CSP = 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads';
 async function serveRepoResource(req, res, url) {
@@ -2561,9 +2609,11 @@ export async function startServer({ host, port, local = false } = {}) {
       sockets.add(entry);
       // The repository file index lives while a workbench has the repository open.
       const hold = (repo) => { if (entry.held === repo) return; if (entry.held) releaseIndex(entry.held); entry.held = repo; if (repo) holdIndex(repo); };
+      // A folder without Git is watched for its interactive pages meanwhile.
+      const watch = (dir) => { if (entry.folder === dir) return; if (entry.folder) releaseFolder(entry.folder); entry.folder = dir; if (dir) holdFolder(dir, pagesChanged); };
       ws.on('message', (data) => {
         let m; try { m = JSON.parse(String(data)); } catch { return; }
-        if (m.type === 'unsubscribe') { entry.repo = null; hold(null); openDocs(entry, null, null, []); }
+        if (m.type === 'unsubscribe') { entry.repo = null; hold(null); watch(null); openDocs(entry, null, null, []); }
         if (m.type === 'docs') openDocs(entry, m.repo, m.page, m.roots);
         if (m.type === 'uploads') pageUploads(entry, m.page, m.images);
         if (m.type === 'leaving') { pageGone(entry, 1001); uploadsGone(entry, 1001); } // its connection may stay for a while (kept for the Back button)
@@ -2575,13 +2625,13 @@ export async function startServer({ host, port, local = false } = {}) {
           try {
             const repo = files.agentDirectory(m.repo, m.directoryOnly === true);
             entry.repo = repo;
-            if (m.directoryOnly !== true) { wireContext(getRepoContext(repo)); hold(repo); } else hold(null);
+            if (m.directoryOnly !== true) { wireContext(getRepoContext(repo)); hold(repo); watch(null); } else { hold(null); watch(repo); }
             ws.send(JSON.stringify({ type: 'subscribed', repo, running: agents.running(repo), ended: agents.recentlyEnded(repo), tasks: taskMonitor.list(repo), queues: queues.list(repo), named: queues.named() }));
           } catch (e) { ws.send(JSON.stringify({ type: 'error', message: e.message })); }
         }
         if (m.type === 'ping') ws.send('{"type":"pong"}');
       });
-      ws.on('close', (code) => { sockets.delete(entry); hold(null); pageGone(entry, code); uploadsGone(entry, code); });
+      ws.on('close', (code) => { sockets.delete(entry); hold(null); watch(null); pageGone(entry, code); uploadsGone(entry, code); });
     });
   });
 

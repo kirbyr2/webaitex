@@ -8,6 +8,7 @@
 //    ones are fetched again — background tabs refresh when next shown.
 //  - The entries of a file are released when the last tab showing it closes.
 import { api } from './api.js';
+import { getState } from './store.js';
 import { dropDocuments } from './pdf/pdf.js';
 import { dropDjvu } from './djvu/engine.js';
 
@@ -38,13 +39,16 @@ export function everythingChanged() {
   text.clear();
 }
 
+/** GET /api/repo/file's parameters for a file of what is open (a folder without Git has its interactive pages: update46). */
+export const fileParams = (repo, path) => { const r = getState().repo; return { repo, path, ...(r && r.path === repo && r.directoryOnly ? { directoryOnly: 'true' } : {}) }; };
+
 /** A text file's { text, mtime, ... } (GET /api/repo/file), from memory when unchanged. */
 export function loadText(repo, path) {
   const k = key(repo, path);
   const v = docVersion(repo, path);
   const e = text.get(k);
   if (e && e.version === v) return e.promise;
-  const promise = api.get('/api/repo/file', { repo, path }).then((r) => { lastText.set(k, r); return r; }, (e) => {
+  const promise = api.get('/api/repo/file', fileParams(repo, path)).then((r) => { lastText.set(k, r); return r; }, (e) => {
     if (e.status === 404 && lastText.has(k)) return lastText.get(k);
     throw e;
   });

@@ -2260,4 +2260,13 @@ export default {
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "Настольное приложение (в терминале Ctrl+L остаётся за оболочкой)",
   ", sends when done": ", затем отправка",
   "Processing images": "Обработка изображений",
+  "Run": "Запустить",
+  "Something from the internet was blocked: this page runs without network access.": "Содержимое из интернета заблокировано: эта страница работает без доступа к сети.",
+  "This link leads to another site:": "Эта ссылка ведёт на другой сайт:",
+  "This page may have stopped responding, so it does not start by itself.": "Эта страница, возможно, перестала отвечать, поэтому сама не запускается.",
+  "This page does not respond.": "Эта страница не отвечает.",
+  "Stop the page’s scripts and go back to the static preview": "Остановить скрипты страницы и вернуться к статичному просмотру",
+  "Run the page’s scripts, shut in and without network access": "Запустить скрипты страницы изолированно и без доступа к сети",
+  "A page that runs its scripts can be printed after Open in browser": "Страницу с работающими скриптами можно напечатать после «Открыть в браузере»",
+  "the interactive pages agents wrote ({n})": "интерактивные страницы, написанные агентами ({n})",
 };

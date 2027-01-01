@@ -79,7 +79,7 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
     - A diagram that can't be drawn shows its source, with the reason and the line above it. While you edit in Split, the last good drawing stays; in a reply being written, a diagram is source until its block is complete.
     - A box Note on it sends the whole block or a screenshot; in a reply it is quoted whole.
     - Mermaid is part of WebAiTeX, works offline and loads only when a diagram is shown. A diagram can't run scripts or load anything from the internet.
-  - Static HTML files open with a sandboxed preview.
+  - Static HTML files open with a sandboxed preview; **Run** runs the scripts of one that has any (see [Agents](#agents), Interactive pages).
   - DjVu files open with their text layer and outline.
   - Plain text files open in the source editor.
 - **Document layout.**
@@ -149,6 +149,7 @@ The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm ru
 - **Editing, retrying and branching.** Edit and resend an earlier message, retry a reply with another model or effort (both rewind the conversation natively), branch a conversation from a reply, or recall your last prompt with ↑.
 - **Images.** Images an agent returns as image content (for example a generated image, or a picture a tool showed it) are previewed inline and can be downloaded. File paths in a reply are links that open the file (a paper's built PDF opens as the paper).
 - **File links.** A Note's first line, as the agent gets it, links to the source lines (`[intro.tex:214-218](<sections/intro.tex:214-218>)`); to the PDF page when the lines aren't known, and to both when the source belongs to several papers. In the chat such a link, also one in a reply or typed by you, shows only the file name; hovering shows the full path and lines with a preview, clicking goes there, and copying gives the whole link. An open document keeps its view: the PDF or the preview scrolls to the lines and marks them for a moment, the source goes to the line, Split does both, and the other view shows the same lines when you switch to it. The same holds for theorem, equation and citation numbers and for links to a heading. Where the view has nothing to show (a line of the preamble in the PDF), a message says so and offers **Show in Split**. A document not open yet opens in the view of **Settings → Reader defaults**; a link that names a page of the PDF shows the PDF.
+- **Interactive pages.** When something is easier to see than to read, an agent can write an HTML page with sliders and buttons to `.webaitex-local/explain/` and link it; the link opens it in a tab, where it runs, with KaTeX at hand. It is shut in: it reaches neither WebAiTeX nor your files nor the network, and its links open places in the project only when you click them. Any other HTML file with scripts has a **Run** button in its preview for the same. To keep a page, ask the agent to copy it into the repository.
 - **Links to replies.** The first line of a Note on a reply says whose it is, with the conversation's title when it goes to another conversation (`[GPT’s reply · Proof of the estimate](<codex/…#text=1473-1487>)`). Hovering shows the passage with the text around it; clicking opens that conversation, also another agent's, and highlights the passage. On a phone Back returns to where you were. A reply that no longer exists is grey.
 - **Formulas and references** in a message show as the paper has them: its macros, equation numbers and citations, as links with a preview. Each Note uses the paper its first line names; anything else uses the paper you are reading, then the other open ones and the rest of the repository.
 
@@ -656,7 +657,7 @@ A repository can set `autoBuild`, `reviewMode`, `trimDefault` and the other sett
 
 **Settings → UI → Set for repository** also has the **Project type** of the open repository: LaTeX paper, Markdown notes, or code or other. **Automatic** (the default) finds it by itself: a `.tex` file with `\documentclass` or a `.latexmkrc` makes a paper, more Markdown files than other text files makes notes (files that start with a dot or that Git ignores don't count), and everything else is code or other. It is worked out again with every new conversation; a repository without any content yet keeps the type chosen when it was created. A type you choose stays.
 
-Each repository keeps its local state in `.webaitex-local/`. It holds the repository's own settings and type, open tabs and layout, drafts, comparison PDFs, attachments and the trash (`trash/`), and an index of the papers' files, macros and labels (`tex-index.json`, at most 20 MiB per repository and 200 MiB on the server; `texIndexMiB` in `config.json` changes the limits), which can be deleted at any time. WebAiTeX adds `.webaitex-local` to `.git/info/exclude`, and to `.stignore` when the repository is synced with Syncthing, so this state is never committed or synced.
+Each repository keeps its local state in `.webaitex-local/`. It holds the repository's own settings and type, open tabs and layout, drafts, comparison PDFs, attachments, the trash (`trash/`), the interactive pages agents wrote (`explain/`, never cleaned up by itself), and an index of the papers' files, macros and labels (`tex-index.json`, at most 20 MiB per repository and 200 MiB on the server; `texIndexMiB` in `config.json` changes the limits), which can be deleted at any time. WebAiTeX adds `.webaitex-local` to `.git/info/exclude`, and to `.stignore` when the repository is synced with Syncthing, so this state is never committed or synced.
 
 ## Security model
 
@@ -669,6 +670,8 @@ WebAiTeX gives a signed-in browser the same power as an SSH session for the WebA
 The desktop app holds a signed-in session per server like a browser does; sign out on the server's page to end it, or use **Clear Cookies** in its form under Manage Servers.
 
 In local mode, any browser and any program of your user account on the computer has that power without signing in. The checks under [Operating modes](#operating-modes) keep out other computers, other websites and (on Linux) other accounts. Local mode is not a substitute for authenticated mode on a shared or remotely reachable machine.
+
+An interactive page of an agent's, or an HTML file you **Run**, has an origin of its own and may load nothing but KaTeX and, for a file of the repository, the scripts, styles, images and fonts it refers to. What is left is the browser's: such a page can still tell a server that it exists, by a connection that carries no data but the server's name.
 
 The agents are sandboxed as described under [Agents](#agents). Share links give read-only access to the single file they were created for, until they expire or are revoked.
 

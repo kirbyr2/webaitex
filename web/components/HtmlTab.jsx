@@ -16,7 +16,7 @@ import { api } from '../api.js';
 import { loadText } from '../doccache.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { updateTab, openPath, openIndependentPreview, updateNote, toast, getDraft } from '../actions.js';
+import { flushPosition, updateTab, openPath, openIndependentPreview, updateNote, toast, getDraft } from '../actions.js';
 import { noteKey } from '../notekeys.js';
 import { editorApis, previewApis } from '../panes.js';
 import { previewDocument } from '../../shared/htmlannotate.js';
@@ -28,6 +28,9 @@ import { createSourceNote, locateNote } from '../notes.js';
 import { TextFilePane } from './TextFilePane.jsx';
 import { NoteEditor } from './NoteEditor.jsx';
 import { Toolbar, SplitBody } from './DocToolbar.jsx';
+import { PagePane } from './PageFrames.jsx';
+import { goToAnchor, htmlView, isPage, pageOf, runPage, startPage, stopPage } from '../pages.js';
+import { hasScripts, isExplainPage } from '../../shared/explain.js';
 import { DocFind } from './DocFind.jsx';
 import { lastZone } from '../focuszone.js';
 import { openContextMenu } from './ContextMenu.jsx';
@@ -764,7 +767,12 @@ export function HtmlTab({ tab }) {
   const fsChange = useStore((s) => s.fsChange);
   const [text, setText] = useState(null);
   const [error, setError] = useState(null);
-  const view = tab.view || 'split';
+  // A page of .webaitex-local/explain/ runs by itself; another HTML file with scripts after Run (update46, pages.js).
+  const explain = isExplainPage(tab.path);
+  const live = useStore((s) => isPage(tab, s));
+  const running = useStore((s) => !!(pageOf(tab.id, s) || {}).on);
+  useEffect(() => { if (explain) startPage(tab); }, [tab.id, tab.path]);
+  const view = live ? htmlView(tab) : tab.view || 'split';
   const showSource = view !== 'preview';
   const showPreview = view !== 'source';
   // From the memory cache while the file is unchanged (a tab shown again loads nothing).
@@ -772,7 +780,14 @@ export function HtmlTab({ tab }) {
   useEffect(() => { load(); }, [tab.path]);
   useEffect(() => { if (!showSource && fsChange && fsChange.paths.includes(tab.path)) load(); }, [fsChange]);
   // An anchor requested when the tab was opened from a link.
-  useEffect(() => { if (tab.openAnchor) updateTab(tab.id, { previewReveal: { anchor: tab.openAnchor, at: Date.now() }, openAnchor: null }); }, [tab.openAnchor]);
+  useEffect(() => {
+    if (!tab.openAnchor) return;
+    if (live) goToAnchor(tab.id, tab.openAnchor);
+    updateTab(tab.id, { ...(live ? {} : { previewReveal: { anchor: tab.openAnchor, at: Date.now() } }), openAnchor: null });
+  }, [tab.openAnchor]);
+  const scripted = useMemo(() => !explain && hasScripts(text), [explain, text]);
+  const run = () => { flushPosition(tab.id); setFind(null); runPage(getState().tabs.find((x) => x.id === tab.id) || tab); };
+  const stop = () => { const back = stopPage(tab); if (back) updateTab(tab.id, { view: back }); };
 
   const [find, setFind] = useState(null);
   const findPane = () => {
@@ -782,7 +797,8 @@ export function HtmlTab({ tab }) {
     if (z.kind === 'doc' && (z.tabId === tab.id || !z.tabId) && (z.pane === 'source' || z.pane === 'preview')) return z.pane;
     return 'preview';
   };
-  const openFind = () => setFind({ at: Date.now(), pane: findPane() });
+  const lookInside = !live || showSource; // a running page can't be looked into
+  const openFind = () => { if (lookInside) setFind({ at: Date.now(), pane: findPane() }); };
   useEffect(() => {
     const h = (e) => { if (e.detail === tab.id) openFind(); };
     window.addEventListener('webaitex:find', h);
@@ -791,19 +807,21 @@ export function HtmlTab({ tab }) {
 
   return (
     <div class="paper-tab md-tab html-tab" data-tab-pane={tab.id}>
-      <Toolbar tab={tab} kind="html" pageInfo={{}} onFind={openFind} />
-      {find && <DocFind pane={find.pane} focusAt={find.at} version={text} onClose={() => setFind(null)}
+      <Toolbar tab={live ? { ...tab, view } : tab} kind="html" pageInfo={{}} onFind={lookInside ? openFind : null}
+        live={live} run={showPreview && !explain && (running ? { on: true, toggle: stop } : scripted && { on: false, toggle: run })} />
+      {find && lookInside && <DocFind pane={find.pane} focusAt={find.at} version={text} onClose={() => setFind(null)}
         source={{ editor: () => editorApis.get(tab.id)?.current?.editor?.() }}
         preview={{ root: () => previewApis.get(tab.id)?.current?.findRoot(), win: () => previewApis.get(tab.id)?.current?.findWin(), reveal: (r) => previewApis.get(tab.id)?.current?.revealRange(r) }} />}
       <SplitBody tab={tab} showSource={showSource} showRendered={showPreview}
         source={<HtmlSource tab={tab} onText={setText} />}
-        rendered={text == null ? <div class={`pane-message ${error ? 'error' : ''}`}>{error || t('Loading…')}</div> : <HtmlPreview tab={tab} text={text} />} />
+        rendered={live ? <PagePane tab={tab} /> : text == null ? <div class={`pane-message ${error ? 'error' : ''}`}>{error || t('Loading…')}</div> : <HtmlPreview tab={tab} text={text} />} />
     </div>
   );
 }
 
 /** The sync shortcut in an HTML tab: source → preview, or preview → source. */
 export function syncHtml(tab) {
+  if (isPage(tab)) return; // (a running page has no lines)
   const el = document.activeElement;
   const ed = editorApis.get(tab.id)?.current?.editor?.();
   const pv = previewApis.get(tab.id)?.current;

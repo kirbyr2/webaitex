@@ -2261,4 +2261,13 @@ export default {
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "桌面应用（在终端中，Ctrl+L 仍归 shell）",
   ", sends when done": "，传完自动发送",
   "Processing images": "正在处理图片",
+  "Run": "运行",
+  "Something from the internet was blocked: this page runs without network access.": "已拦截来自互联网的内容：此页面在没有网络访问的环境中运行。",
+  "This link leads to another site:": "此链接指向另一个网站：",
+  "This page may have stopped responding, so it does not start by itself.": "此页面可能曾失去响应，因此不会自动启动。",
+  "This page does not respond.": "此页面没有响应。",
+  "Stop the page’s scripts and go back to the static preview": "停止页面脚本，返回静态预览",
+  "Run the page’s scripts, shut in and without network access": "运行页面脚本（隔离运行，无法访问网络）",
+  "A page that runs its scripts can be printed after Open in browser": "正在运行脚本的页面可以先「在浏览器中打开」再打印",
+  "the interactive pages agents wrote ({n})": "智能体编写的交互页面（{n}）",
 };

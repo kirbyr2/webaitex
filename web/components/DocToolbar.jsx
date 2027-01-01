@@ -5,6 +5,8 @@
 // build-status controls, and finally the tool groups and page navigation.
 import { dividerProps } from '../divider.js';
 import { openHtmlInBrowser } from './HtmlTab.jsx';
+import { openPageInBrowser } from './PageFrames.jsx';
+import { isExplainPage } from '../../shared/explain.js';
 import { printTab, canPrint, printTip } from '../print.js';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
@@ -19,7 +21,7 @@ import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRep
 import { trimCommand, trimKindOf, marginsWithDefault } from '../pdf/trim.js';
 import { viewerApis } from '../panes.js';
 import {
-  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconTrimNone, IconOutline, IconWarning,
+  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconTrimNone, IconOutline, IconWarning, IconStop,
 } from './icons.jsx';
 import { openContextMenu, SwitchRow } from './ContextMenu.jsx';
 import { openDefaultOf } from '../opensettings.js';
@@ -260,6 +262,7 @@ function FileMenu({ tab, kind, status, close }) {
   const inRoot = linkable(repo);
   const off = inRoot ? undefined : outsideTip();
   // Print… right after Download (HTML has no Download: first).
+  const explain = kind === 'html' && isExplainPage(path); // an agent's page (update46): it keeps running there, and a shared page runs no scripts
   const printItem = item('print', <IconPrint size={14} />, t('Print…'), () => printTab(tab), !canPrint(tab), printTip(tab));
   // A place in the file, next to its link: the cursor's line of an open source, the page shown of a PDF.
   const line = cursorPlace(repo, path);
@@ -281,8 +284,8 @@ function FileMenu({ tab, kind, status, close }) {
       {(kind === 'pdf' || kind === 'markdown' || kind === 'djvu') && item('download', <IconDownload size={14} />, t('Download'), () => downloadSource(path))}
       {kind !== 'paper' && printItem}
       {kind === 'pdf' && item('open-in-browser', <IconExternal size={14} />, t('Open in browser'), openPdf)}
-      {kind === 'html' && item('open-html', <IconExternal size={14} />, t('Open in browser'), () => openHtmlInBrowser(tab.path))}
-      {sharingAvailable() && item('share-file', <IconShare size={14} />, t('Create share link…'), () => openShareDialog({ repo, path }), !inRoot, off)}
+      {kind === 'html' && item('open-html', <IconExternal size={14} />, t('Open in browser'), () => (explain ? openPageInBrowser(tab.path).catch(errorToast) : openHtmlInBrowser(tab.path)))}
+      {sharingAvailable() && !explain && item('share-file', <IconShare size={14} />, t('Create share link…'), () => openShareDialog({ repo, path }), !inRoot, off)}
       {isPaper ? <>
         {item('copy-tex-link', <IconLink size={14} />, t('Copy TeX source link'), () => copyLink('direct', repo, path), !inRoot, off)}
         {lineItem}
@@ -323,9 +326,11 @@ function BuildButton({ tab, status }) {
 
 /**
  * kind: 'paper' | 'pdf' | 'markdown'. Views: paper tex/pdf/split, markdown
- * source/preview/split.
+ * source/preview/split. live: an interactive page (update46), with Source and
+ * Preview only, and nothing in its Preview that would look into it; run: the
+ * Run / Stop button of another HTML file with scripts, { on, toggle }.
  */
-export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, count = null, rail = null }) {
+export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, count = null, rail = null, live = false, run = null }) {
   const railLeft = useStore(sidebarRight); // the navigation rail's button: at the end away from the chat
   const swapped = useStore((s) => splitSwapped(tab, s));
   const reader = useStore((s) => readerDefaults(s));
@@ -349,7 +354,8 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const showRendered = kind === 'pdf' || kind === 'djvu' || (kind === 'paper' ? view !== 'tex' : view !== 'source');
   const sourceOnly = showSource && !showRendered;
   const split = showSource && showRendered;
-  const level = useOverflowLevel(ref, [kind, view, isPaper && !!(status && status.pending), !!rail]);
+  const closed = live && showRendered;
+  const level = useOverflowLevel(ref, [kind, view, isPaper && !!(status && status.pending), !!rail, live, !!run && (run.on ? 2 : 1)]);
   // A paper counts its round's pending items; a Markdown tab passes its file's count.
   const pending = count != null ? count : pendingCount(round);
   const goPage = (p) => updateTab(tab.id, { scrollRequest: { page: p, y: 0, top: true, at: Date.now() } });
@@ -405,7 +411,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const pageZoom = useStore((s) => (md ? pageZoomOf(tab, s) : 1));
   const rotatable = kind === 'pdf' || kind === 'djvu';
   const rotate = (dir) => updateTab(tab.id, { rotation: (((tab.rotation || 0) + dir * 90) % 360 + 360) % 360 });
-  const zoom = (
+  const zoom = !closed && (
     <div class="tool-group zoom-group" role="group" aria-label={t('Zoom')}>
       <button class={`tb-btn zoom-step ${textSize ? 'text-size' : ''}`} title={zoomLabels[0]} aria-label={zoomLabels[0]} onClick={() => zoomBy(-1)}>{textSize ? 'A−' : '−'}</button>
       <button class={`tb-btn zoom-step ${textSize ? 'text-size' : ''}`} title={zoomLabels[1]} aria-label={zoomLabels[1]} onClick={() => zoomBy(1)}>{textSize ? 'A+' : '+'}</button>
@@ -414,7 +420,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
     </div>
   );
   const sourceLabel = kind === 'markdown' ? t('Markdown source tools') : kind === 'html' ? t('HTML source tools') : t('TeX tools');
-  const tools = (
+  const tools = !closed && (
     <>
       {showSource && <SourceTools tab={tab} label={sourceLabel} />}
       {showRendered && !md && <PdfTools tab={tab} />}
@@ -468,13 +474,19 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
   const views = kind === 'paper' ? [['tex', 'TeX', t('Show only the TeX source')], ['pdf', 'PDF', t('Show only the PDF')], ['split', t('Split')]]
     : kind === 'markdown' ? [['source', t('Source'), t('Show only the Markdown source')], ['preview', t('Preview'), t('Show only the preview')], ['split', t('Split')]]
       : kind === 'html' ? [['source', t('Source'), t('Show only the HTML source')], ['preview', t('Preview'), t('Show only the rendered page')], ['split', t('Split')]] : null;
+  if (live && views) views.pop(); // no Split
+  const runButton = run && (
+    <button class={mobile ? 'tb-btn run-page' : 'btn small run-page'} data-action={run.on ? 'stop-page' : 'run-page'} aria-label={run.on ? t('Stop') : t('Run')}
+      {...hint(run.on ? t('Stop the page’s scripts and go back to the static preview') : t('Run the page’s scripts, shut in and without network access'))} onClick={run.toggle}>
+      {run.on ? <IconStop size={mobile ? 18 : 14} /> : <IconPlay size={mobile ? 18 : 14} />}{!mobile && <> {run.on ? t('Stop') : t('Run')}</>}</button>
+  );
   const splitTip = `${view === 'split'
     ? (swapped ? t('Move source to the left') : t('Move source to the right'))
     : t('Show the source and the {r} side by side', { r: renderedName })} (${keyLabel(keyBinding('viewSplit'))})`;
   // The view buttons' tooltips name their shortcut.
   if (views) for (const v of views) if (v[2]) v[2] = `${v[2]} (${keyLabel(keyBinding(v[0] === 'tex' || v[0] === 'source' ? 'viewSource' : 'viewPreview'))})`;
 
-  const resetPageZoom = md && showRendered && <MenuItem role="menuitem" data-action="reset-page-zoom" disabled={pageZoom === 1} onClick={() => { setMenu(false); setPageZoom(tab, 1); }}>{t('Reset page zoom')}</MenuItem>;
+  const resetPageZoom = md && showRendered && !closed && <MenuItem role="menuitem" data-action="reset-page-zoom" disabled={pageZoom === 1} onClick={() => { setMenu(false); setPageZoom(tab, 1); }}>{t('Reset page zoom')}</MenuItem>;
 
   if (mobile) {
     const rect = (tab.tool || 'normal') === 'rect';
@@ -482,8 +494,9 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
     const bar = (
       <div class={`toolbar m-toolbar ${wideHeader ? '' : 'narrow'}`} ref={ref}>
         {hasPager && pager}
-        <button class={`tb-btn m-rect ${rect ? 'active' : ''}`} data-tool="rect" aria-pressed={rect} title={t('Rectangle Note: draw a box to ask about it')} aria-label={t('Rectangle Note')}
-          onClick={() => selectTool(tab.id, rect ? 'normal' : 'rect')}><IconRect /></button>
+        {runButton}
+        {!closed && <button class={`tb-btn m-rect ${rect ? 'active' : ''}`} data-tool="rect" aria-pressed={rect} title={t('Rectangle Note: draw a box to ask about it')} aria-label={t('Rectangle Note')}
+          onClick={() => selectTool(tab.id, rect ? 'normal' : 'rect')}><IconRect /></button>}
         {wideHeader && zoom}
         {wideHeader && onFind && <button class="tb-btn m-find" data-action="find" title={t('Find in document')} aria-label={t('Find in document')} onClick={onFind}><IconSearch /></button>}
         <div class="menu-wrap">
@@ -492,10 +505,10 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
             {/* Phones: rotating is in this menu, which keeps the toolbar within the screen width. */}
             {!wideHeader && <>
               {onFind && <MenuItem role="menuitem" data-action="find" onClick={() => { setMenu(false); onFind(); }}><IconSearch size={14} /> {t('Find in document')}</MenuItem>}
-              <div class="menu-row zoom-row m-zoom-row"><span>{t(textSize ? 'Text size' : 'Zoom')}</span>{zoom}</div>
+              {zoom && <div class="menu-row zoom-row m-zoom-row"><span>{t(textSize ? 'Text size' : 'Zoom')}</span>{zoom}</div>}
             </>}
             {resetPageZoom}
-            {(!wideHeader || resetPageZoom) && <div class="menu-sep" />}
+            {((!wideHeader && !closed) || resetPageZoom) && <div class="menu-sep" />}
             {rotatable && <><MenuItem role="menuitem" data-action="rotate" onClick={() => { setMenu(false); rotate(1); }}><IconRotate size={14} /> {t('Rotate clockwise')}</MenuItem><div class="menu-sep" /></>}
             {editable && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
             {outlineItem}
@@ -543,6 +556,7 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
       {level < 1 && findBtn}
       {level < 3 && zoom}
       <span class="spacer" />
+      {runButton}
       {level < 4 && changesBtn}
       {level < 4 && buildState}
       {isPaper && <BuildButton tab={tab} status={status} />}
@@ -551,11 +565,11 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
         <Menu open={menu} onClose={() => setMenu(false)}>
           {editable && level >= 5 && <><UndoRedo tab={tab} menu onDone={() => setMenu(false)} /><div class="menu-sep" /></>}
           {level >= 5 && pager && <div class="menu-row overflow-row pager-overflow">{pager}</div>}
-          {level >= 2 && <div class="menu-row overflow-row tools-overflow">{tools}</div>}
+          {level >= 2 && tools && <div class="menu-row overflow-row tools-overflow">{tools}</div>}
           {level >= 1 && onFind && <MenuItem role="menuitem" data-action="find" onClick={() => { setMenu(false); onFind(); }}><IconSearch size={14} /> {t('Find')} <span class="muted small">{isMac ? '⌘F' : 'Ctrl+F'}</span></MenuItem>}
-          {level >= 3 && <div class="menu-row overflow-row zoom-overflow">{zoom}{level >= 4 && changesBtn}</div>}
+          {level >= 3 && zoom && <div class="menu-row overflow-row zoom-overflow">{zoom}{level >= 4 && changesBtn}</div>}
           {level >= 4 && isPaper && status && (status.pending || status.state === 'building') && <div class="menu-row">{buildState}</div>}
-          {level >= 1 && <div class="menu-sep" />}
+          {level >= 1 && !closed && <div class="menu-sep" />}
           {showSource && (
             <>
               <div class="menu-label">{kind === 'markdown' ? t('Markdown source') : kind === 'html' ? t('HTML source') : t('TeX source')}</div>

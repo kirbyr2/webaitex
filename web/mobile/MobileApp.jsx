@@ -23,6 +23,7 @@ import { ShareDialog, openShareDialog } from '../components/ShareDialog.jsx';
 import { AgentPanel } from '../components/AgentPanel.jsx';
 import { SettingsPanel } from '../components/Settings.jsx';
 import { TabContent } from '../components/DocumentArea.jsx';
+import { PageFrames } from '../components/PageFrames.jsx';
 import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconGpt, IconClaude, IconSettings, IconHome, IconSort } from '../components/icons.jsx';
 import { ServerVersion } from '../components/Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
@@ -207,13 +208,14 @@ function MobileWorkbench({ repo }) {
   const shown = agent || fallbackAgent();
   return (
     <div class="m-workbench" data-repo={repo.path}>
+      <PageFrames />
       <div class="m-bar m-topbar">
         <button class="btn icon m-drawer-btn" data-action="open-drawer" aria-label={t('Files, chat and history')} title={t('Files, chat and history')} aria-expanded={!!drawer} onClick={() => open(getState().mobilePane)}><IconMenu size={20} /></button>
         <b class="m-title" title={tab ? tab.path || tab.root : repo.path}>{tab ? tab.title : repo.name}</b>
         <div class="m-tools" ref={setSlot} />
-        {!repo.directoryOnly && (
+        {(!repo.directoryOnly || tab) && (
           <button class="btn icon" data-action="open-agent" data-agent={shown} aria-label={t('Open {a}', { a: AGENT_NAME[shown] })} title={AGENT_NAME[shown]}
-            onClick={() => { setState({ activity: shown }); open('agent'); }}>
+            onClick={() => { if (repo.directoryOnly) { setState({ activeTabId: null }); return; } setState({ activity: shown }); open('agent'); }}>
             <AgentIcon agent={shown} size={18} />
           </button>
         )}
@@ -221,8 +223,9 @@ function MobileWorkbench({ repo }) {
       {missingFile && <div class="file-banner warn missing-file" role="alert">{missingNote || t('File not found in this repository: {p}', { p: missingFile })}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setState({ missingFile: null })}><IconClose size={12} /></button></div>}
       {!drawer && !sending && <WaitingNotice shown={repo.directoryOnly ? shown : null} className="over" />}
       {sending && <div class="m-sending" role="status"><span class="spinner" />{t('Sending to {a}…', { a: AGENT_NAME[sending.agent] })}</div>}
-      <main class="m-doc">
-        {repo.directoryOnly ? <AgentPanel key={shown} agent={shown} />
+      {/* A folder without Git shows its chat; an interactive page of an agent's (update46) lies over it until Back or the agent's button. */}
+      <main class={`m-doc ${repo.directoryOnly && tab ? 'page-over-chat' : ''}`}>
+        {repo.directoryOnly ? <><AgentPanel key={shown} agent={shown} />{tab && !readingView(tab) && <div class="m-folder-page"><HeaderSlot.Provider value={slot}><TabContent key={tab.id} tab={tab} /></HeaderSlot.Provider></div>}</>
           : tab ? (readingView(tab) ? null : <HeaderSlot.Provider value={slot}><TabContent key={tab.id} tab={tab} /></HeaderSlot.Provider>)
             : (
               <div class="m-empty">

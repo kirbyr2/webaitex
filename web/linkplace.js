@@ -11,6 +11,7 @@ import { activateTab, dismissToast, isOpen, toast, updateTab } from './actions.j
 import { loadText } from './doccache.js';
 import { renderMarkdownDocument } from './mdrender.js';
 import { labelPage } from './texdisplay.js';
+import { goToAnchor, isPage } from './pages.js';
 
 const tabOf = (id) => getState().tabs.find((x) => x.id === id) || null;
 const outside = (file) => file.startsWith('/');
@@ -116,6 +117,11 @@ export async function goInDocument(id, { line = null, endLine = null, anchor = n
   const { repo } = getState();
   const { type, path } = tabOf(id);
   const at = Date.now();
+  // An interactive page can't be looked into: a line is shown in its source, an anchor is the page's own (update46).
+  if (isPage(tabOf(id))) {
+    if (line) updateTab(id, { view: 'source', reveal: { file: path, line, endLine, at } }); else { updateTab(id, { view: 'preview' }); goToAnchor(id, anchor); }
+    return;
+  }
   const to = (n) => ({ reveal: { file: path, line: n, endLine, at } });
   updateTab(id, { previewReveal: { line: line || undefined, endLine: endLine || undefined, anchor: anchor || undefined, link: true, at }, ...(line ? to(line) : {}) });
   if (line) return;

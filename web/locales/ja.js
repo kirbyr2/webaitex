@@ -2261,4 +2261,13 @@ export default {
   "The desktop app (in the terminal, Ctrl+L stays the shell’s)": "デスクトップアプリ（ターミナルでは Ctrl+L はシェルのまま）",
   ", sends when done": "、完了後に送信",
   "Processing images": "画像を処理中",
+  "Run": "実行",
+  "Something from the internet was blocked: this page runs without network access.": "インターネット上のコンテンツをブロックしました：このページはネットワークに接続せずに動作します。",
+  "This link leads to another site:": "このリンクは別のサイトを開きます：",
+  "This page may have stopped responding, so it does not start by itself.": "このページは応答しなくなった可能性があるため、自動では開始しません。",
+  "This page does not respond.": "このページは応答していません。",
+  "Stop the page’s scripts and go back to the static preview": "ページのスクリプトを停止して静的プレビューに戻る",
+  "Run the page’s scripts, shut in and without network access": "ページのスクリプトを実行（隔離され、ネットワークには接続しません）",
+  "A page that runs its scripts can be printed after Open in browser": "スクリプトを実行するページは「ブラウザーで開く」の後に印刷できます",
+  "the interactive pages agents wrote ({n})": "エージェントが書いたインタラクティブなページ（{n}）",
 };
