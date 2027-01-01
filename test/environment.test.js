@@ -1,4 +1,4 @@
-// The environment instructions (update44 §7): each type of repository gets its
+// The environment instructions (update44 §7, update46): each type of repository gets its
 // own text, a folder without Git the one for code or other; one copy, through
 // each CLI's own way, never in titles or messages. And the places a reply names
 // lead there: \eqref to the equation, also after the paper was renumbered.
@@ -10,6 +10,7 @@ import path from 'node:path';
 import './fixtures/pageaddress.mjs';
 import { startWorkbench, skip, paperSkip } from './fixtures/workbench.mjs';
 import { ENVIRONMENT } from '../shared/environment.js';
+import { EXPLAIN_DIR } from '../shared/explain.js';
 import { withoutEnvironment, markedEnvironment } from '../server/agents/instructions.js';
 import { Transcript } from '../server/agents/antigravity.js';
 
@@ -25,8 +26,14 @@ after(async () => { if (wb) await wb.close(); fs.rmSync(LOGS, { recursive: true,
 test('the three texts; the rest of the instructions of old is gone', () => {
   const file = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   for (const [type, text] of Object.entries(ENVIRONMENT)) {
-    assert.match(text, /^The user reads this project in WebAiTeX, next to your replies\. Give places in files as links with the path from the project root, not as bare line numbers: \[.+\]\(<.+:\d+-\d+>\)/);
-    assert.match(text, /When editing, don't reflow text you don't change\./);
+    const [first, ...points] = text.split('\n');
+    assert.match(first, /^The user reads this project in WebAiTeX, next to your replies\. Replies /);
+    assert.ok(points.every((l) => l.startsWith('- ')));
+    assert.match(points[0], /^- Give places in files as links with the path from the project root, not as bare line numbers: \[.+\]\(<.+:\d+-\d+>\)/);
+    // A page of its own where that explains better (the same place as shared/explain.js runs pages from).
+    assert.ok(points.some((l) => l.includes(`write a self-contained page to ${EXPLAIN_DIR}/<name>.html and link it. Its scripts run without network, and KaTeX is already loaded as \`katex\`.`)));
+    assert.equal(points.some((l) => l.startsWith('- To mark words in ')), type !== 'code');
+    assert.ok(points.includes('- When editing, don\'t reflow text you don\'t change.'));
     assert.equal(/latexmk/.test(text), type === 'paper');
     assert.ok(file.includes(text), `the README has the text for ${type}`);
   }
