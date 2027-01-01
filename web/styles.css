@@ -2992,6 +2992,8 @@ html.phone.vv-short .agent-panel > .draft { max-height: calc(100% - 80px); }
 .conv-tab-pin { flex: none; display: inline-flex; color: var(--accent); }
 .conv-tab .conv-rename { min-width: 60px; flex: 1 1 auto; font: inherit; padding: 0 3px; }
 .conv-tab.new { font-style: italic; }
+.conv-tab.gap-before { margin-left: 26px; }
+.conv-tab { transition: margin .12s; }
 /* The new conversation's page: the whole history, scrolling, in the card list's style. */
 .recent-convs .history-scope { margin: 4px 0 2px; align-self: flex-start; }
 .recent-convs > .recent-list > .session-row-wrap { border-bottom: 1px solid var(--border-strong); }

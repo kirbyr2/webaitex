@@ -175,6 +175,29 @@ export function useStripGestures(ref, step, deps = []) {
   }, deps);
 }
 
+const EDGE_PX = 36; // a dragged tab this near to an end of the strip scrolls it
+/** While a tab is dragged: held at either end of a strip that doesn't fit, it scrolls. { at(clientX) with every dragover, stop() }. */
+export function edgeScroll(ref) {
+  let speed = 0;
+  let frame = 0;
+  const tick = () => {
+    frame = 0;
+    if (!speed || !ref.current) return;
+    ref.current.scrollLeft += speed;
+    frame = requestAnimationFrame(tick);
+  };
+  return {
+    at(x) {
+      const r = ref.current.getBoundingClientRect();
+      const [left, right] = [r.left + EDGE_PX - x, x - (r.right - EDGE_PX)];
+      const near = Math.min(1, Math.max(left, right, 0) / EDGE_PX);
+      speed = near ? Math.sign(right - left) * (2 + near * 8) : 0;
+      if (speed && !frame) frame = requestAnimationFrame(tick);
+    },
+    stop() { speed = 0; },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Chrome-like tab transitions shared by the document and draft strips: a new
 // tab grows in, a closed tab fades out in place while its width shrinks (the

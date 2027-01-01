@@ -7,7 +7,7 @@ import { api } from '../api.js';
 import { ContextReminder } from './ContextReminder.jsx';
 import { t, uiLocale } from '../i18n.js';
 import {
-  shownConversation, keyNow, underWay, convTabRow, stepConversationTab, closeConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, selectConversation, loadChat, ensureHistory, chatKey, sendDraft,
+  shownConversation, keyNow, underWay, convTabRow, stepConversationTab, closeConversationTab, moveConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, selectConversation, loadChat, ensureHistory, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, chooseRepo, isChosen, openRepo, openDirectoryWorkspace, activeTab,
   forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, confirmDialog, sendButtonState, holdLineState, openContextPanel,
@@ -54,7 +54,7 @@ import { foldNotes, noteCounts } from '../chatfold.js';
 import { AGENT_NAMES, NATIVE_NAMES } from '../agentnames.js';
 import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
-import { useStripGestures, revealSelected, useAnimatedTabs, animProps } from '../tabstrip.js';
+import { useStripGestures, revealSelected, useAnimatedTabs, animProps, edgeScroll } from '../tabstrip.js';
 import { railTurns } from '../chatrail.js';
 
 
@@ -753,7 +753,8 @@ export function replyModel(msgs, k, chat) {
  * repository, in the order opened, and a "New conversation" tab at the end
  * while no conversation is shown. A click shows one, × or a middle click
  * closes it (the conversation stays), a double-click or F2 renames it, a
- * right-click opens the conversation menu; a pin shows on a pinned one and
+ * right-click opens the conversation menu, the mouse drags it to another
+ * place (update46); a pin shows on a pinned one and
  * the running dot on a running one. The tabs share the row's width equally
  * (CSS) and it scrolls when they no longer fit; the shown tab scrolls into view. Wheel and trackpad
  * gestures, the arrow keys and the animations are the draft tabs'
@@ -771,6 +772,30 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
   const selected = sessionId || 'new';
   const step = (dir) => stepConversationTab(dir, agent);
   useStripGestures(strip, step, [agent]);
+  // Dragging a tab: a gap shows where it goes; the blank new conversation stays last.
+  const [drag, setDrag] = useState(null); // { id, before: undefined (not over the row) | id | null: at the end }
+  const [edges] = useState(() => edgeScroll(strip));
+  const dragEnd = () => { edges.stop(); setDrag(null); };
+  const onDragOver = (e) => {
+    if (!drag) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    edges.at(e.clientX);
+    const el = e.target.closest?.('.conv-tab[data-conv-tab]');
+    let before = null;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const id = el.dataset.convTab;
+      before = e.clientX > r.left + r.width / 2 ? row[row.indexOf(id) + 1] || null : id;
+    } else if (drag.before !== undefined) before = drag.before; // (over the gap itself)
+    if (before !== drag.before) setDrag({ ...drag, before });
+  };
+  const onDrop = (e) => {
+    if (!drag) return;
+    e.preventDefault();
+    if (drag.before !== undefined) moveConversationTab(agent, drag.id, drag.before);
+    dragEnd();
+  };
   useEffect(() => { requestAnimationFrame(() => revealSelected(strip.current)); }, [selected, row.length]);
   const close = (id) => {
     if (id !== 'new') { closeConversationTab(agent, id); return; }
@@ -784,12 +809,13 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
           if (e.target !== e.currentTarget) return;
           if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); step(e.key === 'ArrowLeft' ? -1 : 1); }
           if (e.key === 'F2' && startedId(sessionId)) { e.preventDefault(); onEdit(sessionId); }
-        }}>
+        }}
+        onDragOver={onDragOver} onDrop={onDrop} onDragLeave={(e) => { if (drag && !e.currentTarget.contains(e.relatedTarget)) { edges.stop(); setDrag({ ...drag, before: undefined }); } }}>
         {anim.map((entry) => {
           const { item } = entry;
           const id = item.id;
           const sel = id === selected && !entry.closing;
-          const a = animProps(entry, `conv-tab ${sel ? 'active' : ''} ${id === 'new' ? 'new' : ''} ${item.pinned ? 'pinned' : ''}`);
+          const a = animProps(entry, `conv-tab ${sel ? 'active' : ''} ${id === 'new' ? 'new' : ''} ${item.pinned ? 'pinned' : ''} ${drag && drag.before === id && drag.id !== id ? 'gap-before' : ''}`);
           if (entry.closing) return <div key={`x${entry.key}`} {...a} role="presentation"><span class="conv-tab-title">{item.title}</span></div>;
           const renaming = editing === id;
           // The blank new one alone, or a new one on its way (nothing else leads to it until it has an id).
@@ -797,6 +823,10 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
           const named = id !== 'new' && !isNewConversation(id);
           return (
             <div key={entry.key} {...a} role="tab" aria-selected={sel} data-conv-tab={id} data-title={item.title} title={item.title}
+              draggable={renaming ? false : undefined /* (dragging in the name's field selects) */}
+              onPointerDown={(e) => { e.currentTarget.draggable = !fixed && id !== 'new' && !renaming && e.pointerType !== 'touch'; /* (a long press with a finger opens the menu) */ }}
+              onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-webaitex-conversation', id); setDrag({ id }); }}
+              onDragEnd={dragEnd}
               onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
               onAuxClick={(e) => { if (e.button === 1 && !fixed) { e.preventDefault(); close(id); } }}
               onClick={(e) => { if (renaming || e.detail > 1) return; if (id !== selected) { if (id === 'new') onNew(); else selectConversation(agent, null, id); } }}
@@ -814,6 +844,7 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
             </div>
           );
         })}
+        {drag && drag.before === null && <span class="draft-gap-end" aria-hidden="true" />}
       </div>
       <button class="btn icon conv-new" title={t('Start a new conversation')} aria-label={t('Start a new conversation')} onClick={onNew}><IconPlus size={16} /></button>
       {/* The navigation rail's button (ChatHistory) where it isn't at the top of the scroll bar. */}

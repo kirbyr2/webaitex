@@ -1980,6 +1980,17 @@ export function closeConversationTab(agent, id) {
   scheduleWorkspaceSave();
 }
 
+/** Move a conversation tab before another (null, or one without a place of its own: to the end). Only the order changes; the shown conversation stays. */
+export function moveConversationTab(agent, id, before = null) {
+  const was = convTabs(getState(), agent);
+  if (!was.includes(id) || id === before) return;
+  const tabs = was.filter((x) => x !== id);
+  tabs.splice(tabs.includes(before) ? tabs.indexOf(before) : tabs.length, 0, id);
+  if (tabs.join() === was.join()) return;
+  setState((st) => ({ conversations: { ...(st.conversations || {}), tabs: { ...((st.conversations || {}).tabs || {}), [agent]: tabs } } }));
+  scheduleWorkspaceSave();
+}
+
 /**
  * The conversation tabs as the row shows them (update29): the open tabs, and
  * a "New conversation" tab at the end while no conversation is shown (also
