@@ -80,6 +80,8 @@ export const IconPanelHide = (p) => <S {...p}><rect x="3" y="4" width="18" heigh
 export const IconMaximize = (p) => <S {...p}><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></S>;
 export const IconMinimize = (p) => <S {...p}><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" /></S>;
 export const IconSort = (p) => <S {...p}><path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M17 20V4M13.5 7.5 17 4l3.5 3.5" /></S>;
+export const IconFilter = (p) => <S {...p}><path d="M3.5 5h17l-6.5 8v6l-4-2v-4z" /></S>;
+export const IconGrip = (p) => <S {...p}><path d="M9 5.5v.01M15 5.5v.01M9 12v.01M15 12v.01M9 18.5v.01M15 18.5v.01" stroke-width="2.6" stroke-linecap="round" /></S>;
 export const IconMinus = (p) => <S {...p}><path d="M5 12h14" /></S>;
 export const IconUpload = (p) => <S {...p}><path d="M12 16V4M7 9l5-5 5 5" /><path d="M5 20h14" /></S>;
 export const IconPrint = (p) => <S {...p}><path d="M7 9V3h10v6" /><rect x="3" y="9" width="18" height="8" rx="2" /><path d="M7 14h10v7H7z" /></S>;

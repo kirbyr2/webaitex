@@ -1,5 +1,5 @@
-// The Repositories screen's "Recent" tool panel: the recently opened Git
-// repositories above, and below a folder tree for navigation that follows the
+// The Repositories screen's "Recent" tool panel: what was opened last above
+// (the filter files of the Projects view, then the repositories), and below a folder tree for navigation that follows the
 // main file browser's shown folder (store.browserPath) both ways. The tree's
 // folders accept the browser's drag-and-drop moves and files from the
 // computer (dragmove.js).
@@ -7,67 +7,65 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState } from '../store.js';
 import { t, fmtOpened, uiLocale } from '../i18n.js';
-import { resetRepoState, copyText, errorToast } from '../actions.js';
+import { copyText } from '../actions.js';
 import { pathsText } from '../copypath.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
-import { openGesture, crumbs, refreshBrowser } from './core.js';
-import { rootCheck, linkItems, openInNewWindow } from '../links.js';
+import { openGesture, crumbs } from './core.js';
 import { dropTargetProps } from './dragmove.js';
-import { IconRepo, IconFolder, IconChevronRight, IconChevronDown, IconMore } from '../components/icons.jsx';
+import { IconRepo, IconFolder, IconFilter, IconChevronRight, IconChevronDown, IconMore } from '../components/icons.jsx';
 import { hint } from '../hint.js';
 import { clickTip } from '../prefs.js';
-import { nativeProjects, openEntryDialog, syncRecent } from '../components/Projects.jsx';
+import { openRecent, projectMenu, removeRecent, showInFolders } from '../components/Projects.jsx';
+import { ENTRY_EXT } from '../../shared/links.js';
 
 const browse = (p) => setState({ browserPath: p });
 
-async function recentMenu(ev, r) {
-  ev.preventDefault();
-  await rootCheck([r]);
-  openContextMenu(ev, [
-    { label: t('Open'), onClick: () => openGesture(r).onClick({ button: 0, stopPropagation() {}, preventDefault() {} }) },
-    { label: t('Open in new window'), onClick: () => openInNewWindow(r) },
-    ...(nativeProjects ? [] : [{ label: t('Show in file browser'), onClick: () => browse(r) }]),
-    { sep: true },
-    ...linkItems(r, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: r }) } }),
-    { sep: true },
-    { label: t('Remove from recently opened'), action: 'remove-recent', danger: true, title: t('Only this history entry goes; the repository and its WebAiTeX state stay'), onClick: () => removeRecent(r) },
-    { label: t('Reset WebAiTeX state…'), action: 'reset-state', danger: true, title: t('Delete its .webaitex-local/: tabs, reading positions, unsent drafts, its settings, review snapshots and build caches'), onClick: () => resetRepoState(r) },
-  ], { label: r.split('/').pop() });
-}
+const recentMenu = (ev, r) => projectMenu(ev, { path: r }, { open: () => openGesture(r).onClick({ button: 0, stopPropagation() {}, preventDefault() {} }), remove: () => removeRecent(r) });
 
-/** Remove one repository from the recent list (the server's; the repository is untouched). */
-async function removeRecent(r) {
-  try {
-    const res = await api.post('/api/fs/recent/remove', { path: r });
-    setState({ browserRecent: res.recent.slice(0, 8), browserRecentOpened: res.opened || {} });
-    // The desktop app's Open Recent follows (both kinds); the browser's listing reloads too.
-    syncRecent();
-    if (!nativeProjects) refreshBrowser();
-  } catch (e) { errorToast(e); }
+/** A filter file's name, as its row shows it. */
+export const filterName = (p) => p.split('/').pop().slice(0, -ENTRY_EXT.length) || p.split('/').pop();
+/** The menu of a filter file under Recently opened. */
+export function filterMenu(ev, p) {
+  ev.preventDefault();
+  openContextMenu(ev, [
+    { label: t('Open'), action: 'open-filter', onClick: () => openRecent(p) },
+    { label: t('Show in file browser'), action: 'show-in-folders', onClick: () => showInFolders(p.slice(0, p.lastIndexOf('/')) || '/') },
+    { label: t('Copy path'), action: 'copy-path', onClick: () => copyText(pathsText([p])) },
+    { sep: true },
+    { label: t('Remove from recently opened'), action: 'remove-recent', danger: true, title: t('Only this history entry goes; the file stays'), onClick: () => removeRecent(p) },
+  ], { label: filterName(p) });
 }
 
 export function RecentPanel() {
-  const recent = useStore((s) => (nativeProjects ? (s.desktopRecent || []).slice(0, 8) : s.browserRecent || []));
-  const opened = useStore((s) => (nativeProjects ? s.desktopRecentOpened : s.browserRecentOpened) || {});
+  const recent = useStore((s) => s.browserRecent || []);
+  const opened = useStore((s) => s.browserRecentOpened || {});
+  const filters = useStore((s) => s.recentFilters || []);
+  const time = (ms) => <span class="muted small recent-time" data-recent-time title={ms ? new Date(ms).toLocaleString(uiLocale()) : ''}>{fmtOpened(ms)}</span>;
   return (
     <div class="panel recent-panel" data-panel="recent">
-      <div class="panel-title">{t('Recently opened Git repositories')}</div>
-      <div class="recent-list" aria-label={t('Recently opened Git repositories')}>
-        {!recent.length && <p class="muted small pad">{t('No repositories opened yet.')}</p>}
+      <div class="panel-title">{t('Recently opened')}</div>
+      <div class="recent-list" aria-label={t('Recently opened')}>
+        {!recent.length && !filters.length && <p class="muted small pad">{t('Nothing opened yet.')}</p>}
+        {filters.map((f) => (
+          <div key={f.path} class="hb-recent-row tree-row" data-filter={f.path} onContextMenu={(ev) => filterMenu(ev, f.path)}>
+            <button class="hb-recent-open" title={f.path} onClick={() => openRecent(f.path)}><IconFilter size={16} /><span class="tree-name">{filterName(f.path)}</span></button>
+            {time(f.opened)}
+            <button class="btn icon tiny" data-action="recent-more" aria-label={t('More actions for {n}', { n: filterName(f.path) })} onClick={(ev) => { ev.stopPropagation(); filterMenu(ev, f.path); }}><IconMore size={15} /></button>
+          </div>
+        ))}
         {recent.map((r) => (
           // The name opens the workbench; the time is when it was last opened; ⋯ is its menu.
           <div key={r} class="hb-recent-row tree-row" data-repo={r} onContextMenu={(ev) => recentMenu(ev, r)}>
             <button class="hb-recent-open" {...hint(`${r}\n${clickTip(t('open the workbench'), t('open the repository menu'), t('open it in a new window'))}`)} {...openGesture(r)}>
               <IconRepo size={16} /><span class="tree-name">{r.split('/').pop()}</span>
             </button>
-            <span class="muted small recent-time" data-recent-time title={opened[r] ? new Date(opened[r]).toLocaleString(uiLocale()) : ''}>{fmtOpened(opened[r])}</span>
+            {time(opened[r])}
             <button class="btn icon tiny" data-action="recent-more" aria-label={t('More actions for {n}', { n: r.split('/').pop() })} onClick={(ev) => { ev.stopPropagation(); recentMenu(ev, r); }}><IconMore size={15} /></button>
           </div>
         ))}
       </div>
-      {/* The desktop app opens folders with the system's dialogs: no folder tree of its own. */}
-      {!nativeProjects && <div class="section-label recent-tree-label">{t('Folders')}</div>}
-      {!nativeProjects && <DirTree />}
+      <div class="section-label recent-tree-label">{t('Folders')}</div>
+      <DirTree />
     </div>
   );
 }

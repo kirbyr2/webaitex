@@ -93,7 +93,7 @@ test('each agent gets the text for the type, once, however many messages; after 
   const folder = mk('env-folder', { 'main.tex': PAPER });
   for (const agent of AGENTS) { await send(folder, agent, 'Hello from a folder', { directoryOnly: true }); assert.equal(told[agent]().at(-1), ENVIRONMENT.code, `${agent}, a folder without Git`); }
 
-  // In the same conversation: nothing more is sent; a paper added to the notes only counts for a new one.
+  // In the same conversation: nothing more is sent; a paper added to the notes changes nothing, another type chosen in Settings only counts for a new one.
   const dir = path.join(wb.tmp, 'env-notes');
   const ids = {};
   for (const agent of AGENTS) {
@@ -104,9 +104,15 @@ test('each agent gets the text for the type, once, however many messages; after 
   }
   fs.writeFileSync(path.join(dir, 'main.tex'), PAPER);
   await send(dir, 'codex', 'Third', { sessionId: ids.codex });
-  assert.equal(told.codex().at(-1), ENVIRONMENT.notes, 'not worked out in the middle of a conversation');
+  assert.equal(told.codex().at(-1), ENVIRONMENT.notes);
   await send(dir, 'claude', 'A new one');
-  assert.equal(told.claude().at(-1), ENVIRONMENT.paper, 'a paper from the next new conversation on');
+  assert.equal(told.claude().at(-1), ENVIRONMENT.notes, 'the type stays');
+  await wb.put('/api/repo/type', { repo: dir, type: 'paper' });
+  const n = told.claude().length;
+  await send(dir, 'claude', 'Third', { sessionId: ids.claude });
+  assert.ok(told.claude().slice(n).every((x) => x === ENVIRONMENT.paper), 'nothing more in a running conversation');
+  await send(dir, 'claude', 'Another new one');
+  assert.equal(told.claude().at(-1), ENVIRONMENT.paper, 'from the next new conversation on');
   // After a restart, a conversation of before is loaded again: with the text for the type of now (Antigravity: none).
   await wb.restart();
   for (const agent of AGENTS) {
@@ -145,8 +151,8 @@ test('the new conversation page shows the text this project gets and its type; a
   assert.equal(await text(), ENVIRONMENT.notes);
   assert.equal(await page.eval(`document.querySelector('${P} [data-action=open-project-type]').textContent`), 'Project type: Markdown notes');
   await shot(page, 'environment');
-  // A paper comes: the page follows.
-  wb.write('paper/main.tex', PAPER);
+  // Another type, chosen on another device: the page follows. A click leads to This Project.
+  await wb.put('/api/repo/type', { repo: wb.repo, type: 'paper' });
   await page.waitFor(`document.querySelector('${P} [data-environment]').dataset.environment === 'paper'`, 10000);
   assert.equal(await text(), ENVIRONMENT.paper);
   await page.click(`${P} [data-action=open-project-type]`);
@@ -159,7 +165,7 @@ test('the new conversation page shows the text this project gets and its type; a
   await wb.ask(page, 'The first message');
   await wb.idle(page);
   assert.equal(told.claude().at(-1), ENVIRONMENT.code);
-  await wb.put('/api/repo/type', { repo: wb.repo, type: null });
+  await wb.put('/api/repo/type', { repo: wb.repo, type: 'notes' });
   // A folder without Git: the text, and no type to set.
   const other = await wb.browser.newPage(`${wb.base}/`, {});
   wb.pages.push(other);

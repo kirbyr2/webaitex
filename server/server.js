@@ -23,7 +23,7 @@ import { terminalPlaces } from './shells.js';
 import * as convpage from './convpage.js';
 import * as idempotency from './idempotency.js';
 import { findSessionFile as claudeSessionFile } from './agents/claude.js';
-import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, recentRepositories, removeRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
+import { loadConfig, saveConfig, fileBrowserRoot, addRecentRepository, addRecentFilter, recentRepositories, removeRecentRepository, CONFIG_DIR, DEFAULTS } from './config.js';
 import { compareHost } from '../shared/hostcheck.js';
 import { relativeTo, completeRepo, writeAddress } from '../shared/links.js';
 import { isExplainPage } from '../shared/explain.js';
@@ -43,7 +43,9 @@ import { getRepoContext, openRepoContext, allContexts, dropRepoContext } from '.
 import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
 import * as git from './git.js';
 import { nameOfImage } from './imagenames.js';
-import { currentType, chooseType, createdAs } from './repotype.js';
+import { currentType, peekType, setType, settleType, promiseType } from './repotype.js';
+import { lastProjects, listProjects, projectsChanged, makeProjects, folderKind, projectOpened, readFilter, createFilter, saveFilter } from './projects.js';
+import { isProject, peekNotes, setTags } from './projectnotes.js';
 import { REPO_TYPES } from '../shared/repotypes.js';
 import { searchRepo, searchFiles, applyReplacements, makeMatcher } from './search.js';
 import { agents, AGENTS } from './agents/index.js';
@@ -705,7 +707,7 @@ route('POST', '/api/logout', async ({ req, res, session }) => {
   return { ok: true };
 });
 
-route('GET', '/api/settings', async () => ({ settings: settingsView(), root: effectiveRoot(), texTools: texStatus(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, checkout: ROOT, listen: listening && { host: listening.host, port: listening.port, overrides: listening.overrides }, home: process.env.HOME, terminal: terminalInfo(), encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
+route('GET', '/api/settings', async () => ({ settings: settingsView(), root: effectiveRoot(), texTools: texStatus(), configDir: CONFIG_DIR, sandbox: sandboxStatus(), version: VERSION, checkout: ROOT, listen: listening && { host: listening.host, port: listening.port, overrides: listening.overrides }, home: process.env.HOME, platform: process.platform, terminal: terminalInfo(), encodings: ENCODINGS, templateDefaults: { gitignore: DEFAULTS.gitignoreTemplate, latexmkrc: DEFAULTS.latexmkrcTemplate } }));
 route('PUT', '/api/settings', async ({ body }) => {
   const patch = await checkSettings(body, { local: LOCAL() });
   const prev = { ...loadConfig() };
@@ -806,8 +808,8 @@ route('GET', '/api/fs/list', async ({ url }) => {
   // The Git repository that contains this directory (files there can be shared).
   let repoRoot = null;
   for (let d = listing.path; ; d = path.dirname(d)) { if (files.isGitRepo(d)) { repoRoot = d; break; } if (d === path.dirname(d)) break; }
-  const { recent, opened } = recentRepositories(files.isGitRepo);
-  return { ...listing, repoRoot, root: fileBrowserRoot(), recent, recentOpened: opened };
+  const { recent, opened, filters } = recentRepositories(files.isGitRepo);
+  return { ...listing, repoRoot, root: fileBrowserRoot(), recent, recentOpened: opened, recentFilters: filters };
 });
 route('POST', '/api/fs/mkdir', async ({ body }) => ({ path: await files.makeDirectory(body.parent, body.name) }));
 route('GET', '/api/fs/init-info', async ({ url }) => files.initInfo(q(url, 'path')));
@@ -819,7 +821,8 @@ route('POST', '/api/fs/git-init', async ({ body }) => {
   });
   // The project entry (an empty .webaitex at the root); an existing one is kept.
   const entry = body.entry === true ? await entries.createDefaultEntry(p) : false;
-  createdAs(p, body.type);
+  // Its type: the one chosen in the form, from now on.
+  setType(p, body.type);
   return { path: p, entry };
 });
 // The server root (web Settings → Root): where the repository browser starts,
@@ -853,33 +856,62 @@ route('POST', '/api/fs/root-check', async ({ body }) => {
 });
 /**
  * A directory of this server (one the desktop app resolved, a folder chosen in
- * a dialog): whether it exists, is accessible and is (or is inside) a Git
- * repository.
+ * a dialog, a project in the table): whether it exists, is accessible and is
+ * (or is inside) a Git repository, as Git says.
  */
 route('GET', '/api/fs/dir-info', async ({ url }) => {
-  const p = absPath(q(url, 'path'));
-  let st = null;
-  try { st = await fsp.stat(p); } catch { /* missing */ }
-  if (!st) throw new HttpError(404, `Folder not found: ${p}`, { reason: 'missing', path: p });
-  if (!st.isDirectory()) throw new HttpError(400, `Not a folder: ${p}`, { reason: 'not-dir', path: p });
-  try { await fsp.access(p, fs.constants.R_OK | fs.constants.X_OK); } catch { throw new HttpError(403, `The WebAiTeX server cannot read ${p}`, { reason: 'no-access', path: p }); }
-  let writable = true;
-  try { await fsp.access(p, fs.constants.W_OK); } catch { writable = false; }
-  let repoRoot = null;
-  for (let d = p; ; d = path.dirname(d)) { if (files.isGitRepo(d)) { repoRoot = d; break; } if (d === path.dirname(d)) break; }
-  return { path: p, isRepo: repoRoot === p, repoRoot, writable };
+  const k = await folderKind(absPath(q(url, 'path')));
+  if (k.kind === 'inside') return { path: path.join(k.repo, k.dir), isRepo: false, repoRoot: k.repo, writable: true };
+  return { path: k.path, isRepo: k.kind === 'repo', repoRoot: k.kind === 'repo' ? k.path : null, writable: k.writable !== false };
 });
-// Recent repositories (the repository browser's Recent panel and the desktop app's Open Recent).
+// Recent repositories and filter files (the repository browser's Recent panel and the desktop app's Open Recent).
 route('GET', '/api/fs/recent', async () => recentRepositories(files.isGitRepo));
-route('POST', '/api/fs/recent/clear', async () => { saveConfig({ recentRepositories: [], recentOpened: {} }); return { recent: [], opened: {} }; });
+route('POST', '/api/fs/recent/clear', async () => { saveConfig({ recentRepositories: [], recentOpened: {}, recentFilters: [] }); return { recent: [], opened: {}, filters: [] }; });
 route('POST', '/api/fs/recent/remove', async ({ body }) => {
   removeRecentRepository(body.path);
   return recentRepositories(files.isGitRepo);
 });
 
+// ---- The Projects view (update46, projects.js).
+/** Tags, a type or a last opening changed: the lists here and every page follow. */
+function projectNews(dirs) {
+  const changed = projectsChanged(dirs);
+  broadcastAll({ type: 'projects', changed });
+  return changed;
+}
+// The projects below a folder; `last`: the list of the last look, at once (or none).
+route('GET', '/api/projects', async ({ url, req }) => {
+  const dir = absPath(q(url, 'path'));
+  return q(url, 'last') === '1' ? lastProjects(dir) || { projects: null } : listProjects(dir, req);
+});
+route('POST', '/api/projects/tags', async ({ body }) => {
+  const dirs = projectList(body.paths);
+  const change = { add: textList(body.add), remove: textList(body.remove) };
+  for (const d of dirs) try { setTags(d, change); } catch (e) { throw new HttpError(403, `Cannot write in ${d}: ${e.code || e.message}`); }
+  return { changed: projectNews(dirs) };
+});
+route('POST', '/api/projects/make', async ({ body }) => ({ made: makeProjects(pathList(body.paths)) }));
+// Opening a folder (a project in the table, the desktop app's File → Open Repository or Folder…): what it is, and its own time when it lies in a larger repository.
+route('POST', '/api/projects/open', async ({ body }) => {
+  const dir = absPath(body.path);
+  const k = await folderKind(dir);
+  if (k.kind === 'inside' && projectOpened(dir)) projectNews([dir]);
+  return k;
+});
+// Filter files: opening one (and saving one) puts it under Recently opened.
+const openedFilter = (f) => { addRecentFilter(f.path); return { ...f, dir: path.dirname(f.path), recent: recentRepositories(files.isGitRepo) }; };
+route('POST', '/api/filter/open', async ({ body }) => {
+  const f = await readFilter(absPath(body.path));
+  if (!f) throw new HttpError(400, 'This file is not a filter', { reason: 'invalid-entry' });
+  return openedFilter(f);
+});
+route('POST', '/api/filter', async ({ body }) => openedFilter(await createFilter(absPath(body.dir), body.name, body.filter || {})));
+route('PUT', '/api/filter', async ({ body }) => openedFilter(await saveFilter(absPath(body.path), body.filter || {})));
+
 // Project entries (.webaitex files): open, preview and create.
 route('GET', '/api/entry/resolve', async ({ url }) => {
   const entry = absPath(q(url, 'path'));
+  if (files.isFilterFile(entry)) return { entry, filter: true };
   const parsed = await entries.readEntry(entry);
   const target = entries.entryTarget(entry, parsed);
   entries.checkRepository(target.repo, entry);
@@ -897,6 +929,10 @@ route('POST', '/api/entry/create', async ({ body }) => {
 // Repository browser (before a repository is open): absolute paths.
 const absPath = (p) => { if (typeof p !== 'string' || !path.isAbsolute(p)) throw new HttpError(400, 'Absolute path required'); return path.resolve(p); };
 const pathList = (v) => (Array.isArray(v) ? v : []).map(absPath);
+const textList = (v) => (Array.isArray(v) ? v : []).filter((x) => typeof x === 'string').slice(0, 200);
+/** A repository, or another folder that is a project. */
+const projectOf = (v) => { const p = absPath(v); if (!files.isGitRepo(p) && !isProject(p)) throw new HttpError(404, `Not a project: ${p}`); return p; };
+const projectList = (v) => (Array.isArray(v) ? v : []).map(projectOf);
 const safeSub = (sub) => {
   const parts = String(sub || '').split('/').filter(Boolean);
   if (parts.some((x) => !files.validName(x))) throw new HttpError(400, 'Invalid folder name');
@@ -1160,6 +1196,10 @@ route('POST', '/api/repo/open', async ({ body, session, req }) => {
   // Its trash is cleaned when it is opened (also outside the recent list).
   if (fs.existsSync(trash.repoTrash(repo))) trash.cleanTrash(trash.repoTrash(repo)).catch(() => {});
   const ctx = getRepoContext(repo);
+  // Its own time of opening, and a type if it has none yet; the list of projects follows on every device.
+  projectOpened(repo);
+  projectNews([repo]);
+  settling(repo);
   auth.touch(session, clientIp(req), `Opened ${path.basename(repo)}`);
   // In-flight drafts come back as tabs before unreferenced attachments are removed.
   const { workspace, draftsRev } = openWorkspace(localDir(repo, false), { queued: outDrafts(repo), sent: queues.sentDrafts(repo) });
@@ -1169,14 +1209,22 @@ route('POST', '/api/repo/open', async ({ body, session, req }) => {
 route('PUT', '/api/repo/settings', async ({ body }) => ({
   settings: getRepoContext(repoOf(body.repo)).updateSettings({ set: body.set || {}, unset: body.unset || [] }),
 }));
-// Its type (repotype.js) as it is now, and the user's choice of it: a type, or null for Automatic.
-route('GET', '/api/repo/type', async ({ url }) => currentType(repoOf(q(url, 'repo'))));
+// Its type (repotype.js): given when it is opened without one, changed only by the user (Settings → This Project).
+const settles = new Map(); // repository → its type being worked out
+function settling(repo) {
+  if (!settles.has(repo)) settles.set(repo, settleType(repo).then((done) => { if (done) typeChanged(repo); }, (e) => console.warn(`WebAiTeX: project type: ${e.message}`)).finally(() => settles.delete(repo)));
+  return settles.get(repo);
+}
+function typeChanged(repo) { broadcastRepo(repo, { type: 'repo-type' }); projectNews([repo]); }
+const projectInfo = async (repo) => { await settles.get(repo); return { type: await currentType(repo), tags: peekNotes(repo).tags }; };
+// What Settings → This Project shows.
+route('GET', '/api/repo/project', async ({ url }) => projectInfo(repoOf(q(url, 'repo'))));
 route('PUT', '/api/repo/type', async ({ body }) => {
   const repo = repoOf(body.repo);
-  if (body.type !== null && !REPO_TYPES.includes(body.type)) throw new HttpError(400, 'Invalid project type');
-  await chooseType(repo, body.type);
-  broadcastRepo(repo, { type: 'repo-type' });
-  return currentType(repo);
+  if (!REPO_TYPES.includes(body.type)) throw new HttpError(400, 'Invalid project type');
+  setType(repo, body.type);
+  typeChanged(repo);
+  return projectInfo(repo);
 });
 route('GET', '/api/repo/tree', async ({ url }) => ({ entries: await files.listRepoDir(repoOf(q(url, 'repo')), q(url, 'dir') || '.') }));
 route('GET', '/api/repo/file', async ({ url }) => {
@@ -1423,18 +1471,21 @@ route('GET', '/api/drafts/attachment', async ({ url, req, res }) => {
   await streamFile(req, res, attachmentPath(localDir(dir, directoryOnly), q(url, 'id')), { keep: 'always' });
   return undefined;
 });
-// Reset WebAiTeX state for a repository: delete its whole .webaitex-local/
-// (tabs and layout, reading positions, unsent drafts and their attachments,
-// the repository's settings, review snapshots, build records and discarded/).
-// Files, .webaitex entries and conversations are kept. Works without opening
-// the repository, also when its state files are unreadable.
-route('GET', '/api/repo/state', async ({ url }) => repoStateSummary(repoOf(q(url, 'repo'))));
+// Reset WebAiTeX state for a repository (or another project): empty its
+// .webaitex-local/ (tabs and layout, reading positions, unsent drafts and
+// their attachments, the repository's settings, its type and tags, review
+// snapshots, build records, the trash and discarded/). The folder stays, so it
+// is still a project. Files, .webaitex entries and conversations are kept.
+// Works without opening the repository, also when its state files are unreadable.
+route('GET', '/api/repo/state', async ({ url }) => repoStateSummary(projectOf(q(url, 'repo'))));
 route('POST', '/api/repo/state/reset', async ({ body }) => {
-  const repo = repoOf(body.repo);
+  const repo = projectOf(body.repo);
   dropRepoContext(repo);
   // Queued messages are drafts of this state: they go with it.
   queues.dropRepo(repo);
-  await fsp.rm(path.join(repo, LOCAL_DIR), { recursive: true, force: true });
+  const local = path.join(repo, LOCAL_DIR);
+  for (const f of await fsp.readdir(local).catch(() => [])) await fsp.rm(path.join(local, f), { recursive: true, force: true });
+  projectNews([repo]);
   // Browsers showing the repository continue with fresh state (default settings).
   if ([...sockets].some((s) => s.repo === repo)) wireContext(getRepoContext(repo));
   broadcastAll({ type: 'repo-state-reset', repo, settings: contextSettings(repo) });
@@ -1443,8 +1494,8 @@ route('POST', '/api/repo/state/reset', async ({ body }) => {
 
 function contextSettings(repo) { return [...sockets].some((s) => s.repo === repo) ? getRepoContext(repo).own : null; }
 
-/** What a reset would delete: { exists, drafts: unsent drafts, unreviewed: changes awaiting review, pages: interactive pages }. */
-function repoStateSummary(repo) {
+/** What a reset would delete: { exists, drafts: unsent drafts, unreviewed: changes awaiting review, pages: interactive pages, trash: items in the trash, type, tags }. */
+async function repoStateSummary(repo) {
   const dir = path.join(repo, LOCAL_DIR);
   const exists = fs.existsSync(dir);
   const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -1464,7 +1515,7 @@ function repoStateSummary(repo) {
   }
   let pages = 0;
   try { pages = fs.readdirSync(path.join(dir, 'explain'), { recursive: true }).filter((f) => /\.html?$/i.test(f)).length; } catch { /* none */ }
-  return { exists, drafts, unreviewed, pages, queued: queues.queuedCount(repo) };
+  return { exists, drafts, unreviewed, pages, queued: queues.queuedCount(repo), trash: (await trash.listTrash(trash.repoTrash(repo))).length, type: peekType(repo), tags: peekNotes(repo).tags };
 }
 route('GET', '/api/repo/search', async ({ url }) => searchRepo(repoOf(q(url, 'repo')), q(url, 'q'), { regex: q(url, 'regex') === '1', caseSensitive: q(url, 'case') === '1', wholeWord: q(url, 'word') === '1' }));
 route('GET', '/api/repo/papers', async ({ url }) => ({ papers: await listPapers(repoOf(q(url, 'repo'))) }));
@@ -1737,6 +1788,9 @@ route('POST', '/api/git/clean', async ({ body }) => { await git.discardUntracked
 // Agents.
 route('POST', '/api/fs/agent-workspace', async ({ body }) => {
   const dir = files.agentDirectory(body.path, true);
+  // New Git Repository → Create with an agent: the type chosen there is that of the repository the agent makes.
+  if (body.newRepo && REPO_TYPES.includes(body.newRepo.type)) promiseType(path.join(dir, safeSub(body.newRepo.name)), body.newRepo.type);
+  if (projectOpened(dir)) projectNews([dir]);
   const { workspace, draftsRev } = openWorkspace(localDir(dir, true), { queued: outDrafts(dir), sent: queues.sentDrafts(dir) });
   return { path: dir, workspace, draftsRev };
 });
@@ -2100,7 +2154,7 @@ agents.on('event', (ev) => {
   broadcastRepo(repo, { type: 'agent', event: rest });
 });
 // An agent's own TeX build holds the repository's builds until it ends.
-agents.on('repoType', ({ repo }) => broadcastRepo(repo, { type: 'repo-type' }));
+agents.on('repoType', ({ repo }) => typeChanged(repo));
 agents.on('agentBuild', ({ repo, id, running }) => getRepoContext(repo).agentBuild(id, running));
 // Its tools that write files: whose step a change on the disk belongs to (undo.js).
 agents.on('writes', ({ repo, agent, sessionId, task, id, files: named, running, background }) => {

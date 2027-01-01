@@ -24,7 +24,6 @@ import { GestureTip } from './GestureTip.jsx';
 import { TerminalPanel } from './Terminal.jsx';
 import { FileTree } from './FilesPanel.jsx';
 import { HomeBrowser } from '../repository-browser/HomeBrowser.jsx';
-import { DesktopHome, nativeProjects } from './Projects.jsx';
 import { ChoiceDialog } from '../repository-browser/transfer.jsx';
 import { ShareDialog } from './ShareDialog.jsx';
 import { SearchPanel, GitPanel } from './Panels.jsx';
@@ -127,7 +126,7 @@ function ActivityBar({ onMoveStart }) {
   // The Repositories screen's own panel: recently opened repositories and the folder tree.
   // Also in a folder workspace (an agent started from the picker): the same panel, so the
   // picker's folders stay at hand while the agent works in its own directory.
-  if (home) shown.unshift({ id: 'recent', icon: <IconRecent size={20} />, label: t('Recently opened Git repositories'), fixed: true });
+  if (home) shown.unshift({ id: 'recent', icon: <IconRecent size={20} />, label: t('Recently opened'), fixed: true });
 
   // Drag an icon along the row to reorder it, or onto the trash to hide it.
   const insertionAt = (e) => {
@@ -453,7 +452,7 @@ export function Workbench() {
       </aside>
       {!autoHide && !docHidden && <div class="splitter h main-split" aria-orientation="vertical" {...dividerProps(startDrag)} />}
       {(!docHidden || autoHide) && (
-        <main class="main">{repo?.directoryOnly && !folderTab ? <HomeBrowser key={repo.path} workspace={repo} /> : repo ? (docHidden ? <RepoOverview /> : <DocumentArea key={repo.path} />) : nativeProjects ? <DesktopHome /> : <HomeBrowser key="home" />}</main>
+        <main class="main">{repo?.directoryOnly && !folderTab ? <HomeBrowser key={repo.path} workspace={repo} /> : repo ? (docHidden ? <RepoOverview /> : <DocumentArea key={repo.path} />) : <HomeBrowser key="home" />}</main>
       )}
       {docHidden && (
         <ExpandButton />

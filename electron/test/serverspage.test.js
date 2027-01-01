@@ -1,7 +1,8 @@
 // The server list page (src/pages/servers.html), in headless Chrome with the
 // main process stubbed (window.webaitexServers records what the page asks):
 // the list first, each row's Connect and ⋯ menu, "This window", each kind's
-// own form (no kind choice), checking before saving, the root section, and
+// own form (no kind choice), checking before saving, the roots (This
+// computer's own chosen here, update46), and
 // the setup guide (× and Esc, its kept tab, Update the Server from the
 // notice). Skips without Chrome.
 'use strict';
@@ -60,6 +61,7 @@ function stub(state) {
       update: (...a) => { window.__calls.push(['update', ...a]); return new Promise((r) => setTimeout(() => r(window.__saveResult || { ok: true }), 150)); }, remove: rec('remove'), setDefault: rec('setDefault'), reorder: rec('reorder'),
       clearCookies: rec('clearCookies'), connect: rec('connect'), cancel: rec('cancel'), changeRoot: rec('changeRoot'),
       chooseFolder: (purpose) => { window.__calls.push(['chooseFolder', purpose]); return Promise.resolve('/Users/mei/Sync'); },
+      root: (id) => { window.__calls.push(['root', id]); return Promise.resolve(window.__root || null); },
       checkCheckout: () => Promise.resolve({ ok: true }), copy: rec('copy'), openGuide: rec('openGuide'), openLog: rec('openLog'), manage: rec('manage'),
       onChanged: () => {}, onShow: (fn) => { window.__show = fn; }, onLanguage: () => () => {},
     };
@@ -245,11 +247,11 @@ test('the roots: the server root read-only with Change on the Server…; Another
     await page.click('#change-root');
     assert.deepEqual((await calls(page)).at(-1), ['changeRoot', 'v']);
     await page.key('Escape', 'Escape', 27);
-    // This computer: no local root field; its server root, unread: "Read after signing in".
+    // This computer: no local root and no read-only server root; its own root, here unread.
     await page.click('li[data-id="h"] .addr');
     assert.equal(await page.eval('!!document.getElementById("local-root")'), false);
-    assert.equal(await text(page, '#server-root'), S.rootUnknown);
-    assert.equal(S.rootUnknown, 'Read after signing in');
+    assert.equal(await page.eval('!!document.getElementById("server-root") || !!document.getElementById("change-root")'), false);
+    assert.equal(await text(page, '#root-path'), S.rootUnknown);
     // Edit shows its kind's form, no kind choice, and how to change the kind; turning Run with the app off is saved.
     assert.equal(await page.eval('document.querySelectorAll("label.kind").length'), 0);
     assert.equal(await text(page, '#form-kind strong'), S.thisComputer);
@@ -258,7 +260,46 @@ test('the roots: the server root read-only with Change on the Server…; Another
     await page.click('#save');
     await page.waitFor('window.__calls.some((c) => c[0] === "update")');
     const [, id, patch] = (await calls(page)).find((c) => c[0] === 'update');
-    assert.deepEqual([id, patch.kind, patch.run, patch.checkout], ['h', 'local', false, null]);
+    assert.deepEqual([id, patch.kind, patch.run, patch.checkout, 'root' in patch], ['h', 'local', false, null, false]);
+    assert.deepEqual(page.errors, []);
+  } finally { await page.close(); }
+});
+
+test('This computer\'s root: shown as the server has it, chosen with the system\'s dialog, back to the home folder, and sent only when changed (update46)', { skip }, async () => {
+  for (const platform of ['darwin', 'linux']) {
+    const page = await open({ servers: [HERE], platform });
+    try {
+      // The server's own value, read when the form opens: it may have been changed in the web Settings.
+      await page.eval('window.__root = { root: "/Users/mei/Papers", home: "/Users/mei" }');
+      await page.click('li[data-id="h"] .addr');
+      await page.waitFor('document.getElementById("root-path").textContent === "/Users/mei/Papers"');
+      // The part about macOS on a Mac only.
+      assert.equal(await text(page, '#root-help'), platform === 'darwin' ? 'Choose the folder with your papers and notes. Without a choice it is your whole home folder, and macOS may ask for access a few more times.' : 'Choose the folder with your papers and notes. Without a choice it is your whole home folder.');
+      await page.click('#choose-root');
+      await page.waitFor('document.getElementById("root-path").textContent === "/Users/mei/Sync"');
+      assert.deepEqual((await calls(page)).at(-1), ['chooseFolder', 'root']);
+      // Clear: the home folder again.
+      await page.click('#clear-root');
+      assert.deepEqual(await page.eval('[document.getElementById("root-path").textContent, document.getElementById("clear-root").hidden]'), ['/Users/mei', true]);
+      await page.click('#save');
+      await page.waitFor('window.__calls.some((c) => c[0] === "update")');
+      assert.equal((await calls(page)).find((c) => c[0] === 'update')[2].root, '');
+      assert.deepEqual(page.errors, []);
+    } finally { await page.close(); }
+  }
+  // A new server: the home folder unless one is chosen; a failed save keeps the choice in the form.
+  const page = await open({ servers: [] });
+  try {
+    await page.click('#add-server');
+    await page.click('.pop [data-kind="local"]');
+    assert.deepEqual(await page.eval('[document.getElementById("root-path").textContent, document.getElementById("clear-root").hidden]'), [S.rootHome, true]);
+    await page.click('#choose-root');
+    await page.waitFor('document.getElementById("root-path").textContent === "/Users/mei/Sync"');
+    await page.eval('window.__saveResult = { ok: false, message: "Directory does not exist" }');
+    await page.click('#save');
+    await page.waitFor('!!document.getElementById("form-error")');
+    assert.equal((await calls(page)).find((c) => c[0] === 'add')[1].root, '/Users/mei/Sync');
+    assert.equal(await text(page, '#root-path'), '/Users/mei/Sync');
     assert.deepEqual(page.errors, []);
   } finally { await page.close(); }
 });

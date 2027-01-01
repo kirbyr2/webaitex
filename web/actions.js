@@ -12,6 +12,7 @@ import { rememberRootState } from './links.js';
 import { inOnePlace, correctPlace } from './places.js';
 import { api, live } from './api.js';
 import { getState, setState, updateIn, subscribe } from './store.js';
+import { forgetProjects, projectsChanged } from './projects.js';
 import { forgetPhoneZooms, movePhoneZooms } from './phonezoom.js';
 import { buildFailed, buildSucceeded, forgetBuildPanel } from './buildpanel.js';
 import { resetStateText } from './repostate.js';
@@ -242,7 +243,7 @@ function refusedInUse(agent, sessionId, e, { draftId = null, again = null, there
 export async function loadSettings() {
   const r = await api.get('/api/settings');
   // The interface language is per browser: a saved choice, else the device preferences.
-  setState({ settings: withLanguage(r.settings), ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, checkout: r.checkout, listen: r.listen || null, home: r.home, terminal: r.terminal || null, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
+  setState({ settings: withLanguage(r.settings), ...(r.root ? { serverRoot: r.root } : {}), ...(r.version ? { serverVersion: r.version } : {}), serverInfo: { sandbox: r.sandbox, configDir: r.configDir, version: r.version, checkout: r.checkout, listen: r.listen || null, home: r.home, platform: r.platform || null, terminal: r.terminal || null, encodings: r.encodings || ['UTF-8'], templateDefaults: r.templateDefaults || {}, texTools: r.texTools || {} } });
 }
 
 /** A command for the user, typed at the prompt of the Terminal: it runs when they press Enter there. Not on phones, which have no Terminal. */
@@ -400,10 +401,10 @@ export function repoCreationPrompt({ folder, name = '', gitignore = null, latexm
   return `${where} \`.gitignore\` and \`.latexmkrc\` using the templates below.\n\n.gitignore:\n${block(gi)}\n\n.latexmkrc:\n${block(latexmkrc)}\n`;
 }
 
-/** Codex or Claude Code in an ordinary folder (no repository); `prompt` seeds a fresh, editable draft once. */
-export async function openDirectoryWorkspace(path, agent, { prompt = null, choice = chooseRepo() } = {}) {
+/** Codex or Claude Code in an ordinary folder (no repository); `prompt` seeds a fresh, editable draft once; newRepo { name, type }: the repository it is to create there. */
+export async function openDirectoryWorkspace(path, agent, { prompt = null, newRepo = null, choice = chooseRepo() } = {}) {
   let r;
-  try { r = await api.post('/api/fs/agent-workspace', { path }); } catch (e) {
+  try { r = await api.post('/api/fs/agent-workspace', { path, newRepo }); } catch (e) {
     if (isChosen(choice)) errorToast(e);
     return e.status ? false : 'later';
   }
@@ -1601,6 +1602,9 @@ export function handleLive(msg) {
     case 'repo-type':
       setState((s) => ({ repoTypeRev: (s.repoTypeRev || 0) + 1 }));
       break;
+    case 'projects': // (tags, a type or a last opening, from any device)
+      projectsChanged(msg.changed);
+      break;
     case 'repo-settings':
       updateIn('repo', 'settings', () => msg.settings);
       break;
@@ -1624,6 +1628,7 @@ export function handleLive(msg) {
       break;
     case 'revoked':
       clearDirectoryCache();
+      forgetProjects();
       setState({ auth: { authenticated: false }, revoked: true });
       break;
     case 'connected':

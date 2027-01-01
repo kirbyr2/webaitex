@@ -1,6 +1,6 @@
-// The type of a repository (update44 §6): what New Git Repository fills in for
-// each, how it is found again with every new conversation, and Settings →
-// Project type. Fake CLIs only.
+// The type of a repository (update44 §6, update46): what New Git Repository
+// fills in for each; fixed when it is created, worked out once for one that has
+// none, and changed only under Settings → This Project. Fake CLIs only.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -35,6 +35,8 @@ async function converse(dir, agent = 'claude') {
   assert.ok(r.sessionId || r.tempKey, JSON.stringify(r));
   return saved(dir);
 }
+/** Its type as Settings shows it. */
+const typeNow = async (dir) => (await wb.get('/api/repo/project', { repo: dir })).type;
 const ignored = (dir, f) => { try { execFileSync('git', ['check-ignore', '-q', f], { cwd: dir }); return true; } catch { return false; } };
 
 test('what each type starts with; only papers follow the templates in Settings', () => {
@@ -44,22 +46,63 @@ test('what each type starts with; only papers follow the templates in Settings',
   assert.deepEqual(newRepoFiles('code', t), { gitignore: '.DS_Store\n.webaitex-local/\nnode_modules/\n__pycache__/\n.env\n', latexmkrc: false });
 });
 
-test('the type is kept while the repository is empty, then found again with every new conversation; other repositories are not affected', { skip, timeout: 120000 }, async () => {
+test('the type a repository is created with stays: through files of another type, new conversations and a restart', { skip, timeout: 120000 }, async () => {
   const dirs = {};
   for (const type of ['paper', 'notes', 'code']) {
     dirs[type] = await repo(`new-${type}`, { type });
-    assert.deepEqual(saved(dirs[type]), { found: type, chosen: null });
-    assert.deepEqual(await converse(dirs[type], type === 'code' ? 'codex' : 'claude'), { found: type, chosen: null }, `${type}: nothing in it yet`);
+    assert.deepEqual(saved(dirs[type]), { chosen: type });
+    assert.deepEqual(await converse(dirs[type], type === 'code' ? 'codex' : 'claude'), { chosen: type }, `${type}: nothing in it yet`);
     assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: dirs[type], encoding: 'utf8' }), '?? .gitignore\n', 'the type is not in Git');
     put(dirs[type], { 'figure.pdf': '%PDF-1.5' });
     assert.equal(ignored(dirs[type], 'figure.pdf'), type === 'paper', `${type}: a PDF`);
     fs.rmSync(path.join(dirs[type], 'figure.pdf'));
   }
-  put(dirs.notes, { 'one.md': '# One\n' });
-  assert.equal((await converse(dirs.notes)).found, 'notes');
-  put(dirs.notes, { 'paper/main.tex': PAPER });
-  assert.equal((await converse(dirs.notes, 'codex')).found, 'paper');
-  assert.deepEqual([saved(dirs.paper).found, saved(dirs.code).found], ['paper', 'code']);
+  // Files of another type, a new conversation, opening it again, a restart.
+  put(dirs.notes, { 'one.md': '# One\n', 'paper/main.tex': PAPER });
+  put(dirs.paper, { 'a.js': '1', 'b.js': '2' });
+  put(dirs.code, { 'a.md': '#', 'b.md': '#', 'main.tex': PAPER });
+  for (const again of [false, true]) {
+    if (again) await wb.restart();
+    for (const type of ['paper', 'notes', 'code']) {
+      await wb.post('/api/repo/open', { repo: dirs[type] });
+      assert.deepEqual(await converse(dirs[type], 'codex'), { chosen: type });
+      assert.equal(await typeNow(dirs[type]), type);
+    }
+  }
+});
+
+test('one without a type gets it when it is opened or a conversation starts in it, once it has content; then it stays; one from the detection of old counts as having none', { skip, timeout: 120000 }, async () => {
+  const opened = await repo('from-before', { files: { 'a.md': '#' } });
+  put(opened, { '.webaitex-local/type.json': '{"found":"code","chosen":null}' });
+  await wb.post('/api/repo/open', { repo: opened });
+  assert.equal(await typeNow(opened), 'notes');
+  assert.deepEqual(saved(opened), { chosen: 'notes' });
+  put(opened, { 'main.tex': PAPER });
+  await wb.post('/api/repo/open', { repo: opened });
+  assert.deepEqual(await converse(opened), { chosen: 'notes' });
+  // An empty one: code or other, and nothing is saved, until there is something in it.
+  for (const by of ['opening', 'a conversation']) {
+    const empty = await repo(`empty ${by}`);
+    await wb.post('/api/repo/open', { repo: empty });
+    assert.equal(await typeNow(empty), 'code');
+    assert.equal(await converse(empty), null);
+    put(empty, { 'main.tex': PAPER });
+    if (by === 'opening') { await wb.post('/api/repo/open', { repo: empty }); await wb.until(() => saved(empty), 5000, 'its type'); } else await converse(empty);
+    assert.deepEqual(saved(empty), { chosen: 'paper' }, by);
+  }
+  // One that an agent creates: the type of the form, also with other files in it.
+  const dir = path.join(wb.tmp, 'by-agent');
+  fs.mkdirSync(dir);
+  await wb.post('/api/fs/agent-workspace', { path: dir, newRepo: { name: '', type: 'notes' } });
+  execFileSync('git', ['init', '-q', dir]);
+  put(dir, { 'main.tex': PAPER });
+  await wb.post('/api/repo/open', { repo: dir });
+  await wb.until(() => saved(dir), 5000, 'its type');
+  assert.deepEqual(saved(dir), { chosen: 'notes' });
+  // In the folder itself and in a new one in it.
+  await wb.post('/api/fs/agent-workspace', { path: wb.tmp, newRepo: { name: 'by-agent-2', type: 'code' } });
+  const inner = await repo('by-agent-2', { files: { 'a.md': '#' } });
+  assert.deepEqual(await converse(inner), { chosen: 'code' });
 });
 
 test('how it is found: a paper, more than half Markdown of the text files Git sees, or code', { skip, timeout: 120000 }, async () => {
@@ -78,9 +121,9 @@ test('how it is found: a paper, more than half Markdown of the text files Git se
   for (const [name, [files, type]] of Object.entries(cases)) {
     const dir = await repo(name.replace(/\W+/g, '-'), { files });
     assert.equal(saved(dir), null, 'a repository from before has none');
-    assert.equal((await wb.get('/api/repo/type', { repo: dir })).found, type, name);
+    assert.equal(await typeNow(dir), type, name);
     assert.equal(saved(dir), null, 'looking saves nothing');
-    assert.deepEqual(await converse(dir), { found: type, chosen: null }, name);
+    assert.deepEqual(await converse(dir), name === 'nothing at all' ? null : { chosen: type }, name);
   }
 });
 
@@ -110,7 +153,7 @@ test('New Git Repository: the type fills in the two files; an edit and the folde
     assert.deepEqual(await choose(type), { gi, rc: type === 'paper' ? LATEXMKRC_TEMPLATE : null, on: type });
     await shot(page, `new-repo-${type}`);
     assert.deepEqual(await create(dir), { '.gitignore': gi, '.latexmkrc': type === 'paper' ? LATEXMKRC_TEMPLATE : null });
-    assert.deepEqual(saved(dir), { found: type, chosen: null });
+    assert.deepEqual(saved(dir), { chosen: type });
   }
   // What was edited stays when the type changes, and with a name for a new folder; so does the checkbox.
   const dir = path.join(wb.tmp, 'form-edit');
@@ -143,30 +186,28 @@ test('New Git Repository: the type fills in the two files; an edit and the folde
   assert.deepEqual(page.errors, []);
 });
 
-test('Settings → Project type: the user’s choice stays through a new conversation and a restart; Automatic works it out again at once', { skip, timeout: 120000 }, async () => {
-  put(wb.repo, { 'main.tex': PAPER });
+test('Settings → This Project: the three types, no Automatic; the user’s choice stays through a new conversation and a restart', { skip, timeout: 120000 }, async () => {
+  put(wb.repo, { 'b.md': '# B\n' });
   const page = await wb.open('a.md');
   const SEL = `document.querySelector('[data-setting=projectType]')`;
   await page.click('.act.settings');
-  await page.waitFor(`!!document.querySelector('.settings-cat[data-page=ui]')`);
-  await page.click('.settings-cat[data-page=ui]');
-  await page.waitFor(`!!document.querySelector('[data-action=set-for-repository]')`);
-  assert.equal(await page.eval(`!!${SEL}`), false, 'no global value');
-  await page.click('[data-action=set-for-repository]');
-  await page.waitFor(`${SEL}?.selectedOptions[0].textContent === 'Automatic (now: LaTeX paper)'`);
-  assert.deepEqual(await page.eval(`[...${SEL}.options].map((o) => o.textContent)`), ['Automatic (now: LaTeX paper)', 'LaTeX paper', 'Markdown notes', 'Code or other']);
-  await shot(page, 'project-type');
-  const pick = (v) => page.eval(`(() => { const e = ${SEL}; e.value = '${v}'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await pick('code');
+  await page.waitFor(`!!document.querySelector('.settings-cat[data-page=project]')`);
+  await page.click('.settings-cat[data-page=project]');
+  await page.waitFor(`${SEL}?.value === 'notes'`);
+  assert.deepEqual(await page.eval(`[...${SEL}.options].map((o) => o.textContent)`), ['LaTeX paper', 'Markdown notes', 'Code or other']);
+  await shot(page, 'this-project');
+  await page.eval(`(() => { const e = ${SEL}; e.value = 'code'; e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await wb.until(() => saved(wb.repo)?.chosen === 'code', 5000, 'the choice to be saved');
-  assert.equal((await converse(wb.repo)).chosen, 'code');
+  put(wb.repo, { 'main.tex': PAPER });
+  assert.deepEqual(await converse(wb.repo), { chosen: 'code' });
   await wb.restart();
-  assert.equal((await wb.get('/api/repo/type', { repo: wb.repo })).type, 'code');
-  assert.deepEqual(await converse(wb.repo, 'codex'), { found: 'paper', chosen: 'code' });
-  fs.rmSync(path.join(wb.repo, 'main.tex'));
+  assert.equal(await typeNow(wb.repo), 'code');
+  assert.deepEqual(await converse(wb.repo, 'codex'), { chosen: 'code' });
   await page.waitFor(`${SEL}?.value === 'code'`);
-  await pick('');
-  await wb.until(() => { const s = saved(wb.repo); return s.chosen === null && s.found === 'notes'; }, 5000, 'Automatic');
-  await page.waitFor(`${SEL}.selectedOptions[0].textContent === 'Automatic (now: Markdown notes)'`);
-  await assert.rejects(wb.put('/api/repo/type', { repo: wb.repo, type: 'book' }), /400/);
+  for (const type of ['book', null]) await assert.rejects(wb.put('/api/repo/type', { repo: wb.repo, type }), /400/);
+  // No longer under UI → Set for repository.
+  await page.click('[data-own-settings] [data-action=set-ui-for-repository]');
+  await page.waitFor(`document.querySelector('.settings-panel')?.dataset.page === 'ui'`);
+  assert.equal(await page.eval(`!!${SEL}`), false);
+  assert.deepEqual(page.errors, []);
 });

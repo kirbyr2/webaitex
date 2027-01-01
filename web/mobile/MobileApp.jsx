@@ -13,7 +13,11 @@ import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
 import { openRepo, closeRepo, openPath, updateTab, activateTab, closeTab, openDirectoryWorkspace, firstVisibleAgent } from '../actions.js';
 import { visibleAgents, AGENT_IDS, activityLayout } from '../../shared/activity.js';
-import { isEntryName, openEntryFile } from '../components/Projects.jsx';
+import { isEntryName, openEntryFile, openRecent } from '../components/Projects.jsx';
+import { PhoneProjects, ViewSwitch } from '../repository-browser/ProjectsView.jsx';
+import { NoAccess } from '../repository-browser/NoAccess.jsx';
+import { filterMenu, filterName } from '../repository-browser/RecentPanel.jsx';
+import { browserView, folderShown } from '../projects.js';
 import { crumbs, fmtSize, fmtTime, previewable, useDirectory, useDirScroll, recentOf, downloadPaths, repoRootOf, useSortRule, sortEntries, sortLabel, openSortMenu } from '../repository-browser/core.js';
 import { isSystemFile } from '../../shared/sysfiles.js';
 import { rootCheck, linkable, outsideTip, copyLink, sharingAvailable } from '../links.js';
@@ -24,7 +28,7 @@ import { AgentPanel } from '../components/AgentPanel.jsx';
 import { SettingsPanel } from '../components/Settings.jsx';
 import { TabContent } from '../components/DocumentArea.jsx';
 import { PageFrames } from '../components/PageFrames.jsx';
-import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconGpt, IconClaude, IconSettings, IconHome, IconSort } from '../components/icons.jsx';
+import { IconMenu, IconClose, IconChevronLeft, IconFolder, IconFile, IconRepo, IconDownload, IconMore, IconGpt, IconClaude, IconSettings, IconHome, IconSort, IconFilter } from '../components/icons.jsx';
 import { ServerVersion } from '../components/Chrome.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
 import { mediaKind } from '../../shared/filekind.js';
@@ -97,40 +101,52 @@ function fallbackAgent(s = getState()) {
 }
 
 function MobilePicker() {
-  const { listing, error, setError, load } = useDirectory();
+  const { listing, error, failure, setError, load } = useDirectory();
+  const projects = useStore((s) => browserView(s) === 'projects');
   const preview = useStore((s) => s.mobilePreview || null);
   const deepLinkError = useStore((s) => s.deepLinkError);
   const scroller = useRef();
   const rule = useSortRule('picker');
-  useDirScroll(scroller, listing && listing.path);
-  if (!listing) return <div class="m-picker"><div class="m-bar"><b>WebAiTeX</b></div><div class="pad muted">{error || t('Loading…')}</div></div>;
+  useDirScroll(scroller, !projects && listing && listing.path);
+  useEffect(() => { if (listing) folderShown(listing.path); }, [listing && listing.path]);
+  const denied = failure && (failure.data || {}).reason === 'no-access' ? <NoAccess path={failure.data.path} error={failure} onRetry={() => load(failure.data.path)} /> : null;
+  if (!listing) return <div class="m-picker"><div class="m-bar"><b>WebAiTeX</b></div>{denied || <div class="pad muted">{error || t('Loading…')}</div>}</div>;
   const entries = sortEntries(listing.entries, rule);
   const dirs = entries.filter((e) => e.isDir);
   const files = entries.filter((e) => !e.isDir);
   const recent = recentOf(listing);
+  const filters = listing.recentFilters || [];
+  const withRecent = (recent.length > 0 || filters.length > 0) && listing.path === listing.root;
   return (
     <div class="m-picker" data-browser-path={listing.path}>
       <div class="m-bar">
         <button class="btn icon" disabled={!listing.parent} aria-label={t('Go to the parent folder')} title={t('Go to the parent folder')} onClick={() => load(listing.parent)}><IconChevronLeft size={18} /></button>
         <b class="m-title" title={listing.path}>{listing.path === '/' ? '/' : listing.path.split('/').pop()}</b>
         <span class="spacer" />
-        <SortButton which="picker" />
+        {!projects && <SortButton which="picker" />}
         <button class="btn icon" aria-label={t('Settings')} title={t('Settings')} onClick={() => setState({ mobileSheet: 'settings' })}><IconSettings size={18} /></button>
       </div>
       <nav class="m-crumbs browser-path" aria-label={t('Path')}>
         <code class="crumbs">{crumbs(listing.path).map((c, i, all) => (
           <span key={c.path} class="crumb-wrap">{i > 1 && <span class="crumb-sep">/</span>}<button class={`crumb ${i === all.length - 1 ? 'current' : ''}`} onClick={() => load(c.path)}>{c.name}</button></span>
         ))}</code>
+        <ViewSwitch />
       </nav>
       {deepLinkError && <div class="file-banner warn deep-link-error" role="alert">{deepLinkError}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setState({ deepLinkError: null })}><IconClose size={12} /></button></div>}
-      {error && <div class="file-banner warn" role="alert">{error}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setError(null)}><IconClose size={12} /></button></div>}
-      <div class="m-list" ref={scroller}>
+      {denied || (error && <div class="file-banner warn" role="alert">{error}<button class="btn icon tiny" aria-label={t('Close')} onClick={() => setError(null)}><IconClose size={12} /></button></div>)}
+      {projects ? <PhoneProjects dir={listing.path} /> : <div class="m-list" ref={scroller}>
         {listing.isRepo && (
           <div class="m-here"><span class="muted small">{t('This folder is a Git repository.')}</span><button class="btn primary open-repo-btn" onClick={() => openRepo(listing.path)}>{t('Open')}</button></div>
         )}
-        {recent.length > 0 && listing.path === listing.root && (
+        {withRecent && (
           <section class="m-section m-recent">
-            <div class="section-label">{t('Recently opened Git repositories')}</div>
+            <div class="section-label">{t('Recently opened')}</div>
+            {filters.map((f) => (
+              <div key={f.path} class="m-row" data-filter={f.path}>
+                <button class="m-main" onClick={() => openRecent(f.path)} title={f.path}><IconFilter size={18} /><span class="m-name">{filterName(f.path)}</span><span class="m-sub muted small">{f.path}</span></button>
+                <button class="btn icon" aria-label={t('More actions for {n}', { n: filterName(f.path) })} onClick={(e) => filterMenu(e, f.path)}><IconMore size={16} /></button>
+              </div>
+            ))}
             {recent.map((r) => (
               <div key={r} class="m-row is-repo" data-repo={r}>
                 <button class="m-main" onClick={() => openRepo(r)} title={r}><IconRepo size={18} /><span class="m-name">{r.split('/').pop()}</span><span class="m-sub muted small">{r}</span></button>
@@ -140,7 +156,7 @@ function MobilePicker() {
           </section>
         )}
         <section class="m-section">
-          {recent.length > 0 && listing.path === listing.root && <div class="section-label">{t('Browse')}</div>}
+          {withRecent && <div class="section-label">{t('Browse')}</div>}
           {dirs.map((e) => (
             <div key={e.path} class={`m-row ${e.isRepo ? 'is-repo' : ''}`} data-path={e.path} data-repo={e.isRepo ? e.path : undefined}>
               <button class="m-main" onClick={() => load(e.path)}>{e.isRepo ? <IconRepo size={18} /> : <IconFolder size={18} class="folder-icon" />}<span class="m-name">{e.name}</span></button>
@@ -151,7 +167,7 @@ function MobilePicker() {
           {files.map((e) => (
             <div key={e.path} class="m-row is-file" data-path={e.path}>
               <button class="m-main" onClick={(ev) => (isEntryName(e.name) ? openEntryFile(e.path) : previewable(e.name) ? setState({ mobilePreview: e.path }) : entryMenu(ev, e, listing))}>
-                <IconFile size={18} /><span class="m-name">{e.name}</span><span class="m-sub muted small">{fmtSize(e.size)} · {fmtTime(e.mtime)}</span>
+                {e.isFilter ? <IconFilter size={18} /> : <IconFile size={18} />}<span class="m-name">{e.name}</span><span class="m-sub muted small">{fmtSize(e.size)} · {fmtTime(e.mtime)}</span>
               </button>
               <button class="btn icon" data-action="download" aria-label={t('Download {n}', { n: e.name })} title={t('Download')} onClick={() => downloadPaths([e.path])}><IconDownload size={16} /></button>
               <button class="btn icon" aria-label={t('More actions for {n}', { n: e.name })} onClick={(ev) => entryMenu(ev, e, listing)}><IconMore size={16} /></button>
@@ -167,7 +183,7 @@ function MobilePicker() {
             </div>
           </section>
         )}
-      </div>
+      </div>}
       {preview && <FilePreview path={preview} onClose={() => setState({ mobilePreview: null })} />}
     </div>
   );
@@ -200,6 +216,9 @@ function MobileWorkbench({ repo }) {
     setState({ mobileDrawer: false, mobilePane: repo.directoryOnly ? 'agent' : 'files', mobileFilesDir: null });
     if (repo.directoryOnly && !AGENT_IDS.includes(getState().activity)) setState({ activity: fallbackAgent() });
   }, [repo.path]);
+  // A folder was asked for (a link to it, a project in a larger repository): the files show it.
+  const folder = useStore((s) => s.mobileFolder || null);
+  useEffect(() => { if (folder) setState({ mobileFolder: null, ...(folder.startsWith(`${repo.path}/`) ? { mobileDrawer: true, mobilePane: 'files', mobileFilesDir: folder } : {}) }); }, [folder]);
   useEffect(() => { const v = tab && readingView(tab); if (v) updateTab(tab.id, { view: v }); }, [tab && tab.id, tab && tab.view]);
   const agent = AGENT_IDS.includes(activity) ? activity : null;
   const open = (pane) => setState({ mobileDrawer: true, mobilePane: pane });

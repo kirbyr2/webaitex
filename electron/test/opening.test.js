@@ -81,12 +81,13 @@ test('File menu: project actions for every server, Open Recent, translated, no s
   for (const platform of ['darwin', 'win32', 'linux']) {
     for (const lang of LANGUAGES) {
       const t = (k, v) => translate(lang, k, v);
-      const tpl = buildMenuTemplate({ platform, appName: 'WebAiTeX', t, actions: projectActions, servers, currentServer: 'v', projects: { recent: [{ label: 'R&D', path: '/home/mei/R&D' }], integration: { available: true, installed: true } } });
+      const tpl = buildMenuTemplate({ platform, appName: 'WebAiTeX', t, actions: projectActions, servers, currentServer: 'v', projects: { filters: [{ label: 'exercises.webaitex', path: '/home/mei/exercises.webaitex' }], recent: [{ label: 'R&D', path: '/home/mei/R&D' }], integration: { available: true, installed: true } } });
       const file = tpl[platform === 'darwin' ? 1 : 0].submenu;
       const ids = file.map((i) => i.id).filter(Boolean);
       for (const id of ['new-window', 'new-window-on', 'open-folder', 'open-entry', 'open-recent', 'open-link', 'new-repo', 'create-entry', 'servers', 'root', 'file-manager']) assert.ok(ids.includes(id), `${platform} ${lang} ${id}`);
       const recent = file.find((i) => i.id === 'open-recent').submenu;
-      assert.equal(recent[0].label, platform === 'darwin' ? 'R&D' : 'R&&D', 'an & in a folder name is not a mnemonic');
+      assert.deepEqual(recent.slice(0, 2).map((i) => i.label || i.type), ['exercises.webaitex', 'separator'], 'the filter files before the repositories (update46)');
+      assert.equal(recent[2].label, platform === 'darwin' ? 'R&D' : 'R&&D', 'an & in a folder name is not a mnemonic');
       assert.equal(recent.at(-1).id, 'clear-recent');
       assert.equal(file.find((i) => i.id === 'file-manager').checked, true);
       const sv = file.find((i) => i.id === 'servers').submenu;

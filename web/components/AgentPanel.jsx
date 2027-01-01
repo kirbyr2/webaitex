@@ -38,7 +38,7 @@ import { openNotificationSettings } from './Notifications.jsx';
 import { openCliVersion } from './Updates.jsx';
 import { InUseNotice } from './InUseNotice.jsx';
 import { ENVIRONMENT } from '../../shared/environment.js';
-import { repoTypeName, useRepoType } from '../repotype.js';
+import { repoTypeName, useProjectInfo } from '../repotype.js';
 import { QueuedMessages } from './QueuedMessages.jsx';
 import { isNewConversation, startedId } from '../../shared/convid.js';
 import { uploadBlock } from '../imageuploads.js';
@@ -825,7 +825,7 @@ function ConvTabs({ agent, sessionId, infoOf, editing, onEdit, onRename, onMenu,
 /** On a new conversation's page: the text WebAiTeX adds to the agent's instructions here, and the type of repository it is for. */
 function Environment({ agent, repo }) {
   const [open, setOpen] = useState(false);
-  const v = useRepoType(repo.directoryOnly ? null : repo.path);
+  const v = useProjectInfo(repo.directoryOnly ? null : repo.path);
   const type = repo.directoryOnly ? 'code' : v && v.type;
   return (
     <div class="environment" data-environment={type || ''}>
@@ -834,7 +834,7 @@ function Environment({ agent, repo }) {
         <button type="button" class="link-btn" data-action="show-environment" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t('Hide the text') : t('Show the text')}</button>
         {!repo.directoryOnly && v && <>
           <span aria-hidden="true">·</span>
-          <button type="button" class="link-btn" data-action="open-project-type" title={t('Change the project type')} onClick={() => openSettingsAt('ui', { id: 'project-type', focus: true }, { repoMode: true })}>{t('Project type: {x}', { x: repoTypeName(v.type) })}</button>
+          <button type="button" class="link-btn" data-action="open-project-type" title={t('Change the project type')} onClick={() => openSettingsAt('project', { id: 'project-type', focus: true })}>{t('Project type: {x}', { x: repoTypeName(v.type) })}</button>
         </>}
       </p>
       {open && type && <pre class="environment-text" data-environment-text>{ENVIRONMENT[type]}</pre>}

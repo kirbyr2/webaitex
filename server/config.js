@@ -64,6 +64,8 @@ export const DEFAULTS = {
   fileBrowserRoot: '', // empty = service user's home directory
   recentRepositories: [],
   recentOpened: {}, // repository path -> when it was last opened (ms), for the Recent lists
+  recentFilters: [], // filter files of the Projects view: [{ path, opened }], before the repositories and apart from them
+  newRepoTypes: {}, // folder -> the type chosen for the repository an agent is to create there (repotype.js)
   autoBuild: true,
   reviewMode: 'direct', // 'direct' | 'review'
   trimDefault: 'whole', // TRIM_DEFAULTS: what a PDF with no margins saved opens with (every repository)
@@ -182,20 +184,26 @@ export function addRecentRepository(repo, now = Date.now()) {
   saveConfig({ recentRepositories: list, recentOpened: opened });
 }
 
-/** The recent repositories still there, with when each was last opened (null: before it was recorded). */
+const filterList = (c) => (Array.isArray(c.recentFilters) ? c.recentFilters : []).filter((f) => f && typeof f.path === 'string');
+/** A filter file was opened (or saved): first among those under Recently opened. */
+export function addRecentFilter(file, now = Date.now()) {
+  saveConfig({ recentFilters: [{ path: file, opened: now }, ...filterList(loadConfig()).filter((f) => f.path !== file && fs.existsSync(f.path))].slice(0, 20) });
+}
+
+/** The recent repositories still there, with when each was last opened (null: before it was recorded), and the filter files before them. */
 export function recentRepositories(isRepo) {
   const c = loadConfig();
   const opened = c.recentOpened && typeof c.recentOpened === 'object' ? c.recentOpened : {};
   const recent = c.recentRepositories.filter((r) => isRepo(r));
-  return { recent, opened: Object.fromEntries(recent.map((r) => [r, Number.isFinite(opened[r]) ? opened[r] : null])) };
+  return { recent, opened: Object.fromEntries(recent.map((r) => [r, Number.isFinite(opened[r]) ? opened[r] : null])), filters: filterList(c).filter((f) => fs.existsSync(f.path)) };
 }
 
-/** Remove one repository from the recent list (only the history entry). */
+/** Remove one repository or filter file from the recent lists (only the history entry). */
 export function removeRecentRepository(repo) {
   const c = loadConfig();
   const opened = { ...(c.recentOpened && typeof c.recentOpened === 'object' ? c.recentOpened : {}) };
   delete opened[repo];
-  saveConfig({ recentRepositories: c.recentRepositories.filter((r) => r !== repo), recentOpened: opened });
+  saveConfig({ recentRepositories: c.recentRepositories.filter((r) => r !== repo), recentOpened: opened, recentFilters: filterList(c).filter((f) => f.path !== repo) });
 }
 
 export function writeJsonAtomic(file, value, mode = 0o600) {

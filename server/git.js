@@ -1,6 +1,6 @@
 // Git panel operations implemented with the git CLI.
 import { execFile } from 'node:child_process';
-import { HttpError } from './files.js';
+import { HttpError } from './basics.js';
 
 function git(repo, args, { input, allowFail = false } = {}) {
   return new Promise((resolve, reject) => {
@@ -58,6 +58,36 @@ export async function workingFiles(repo) {
   ]);
   const gone = new Set(deleted.stdout.split('\0').filter(Boolean));
   return [...new Set(all.stdout.split('\0').filter(Boolean))].filter((f) => !gone.has(f));
+}
+
+/**
+ * The files below each of these folders as Git sees them, in one look: also
+ * those deleted since; a repository in one is left out. null for a folder
+ * outside a repository. One shell starts Git for all of them: that takes less
+ * than half the time of starting it from here for each.
+ */
+export function projectFiles(dirs) {
+  const each = 'for d; do git -C "$d" ls-files -z --cached --others --exclude-standard 2>/dev/null; printf "\\0%s\\0" $?; done';
+  return new Promise((resolve, reject) => {
+    execFile('sh', ['-c', each, 'sh', ...dirs], { maxBuffer: Infinity, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' } }, (err, stdout) => {
+      if (err) { reject(err); return; }
+      // For each folder: its files, then an empty word and how Git ended.
+      const words = stdout.split('\0');
+      const out = [];
+      for (let at = 0; out.length < dirs.length;) {
+        const end = words.indexOf('', at);
+        out.push(words[end + 1] === '0' ? [...new Set(words.slice(at, end))].filter((f) => !f.endsWith('/')) : null);
+        at = end + 2;
+      }
+      resolve(out);
+    });
+  });
+}
+
+/** The repository a folder is or lies in, as Git itself finds it (an empty or broken .git is none), or null. */
+export async function topOf(dir) {
+  const r = await git(dir, ['rev-parse', '--show-toplevel'], { allowFail: true });
+  return (!r.code && r.stdout.replace(/\n$/, '')) || null;
 }
 
 export async function diff(repo, { path, staged, commit }) {

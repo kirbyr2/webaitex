@@ -52,6 +52,7 @@ const { openPdf } = require('./printpdf');
 const { createServerList, displayAddress, originOf, urlOf, partitionOf, kindOf, mismatchOf, linkRoot, serverLabel, KINDS, DEFAULT_CHECKOUT } = require('./servers');
 const { DEFAULT_PORTS } = require('./connection');
 const { checkServer, pageFetch } = require('./check');
+const { readRoot, writeRoot, visitRoot } = require('./serverroot');
 const { isLoopbackName } = require('./loopback');
 
 /** This computer's hosts file, read at each check (edits apply at once). */
@@ -948,6 +949,24 @@ function createApp() {
     ...(o && 'checkout' in o ? { checkout: typeof o.checkout === 'string' && o.checkout.trim() ? o.checkout.trim() : null } : {}),
     ...(o && 'localRoot' in o ? { localRoot: typeof o.localRoot === 'string' && o.localRoot ? o.localRoot : null } : {}),
   });
+  /**
+   * This computer's root (update46): the server's own setting. It is written
+   * when another one was chosen (root: a folder, or '' for the home folder),
+   * and the server looks into it at once, so that macOS asks for access now.
+   * { ok, patch: what the list keeps of it } or { ok: false, message }.
+   */
+  async function saveRoot(c, input) {
+    if (c.kind !== 'local') return { ok: true, patch: {} };
+    const url = urlOf(c.address);
+    const ses = sessionOf(c.id);
+    const get = pageFetch((u, init) => ses.fetch(u, init));
+    const chosen = input && typeof input.root === 'string' && input.root.length < 4096 ? input.root : null;
+    const r = chosen === null ? { ok: true, ...(await readRoot(get, url)) } : await writeRoot(get, url, chosen);
+    if (!r.ok) return r;
+    if (c.run) startRun(c, `root-${c.id}`, url).then(() => visitRoot(get, url)).catch(() => {}).finally(() => runner.release(c.id, `root-${c.id}`));
+    else visitRoot(get, url);
+    return { ok: true, patch: r.root ? { serverRoot: r.root, rootFetchedAt: Date.now() } : {} };
+  }
   const sameAddress = (a, b) => a.host === b.host && Number(a.port) === Number(b.port) && a.protocol === b.protocol;
   // Add: checked first (the backend run with the app started, the mode matching the kind), then saved.
   ipcMain.handle('servers:add', listGuard(async (_ev, input) => {
@@ -960,7 +979,9 @@ function createApp() {
     const c = { id, kind, address: r.connection, run, checkout: run ? o.checkout || null : null };
     const v = await verifyServer(c);
     if (!v.ok) { await runner.forget(id); return v; }
-    const added = servers.add({ ...o, kind, id });
+    const root = await saveRoot(c, input);
+    if (!root.ok) { await runner.forget(id); return root; }
+    const added = servers.add({ ...o, ...root.patch, kind, id });
     if (!added.ok) { await runner.forget(id); return message(added); }
     return { ok: true, server: describe(added.server) };
   }));
@@ -979,13 +1000,16 @@ function createApp() {
     const checkout = run ? ('checkout' in o ? o.checkout : before.checkout) || null : null;
     const moved = !sameAddress(before.address, address);
     const restart = !!before.run && (!run || moved || (before.checkout || null) !== checkout);
-    const v = await verifyServer({ id: before.id, kind: before.kind, address, run, checkout }, { restart });
+    const c = { id: before.id, kind: before.kind, address, run, checkout };
+    let v = await verifyServer(c, { restart });
+    const root = v.ok ? await saveRoot(c, patch) : null;
+    if (root && !root.ok) v = root;
     if (!v.ok) {
       // The app's backend stopped for the check: the server's windows go back to the saved settings.
       if (restart) for (const e of liveEntries().filter((x) => x.serverId === before.id)) connect(e);
       return v;
     }
-    const r = servers.update(before.id, o);
+    const r = servers.update(before.id, { ...o, ...root.patch });
     if (!r.ok) return message(r);
     // A changed address or way of running: the server's windows connect again (their pages belong to the old one).
     if (moved || restart || run !== before.run) {
@@ -1067,10 +1091,18 @@ function createApp() {
     if (e) showList(e, {});
     return true;
   }));
+  // This computer's root as its server has it now (the record, while it doesn't run): { root, home }.
+  ipcMain.handle('servers:root', listGuard(async (_ev, id) => {
+    const s = server(String(id));
+    if (!s || s.kind !== 'local') return null;
+    const now = s.run && runner.phase(s.id) !== 'running' ? null : await readRoot(pageFetch((u, init) => sessionOf(s.id).fetch(u, init)), urlOf(s.address));
+    if (now && now.root !== s.serverRoot) servers.update(s.id, { serverRoot: now.root, rootFetchedAt: Date.now() });
+    return now || { root: s.serverRoot, home: null };
+  }));
   ipcMain.handle('servers:choose-folder', listGuard(async (ev, purpose, current) => {
     const win = listWin(ev);
     const r = await dialog.showOpenDialog(win, {
-      title: t(purpose === 'checkout' ? 'pickCheckout' : 'pickLocalRoot'), buttonLabel: t('choose'),
+      title: t(purpose === 'checkout' ? 'pickCheckout' : purpose === 'root' ? 'pickRoot' : 'pickLocalRoot'), buttonLabel: t('choose'),
       ...(typeof current === 'string' && path.isAbsolute(current) ? { defaultPath: current } : {}),
       properties: ['openDirectory', 'createDirectory', 'showHiddenFiles'],
     });

@@ -64,7 +64,8 @@ if (location.protocol === 'file:' && /\/pages\/servers\.html$/.test(location.pat
     connect: (id) => ipcRenderer.invoke('servers:connect', String(id)),
     cancel: () => ipcRenderer.invoke('servers:cancel'),
     changeRoot: (id) => ipcRenderer.invoke('servers:change-root', String(id)),
-    chooseFolder: (purpose, current) => ipcRenderer.invoke('servers:choose-folder', purpose === 'checkout' ? 'checkout' : 'localRoot', typeof current === 'string' ? current : null),
+    root: (id) => ipcRenderer.invoke('servers:root', String(id)),
+    chooseFolder: (purpose, current) => ipcRenderer.invoke('servers:choose-folder', ['checkout', 'root'].includes(purpose) ? purpose : 'localRoot', typeof current === 'string' ? current : null),
     checkCheckout: (dir) => ipcRenderer.invoke('servers:check-checkout', typeof dir === 'string' ? dir : null),
     copy: (text) => ipcRenderer.invoke('servers:copy', String(text)),
     openGuide: (section) => ipcRenderer.invoke('servers:open-guide', String(section || '')),
@@ -150,9 +151,8 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
       if (ua && !ua.isActive) return Promise.resolve(false);
       return ipcRenderer.invoke('desktop:write-clipboard', typeof text === 'string' ? text : String(text ?? ''));
     },
-    /** The File menu's dialogs, from the page: openFolder, openEntry, newRepo. */
-    run: (action) => ipcRenderer.invoke('desktop:run', String(action)),
-    setRecent: (list) => ipcRenderer.invoke('desktop:set-recent', Array.isArray(list) ? list.map(String) : []),
+    /** What was opened last, for File → Open Recent: the repositories, and the filter files that stand before them. */
+    setRecent: (list, filters) => ipcRenderer.invoke('desktop:set-recent', Array.isArray(list) ? list.map(String) : [], Array.isArray(filters) ? filters.map(String) : []),
     integration: () => ipcRenderer.invoke('desktop:integration'),
     setIntegration: (on) => ipcRenderer.invoke('desktop:set-integration', on === true),
     // The menu bar (0.2.7): this window's state, and the actions it sends.

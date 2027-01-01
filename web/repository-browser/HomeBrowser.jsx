@@ -1,12 +1,13 @@
 // The desktop repository home screen's main pane: a file manager for the
-// server (breadcrumbs, the directory listing and its
-// actions) that opens Git repositories into the editing workbench.
+// server (breadcrumbs, the directory listing and its actions) that opens Git
+// repositories into the editing workbench; or, with Projects chosen at the
+// right end of the path, every project below the shown folder (ProjectsView.jsx).
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { visibleAgents, activityLayout } from '../../shared/activity.js';
 import { useStore, setState, getState } from '../store.js';
 import { t } from '../i18n.js';
-import { promptText, errorToast, closeRepo, openDirectoryWorkspace, copyText } from '../actions.js';
+import { promptText, errorToast, closeRepo, openDirectoryWorkspace, copyText, toast } from '../actions.js';
 import { pathsText } from '../copypath.js';
 import { openTrash } from '../trash.js';
 import { openContextMenu } from '../components/ContextMenu.jsx';
@@ -21,10 +22,13 @@ import { hasFiles, filesOver, filesGone } from '../filedrag.js';
 import { FilePreview } from './preview.jsx';
 import { startMoveDrag, endMoveDrag, dropTargetProps, uploadLabel } from './dragmove.js';
 import { NewRepoScreen } from './NewRepo.jsx';
+import { ProjectsView, ViewSwitch } from './ProjectsView.jsx';
+import { NoAccess } from './NoAccess.jsx';
+import { browserView, folderShown } from '../projects.js';
 import { isEntryName, openEntryFile, openEntryDialog } from '../components/Projects.jsx';
 import {
   IconFolder, IconFile, IconRepo, IconLink, IconNewFolder, IconPlus, IconUpload, IconDownload, IconMove, IconArchive, IconTrash, IconRefresh, IconPdf, IconChevronLeft, IconGpt, IconClaude,
-  IconCopy, IconUndo, IconSearch, IconReveal, IconSort,
+  IconCopy, IconUndo, IconSearch, IconReveal, IconSort, IconFilter,
 } from '../components/icons.jsx';
 import { agentName } from '../agentnames.js';
 import { AgentIcon } from '../components/AgentIcon.jsx';
@@ -51,10 +55,21 @@ export function OpenButton({ path, label = null, disabled = false, className = '
   );
 }
 
-const entryIcon = (e) => (e.isRepo ? <IconRepo size={17} /> : e.isDir ? <IconFolder size={17} class="folder-icon" /> : /\.pdf$/i.test(e.name) ? <IconPdf size={17} /> : <IconFile size={17} />);
+/** Make WebAiTeX Project: those of these folders that are none yet get their .webaitex-local/. */
+async function makeProjects(paths) {
+  try {
+    const { made } = await api.post('/api/projects/make', { paths });
+    toast(made.length === 1 ? t('{n} is a WebAiTeX project now', { n: made[0].split('/').pop() }) : t('{n} folders are WebAiTeX projects now', { n: made.length }));
+    refreshBrowser();
+  } catch (e) { errorToast(e); }
+}
+
+const entryIcon = (e) => (e.isFilter ? <IconFilter size={17} /> : e.isRepo ? <IconRepo size={17} /> : e.isDir ? <IconFolder size={17} class="folder-icon" /> : /\.pdf$/i.test(e.name) ? <IconPdf size={17} /> : <IconFile size={17} />);
 
 export function HomeBrowser({ workspace = null }) {
-  const { listing, error, setError, load, refresh } = useDirectory({ initialPath: workspace ? workspace.path : null });
+  const { listing, error, failure, setError, load, refresh } = useDirectory({ initialPath: workspace ? workspace.path : null });
+  // (The folder an agent works in shows its files.)
+  const projects = useStore((s) => browserView(s) === 'projects') && !workspace;
   const [selected, setSelected] = useState([]);
   const anchor = useRef(null);
   const [preview, setPreview] = useState(null);
@@ -71,9 +86,10 @@ export function HomeBrowser({ workspace = null }) {
   const [flash, setFlash] = useState(null);
   const bodyRef = useRef();
   const linkError = useStore((s) => s.deepLinkError || null);
-  useDirScroll(bodyRef, listing && listing.path);
+  useDirScroll(bodyRef, !projects && listing && listing.path);
   // The Recent panel (sidebar) shows the recent repositories and a tree from the browser root.
-  useEffect(() => { if (listing) setState({ browserRecent: recentOf(listing), browserRecentOpened: listing.recentOpened || {}, browserRoot: listing.root || '/' }); }, [listing]);
+  useEffect(() => { if (listing) setState({ browserRecent: recentOf(listing), browserRecentOpened: listing.recentOpened || {}, recentFilters: listing.recentFilters || [], browserRoot: listing.root || '/' }); }, [listing]);
+  useEffect(() => { if (listing && !workspace) folderShown(listing.path); }, [listing && listing.path]);
   // Entering a directory (also returning to one) starts with nothing checked and no search.
   // A search result revealed in its folder: selected, scrolled into view and highlighted once listed.
   const reveal = useRef(null);
@@ -104,7 +120,8 @@ export function HomeBrowser({ workspace = null }) {
   }, [query, listing && listing.path, listing]);
   useEffect(() => { setSelected([]); anchor.current = null; }, [found && found.q]);
 
-  if (!listing) return <div class="home-browser"><div class="pad muted">{error || t('Loading…')}</div></div>;
+  const denied = failure && (failure.data || {}).reason === 'no-access' ? <NoAccess path={failure.data.path} error={failure} onRetry={() => load(failure.data.path)} /> : null;
+  if (!listing) return <div class="home-browser">{denied || <div class="pad muted">{error || t('Loading…')}</div>}</div>;
   const searching = !!query.trim();
   const rule = useSortRule('picker');
   const entries = searching ? (found ? found.results : []) : sortEntries(listing.entries, rule);
@@ -203,6 +220,8 @@ export function HomeBrowser({ workspace = null }) {
       items.push(...linkItems(e.path, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: e.path }) } }));
       items.push({ sep: true });
     }
+    const plain = targets.map((p) => byPath.get(p)).filter((x) => x.isDir && !x.isProject);
+    if (plain.length) items.push({ label: t('Make WebAiTeX Project'), action: 'make-project', title: t('It is listed under Projects then. Only its own .webaitex-local/ is made; no other file is touched.'), onClick: () => makeProjects(plain.map((x) => x.path)) }, { sep: true });
     if (!e.isDir && isEntryName(e.name)) items.push({ label: t('Open'), action: 'open-entry', onClick: () => openEntryFile(e.path) }, { sep: true });
     if (entryFor(e)) items.push({ label: t('Create WebAiTeX Entry for This File…'), action: 'create-file-entry', ...fileOff, onClick: () => openEntryDialog({ repo: repoRoot, file: entryFor(e) }) }, { sep: true });
     // Search results: the same reveal as the row's own button.
@@ -243,7 +262,11 @@ export function HomeBrowser({ workspace = null }) {
           ))}
         </code>
         {listing.isRepo && <span class="hb-badge"><IconRepo size={13} /> {t('Git repository')}</span>}
+        {!workspace && <><span class="spacer" /><ViewSwitch /></>}
       </div>
+      {linkError && <div class="file-banner warn deep-link-error" role="alert">{linkError} <button class="btn icon tiny" aria-label={t('Dismiss')} onClick={() => setState({ deepLinkError: null })}>×</button></div>}
+      {denied || (error && <div class="file-banner warn" role="alert">{error}</div>)}
+      {projects ? <ProjectsView dir={listing.path} /> : <>
       <div class="hb-toolbar browser-actions" role="toolbar" aria-label={t('File actions')}>
         <button class="btn small" onClick={newFolder}><IconNewFolder size={15} /> {t('New Folder')}</button>
         <button class="btn small" disabled={listing.isRepo} title={listing.isRepo ? t('This folder is already a Git repository') : undefined} onClick={() => setCreating(true)}><IconPlus size={15} /> {t('New Git Repository')}</button>
@@ -266,8 +289,6 @@ export function HomeBrowser({ workspace = null }) {
           ? <button class="btn primary small open-repo-btn toolbar-open" data-open-entry={oneEntry} onClick={() => openEntryFile(oneEntry)}>{t('Open')}</button>
           : <OpenButton path={openTarget} label={t('Open repository')} className="toolbar-open" />}
       </div>
-      {linkError && <div class="file-banner warn deep-link-error" role="alert">{linkError} <button class="btn icon tiny" aria-label={t('Dismiss')} onClick={() => setState({ deepLinkError: null })}>×</button></div>}
-      {error && <div class="file-banner warn" role="alert">{error}</div>}
       <div class="hb-search">
         <IconSearch size={16} class="muted" />
         <input type="search" class="hb-search-input" data-action="search-files" placeholder={t('Search files')} aria-label={t('Search files')} value={query}
@@ -312,7 +333,7 @@ export function HomeBrowser({ workspace = null }) {
                 {!e.isDir && previewable(e.name) && <button class="btn ghost small" data-action="preview" onClick={(ev) => { ev.stopPropagation(); setPreview(e.path); }}>{t('Preview')}</button>}
                 {searching && <button class="btn ghost small icon-only hb-reveal" data-action="reveal" title={t('Reveal in containing folder')} aria-label={t('Reveal in containing folder')} onClick={(ev) => { ev.stopPropagation(); revealInFolder(e); }}><IconReveal size={15} /></button>}
                 {e.isRepo && <OpenButton path={e.path} />}
-                {!e.isDir && isEntryName(e.name) && <button class="btn primary small open-repo-btn" data-open-entry={e.path} title={t('Open the project this entry names')} onClick={(ev) => { ev.stopPropagation(); openEntryFile(e.path); }}>{t('Open')}</button>}
+                {!e.isDir && isEntryName(e.name) && <button class="btn primary small open-repo-btn" data-open-entry={e.path} title={e.isFilter ? t('Show the projects that fit this filter') : t('Open the project this entry names')} onClick={(ev) => { ev.stopPropagation(); openEntryFile(e.path); }}>{t('Open')}</button>}
               </span>
             </div>
           ))}
@@ -335,6 +356,7 @@ export function HomeBrowser({ workspace = null }) {
       <div class="hb-status muted small">
         {t('{d} folders, {f} files', { d: dirs, f: files })}{sel.length ? ` · ${t('{n} selected', { n: sel.length })}` : ''}
       </div>
+      </>}
       {creating && (
         <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) setCreating(false); }}>
           <div class="modal wide new-repo-dialog" role="dialog" aria-label={t('New Git Repository')}>

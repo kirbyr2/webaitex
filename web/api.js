@@ -18,8 +18,8 @@ const isWrite = (method) => method !== 'GET' && method !== 'HEAD';
  * clientTaskId), else a new one; accepted(): the server is known to have taken
  * it (a send's task started), so a retry isn't needed.
  */
-function request(method, url, body, { raw = false, headers = {}, idempotencyKey = null, accepted = null } = {}) {
-  const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+function request(method, url, body, { raw = false, headers = {}, idempotencyKey = null, accepted = null, signal = undefined } = {}) {
+  const opts = { method, headers: { ...headers }, credentials: 'same-origin', signal };
   if (isWrite(method)) opts.headers['Idempotency-Key'] = idempotencyKey || newRequestKey();
   if (body !== undefined) {
     if (raw) opts.body = body;
@@ -30,7 +30,7 @@ function request(method, url, body, { raw = false, headers = {}, idempotencyKey 
 
 async function requestOnce(url, opts) {
   let res;
-  try { res = await fetch(url, opts); } catch (e) { throw new ApiError(0, e && e.message ? e.message : 'Network error'); }
+  try { res = await fetch(url, opts); } catch (e) { throw new ApiError(0, e && e.message ? e.message : 'Network error', opts.signal?.aborted ? { aborted: true } : undefined); }
   let data = null;
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) data = await res.json();
@@ -49,7 +49,8 @@ async function requestOnce(url, opts) {
 const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '')).toString();
 
 export const api = {
-  get: (path, params = {}) => request('GET', `${path}${Object.keys(params).length ? `?${qs(params)}` : ''}`),
+  /** opts.signal: given up by the page (not retried). */
+  get: (path, params = {}, { signal } = {}) => request('GET', `${path}${Object.keys(params).length ? `?${qs(params)}` : ''}`, undefined, { signal }),
   /** POST JSON; opts { idempotencyKey, accepted } (see request). */
   post: (path, body = {}, opts = {}) => request('POST', path, body, opts),
   put: (path, body = {}) => request('PUT', path, body),

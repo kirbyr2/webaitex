@@ -1,6 +1,6 @@
 // Per-repository state (.webaitex-local/): never migrated; an unreadable file
 // is moved to discarded/ and starts fresh on its own; unknown fields are
-// dropped; and Reset WebAiTeX state deletes the whole directory. Run with
+// dropped; and Reset WebAiTeX state empties the whole directory. Run with
 // `npm test`. Everything lives in temporary directories.
 import './fixtures/pageaddress.mjs';
 import { test, after } from 'node:test';
@@ -172,7 +172,7 @@ function startServer() {
   });
 }
 
-test('Reset WebAiTeX state deletes .webaitex-local/ and keeps files, .webaitex entries and conversations, also when unreadable', async () => {
+test('Reset WebAiTeX state empties .webaitex-local/ and keeps files, .webaitex entries and conversations, also when unreadable', async () => {
   const { base, cfg } = await startServer();
   const repo = newRepo('reset-me');
   fs.writeFileSync(path.join(repo, 'paper.tex'), '\\documentclass{article}');
@@ -190,17 +190,26 @@ test('Reset WebAiTeX state deletes .webaitex-local/ and keeps files, .webaitex e
   for (const f of ['a.html', 'deeper/b.htm', 'notes.txt']) fs.writeFileSync(path.join(local(repo), 'explain', f), '<p>x');
   fs.writeFileSync(path.join(cfg, 'conversations.json'), '{"keep": true}');
   const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base }, body: JSON.stringify(body) });
+  fs.writeFileSync(path.join(local(repo), 'type.json'), '{"chosen": "paper"}');
+  fs.writeFileSync(path.join(local(repo), 'project.json'), '{"tags": ["analysis", "draft"], "opened": 1}');
+  fs.writeFileSync(path.join(repo, 'old.tex'), 'x');
+  assert.equal((await post('/api/fs/delete', { paths: [path.join(repo, 'old.tex')] })).status, 200);
   const summary = await (await fetch(`${base}/api/repo/state?repo=${encodeURIComponent(repo)}`)).json();
-  assert.deepEqual(summary, { exists: true, drafts: 1, unreviewed: 2, queued: 0, pages: 2 });
+  assert.deepEqual(summary, { exists: true, drafts: 1, unreviewed: 2, queued: 0, pages: 2, trash: 1, type: 'paper', tags: ['analysis', 'draft'] });
   const text = resetStateText(repo, summary);
+  assert.match(text, /^This empties \S+\/\.webaitex-local\/:/);
+  assert.match(text, /the files in its trash \(1\)/);
+  assert.match(text, /the project type \(LaTeX paper\) and when it was last opened/);
+  assert.match(text, /its tags: analysis, draft/);
   assert.match(text, /2 changes from agents have not been reviewed/);
   assert.match(text, /1 unsent drafts will be deleted/);
   assert.match(text, /the interactive pages agents wrote \(2\)/);
   assert.match(text, /Files, \.webaitex entries and conversations are kept\./);
-  assert.doesNotMatch(resetStateText(repo, { drafts: 0, unreviewed: 0 }), /not been reviewed|unsent drafts will|interactive pages/);
+  assert.doesNotMatch(resetStateText(repo, { drafts: 0, unreviewed: 0 }), /not been reviewed|unsent drafts will|interactive pages|its tags/);
+  assert.match(resetStateText(repo, { trash: 0, type: null, tags: [] }), /the files in its trash\n• the project type and when it was last opened\n/);
   const r = await post('/api/repo/state/reset', { repo });
   assert.equal(r.status, 200);
-  assert.equal(fs.existsSync(local(repo)), false);
+  assert.deepEqual(fs.readdirSync(local(repo)), [], 'empty, and still there');
   assert.ok(fs.existsSync(path.join(repo, 'paper.tex')));
   assert.ok(fs.existsSync(path.join(repo, 'paper.webaitex')));
   assert.equal(fs.readFileSync(path.join(cfg, 'conversations.json'), 'utf8'), '{"keep": true}');

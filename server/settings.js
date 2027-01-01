@@ -1,6 +1,7 @@
 // Checking changes to the server's settings: one set of rules for web
 // Settings (PUT /api/settings) and the command line (`webaitex config set`).
 // Also which settings need a restart and which can lock the user out.
+import { serverPathOf } from './desktopresolve.js';
 import { AGENT_IDS } from '../shared/activity.js';
 import fs from 'node:fs';
 import { validActivityLayout } from '../shared/activity.js';
@@ -160,6 +161,8 @@ export async function checkSettings(body, { local = false, cli = false } = {}) {
   if ('fileBrowserRoot' in patch) {
     if (typeof patch.fileBrowserRoot !== 'string') throw bad('The root must be an absolute path, or empty');
     patch.fileBrowserRoot = patch.fileBrowserRoot.trim().replace(/(.)\/+$/, '$1');
+    // (Chosen in the desktop app on Windows: the same folder as WSL sees it.)
+    if (patch.fileBrowserRoot && !patch.fileBrowserRoot.startsWith('/')) patch.fileBrowserRoot = serverPathOf(patch.fileBrowserRoot) || patch.fileBrowserRoot;
     if (patch.fileBrowserRoot && !patch.fileBrowserRoot.startsWith('/')) throw bad('The root must be an absolute path, or empty');
     if (patch.fileBrowserRoot && !fs.existsSync(patch.fileBrowserRoot)) throw bad('Directory does not exist');
   }

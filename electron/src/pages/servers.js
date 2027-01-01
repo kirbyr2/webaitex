@@ -2,9 +2,10 @@
 // address, with the kind the user chose: This computer or Another server),
 // each with its own Connect and ⋯ menu (Edit…, Set as Default / No Default,
 // Clear Cookies…, Remove…), Add Server (This computer or Another server, each
-// opening its own form: This computer's address and Run this server with the
-// app with its checkout; Another server's address and optional local root;
-// the server root read-only with Change on the Server…; saved only once the
+// opening its own form: This computer's address, Run this server with the
+// app with its checkout, and its root, chosen here (the server's own setting);
+// Another server's address and optional local root, with the server root
+// read-only and Change on the Server…; saved only once the
 // backend answers in the kind's mode), a reorder by drag, and the setup guide (Set Up a Server…, or
 // Update the Server from the version notice) with the prompts for a coding
 // agent, closed with × or Esc. In a window it also shows that window's
@@ -18,7 +19,7 @@
   let st = null; // the main process's state
   let S = {};
   let view = 'list'; // list | form | setup
-  let form = null; // { id | null, kind, address, run, checkout, localRoot, preview, checkoutStatus, error, busy }
+  let form = null; // { id | null, kind, address, run, checkout, localRoot, root (chosen here; '' for the home folder; null: as it is), rootNow, preview, checkoutStatus, error, busy }
   // The guide's tab, kept while the window is open (the page reloads in a server window).
   let setupTab = (() => { try { return sessionStorage.getItem('setupTab') === 'vps' ? 'vps' : 'local'; } catch { return 'local'; } })();
   let setupUpdate = false; // opened from the version notice: Update the Server
@@ -245,14 +246,34 @@
   function openForm(id, start = null) {
     const s = id ? server(id) : null;
     form = s
-      ? { id: s.id, kind: s.kind, address: { ...s.address, port: portField(s.address) }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, preview: null, checkoutStatus: null, error: null, busy: null, addressDone: true }
-      : { id: null, kind: start.kind, address: { ...start.address, port: start.address.port ? portField(start.address) : '' }, run: !!start.run, checkout: '', localRoot: null, preview: null, checkoutStatus: null, error: null, busy: null };
+      ? { id: s.id, kind: s.kind, address: { ...s.address, port: portField(s.address) }, run: s.run, checkout: s.checkout || '', localRoot: s.localRoot, root: null, rootNow: { root: s.serverRoot, home: null }, preview: null, checkoutStatus: null, error: null, busy: null, addressDone: true }
+      : { id: null, kind: start.kind, address: { ...start.address, port: start.address.port ? portField(start.address) : '' }, run: !!start.run, checkout: '', localRoot: null, root: null, rootNow: { root: null, home: null }, preview: null, checkoutStatus: null, error: null, busy: null };
     view = 'form';
     addMenu = false;
     rowMenu = null;
     render();
     preview(false);
     if (form.run) checkCheckout();
+    if (s && s.kind === 'local') readRoot(form);
+  }
+
+  /** The root as the server has it now: it may have been changed in its Settings. */
+  async function readRoot(f) {
+    const now = await api.root(f.id);
+    if (form !== f || !now) return;
+    f.rootNow = now;
+    renderRoot();
+  }
+  /** This computer's root: what was chosen here, else what the server has; the home folder without a choice. */
+  function renderRoot() {
+    const el = root.querySelector('#root-path');
+    if (!el || !form) return;
+    const f = form;
+    const shown = f.root === null ? f.rootNow.root : f.root || f.rootNow.home;
+    // (A server of the list whose root was never read, and doesn't run now.)
+    el.textContent = shown || (f.id && f.root === null ? S.rootUnknown : S.rootHome);
+    const clear = root.querySelector('#clear-root');
+    clear.hidden = f.root === null ? !f.rootNow.root || !f.rootNow.home || f.rootNow.root === f.rootNow.home : !f.root;
   }
 
   async function preview(showErrors) {
@@ -332,16 +353,22 @@
           } }, S.chooseFolder)),
         h('div', { id: 'checkout-status', class: 'small', 'aria-live': 'polite' })) : null);
 
-    // The roots: the server root (read-only, changed on the server) for both kinds; Another server's optional local root.
-    const rootSection = h('div', { id: 'root-section', class: 'section' },
+    // The roots. This computer: the server's own, chosen here. Another server: its root read-only (changed on the server) and an optional local root.
+    const rootSection = local ? h('div', { id: 'root-section', class: 'section' },
       h('h2', {}, S.rootTitle),
-      local ? null : h('p', { class: 'muted small', id: 'root-help' }, S.rootHelpRemote),
-      local ? null : h('div', { class: 'field' }, h('span', {}, S.localRootOptional),
+      h('div', { class: 'pathrow' },
+        h('code', { id: 'root-path' }),
+        h('button', { id: 'choose-root', onClick: async () => { const p = await api.chooseFolder('root', f.root || f.rootNow.root); if (p && !p.error) { f.root = p; renderRoot(); } } }, S.chooseFolder),
+        h('button', { id: 'clear-root', hidden: true, onClick: () => { f.root = ''; renderRoot(); } }, S.clear)),
+      h('p', { class: 'muted small', id: 'root-help' }, st.platform === 'darwin' ? S.rootHelpHereMac : S.rootHelpHere)) : h('div', { id: 'root-section', class: 'section' },
+      h('h2', {}, S.rootTitle),
+      h('p', { class: 'muted small', id: 'root-help' }, S.rootHelpRemote),
+      h('div', { class: 'field' }, h('span', {}, S.localRootOptional),
         h('div', { class: 'pathrow' },
           h('code', { id: 'local-root' }, f.localRoot || S.rootNotSetCap),
           h('button', { id: 'choose-local-root', onClick: async () => { const p = await api.chooseFolder('localRoot', f.localRoot); if (p && !p.error) { f.localRoot = p; render(); } } }, S.chooseFolder),
           f.localRoot ? h('button', { id: 'clear-local-root', onClick: () => { f.localRoot = null; render(); } }, S.clear) : null)),
-      h('div', { class: local ? 'field' : 'field mt' }, h('span', {}, S.serverRootLabel),
+      h('div', { class: 'field mt' }, h('span', {}, S.serverRootLabel),
         h('div', { class: 'pathrow' },
           h('code', { id: 'server-root' }, (s && s.serverRoot) || S.rootUnknown),
           s ? h('button', { id: 'change-root', onClick: () => api.changeRoot(s.id) }, S.changeOnServer) : null),
@@ -366,6 +393,7 @@
         run: local && !!f.run,
         checkout: local && f.run ? f.checkout || null : null,
         localRoot: local ? null : f.localRoot,
+        ...(local && f.root !== null ? { root: f.root } : {}),
       };
       f.error = null;
       f.busy = local && f.run ? 'start' : 'check';
@@ -515,7 +543,7 @@
     const focus = document.activeElement && document.activeElement.id;
     root.replaceChildren(view === 'form' && form ? formView() : view === 'setup' ? setupView() : listView());
     root.hidden = false;
-    if (view === 'form') { renderPreview(); renderCheckout(); }
+    if (view === 'form') { renderPreview(); renderCheckout(); renderRoot(); }
     placeMenus();
     if (focus) { const el = document.getElementById(focus); if (el) el.focus(); }
   }
@@ -564,7 +592,7 @@
     else if (state && state.guide) openSetup({ tab: state.guide, update: !!state.update });
     else if (state && state.edit && server(state.edit)) {
       openForm(state.edit);
-      if (state.focus === 'root') requestAnimationFrame(() => { const el = document.getElementById('root-section'); if (el) { el.scrollIntoView({ block: 'start' }); const b = document.getElementById('choose-local-root') || document.getElementById('change-root'); if (b) b.focus(); } });
+      if (state.focus === 'root') requestAnimationFrame(() => { const el = document.getElementById('root-section'); if (el) { el.scrollIntoView({ block: 'start' }); const b = document.getElementById('choose-root') || document.getElementById('choose-local-root'); if (b) b.focus(); } });
     }
   }
 

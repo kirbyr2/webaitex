@@ -1,9 +1,10 @@
 // Opening and creating projects beyond the repository browser:
+//   - a folder (openProject): the repository it is or lies in, or what to do
+//     with one that is none; the menu of a project in a list;
 //   - project entries (.webaitex files): open them (repository browser, file
 //     tree, the desktop app) and create them (Create Project Entry dialog);
-//   - the desktop app on a server of This computer: the home screen with
-//     native folder selection instead of the repository browser, File menu
-//     actions and Open Recent; on Another server, the repository browser;
+//     a .webaitex file with filters opens the Projects view (web/projects.js);
+//   - the desktop app's File menu actions and Open Recent;
 //   - folders and entries of the desktop app's computer: the app asks the
 //     server to resolve them (POST /api/desktop/resolve: the native path on
 //     This computer, an entry through the local root on Another server) and
@@ -14,24 +15,22 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api.js';
 import { useStore, setState, getState } from '../store.js';
-import { t, fmtOpened, uiLocale } from '../i18n.js';
-import { openRepo, openDirectoryWorkspace, chooseRepo, isChosen, closeRepo, errorToast, toast } from '../actions.js';
+import { t } from '../i18n.js';
+import { openRepo, openDirectoryWorkspace, chooseRepo, isChosen, closeRepo, resetRepoState, errorToast, toast } from '../actions.js';
 import { openResolved, openTarget } from '../address.js';
 import { MoveDialog } from '../repository-browser/transfer.jsx';
 import { NewRepoScreen } from '../repository-browser/NewRepo.jsx';
 import { refreshBrowser } from '../repository-browser/core.js';
+import { TagsDialog } from '../repository-browser/ProjectsView.jsx';
+import { openFilterFile, recentState, showBrowserView } from '../projects.js';
+import { rootCheck, linkItems, openInNewWindow } from '../links.js';
 import { desktop } from '../desktop.js';
 import { openContextMenu } from './ContextMenu.jsx';
-import { IconRepo, IconFolder, IconFile, IconPlus, IconRecent, IconMore } from './icons.jsx';
 import { agentName } from '../agentnames.js';
 
 const bridge = desktop;
-/**
- * The desktop app on a server of This computer (desktop.files 'same': one
- * folder): projects are chosen with the system's dialogs. On Another server
- * ('server'), as in a browser, the repository browser shows the server's files.
- */
-export const nativeProjects = !!desktop && desktop.files === 'same';
+/** The desktop app on a server of This computer (desktop.files 'same'): the system's dialogs choose its folders. */
+const sameFiles = !!desktop && desktop.files === 'same';
 
 export const ENTRY_EXT = '.webaitex';
 export const isEntryName = (name) => typeof name === 'string' && name.toLowerCase().endsWith(ENTRY_EXT);
@@ -42,7 +41,7 @@ const parentOf = (p) => p.slice(0, p.lastIndexOf('/')) || '/';
 // ---------------------------------------------------------------------------
 // Problems: a message with the paths involved and what to do next.
 
-/** Show a problem dialog: { title, body, paths: [[label, path]], actions: [{ label, run, primary }] }. */
+/** Show a problem dialog: { title, body, paths: [[label, path]], actions: [{ label, run, primary }], cancel: a question, not a message }. */
 export function showProblem(problem) { setState({ projectProblem: problem }); }
 
 function ProblemDialog() {
@@ -64,7 +63,7 @@ function ProblemDialog() {
           <div key={label} class="problem-path"><span class="muted small">{label}</span><code>{v}</code></div>
         ))}
         <div class="modal-actions">
-          <button class="btn" data-choice="close" onClick={close}>{t('Close')}</button>
+          <button class="btn" data-choice="close" onClick={close}>{p.cancel ? t('Cancel') : t('Close')}</button>
           {(p.actions || []).map((a) => (
             <button key={a.label} class={`btn ${a.primary ? 'primary' : ''}`} data-choice={a.id || undefined} onClick={() => { close(); a.run(); }}>{a.label}</button>
           ))}
@@ -84,16 +83,17 @@ const entryReasons = () => ({
   unreadable: t('The project entry could not be read.'),
 });
 
-/** The repository browser, at a folder of the server. */
-async function browseServer(dir) {
+/** The repository browser, at a folder of the server, with its files. */
+export async function showInFolders(dir) {
   if (getState().repo && !await closeRepo()) return;
+  showBrowserView('folders');
   setState({ browserPath: dir, activity: 'files' });
 }
 
 // ---------------------------------------------------------------------------
 // Opening project entries (server paths).
 
-/** Open a .webaitex file of the server: its repository, then its document. */
+/** Open a .webaitex file of the server: its repository, then its document; or the Projects view with the filters in it. */
 export async function openEntryFile(entryPath) {
   const choice = chooseRepo();
   let r;
@@ -105,11 +105,12 @@ export async function openEntryFile(entryPath) {
       title: t('This project entry cannot be opened'),
       body: reason || (d.reason === 'missing' ? t('The repository it names does not exist.') : d.reason === 'not-repo' ? t('The folder it names is not a Git repository.') : e.message),
       paths: [[t('Project entry'), entryPath], [t('Repository'), d.path]],
-      actions: [{ label: t('Show in repository browser'), run: () => browseServer(parentOf(entryPath)) }].filter(() => !nativeProjects),
+      actions: [{ label: t('Show in repository browser'), run: () => showInFolders(parentOf(entryPath)) }],
     });
     return false;
   }
-  return isChosen(choice) && openResolved(r, { choice });
+  if (!isChosen(choice)) return false;
+  return r.filter ? !(await openFilterFile(entryPath)) : openResolved(r, { choice });
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +182,7 @@ function EntryForm({ d }) {
       } else setError(e.message);
     } finally { setBusy(false); }
   };
-  const canChoose = nativeProjects;
+  const canChoose = sameFiles;
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div class="modal wide entry-dialog" role="dialog" aria-modal="true" aria-label={t('Create Project Entry')}>
@@ -226,33 +227,47 @@ function EntryForm({ d }) {
 }
 
 // ---------------------------------------------------------------------------
-// The desktop app: folders chosen on its computer, as the server resolved them.
+// Opening a folder: a project in the table, or one chosen on the desktop app's
+// computer (`native`), as the server resolved it. Git decides what it is.
 
-/** A folder from the system: check it with the server, then open it. */
-async function openLocalFolder({ path, native, choice = chooseRepo() }) {
-  let info;
-  try { info = await api.get('/api/fs/dir-info', { path }); } catch (e) {
-    showProblem({ title: t('This folder cannot be opened'), body: e.message, paths: [[t('Folder'), native || path]] });
+export async function openProject(path, { native = null, choice = chooseRepo() } = {}) {
+  let k;
+  try { k = await api.post('/api/projects/open', { path }); } catch (e) {
+    if (isChosen(choice)) showProblem({ title: t('This folder cannot be opened'), body: e.message, paths: [[t('Folder'), native || path]] });
     return;
   }
   if (!isChosen(choice)) return;
-  if (info.isRepo) { await openRepo(info.path, { choice }); return; }
-  if (info.repoRoot) {
-    // A folder inside a repository: open the repository with that folder selected.
-    await openResolved({ repo: info.repoRoot, file: info.path.slice(info.repoRoot.length + 1), fileStatus: 'dir' }, { choice });
-    return;
-  }
+  if (k.kind === 'repo') { await openRepo(k.path, { choice }); return; }
+  // In a larger repository: that one, with the folder unfolded and selected.
+  if (k.kind === 'inside') { await openResolved({ repo: k.repo, file: k.dir, fileStatus: 'dir' }, { choice }); return; }
   showProblem({
-    title: t('{n} is not a Git repository', { n: base(info.path) }),
-    body: t('Initialize it as a Git repository, or let Codex or Claude Code work in this folder.'),
-    paths: [[t('Folder'), info.path]],
+    title: t('{n} is not a Git repository', { n: base(k.path) }),
+    body: t('Let Codex, Claude Code or Antigravity work in this folder, or initialize it as a Git repository.'),
+    paths: [[t('Folder'), k.path]],
+    cancel: true,
     actions: [
-      { label: agentName('codex'), id: 'codex', run: () => openDirectoryWorkspace(info.path, 'codex') },
-      { label: agentName('claude'), id: 'claude', run: () => openDirectoryWorkspace(info.path, 'claude') },
-      { label: agentName('antigravity'), id: 'antigravity', run: () => openDirectoryWorkspace(info.path, 'antigravity') },
-      ...(info.writable ? [{ label: t('Initialize as Git repository…'), id: 'init', primary: true, run: () => setState({ newRepoDialog: { path: info.path } }) }] : []),
+      ...['codex', 'claude', 'antigravity'].map((a) => ({ label: agentName(a), id: a, run: () => openDirectoryWorkspace(k.path, a) })),
+      ...(k.writable ? [{ label: t('Initialize as Git repository…'), id: 'init', primary: true, run: () => setState({ newRepoDialog: { path: k.path } }) }] : []),
     ],
   });
+}
+
+/** The menu of a project in a list: under Recently opened (`remove`: takes it off that list) and in the Projects table (`first`: its own items). What needs a repository is greyed out without one. */
+export async function projectMenu(ev, { path, isRepo = true }, { open = () => openProject(path), first = [], remove = null } = {}) {
+  ev.preventDefault();
+  if (isRepo) await rootCheck([path]);
+  const only = isRepo ? {} : { disabled: true, title: t('Only for a Git repository') };
+  openContextMenu(ev, [
+    { label: t('Open'), action: 'open-project', onClick: open },
+    { label: t('Open in new window'), ...only, onClick: () => openInNewWindow(path) },
+    { label: t('Show in file browser'), action: 'show-in-folders', onClick: () => showInFolders(path) },
+    { sep: true },
+    ...first,
+    ...linkItems(path, null, { entry: { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: path }) } }).map((i) => ({ ...i, ...only })),
+    { sep: true },
+    ...(remove ? [{ label: t('Remove from recently opened'), action: 'remove-recent', danger: true, title: t('Only this history entry goes; the repository and its WebAiTeX state stay'), onClick: remove }] : []),
+    { label: t('Reset WebAiTeX state…'), action: 'reset-state', danger: true, title: t('Empty its .webaitex-local/: tabs, reading positions, unsent drafts, the trash, its settings, type and tags, review snapshots and build caches'), onClick: () => resetRepoState(path) },
+  ], { label: base(path) });
 }
 
 async function newRepoAt({ path, native, error }) {
@@ -282,87 +297,39 @@ function NewRepoDialog() {
   );
 }
 
-/**
- * The recent repositories (the server's list), also for the desktop app's
- * File → Open Recent, for both kinds of server (update29): the home screen's
- * list (This computer's, or the repository browser's) follows at once.
- */
+/** What was opened last (the server's list), for the repository browser and the desktop app's File → Open Recent: the filter files, then the repositories. */
 export async function syncRecent() {
   try {
     const r = await api.get('/api/fs/recent');
-    setState({ desktopRecent: r.recent, desktopRecentOpened: r.opened || {}, ...(nativeProjects ? {} : { browserRecent: r.recent.slice(0, 8), browserRecentOpened: r.opened || {} }) });
-    if (bridge && typeof bridge.setRecent === 'function') bridge.setRecent(r.recent);
-    return r.recent;
-  } catch { return null; }
+    setState(recentState(r));
+    if (bridge && typeof bridge.setRecent === 'function') bridge.setRecent(r.recent, r.filters.map((f) => f.path));
+  } catch { /* the next time */ }
 }
 
-async function removeRecent(p) {
-  try { await api.post('/api/fs/recent/remove', { path: p }); } catch (e) { errorToast(e); }
+/** Take a repository or a filter file off the list (nothing else of it changes). */
+export async function removeRecent(p) {
+  try { setState(recentState(await api.post('/api/fs/recent/remove', { path: p }))); } catch (e) { errorToast(e); }
   syncRecent();
+  refreshBrowser();
 }
 
-/** Open Recent: a repository that was moved or deleted is reported and can leave the list. */
-async function openRecent(p) {
+/** Open Recent: one that was moved or deleted is reported and can leave the list. */
+export async function openRecent(p) {
   const choice = chooseRepo();
-  try { await api.get('/api/fs/resolve', { repo: p }); } catch (e) {
-    if (isChosen(choice)) showProblem({
-      title: t('This repository was moved or deleted'),
+  const filter = isEntryName(p);
+  let e = null;
+  if (filter) e = await openFilterFile(p, { quiet: true });
+  else try { await api.get('/api/fs/resolve', { repo: p }); } catch (x) { e = x; }
+  if (e) {
+    if (filter || isChosen(choice)) showProblem({
+      title: filter ? t('This file cannot be opened') : t('This repository was moved or deleted'),
       body: e.message,
-      paths: [[t('Repository'), p]],
+      paths: [[filter ? t('File') : t('Repository'), p]],
       actions: [{ label: t('Remove from Recent'), id: 'remove-recent', primary: true, run: () => removeRecent(p) }],
     });
     return;
   }
-  if (isChosen(choice)) await openRepo(p, { choice });
-}
-
-/** The desktop app's home screen: the system's folder dialogs instead of the repository browser. */
-export function DesktopHome() {
-  const recent = useStore((s) => s.desktopRecent || null);
-  const opened = useStore((s) => s.desktopRecentOpened || {});
-  const linkError = useStore((s) => s.deepLinkError || null);
-  useEffect(() => { syncRecent(); }, []);
-  const run = (action) => bridge.run(action);
-  const menu = (ev, p) => {
-    ev.preventDefault();
-    openContextMenu(ev, [
-      { label: t('Open'), onClick: () => openRecent(p) },
-      { label: t('Create Project Entry…'), action: 'create-entry', onClick: () => openEntryDialog({ repo: p }) },
-      { sep: true },
-      { label: t('Remove from recently opened'), action: 'remove-recent', danger: true, onClick: () => removeRecent(p) },
-    ], { label: base(p) });
-  };
-  return (
-    <div class="home-browser desktop-home" data-desktop-home>
-      <div class="desktop-home-inner">
-        <h2>{t('Open a project')}</h2>
-        <div class="desktop-actions" role="toolbar" aria-label={t('Projects')}>
-          <span class="open-folder-group">
-            <button class="btn primary" data-action="open-folder" onClick={() => run('openFolder')}><IconFolder size={16} /> {t('Open Repository or Folder…')}</button>
-            <span class="muted small open-folder-hint" data-open-folder-hint>{t('Choose or drop the entire folder to open a project. Individual documents can’t be opened directly.')}</span>
-          </span>
-          <button class="btn" data-action="open-entry" onClick={() => run('openEntry')}><IconFile size={16} /> {t('Open Project Entry…')}</button>
-          <button class="btn" data-action="new-repo" onClick={() => run('newRepo')}><IconPlus size={16} /> {t('New Git Repository…')}</button>
-          <button class="btn" data-action="create-entry" onClick={() => openEntryDialog()}><IconRepo size={16} /> {t('Create Project Entry…')}</button>
-        </div>
-        {linkError && <div class="file-banner warn deep-link-error" role="alert">{linkError} <button class="btn icon tiny" aria-label={t('Dismiss')} onClick={() => setState({ deepLinkError: null })}>×</button></div>}
-        <div class="section-label"><IconRecent size={14} /> {t('Recently opened Git repositories')}</div>
-        <div class="desktop-recent" aria-label={t('Recently opened Git repositories')}>
-          {recent && !recent.length && <p class="muted small">{t('No repositories opened yet.')}</p>}
-          {(recent || []).map((p) => (
-            <div key={p} class="desktop-recent-row" data-repo={p} onContextMenu={(ev) => menu(ev, p)}>
-              <button class="desktop-recent-main" title={p} onClick={() => openRecent(p)}><IconRepo size={16} /><span class="tree-name">{base(p)}</span></button>
-              <span class="muted small recent-time" data-recent-time title={opened[p] ? new Date(opened[p]).toLocaleString(uiLocale()) : ''}>{fmtOpened(opened[p])}</span>
-              <button class="btn icon" aria-label={t('More actions for {n}', { n: base(p) })} onClick={(ev) => menu(ev, p)}><IconMore size={16} /></button>
-            </div>
-          ))}
-          {recent && recent.length > 0 && <button class="btn ghost small" data-action="clear-recent" onClick={async () => { await api.post('/api/fs/recent/clear', {}); syncRecent(); }}>{t('Clear Recent Projects')}</button>}
-        </div>
-        <p class="muted small">{t('You can also drop a repository folder or a .webaitex project entry on this window, or on the app’s icon where the system supports it.')}</p>
-        <p class="muted small">{t('Inside a repository, its file tree works as before.')}</p>
-      </div>
-    </div>
-  );
+  if (!filter && isChosen(choice)) await openRepo(p, { choice });
 }
 
 // ---------------------------------------------------------------------------
@@ -377,7 +344,8 @@ async function openUnresolved(req) {
   let r;
   try { r = await api.post('/api/desktop/resolve', { native: req.native || null, rel: req.rel || null, isEntry: !!req.isEntry, entry: req.entry ?? null, kind: remote ? 'remote' : 'local' }); } catch (e) { errorToast(e); return; }
   if (!isChosen(choice)) return;
-  if (r.ok && r.kind === 'folder') { await openLocalFolder({ path: r.path, native: req.native, choice }); return; }
+  if (r.ok && r.kind === 'folder') { await openProject(r.path, { native: req.native, choice }); return; }
+  if (r.ok && r.kind === 'filter') { await openFilterFile(r.path); return; }
   if (r.ok) { await openTarget(r.repo, r.open || null); return; }
   showProblem({
     title: t('This folder is not on this server'),
@@ -428,7 +396,8 @@ function systemProblem(req) {
 async function handleRequest(req) {
   if (!req) return;
   if (req.kind === 'error') systemProblem(req);
-  else if (req.kind === 'folder') await openLocalFolder(req);
+  else if (req.kind === 'folder') await openProject(req.path, { native: req.native });
+  else if (req.kind === 'filter') await openFilterFile(req.path);
   else if (req.kind === 'resolve') await openUnresolved(req);
   else if (req.kind === 'target') await openTarget(req.repo, req.file || null, req.place || null);
 }
@@ -436,7 +405,7 @@ async function handleRequest(req) {
 async function handleMenu(m) {
   if (m.action === 'new-repo') await newRepoAt(m);
   // Another server: File → Open Repository or Folder… shows the repository browser.
-  else if (m.action === 'browse') browseServer(getState().browserPath || null);
+  else if (m.action === 'browse') showInFolders(getState().browserPath || null);
   // The desktop app's Change on the Server…: Settings at the Root field.
   else if (m.action === 'root-setting') setState({ activity: 'settings', settingsPage: 'ui', settingsAnchor: { id: 'root-setting', at: Date.now() } });
   else if (m.action === 'create-entry') {
@@ -491,9 +460,9 @@ export async function startDesktopProjects() {
   syncRecent();
 }
 
-/** The repository list changed (a repository opened): keep Open Recent current, for every kind of server. */
+/** The dialogs of projects; and the recent list follows what is opened, for every kind of server. */
 export function DesktopProjects() {
-  const repoPath = useStore((s) => (s.repo && !s.repo.directoryOnly ? s.repo.path : null));
-  useEffect(() => { if (repoPath) syncRecent(); }, [repoPath]);
-  return <><ProblemDialog /><EntryDialog /><NewRepoDialog /><RootMoveDialog /></>;
+  const opened = useStore((s) => (s.repo && !s.repo.directoryOnly ? s.repo.path : !s.repo && s.projectFilter && s.projectFilter.file ? s.projectFilter.file.path : null));
+  useEffect(() => { if (opened) syncRecent(); }, [opened]);
+  return <><ProblemDialog /><EntryDialog /><NewRepoDialog /><RootMoveDialog /><TagsDialog /></>;
 }

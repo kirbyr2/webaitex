@@ -13,6 +13,7 @@
 // when it resolves, else from the content the app sent.
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseFilter } from '../shared/projectfilter.js';
 import { relativeTo, parseEntry, entryTarget, normalizePosix, MAX_ENTRY_BYTES } from '../shared/links.js';
 
 /**
@@ -91,6 +92,8 @@ export function resolveDesktopOpen({ native = null, rel = null, entry = null, is
         if (!dir || !dir.isDirectory() || typeof entry !== 'string') continue;
         text = entry;
       }
+      // A filter of the Projects view: opened where it is, so the server needs the file itself.
+      if (parseFilter(text)) { if (st && st.isFile()) return { kind: 'filter', path: p, via }; continue; }
       const parsed = parseEntry(text);
       if (!parsed.ok) return { error: { status: 400, reason: parsed.reason, message: `The project entry cannot be used (${parsed.reason}).`, native, root } };
       const tg = entryTarget(path.posix.dirname(p), parsed, (a, b) => normalizePosix(path.posix.join(a, b)));

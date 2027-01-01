@@ -140,7 +140,9 @@ export function useDirectory({ initialPath = null, fixed = false } = {}) {
   const version = useStore((s) => s.browserVersion || 0);
   const start = fixed ? initialPath : (initialPath || storePath);
   const [listing, setListing] = useState(() => listings.get(start || '') || null);
-  const [error, setError] = useState(null);
+  const [error, setErrorText] = useState(null);
+  const [failure, setFailure] = useState(null); // the error itself: which folder, and whether it can't be read
+  const setError = (text, e = null) => { setErrorText(text); setFailure(e); };
   const wanted = useRef(start);
   const load = async (p, { keepError = false, fresh = false } = {}) => {
     wanted.current = p;
@@ -161,14 +163,14 @@ export function useDirectory({ initialPath = null, fixed = false } = {}) {
     } catch (e) {
       if (cached) listings.delete(p || '');
       if (wanted.current !== p) return;
-      setError(e.message);
+      setError(e.message, e);
       if (!listing && p) load(null, { keepError: true });
     }
   };
   useEffect(() => { load(listing ? listing.path : start); }, [version]);
   // Another view (or a link) set the shown directory: follow it.
   useEffect(() => { if (!fixed && storePath && listing && storePath !== listing.path && storePath !== wanted.current) load(storePath); }, [storePath]);
-  return { listing, error, setError, load, refresh: () => listing && load(listing.path, { fresh: true }) };
+  return { listing, error, failure, setError, load, refresh: () => listing && load(listing.path, { fresh: true }) };
 }
 export const refreshBrowser = () => setState((s) => ({ browserVersion: (s.browserVersion || 0) + 1 }));
 

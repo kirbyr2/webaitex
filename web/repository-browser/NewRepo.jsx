@@ -92,7 +92,7 @@ export function NewRepoScreen({ listing, onBack, onDone }) {
             // The form as it is at the click: blank name = this folder; .latexmkrc only when checked.
             const prompt = repoCreationPrompt({ folder: listing.path, name, gitignore: giValue, latexmkrc: withRc ? rcValue : null });
             onDone(null);
-            openDirectoryWorkspace(listing.path, a, { prompt });
+            openDirectoryWorkspace(listing.path, a, { prompt, newRepo: { name: name.trim(), type } });
           }}><AgentIcon agent={a} size={15} /> {agentName(a)}</button>
         ))}
       </div>

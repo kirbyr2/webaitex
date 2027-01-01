@@ -71,7 +71,7 @@ function setupProjects(electron, shell) {
   const { store, t } = shell;
   const platform = process.platform;
   const queues = new Map(); // window id -> { ready: webContents | null, pending: [] }
-  const recentByServer = new Map(); // server id -> the page's recent repositories
+  const recentByServer = new Map(); // server id -> the page's { filters, repositories } opened last
   let integrationState = { available: false, installed: false };
 
   const fromApp = (ev) => shell.fromApp(ev);
@@ -135,7 +135,7 @@ function setupProjects(electron, shell) {
   }
 
   /** The page's request for a resolved answer. */
-  const requestOf = (r) => (r.kind === 'folder' ? { kind: 'folder', path: r.path } : { kind: 'target', repo: r.repo, file: r.open || null });
+  const requestOf = (r) => (r.kind === 'folder' || r.kind === 'filter' ? { kind: r.kind, path: r.path } : { kind: 'target', repo: r.repo, file: r.open || null });
 
   /** Open a folder or entry from the system (only the first path: one window shows one project). */
   async function openNative(paths, { preferWindow = null } = {}) {
@@ -154,7 +154,7 @@ function setupProjects(electron, shell) {
     for (const { windowId, serverId } of order) {
       const r = await resolveOn(serverId, native, info);
       if (r.ok) {
-        const repo = r.kind === 'folder' ? null : r.repo;
+        const repo = r.repo || null; // (none yet for a folder; none for a filter of the Projects view)
         enqueueIn(windowOn(serverId, repo, { preferId: windowId }), { request: requestOf(r) });
         return true;
       }
@@ -226,17 +226,13 @@ function setupProjects(electron, shell) {
     openNative(Array.isArray(paths) ? paths.slice(0, 1).map(String) : [], { preferWindow: e });
     return true;
   }));
-  ipcMain.handle('desktop:run', guard((_ev, action) => {
-    if (!['openFolder', 'openEntry', 'newRepo'].includes(action)) throw new Error('not allowed');
-    return menuActions[action]();
-  }));
 
-  // ---- recent repositories: each window's page reports its server's list
-  ipcMain.handle('desktop:set-recent', guard((ev, list) => {
+  // ---- what was opened last: each window's page reports its server's lists. The filter files take none of the repositories' places (update46).
+  ipcMain.handle('desktop:set-recent', guard((ev, list, filters) => {
     const e = shell.entryOf(BrowserWindow.fromWebContents(ev.sender));
     if (!e || !e.serverId) return false;
-    const clean = (Array.isArray(list) ? list : []).filter((p) => typeof p === 'string' && p.startsWith('/') && p.length < 4096).slice(0, MAX_RECENT);
-    recentByServer.set(e.serverId, clean);
+    const clean = (v) => (Array.isArray(v) ? v : []).filter((p) => typeof p === 'string' && p.startsWith('/') && p.length < 4096).slice(0, MAX_RECENT);
+    recentByServer.set(e.serverId, { filters: clean(filters), repositories: clean(list) });
     shell.rebuildMenu();
     return true;
   }));
@@ -342,7 +338,7 @@ function setupProjects(electron, shell) {
     },
     createEntry: () => menu('create-entry'),
     openRecent: (p) => { const s = focusedServer(); if (s) enqueueIn(windowOn(s, p, { preferId: shell.lastEntry().id }), { menu: { action: 'open-recent', path: p } }); },
-    clearRecent: () => { const s = focusedServer(); if (s) recentByServer.set(s, []); shell.rebuildMenu(); menu('clear-recent'); },
+    clearRecent: () => { const s = focusedServer(); if (s) recentByServer.delete(s); shell.rebuildMenu(); menu('clear-recent'); },
     setIntegration,
   };
 
@@ -379,9 +375,9 @@ function setupProjects(electron, shell) {
     serverRemoved(serverId) { recentByServer.delete(serverId); },
     menuProjects() {
       const s = focusedServer();
-      const recent = ((s && recentByServer.get(s)) || []).slice(0, MAX_RECENT);
-      const labels = recentLabels(recent);
-      return { recent: recent.map((p, i) => ({ path: p, label: labels[i] })), integration: integrationState };
+      const { filters = [], repositories = [] } = (s && recentByServer.get(s)) || {};
+      const rows = (paths) => { const labels = recentLabels(paths); return paths.map((p, i) => ({ path: p, label: labels[i] })); };
+      return { filters: rows(filters), recent: rows(repositories), integration: integrationState };
     },
   };
 }

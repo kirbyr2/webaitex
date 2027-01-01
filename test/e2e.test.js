@@ -2480,18 +2480,15 @@ test('desktop layout: a space dismisses the suggestion and stays; Tab still acce
 
 const bridgeWithFiles = (files) => `(() => {
   const stub = function () { return stub; };
-  const base = { files: ${JSON.stringify(files)}, projectsReady: () => {}, setRecent: () => {}, onMenu: () => () => {}, onOpenRequest: () => () => {}, run: async () => null, localRoot: async () => ({ localRoot: null }) };
+  const base = { files: ${JSON.stringify(files)}, projectsReady: () => {}, setRecent: () => {}, onMenu: () => () => {}, onOpenRequest: () => () => {}, localRoot: async () => ({ localRoot: null }) };
   window.webaitexDesktop = new Proxy(base, { get: (o, k) => (k in o ? o[k] : typeof k === 'string' && k !== 'then' && k !== 'toJSON' ? stub : undefined) });
 })();`;
 
-test('the home screen follows the bridge: same files show the native home, the server\'s files show the repository browser', { skip }, async () => {
-  for (const [files, native] of [['same', true], ['server', false]]) {
+test('the desktop app has the repository browser for every server, with Folders | Projects and the recent panel: This computer too', { skip }, async () => {
+  for (const files of ['same', 'server']) {
     const page = await newPage(`${base}/`, { init: bridgeWithFiles(files) });
-    await page.waitFor('!!document.querySelector(".home-browser")');
-    await new Promise((r) => setTimeout(r, 300));
-    const seen = await page.eval('[...document.querySelectorAll(".home-browser")].map((e) => e.className).join("|")');
-    assert.equal(await page.eval('!!document.querySelector("[data-desktop-home]")'), native, `${files}: ${seen}`);
-    assert.equal(await page.eval('!!document.querySelector(".home-browser:not(.desktop-home)")'), !native, files);
+    await page.waitFor('!!document.querySelector(".home-browser .hb-row")');
+    assert.deepEqual(await page.eval(`['.home-browser [data-browser-view=folders]', '.home-browser [data-browser-view=projects]', '.recent-panel .dir-tree'].map((s) => document.querySelectorAll(s).length)`), [1, 1, 1], files);
     assert.deepEqual(page.errors, [], files);
     await page.close();
     opened.splice(opened.indexOf(page), 1);
@@ -3258,7 +3255,7 @@ test('Markdown task lists: a click in the preview ticks the box in the file (spl
   await page.close();
 });
 
-test('Settings home: Reset WebAiTeX state for this repository…, with the confirmation; it deletes .webaitex-local/ and reopens the repository; not there without a repository', { skip }, async () => {
+test('Settings → This Project: Reset WebAiTeX state for this repository…, with the confirmation; it empties .webaitex-local/ and reopens the repository; the page is not there without a repository', { skip }, async () => {
   const other = path.join(tmp, 'reset-repo');
   fs.mkdirSync(path.join(other, '.webaitex-local'), { recursive: true });
   if (!fs.existsSync(path.join(other, '.git'))) execFileSync('git', ['init', '-q', other]);
@@ -3269,10 +3266,13 @@ test('Settings home: Reset WebAiTeX state for this repository…, with the confi
   let page = await newPage(pageUrl(base, other));
   await page.waitFor('!!document.querySelector("[data-activity=files]")');
   await openSettings(page);
-  const btn = '.settings-reset [data-action=reset-repo-state]';
+  const btn = '.settings-panel [data-action=reset-repo-state]';
+  await page.waitFor(`!!document.querySelector('.settings-reset [data-action=restore-all-settings]')`);
+  assert.equal(await page.eval(`!!document.querySelector(${q(btn)})`), false, 'no longer on the first page');
+  assert.equal(await page.eval(`document.querySelector('.settings-cat').dataset.page`), 'project', 'the first page');
+  await page.click('.settings-cat[data-page=project]');
   await page.waitFor(`!!document.querySelector(${q(btn)})`);
-  assert.equal(await page.eval(`document.querySelector(${q(btn)}).title`), 'Delete this repository’s .webaitex-local/: tabs, reading positions, unsent drafts, its settings, review snapshots and build caches');
-  assert.ok(await page.eval(`!!document.querySelector('.settings-reset [data-action=restore-all-settings]')`), 'beside Restore all default settings');
+  assert.equal(await page.eval(`document.querySelector(${q(btn)}).title`), 'Empty this repository’s .webaitex-local/: tabs, reading positions, unsent drafts, the trash, its settings, type and tags, review snapshots and build caches');
   await page.click(btn);
   await page.waitFor(`!!document.querySelector('.modal .modal-title') && document.querySelector('.modal .modal-title').textContent.includes('reset-repo')`);
   await page.click('.modal .modal-actions .btn.primary');
@@ -3281,12 +3281,12 @@ test('Settings home: Reset WebAiTeX state for this repository…, with the confi
   await page.waitFor('!!document.querySelector("[data-activity=files]")'); // the repository is open again
   assert.deepEqual(page.errors, []);
   await page.close();
-  // No repository open: no such button.
+  // No repository open: no such page.
   page = await newPage(`${base}/`);
   await new Promise((r) => setTimeout(r, 1000));
   if (await openSettings(page)) {
     await page.waitFor(`!!document.querySelector('.settings-reset')`);
-    assert.equal(await page.eval(`!!document.querySelector(${q(btn)})`), false);
+    assert.equal(await page.eval(`!!document.querySelector('.settings-cat[data-page=project]') || !!document.querySelector(${q(btn)})`), false);
   }
   assert.deepEqual(page.errors, []);
   await page.close();

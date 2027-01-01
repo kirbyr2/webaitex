@@ -1,16 +1,16 @@
-// The type of a repository (update44): LaTeX paper, Markdown notes, or code or
-// other. Kept in its .webaitex-local/type.json:
-//   found   what WebAiTeX made of it: chosen in New Git Repository, then worked
-//           out again with every new conversation
-//   chosen  the user's own choice (Settings → UI → Set for repository), which
-//           stays until it is set back to Automatic
+// The type of a repository (update44, update46): LaTeX paper, Markdown notes,
+// or code or other. It is kept in its .webaitex-local/type.json ("chosen") and
+// only the user changes it: chosen in New Git Repository or under Settings →
+// This Project. A repository without one gets it when it is opened or a
+// conversation starts in it: worked out once from its files, as soon as it has
+// any.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { REPO_TYPES } from '../shared/repotypes.js';
 import { extOf, isBinaryName, looksBinary, SNIFF_BYTES } from '../shared/filekind.js';
 import { LOCAL_DIR, ensureLocalDir, isGitRepo, relPath, walkFiles } from './files.js';
-import { writeJsonAtomic } from './config.js';
+import { loadConfig, saveConfig, writeJsonAtomic } from './config.js';
 import { readStateFile } from './localstate.js';
 import { workingFiles } from './git.js';
 import { hasDocumentclass } from './papers.js';
@@ -18,20 +18,26 @@ import { hasDocumentclass } from './papers.js';
 const fileOf = (repo) => path.join(repo, LOCAL_DIR, 'type.json');
 const valid = (t) => (REPO_TYPES.includes(t) ? t : null);
 
-/** What is saved: { found, chosen }, each a type or null. */
-export function savedType(repo) {
-  const v = readStateFile(fileOf(repo), { localDir: path.join(repo, LOCAL_DIR) }) || {};
-  return { found: valid(v.found), chosen: valid(v.chosen) };
+// Chosen in New Git Repository for one that an agent is to create: kept until that repository is there and gets it.
+const promised = (repo) => valid((loadConfig().newRepoTypes || {})[repo]);
+export function promiseType(repo, type) {
+  const rest = { ...(loadConfig().newRepoTypes || {}) };
+  delete rest[repo];
+  saveConfig({ newRepoTypes: Object.fromEntries(Object.entries({ ...rest, ...(valid(type) ? { [repo]: type } : {}) }).slice(-50)) });
 }
-/** The type in effect; a folder without Git, and a repository that has none yet, count as "Code or other". */
-export function typeOf(repo) { const { found, chosen } = savedType(repo); return chosen || found || 'code'; }
 
-function save(repo, next) {
-  const now = savedType(repo);
-  if (now.found === next.found && now.chosen === next.chosen) return false;
+/** The saved type, or null. */
+export function savedType(repo) { return valid((readStateFile(fileOf(repo), { localDir: path.join(repo, LOCAL_DIR) }) || {}).chosen); }
+/** The same without touching a damaged file: for the list of projects. */
+export function peekType(dir) { try { return valid(JSON.parse(fs.readFileSync(fileOf(dir), 'utf8')).chosen); } catch { return null; } }
+/** The type in effect; a folder without Git, and a repository that has none yet, count as "Code or other". */
+export const typeOf = (repo) => savedType(repo) || 'code';
+
+/** It is this type from now on. */
+export function setType(repo, type) {
+  if (!valid(type) || savedType(repo) === type) return;
   ensureLocalDir(repo);
-  writeJsonAtomic(fileOf(repo), next);
-  return true;
+  writeJsonAtomic(fileOf(repo), { chosen: type });
 }
 
 /** Whether a file is there and is text, by its first bytes. */
@@ -50,13 +56,13 @@ async function some(files, fn) {
   return false;
 }
 
-/** What the files say: the first type that fits, or null without any content yet (WebAiTeX's own entries are none). */
-async function findType(repo) {
+/** What the files say: the first type that fits, or null without any content yet (WebAiTeX's own entries are none). `all`: the files there are, if known. */
+export async function findType(repo, all = null) {
   // What Git ignores doesn't count.
-  const all = await workingFiles(repo).catch(async () => (await walkFiles(repo)).map((f) => relPath(repo, f)));
+  all ||= await workingFiles(repo).catch(async () => (await walkFiles(repo)).map((f) => relPath(repo, f)));
+  if (all.some((f) => f.split('/').pop() === '.latexmkrc')) return 'paper';
   const files = all.filter((f) => !f.endsWith('/') && !f.split('/').some((s) => s.startsWith('.')) && extOf(f) !== '.webaitex');
   if (!files.length) return null;
-  if (all.some((f) => f.split('/').pop() === '.latexmkrc')) return 'paper';
   const abs = (f) => path.join(repo, f);
   if (await some(files.filter((f) => extOf(f) === '.tex'), async (f) => { try { return hasDocumentclass(await fsp.readFile(abs(f), 'latin1')); } catch { return false; } })) return 'paper';
   const isMd = (f) => ['.md', '.markdown'].includes(extOf(f));
@@ -67,25 +73,15 @@ async function findType(repo) {
   return 'notes';
 }
 
-/** The type as it is now: { type (in effect), found, chosen }. Nothing is saved. */
-export async function currentType(repo) {
-  const saved = savedType(repo);
-  const found = (await findType(repo)) || saved.found || (fs.existsSync(path.join(repo, '.latexmkrc')) ? 'paper' : 'code');
-  return { type: saved.chosen || found, found, chosen: saved.chosen };
-}
+/** The type as shown: the saved one, else the one it would get now. Nothing is saved. */
+export async function currentType(repo) { return savedType(repo) || promised(repo) || (await findType(repo)) || 'code'; }
 
-/** Work it out again and save it: before the first message of a new conversation, and when set back to Automatic. Returns whether it changed. */
-export async function updateType(repo) {
-  if (!isGitRepo(repo)) return false;
-  const { found } = await currentType(repo);
-  return save(repo, { ...savedType(repo), found });
-}
-
-/** The type a new repository was created with: it still counts as automatic. */
-export function createdAs(repo, type) { if (valid(type)) save(repo, { ...savedType(repo), found: type }); }
-
-/** Settings → Project type: a type stays; null is Automatic. */
-export async function chooseType(repo, type) {
-  save(repo, { ...savedType(repo), chosen: valid(type) });
-  if (!valid(type)) await updateType(repo);
+/** A repository without a type gets one, once it has content: when it is opened, and before the first message of a new conversation. Returns whether it did. */
+export async function settleType(repo) {
+  if (!isGitRepo(repo) || savedType(repo)) return false;
+  const type = promised(repo) || await findType(repo);
+  if (!type || savedType(repo)) return false; // (chosen by the user meanwhile)
+  setType(repo, type);
+  if (promised(repo)) promiseType(repo, null);
+  return true;
 }

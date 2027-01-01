@@ -74,7 +74,7 @@ function nativeShortcuts({ platform, t }) {
  * @param {boolean} [o.systemNotifications]  Show System Notifications
  * @param {boolean} [o.openInNewWindow]  Open projects in a new window
  * @param {'system'|'light'|'dark'} [o.appearance]  View → Appearance (this computer's choice)
- * @param {object} [o.projects]  { recent: [{ label, path }], integration: { available, installed } }
+ * @param {object} [o.projects]  { filters: [{ label, path }], recent: [{ label, path }], integration: { available, installed } }
  * @param {object[]} [o.servers]  the saved servers: [{ id, label }] (label: kind icon and address)
  * @param {string|null} [o.currentServer]  the focused window's server (File → Servers' check mark)
  * @param {string|null} [o.language]  View → Language: the choice (null: Follow system)
@@ -133,16 +133,20 @@ function buildMenuTemplate({ platform, appName, t, actions, page = null, keepInB
   if (actions.openFolder) {
     fileItems.push({ id: 'open-folder', label: t('openFolder'), click: actions.openFolder });
     fileItems.push({ id: 'open-entry', label: t('openEntry'), click: actions.openEntry });
-    const recent = (p.recent || []).slice(0, 10);
+    // The filter files of the Projects view stand first, as in the repository browser.
+    const recent = p.recent || [];
+    const filters = p.filters || [];
+    const rows = (list, id) => list.map((r, i) => ({ id: `${id}-${i}`, label: plain(r.label), toolTip: r.path, click: () => actions.openRecent(r.path) }));
     fileItems.push({
       id: 'open-recent',
       label: t('openRecent'),
       submenu: [
-        ...(recent.length
-          ? recent.map((r, i) => ({ id: `recent-${i}`, label: plain(r.label), toolTip: r.path, click: () => actions.openRecent(r.path) }))
-          : [{ id: 'recent-none', label: t('noRecent'), enabled: false }]),
+        ...rows(filters, 'recent-filter'),
+        ...(filters.length && recent.length ? [sep] : []),
+        ...rows(recent, 'recent'),
+        ...(filters.length || recent.length ? [] : [{ id: 'recent-none', label: t('noRecent'), enabled: false }]),
         sep,
-        { id: 'clear-recent', label: t('clearRecent'), enabled: recent.length > 0, click: actions.clearRecent },
+        { id: 'clear-recent', label: t('clearRecent'), enabled: recent.length + filters.length > 0, click: actions.clearRecent },
       ],
     });
   }

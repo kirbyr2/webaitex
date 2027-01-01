@@ -166,7 +166,7 @@ async function openDocument(r, place = null, shown = null) {
     const parts = r.file.split('/');
     const expanded = {};
     for (let i = 1; i <= parts.length; i++) expanded[parts.slice(0, i).join('/')] = true;
-    setState((s) => ({ expandedDirs: { ...s.expandedDirs, ...expanded }, selectedDir: r.file, activity: 'files' }));
+    setState((s) => ({ expandedDirs: { ...s.expandedDirs, ...expanded }, selectedDir: r.file, activity: 'files', ...(s.mobile ? { mobileFolder: `${r.repo}/${r.file}` } : {}) }));
     return true;
   }
   if (r.fileStatus !== 'ok') {

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { HttpError, validName, isGitRepo, LOCAL_DIR } from './files.js';
+import { HttpError, validName, isGitRepo, marks, LOCAL_DIR } from './files.js';
 import { writeZip } from './zipstream.js';
 import { indexFor } from './fileindex.js';
 
@@ -250,7 +250,7 @@ export async function searchNames(dir, query, { limit = 300, budget = 200000 } =
     for (const [p, isDir] of hits.slice(0, limit)) {
       let size = null; let mtime = null; let link = false;
       try { const l = await fsp.lstat(p); link = l.isSymbolicLink(); const st = await fsp.stat(p); size = isDir ? null : st.size; mtime = st.mtimeMs; } catch { continue; }
-      results.push({ name: path.basename(p), path: p, rel: path.relative(root, p), isDir, link, isRepo: isDir && isGitRepo(p), size, mtime });
+      results.push({ name: path.basename(p), path: p, rel: path.relative(root, p), isDir, link, isRepo: isDir && isGitRepo(p), size, mtime, ...marks(p, isDir, size) });
     }
     return { path: root, results, truncated: hits.length > limit, indexed: true };
   }
@@ -261,6 +261,7 @@ export async function searchNames(dir, query, { limit = 300, budget = 200000 } =
     try { ents = await fsp.readdir(d, { withFileTypes: true }); } catch { continue; }
     ents.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of ents) {
+      if (e.name === LOCAL_DIR) continue; // (WebAiTeX's own)
       visited += 1;
       if (visited > budget) { truncated = true; queue.length = 0; break; }
       const p = path.join(d, e.name);
@@ -270,7 +271,7 @@ export async function searchNames(dir, query, { limit = 300, budget = 200000 } =
       if (words.every((w) => lower.includes(w))) {
         let size = null; let mtime = null;
         try { const st = await fsp.stat(p); size = isDir ? null : st.size; mtime = st.mtimeMs; } catch { /* broken link */ }
-        results.push({ name: e.name, path: p, rel: path.relative(root, p), isDir, link: e.isSymbolicLink(), isRepo: isDir && isGitRepo(p), size, mtime });
+        results.push({ name: e.name, path: p, rel: path.relative(root, p), isDir, link: e.isSymbolicLink(), isRepo: isDir && isGitRepo(p), size, mtime, ...marks(p, isDir, size) });
         if (results.length >= limit) { truncated = true; queue.length = 0; break; }
       }
       if (e.isDirectory() && e.name !== '.git') queue.push(p);

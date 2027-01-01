@@ -2,6 +2,7 @@ import { installPageAddress } from './pageaddress.js';
 import { themeName } from '../shared/themes.js';
 import { render } from 'preact';
 import { clearDirectoryCache } from './repository-browser/core.js';
+import { forgetProjects } from './projects.js';
 import { useEffect } from 'preact/hooks';
 import 'katex/dist/katex.min.css';
 import './styles.css';
@@ -96,6 +97,7 @@ window.addEventListener('webaitex:local-refused', (e) => { live.close(); setStat
 // A 401 from a background request: show the sign-in (or verification) page without renewing anything.
 setUnauthorizedHandler((data) => {
   clearDirectoryCache(); // signed out: no cached listings
+  forgetProjects();
   if (data && data.verify) {
     // Ask which verification this browser needs (the visit renews nothing for it).
     api.post('/api/session/visit').then((a) => setState({ auth: a })).catch(() => setState({ auth: { authenticated: false } }));

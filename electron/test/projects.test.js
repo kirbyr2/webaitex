@@ -53,7 +53,8 @@ function fakeShell(servers, { defaultId = null } = {}) {
     else {
       const p = sv.sees(req.kind === 'remote' ? req.rel : req.native);
       body = !p ? { ok: false, reason: 'not-found', message: 'not found', root: sv.root }
-        : req.isEntry ? { ok: true, kind: 'entry', repo: path.dirname(p), open: JSON.parse(req.entry || '{}').open || null }
+        : req.isEntry && JSON.parse(req.entry || '{}').projects ? { ok: true, kind: 'filter', path: p }
+          : req.isEntry ? { ok: true, kind: 'entry', repo: path.dirname(p), open: JSON.parse(req.entry || '{}').open || null }
           : { ok: true, kind: 'folder', path: p };
     }
     return { ok: true, status: 200, json: async () => body };
@@ -172,6 +173,18 @@ test('This computer opens folders by their native path; Another server sends a f
     await p.openNative([path.join(tmp, 'stray.webaitex')]);
     assert.match(f.boxes.at(-1).detail, new RegExp(translate('en', 'openNoLocalRoot').slice(0, 30)));
 
+    // A filter of the Projects view shares the extension (update46): it opens its table, on the server that has it.
+    const filter = '{"projects":{"match":"all","filters":[["tags","contains","exercise"]]}}';
+    fs.writeFileSync(path.join(own, 'exercises.webaitex'), filter);
+    fs.writeFileSync(path.join(sync, 'Math', 'recent.webaitex'), filter);
+    await p.openNative([path.join(own, 'exercises.webaitex')]);
+    await settle();
+    assert.equal(s.asked.at(-1)[1].entry, filter);
+    assert.deepEqual(wh.sent.at(-1).request, { kind: 'filter', path: path.join(own, 'exercises.webaitex') });
+    await p.openNative([path.join(sync, 'Math', 'recent.webaitex')]);
+    await settle();
+    assert.deepEqual(wv.sent.at(-1).request, { kind: 'filter', path: '/srv/papers/Math/recent.webaitex' });
+
     // Links: a target in a window of its server, relative to the server root.
     p.openTarget('v', { repo: 'Math/Algebra', file: 'main.tex' });
     assert.deepEqual(wv.sent.at(-1).request, { kind: 'target', repo: 'Math/Algebra', file: 'main.tex', place: null });
@@ -255,16 +268,21 @@ test('the File menu follows the kind: native dialogs on This computer; the repos
     assert.equal(p.copyLinkFromArgv(['x', '/a/b'], tmp), false);
 
     // Open Recent: each server's own list (from its window's page), server paths only.
-    await f.handlers['desktop:set-recent'](wh.ev, [path.join(own, 'Thesis'), 'relative', 7]);
+    const filter = path.join(own, 'exercises.webaitex');
+    await f.handlers['desktop:set-recent'](wh.ev, [path.join(own, 'Thesis'), 'relative', 7], [filter, 'relative']);
     s.shell.showEntry(wh);
     assert.deepEqual(p.menuProjects().recent, [{ path: path.join(own, 'Thesis'), label: 'Thesis' }]);
+    assert.deepEqual(p.menuProjects().filters, [{ path: filter, label: 'exercises.webaitex' }], 'the filters of the Projects view, a list of their own (update46)');
     s.shell.showEntry(wv);
     assert.deepEqual(p.menuProjects().recent, [], 'the other server\'s window: its own list');
     s.shell.showEntry(wh);
     p.menuActions.clearRecent();
-    assert.deepEqual(p.menuProjects().recent, []);
+    assert.deepEqual([p.menuProjects().recent, p.menuProjects().filters], [[], []]);
     assert.equal(wh.sent.at(-1).action, 'clear-recent');
-    await assert.rejects(async () => f.handlers['desktop:run'](wv.ev, 'pairing'), /not allowed/);
+    // A hundred filters or repositories: ten of each.
+    const many = Array.from({ length: 100 }, (_, i) => `/r/p${i}`);
+    await f.handlers['desktop:set-recent'](wh.ev, many, many);
+    assert.deepEqual([p.menuProjects().recent.length, p.menuProjects().filters.length], [10, 10]);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 

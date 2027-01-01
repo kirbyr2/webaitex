@@ -1,5 +1,5 @@
-// Settings: a category list (UI / Shortcuts and gestures / Agents / LaTeX / Login) and one page per
-// category, with a way back. Opening Settings or the agent list never asks the
+// Settings: a category list (This Project while a repository is open / UI / Shortcuts and gestures /
+// Agents / LaTeX / Login) and one page per category, with a way back. Opening Settings or the agent list never asks the
 // CLIs for their models; only opening an agent's default-model picker does.
 import { TRIM_DEFAULT_OPTIONS } from '../pdf/trim.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -15,7 +15,7 @@ import { errorToast, toast, saveSettings, confirmDialog, refreshModels, loadCapa
 import { IconChevronRight, IconChevronLeft, IconRefresh, IconCodex, IconAntigravity, IconClaudeCode, IconTerminal } from './icons.jsx';
 import { CopyCommand, NeedsAdmin, RunAs } from './CopyHelp.jsx';
 import { PanelLayout } from './PanelLayout.jsx';
-import { useSettingScope, ScopeProvider, ScopeBar, Mark, GlobalOnly, useScope, leaveRepoMode } from './SettingScope.jsx';
+import { useSettingScope, ScopeProvider, ScopeBar, Mark, GlobalOnly, useScope, leaveRepoMode, enterRepoMode, openRepoOf } from './SettingScope.jsx';
 import { READER_DEFAULTS, EDITOR_DEFAULTS } from '../prefs.js';
 import {
   GESTURE_ACTIONS, MOUSE_CHOICES, KEY_CHOICES, gestureBindings, gestureConflicts, gesturesEnabled,
@@ -34,7 +34,8 @@ import { setDeviceMode } from '../mobile/mode.js';
 import { ipPairValue } from '../../shared/ip.js';
 import { can } from '../../shared/agentfeatures.js';
 import { REPO_TYPES } from '../../shared/repotypes.js';
-import { repoTypeName, useRepoType } from '../repotype.js';
+import { repoTypeName, useProjectInfo } from '../repotype.js';
+import { TagsField } from '../repository-browser/ProjectsView.jsx';
 
 const AGENT_NAME = NATIVE_NAMES;
 const HARNESS_ICONS = { codex: IconCodex, claude: IconClaudeCode, antigravity: IconAntigravity };
@@ -158,9 +159,10 @@ function TemplateSetting({ k, title, help, def, id }) {
 
 function CategoryList() {
   const agentAuth = useStore((s) => s.agentAuth);
-  const repoOpen = useStore((s) => !!(s.repo && s.repo.path));
+  const repo = useStore(openRepoOf);
   // The grouping of 0.3.7 (update24): by function; a repository's own settings are a mode of the UI and LaTeX pages.
   const cats = [
+    repo && { id: 'project', label: t('This Project'), help: t('{n}: its type, its tags and its WebAiTeX state', { n: repo.name }) },
     { id: 'ui', label: t('UI'), help: t('Language, appearance, toolbar, layout, reader and editor defaults') },
     { id: 'shortcuts', label: t('Shortcuts and gestures'), help: t('Mouse gestures for Notes, keyboard shortcuts and tab switching') },
     { id: 'agents', label: t('Agents'), help: t('Codex, Claude Code and Antigravity: sign-in, default model, effort and speed') },
@@ -184,8 +186,6 @@ function CategoryList() {
     <section class="settings-reset">
       <button class="btn" data-action="restore-all-settings" onClick={() => restoreAllDefaultSettings()}
         title={t('Preferences return to their defaults; repositories, documents, conversations, drafts, sign-in and share links are kept')}>{t('Restore all default settings')}</button>
-      {repoOpen && <button class="btn" data-action="reset-repo-state" title={t('Delete this repository’s .webaitex-local/: tabs, reading positions, unsent drafts, its settings, review snapshots and build caches')}
-        onClick={() => resetRepoState(getState().repo.path)}>{t('Reset WebAiTeX state for this repository…')}</button>}
     </section>
     </>
   );
@@ -519,24 +519,43 @@ function DeviceModeSetting() {
   );
 }
 
-/** The open repository's type (Set for repository only; there is no global one): found automatically, or the user's choice. */
-function ProjectType() {
-  const scope = useScope();
-  const v = useRepoType(scope.repo.path);
+// ---------------------------------------------------------------------------
+// This Project (update46): what belongs only to the open repository and has no
+// global value. Changes take effect at once, in the Projects table too.
+
+function ProjectPage() {
+  const repo = useStore(openRepoOf);
+  const v = useProjectInfo(repo.path);
   const choose = async (type) => {
-    try { await api.put('/api/repo/type', { repo: scope.repo.path, type: type || null }); } catch (e) { errorToast(e); }
+    try { await api.put('/api/repo/type', { repo: repo.path, type }); } catch (e) { errorToast(e); }
   };
+  const own = (page, label) => <button type="button" class="link-btn" data-action={`set-${page}-for-repository`} onClick={() => enterRepoMode(page)}>{label}</button>;
   return (
-    <section id="project-type">
-      <h4>{t('Project')}</h4>
-      <label class="field"><span>{t('Project type')}</span>
-        <select data-setting="projectType" value={(v && v.chosen) || ''} onChange={(e) => choose(e.currentTarget.value)}>
-          <option value="">{v ? t('Automatic (now: {x})', { x: repoTypeName(v.found) }) : t('Automatic')}</option>
-          {REPO_TYPES.map((x) => <option key={x} value={x}>{repoTypeName(x)}</option>)}
-        </select>
-      </label>
-      <p class="muted small">{t('It decides what agents are told about working in this project. Automatic works it out again with every new conversation.')}</p>
-    </section>
+    <div data-project-page={repo.path}>
+      <section>
+        <h4 data-project-name>{repo.name}</h4>
+        <code class="project-location" data-project-location>{repo.path}</code>
+      </section>
+      <section id="project-type">
+        <label class="field"><span>{t('Project type')}</span>
+          <select data-setting="projectType" value={v ? v.type : ''} onChange={(e) => choose(e.currentTarget.value)}>
+            {!v && <option value="" />}
+            {REPO_TYPES.map((x) => <option key={x} value={x}>{repoTypeName(x)}</option>)}
+          </select>
+        </label>
+        <p class="muted small">{t('It decides what agents are told about working in this project.')}</p>
+      </section>
+      <section id="project-tags">
+        <h4>{t('Tags')}</h4>
+        {v && <TagsField path={repo.path} tags={v.tags} />}
+        <p class="muted small">{t('For finding it under Projects in the repository browser. They are kept in its .webaitex-local/, never in its files.')}</p>
+      </section>
+      <section>
+        <button class="btn" data-action="reset-repo-state" title={t('Empty this repository’s .webaitex-local/: tabs, reading positions, unsent drafts, the trash, its settings, type and tags, review snapshots and build caches')}
+          onClick={() => resetRepoState(repo.path)}>{t('Reset WebAiTeX state for this repository…')}</button>
+      </section>
+      <section><p class="muted small" data-own-settings>{t('What a repository can set differently from the global settings:')} {own('ui', t('UI'))} · {own('latex', t('LaTeX'))}</p></section>
+    </div>
   );
 }
 
@@ -548,7 +567,6 @@ function UiPage() {
   return (
     <ScopeProvider scope={scope}>
       <ScopeBar />
-      {scope.repoMode && <ProjectType />}
       <GlobalOnly>
         <DisplaySettings settings={settings} />
         {!desktop && (
@@ -1189,7 +1207,7 @@ function AboutPage() {
 }
 
 export function SettingsPanel() {
-  const page = useStore((s) => s.settingsPage || null);
+  const page = useStore((s) => (s.settingsPage === 'project' && !openRepoOf(s) ? null : s.settingsPage || null)); // (This Project goes with the repository)
   const anchor = useStore((s) => s.settingsAnchor);
   const body = useRef();
   // Settings always opens on the global settings; repository mode ends with the page (update24).
@@ -1211,7 +1229,8 @@ export function SettingsPanel() {
   let title = t('Settings');
   let back = false;
   let content = <CategoryList />;
-  if (page === 'ui') { title = t('UI'); back = null; content = <UiPage />; }
+  if (page === 'project') { title = t('This Project'); back = null; content = <ProjectPage />; }
+  else if (page === 'ui') { title = t('UI'); back = null; content = <UiPage />; }
   else if (page === 'shortcuts') { title = t('Shortcuts and gestures'); back = null; content = <ShortcutsPage />; }
   else if (page === 'agents') { title = t('Agents'); back = null; content = <AgentList />; }
   else if (page && page.startsWith('agent:')) { const a = page.slice(6); title = AGENT_NAME[a] || a; back = 'agents'; content = <AgentPage agent={a} />; }

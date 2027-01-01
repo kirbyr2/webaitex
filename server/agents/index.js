@@ -13,7 +13,7 @@ import { AGENT_IDS } from '../../shared/activity.js';
 import { FEATURES } from '../../shared/agentfeatures.js';
 import { newTurn, addToTurn, turnSnapshot } from '../../shared/liveturn.js';
 import { CLIS } from '../updates.js';
-import { updateType } from '../repotype.js';
+import { settleType } from '../repotype.js';
 import { cliProgram, findExecutable, installCommand, signInCommand } from '../cliinstall.js';
 
 export { FEATURES };
@@ -140,9 +140,9 @@ class AgentService extends EventEmitter {
     return this.adopt(agent, repo, new Cls({ repo, sessionId: id || null, settings: settings || {} }));
   }
 
-  /** Before a new conversation's first message: the repository's type as it is now (it decides what the agent is told). */
+  /** Before a new conversation's first message: a repository without a type gets it (it decides what the agent is told). */
   async newConversation(repo) {
-    if (await updateType(repo).catch((e) => { console.warn(`WebAiTeX: project type: ${e.message}`); return false; })) this.emit('repoType', { repo });
+    if (await settleType(repo).catch((e) => { console.warn(`WebAiTeX: project type: ${e.message}`); return false; })) this.emit('repoType', { repo });
   }
 
   /** Register a live session object (new conversations get a temporary key until their id is known). */

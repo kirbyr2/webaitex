@@ -4,6 +4,9 @@ import { HttpError, LOCAL_DIR } from './basics.js';
 import { ownWrite } from './ownwrites.js';
 import { assertText, assertTextWritable } from './filekind.js';
 import { isPrivatePath } from '../shared/explain.js';
+import { ENTRY_EXT, MAX_ENTRY_BYTES, isEntryName } from '../shared/links.js';
+import { parseFilter } from '../shared/projectfilter.js';
+import { topOf } from './git.js';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -91,7 +94,7 @@ export async function listDirectory(dir) {
   const abs = path.resolve(dir);
   let entries;
   try { entries = await fsp.readdir(abs, { withFileTypes: true }); } catch (e) {
-    throw new HttpError(e.code === 'ENOENT' ? 404 : 403, `Cannot read ${abs}: ${e.code || e.message}`);
+    throw new HttpError(e.code === 'ENOENT' ? 404 : 403, `Cannot read ${abs}: ${e.code || e.message}`, { reason: e.code === 'ENOENT' ? 'missing' : 'no-access', path: abs });
   }
   const out = [];
   const repo = isGitRepo(abs);
@@ -108,11 +111,20 @@ export async function listDirectory(dir) {
     let size = null;
     let mtime = null;
     try { const st = await fsp.stat(p); size = isDir ? null : st.size; mtime = st.mtimeMs; } catch { /* broken link */ }
-    out.push({ name: e.name, path: p, isDir, link, isRepo: isDir && isGitRepo(p), size, mtime });
+    out.push({ name: e.name, path: p, isDir, link, isRepo: isDir && isGitRepo(p), size, mtime, ...marks(p, isDir, size) });
   }
   out.sort((a, b) => (b.isDir - a.isDir) || a.name.localeCompare(b.name));
   return { path: abs, parent: path.dirname(abs) !== abs ? path.dirname(abs) : null, isRepo: repo, entries: out };
 }
+
+/** Whether a file is name.webaitex with filters of the Projects view in it (shared/projectfilter.js), not a project entry. */
+export function isFilterFile(p, size = null) {
+  if (!isEntryName(p) || size === 0 || size > MAX_ENTRY_BYTES) return false;
+  try { return !!parseFilter(fs.readFileSync(p, 'utf8')); } catch { return false; }
+}
+
+/** What the repository browser marks: a project (it has a .webaitex-local/), a filter file. */
+export const marks = (p, isDir, size) => (isDir ? { isProject: fs.existsSync(path.join(p, LOCAL_DIR)) } : isFilterFile(p, size) ? { isFilter: true } : {});
 
 export function validName(name) {
   if (!name || typeof name !== 'string') return false;
@@ -133,8 +145,11 @@ export async function makeDirectory(parent, name) {
 export async function initInfo(dir) {
   const abs = path.resolve(dir);
   const read = async (name) => { try { return await fsp.readFile(path.join(abs, name), 'utf8'); } catch { return null; } };
-  return { path: abs, isRepo: isGitRepo(abs), gitignore: await read('.gitignore'), latexmkrc: await read('.latexmkrc') };
+  return { path: abs, isRepo: await isOwnRepo(abs), gitignore: await read('.gitignore'), latexmkrc: await read('.latexmkrc') };
 }
+
+/** Whether a folder is a repository itself, as Git says: not an empty .git, not a folder in a larger one. */
+const isOwnRepo = async (dir) => { const top = isGitRepo(dir) && await topOf(dir); try { return !!top && fs.realpathSync(top) === fs.realpathSync(dir); } catch { return false; } };
 
 /**
  * Initialize a repository. `gitignore` (string) is written to the root;
@@ -143,7 +158,7 @@ export async function initInfo(dir) {
  */
 export async function gitInit(dir, { gitignore = null, latexmkrc = null, latexmkrcEdited = false } = {}) {
   const abs = path.resolve(dir);
-  if (!isGitRepo(abs)) await execFileP('git', ['init', '-q'], { cwd: abs });
+  if (!await isOwnRepo(abs)) await execFileP('git', ['init', '-q'], { cwd: abs });
   if (typeof gitignore === 'string') {
     const f = path.join(abs, '.gitignore');
     const cur = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null;
@@ -162,19 +177,35 @@ export async function gitInit(dir, { gitignore = null, latexmkrc = null, latexmk
 // ---------------------------------------------------------------------------
 // Local workspace directory and ignore rules.
 
+/**
+ * Git's own exclude file for a folder: that of the repository it is or lies
+ * in, or null. In a worktree and a submodule .git is a file that names the
+ * place; the worktrees of a repository share one.
+ */
+function gitExclude(dir) {
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+  for (let d = fs.realpathSync(dir); ; d = path.dirname(d)) {
+    const st = fs.statSync(path.join(d, '.git'), { throwIfNoEntry: false });
+    const named = st && !st.isDirectory() && /^gitdir:\s*(.+?)\s*$/m.exec(read(path.join(d, '.git')));
+    const git = st && (named ? path.resolve(d, named[1]) : path.join(d, '.git'));
+    if (git && fs.existsSync(path.join(git, 'HEAD'))) { // (an empty or broken .git is none)
+      const common = read(path.join(git, 'commondir')).trim();
+      return path.join(common ? path.resolve(git, common) : git, 'info', 'exclude');
+    }
+    if (d === path.dirname(d)) return null;
+  }
+}
+
 export function ensureLocalDir(repo) {
   const dir = path.join(repo, LOCAL_DIR);
   fs.mkdirSync(dir, { recursive: true });
-  // Git: ignore through .git/info/exclude so the user's .gitignore is untouched.
+  // Git: ignored through its own exclude file, at any depth, so the user's .gitignore is untouched.
   try {
-    const gitDir = path.join(repo, '.git');
-    if (fs.statSync(gitDir).isDirectory()) {
-      const ex = path.join(gitDir, 'info', 'exclude');
+    const ex = gitExclude(repo);
+    if (ex) {
       fs.mkdirSync(path.dirname(ex), { recursive: true });
       const cur = fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8') : '';
-      if (!cur.split('\n').some((l) => l.trim() === `/${LOCAL_DIR}/` || l.trim() === LOCAL_DIR)) {
-        fs.appendFileSync(ex, `${cur && !cur.endsWith('\n') ? '\n' : ''}/${LOCAL_DIR}/\n`);
-      }
+      if (!cur.split('\n').some((l) => [`${LOCAL_DIR}/`, LOCAL_DIR].includes(l.trim()))) fs.appendFileSync(ex, `${cur && !cur.endsWith('\n') ? '\n' : ''}${LOCAL_DIR}/\n`);
     }
   } catch { /* not fatal */ }
   // Syncthing: add a pattern to the .stignore of the enclosing synced folder.
