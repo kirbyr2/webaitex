@@ -4,20 +4,23 @@
 // buildMessage(draft) takes a resolved draft (shared/draftmodel.js
 // resolveDraft) and returns { text, images }:
 //   - text: the Markdown body, or null when the draft holds only standalone
-//     images (then no text block is sent at all);
-//   - images: the images in submission order ({ id, mime, name, ext, … }).
+//     images and recordings (then no text block is sent at all);
+//   - images: the images and recordings in submission order ({ id, type,
+//     mime, name, ext, … }).
 // The body has one section per Note (its location, quotation and comment),
 // then the general prompt; adjacent sections are separated by a thematic
 // break. Images are referenced from the section that owns them ("See the
-// image.", "See image 2.", "See images 1–3.") by their submission position;
-// Note numbers, labels and image names are not part of the message.
+// image.", "See image 2.", "See images 1–3.") by their position among the
+// images, and recordings by theirs among the recordings ("Listen to the
+// recording.", "Listen to recordings 1–3."); Note numbers, labels and file
+// names are not part of the message.
 //
 // Chat units: a unit is one input box (a document Note, an agent-reply Note or
 // the general prompt) with all its captures and image attachments; the
 // general prompt's images belong to it, and an entirely empty general prompt
 // (no text, no images) is no unit. When the message holds exactly one unit,
-// that unit owns every image sent, so no image reference is generated;
-// otherwise each unit references its images to show which are its own.
+// that unit owns everything sent, so no reference is generated; otherwise
+// each unit references its images and recordings to show which are its own.
 
 import { noteUsesCapture, noteQuoteAs } from './draftmodel.js';
 import { sentText, sentLines } from './texquote.js';
@@ -102,16 +105,16 @@ function quoteBlock(text) {
   return text.split('\n').map((l) => (l.length ? `> ${l}` : '>')).join('\n');
 }
 
-/** "See the image.", "See image 2.", "See images 1–3." or "See images 1, 3." */
-export function imageReference(positions, total) {
+/** "See the image.", "See image 2.", "See images 1–3." or "See images 1, 3."; verb and noun: for recordings. */
+export function imageReference(positions, total, verb = 'See', noun = 'image') {
   if (!positions.length) return '';
-  if (total === 1) return 'See the image.';
-  if (positions.length === 1) return `See image ${positions[0]}.`;
+  if (total === 1) return `${verb} the ${noun}.`;
+  if (positions.length === 1) return `${verb} ${noun} ${positions[0]}.`;
   const consecutive = positions.every((p, i) => i === 0 || p === positions[i - 1] + 1);
-  return consecutive ? `See images ${positions[0]}${EN_DASH}${positions[positions.length - 1]}.` : `See images ${positions.join(', ')}.`;
+  return consecutive ? `${verb} ${noun}s ${positions[0]}${EN_DASH}${positions[positions.length - 1]}.` : `${verb} ${noun}s ${positions.join(', ')}.`;
 }
 
-/** A Note's images in submission order: its capture (when used), then its attachments. */
+/** A Note's images and recordings in submission order: its capture (when used), then its attachments. */
 export function noteImages(note) {
   const out = [];
   if (noteUsesCapture(note)) out.push({ ...note.capture, id: note.capture.uuid, name: note.capture.name || 'selection.png', capture: true });
@@ -128,12 +131,18 @@ export function buildMessage(draft) {
   const general = ((draft.prompt && draft.prompt.text) || '').replace(/\s+$/, '');
   const standalone = draft.images || [];
   const images = [];
-  const owned = notes.map((n) => noteImages(n).map((img) => { images.push(img); return images.length; }));
-  const generalPositions = standalone.map((img) => { images.push(img); return images.length; });
-  const total = images.length;
+  const count = { image: 0, audio: 0 };
+  /** Takes these into the message: their positions among its images, and among its recordings. */
+  const take = (list) => {
+    const at = { image: [], audio: [] };
+    for (const x of list) { images.push(x); const kind = x.type === 'audio' ? 'audio' : 'image'; at[kind].push(count[kind] += 1); }
+    return at;
+  };
+  const owned = notes.map((n) => take(noteImages(n)));
+  const generalPositions = take(standalone);
   if (!notes.length && !general.trim()) return { text: null, images };
   const units = notes.length + (general.trim() || standalone.length ? 1 : 0);
-  const reference = (positions) => (units > 1 ? imageReference(positions, total) : '');
+  const reference = (at) => (units > 1 ? [imageReference(at.image, count.image), imageReference(at.audio, count.audio, 'Listen to', 'recording')].filter(Boolean).join(' ') : '');
   const sections = notes.map((note, i) => {
     const lines = [formatLocation(note)];
     const q = quoteBlock(noteQuote(note));

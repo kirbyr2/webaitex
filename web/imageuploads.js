@@ -1,4 +1,4 @@
-// Images on their way into a draft or a Note (update38): each shows at once
+// Images and recordings on their way into a draft or a Note (update38): each shows at once
 // from the local file with its own progress, "Processing" while the server
 // still works on it (HEIC to JPEG), and can be cancelled; a failed one stays
 // with its reason until it is retried or removed. They are state of this page
@@ -11,14 +11,22 @@
 // what failed. An upload the connection cut goes on by itself, from its
 // beginning, once the connection is back ("lost"); only one that keeps failing,
 // or that the server refuses, has failed.
+//
+// A recording (update46) is in its draft from the start, { type: 'audio',
+// name, seconds, pending }, and kept on this device until it is uploaded
+// (keptrecordings.js): a lost connection never makes it fail, and its upload
+// goes on when WebAiTeX is opened the next time.
 import { getState, setState, subscribe } from './store.js';
 import { api, live } from './api.js';
 import { retryable } from './retry.js';
 import { t } from './i18n.js';
-import { storeOf, writeStore, activeDraftId, draftBinding, deleteElements, noticeUnsent, toast, PAGE_ID } from './actions.js';
+import { storeOf, writeStore, activeDraftId, draftBinding, deleteElements, noticeUnsent, ownerOf, toast, PAGE_ID } from './actions.js';
 import { locate } from './drafts.js';
 import { keepLocal, knownAs, dropLocal } from './pictures.js';
+import { keepCopy, keptIsIn } from './keptrecordings.js';
+import { finishRecording, moveRecording } from './recorder.js';
 import { uuid, imageElement } from '../shared/draftmodel.js';
+import { AUDIO_MIME, isAttachment, recordingElement } from '../shared/recording.js';
 
 /** Image formats agents read (update29); HEIC/HEIF is converted to JPEG by the server; others are refused. */
 const AGENT_IMAGE = /^image\/(png|jpeg|gif|webp)$/;
@@ -34,13 +42,13 @@ const OTHER_IMAGE = /\.(svg|bmp|avif|tiff?|ico|jxl)$/i;
 const unsupported = () => t('Agents don’t support this image format. Convert it to PNG or JPEG first.');
 /** Why an image is not on the server, as pages and the server name it: a code of the server's, 'connection', 'gone' (its page is), or a message. */
 const reasonOf = (e) => (e && e.data && e.data.code) || (e && e.message) || 'failed';
-/** The same in this language. */
-export function reasonText(why) {
+/** The same in this language; type: 'audio' for a recording. */
+export function reasonText(why, type = 'image') {
   if (why === 'image-unsupported') return unsupported();
   if (why === 'image-not-converted') return t('This image couldn’t be converted. Convert it to PNG or JPEG first.');
   if (why === 'connection') return t('The connection was lost.');
   if (why === 'gone') return t('The page it was added on was closed before it was uploaded.');
-  return !why || why === 'failed' ? t('The image could not be uploaded.') : why;
+  return !why || why === 'failed' ? t(type === 'audio' ? 'The recording could not be uploaded.' : 'The image could not be uploaded.') : why;
 }
 /** The clipboard held no readable image data: ask for a fresh copy. */
 export function unreadableImageToast() {
@@ -50,8 +58,9 @@ export function unreadableImageToast() {
 const STALL_MS = 30_000; // nothing more sent for this long: the connection is gone (the browser may wait for minutes)
 const AT_ONCE = 3; // uploads at a time (the browser keeps few connections to a server)
 const LOST_MAX = 5; // tries that ended with a lost connection, before the image counts as failed
-const AGAIN_MS = 4000; // a lost upload is tried again this much later while the connection works
-const jobs = new Map(); // id → { repo, file | rel, mime, body, abort, settle, tries }
+const AGAIN_MS = 4000; // a lost upload is tried again this much later while the connection works …
+const AGAIN_MAX = 60_000; // … and a recording, which is tried until it is in, later each time up to this
+const jobs = new Map(); // id → { repo, file | rel | sent | audio, mime, body, abort, settle, tries }
 const waiting = []; // ids to start
 let active = 0;
 const order = new Map(); // id → its place among all images added in this page
@@ -87,25 +96,32 @@ export function draftUploads(draftId, s = getState()) {
   if (!all.length) return all;
   const d = storeOf(s).drafts[draftId];
   const members = new Set(d ? d.members.map((m) => m.uuid) : []);
-  return all.filter((u) => (u.owner.noteId ? members.has(u.owner.noteId) : u.owner.draftId === draftId));
+  return all.filter((u) => (u.joined ? (ownerOf(u.id, s) || {}).draftId === draftId : u.owner.noteId ? members.has(u.owner.noteId) : u.owner.draftId === draftId));
 }
 /**
  * What keeps a draft from being sent: 'failed' (an image to retry, add again
- * or remove), 'uploading' (only where the message can't wait in the queue: it
- * rewrites an earlier one) or null.
+ * or remove; 'failed-recording': a recording), 'uploading' (only where the
+ * message can't wait in the queue: it rewrites an earlier one; or
+ * 'uploading-recording') or null.
  */
 export function uploadBlock(draftId, s = getState()) {
   const ups = draftUploads(draftId, s);
-  if (ups.some((u) => u.phase === 'failed') || pendingIn(storeOf(s), draftId).some((id) => !(s.uploads || {})[id])) return 'failed';
+  const waits = pendingIn(storeOf(s), draftId);
+  const isAudio = (id) => (storeOf(s).elements[id] || {}).type === 'audio';
+  const failed = ups.filter((u) => u.phase === 'failed');
+  // (A recording this page doesn't upload comes from the device that has it.)
+  if (failed.some((u) => u.type !== 'audio') || waits.some((id) => !isAudio(id) && !(s.uploads || {})[id])) return 'failed';
+  if (failed.length) return 'failed-recording';
   const binding = draftBinding(draftId, s);
-  return binding && !binding.rewound && (ups.length || pendingIn(storeOf(s), draftId).length) ? 'uploading' : null;
+  if (!binding || binding.rewound || !(ups.length || waits.length)) return null;
+  return [...ups.map((u) => u.id), ...waits].every(isAudio) ? 'uploading-recording' : 'uploading';
 }
-/** The uploads of one draft (outside its Notes) or of one Note. */
-export const uploadsIn = (uploads, owner) => Object.values(uploads || {}).filter((u) => (owner.noteId ? u.owner.noteId === owner.noteId : !u.owner.noteId && u.owner.draftId === owner.draftId));
-/** The images of a draft, its Notes' included, that were sent while uploading and aren't on the server yet. */
+/** The uploads of one draft (outside its Notes) or of one Note that aren't in it yet; a recording is (joined), wherever it is moved. */
+export const uploadsIn = (uploads, owner) => Object.values(uploads || {}).filter((u) => !u.joined && (owner.noteId ? u.owner.noteId === owner.noteId : !u.owner.noteId && u.owner.draftId === owner.draftId));
+/** The images and recordings of a draft, its Notes' included, that are in it and aren't on the server yet. */
 function pendingIn(store, draftId) {
   const waits = (id) => !!(store.elements[id] && store.elements[id].pending);
-  return ((store.drafts[draftId] || {}).members || []).flatMap((m) => (m.type === 'image' ? [m.uuid] : m.type === 'note' ? ((store.elements[m.uuid] || {}).attachments || []).map((a) => a.uuid) : [])).filter(waits);
+  return ((store.drafts[draftId] || {}).members || []).flatMap((m) => (isAttachment(m.type) ? [m.uuid] : m.type === 'note' ? ((store.elements[m.uuid] || {}).attachments || []).map((a) => a.uuid) : [])).filter(waits);
 }
 /** list (items with an id) with x at its place: before the first image added after it. */
 export function placeByOrder(list, x, idOf = (y) => y.id) {
@@ -114,23 +130,31 @@ export function placeByOrder(list, x, idOf = (y) => y.id) {
   return i < 0 ? [...list, x] : [...list.slice(0, i), x, ...list.slice(i)];
 }
 
-/** The draft merged into another: its images on their way go along. */
+/** The draft merged into another: its images on their way, and a recording that runs in it, go along. */
 export function moveUploads(from, to) {
+  moveRecording(from, to);
   setState((s) => ({ uploads: Object.fromEntries(Object.entries(s.uploads || {}).map(([id, u]) => [id, u.owner.draftId === from ? { ...u, owner: { draftId: to } } : u])) }));
 }
 
-/** A draft goes on under another id (draftsync.js); note(id): a Note's id now. */
-export function moveDraftUploads(from, to, note) {
+/** A draft goes on under another id (draftsync.js); now(id): what an element of it is called now. */
+export function moveDraftUploads(from, to, now) {
+  moveRecording(from, to, now);
   const { uploads } = getState();
   if (!uploads || !Object.keys(uploads).length) return;
-  setState({ uploads: Object.fromEntries(Object.entries(uploads).map(([id, u]) => [id, { ...u, owner: u.owner.noteId ? { noteId: note(u.owner.noteId) } : { draftId: u.owner.draftId === from ? to : u.owner.draftId } }])) });
+  const ownerNow = (o) => (o.noteId ? { noteId: now(o.noteId) } : { draftId: o.draftId === from ? to : o.draftId });
+  setState({ uploads: Object.fromEntries(Object.entries(uploads).map(([id, u]) => [id, { ...u, owner: ownerNow(u.owner) }])) });
+  // A recording whose draft another device has sent: both have it, each under its own name.
+  for (const u of Object.values(uploads)) {
+    const job = jobs.get(u.id);
+    if (job && job.audio && now(u.id) !== u.id) keepCopy({ ...job.audio, id: now(u.id), owner: ownerNow(u.owner), repo: job.repo });
+  }
 }
 
 /** × on an image that isn't there yet: its upload ends and it goes. */
 export function cancelUpload(id) {
   const job = jobs.get(id);
   forget(id);
-  dropLocal(id);
+  if (!job || !job.audio) dropLocal(id);
   if (job) { job.abort.abort(); job.settle(null); }
   if ((storeOf().elements[id] || {}).pending) deleteElements([id]);
 }
@@ -160,6 +184,7 @@ export function imagesIn(ids) {
     forget(id);
     job.abort.abort();
     job.settle(id);
+    if (job.audio) keptIsIn(id);
   }
 }
 
@@ -193,7 +218,7 @@ function attach(job, id, owner, el) {
 }
 function placed(st, id, owner, el) {
   const elements = { ...st.elements, [id]: el };
-  const x = { uuid: id, type: 'image' };
+  const x = { uuid: id, type: el.type };
   const n = owner.noteId && st.elements[owner.noteId];
   const d = !owner.noteId && st.drafts[owner.draftId];
   if (n) { elements[owner.noteId] = { ...n, attachments: placeByOrder(n.attachments || [], x, (a) => a.uuid) }; return { ...st, elements }; }
@@ -214,6 +239,7 @@ export function joinUploads(draftId, message) {
 }
 /** The repository is left: its images go on uploading, into their drafts. */
 export function leaveUploads(repo) {
+  finishRecording();
   join(Object.values(getState().uploads || {}).filter((u) => (jobs.get(u.id) || {}).repo?.path === repo.path));
 }
 /** A signal that aborts with `outer`, when the browser goes offline, and when nothing more is sent for STALL_MS: { signal, alive(allSent), lost(), end() }. */
@@ -241,6 +267,9 @@ async function run(id) {
     if (job.rel) {
       patch(id, { phase: 'processing' });
       res = await api.post('/api/drafts/attachment/copy', { repo: r.path, path: job.rel, id });
+    } else if (job.sent) {
+      patch(id, { phase: 'processing' });
+      res = await api.post('/api/drafts/attachment/sent', { repo: r.path, directoryOnly: r.directoryOnly || undefined, id, ...job.sent });
     } else {
       // Read the bytes first: a pasted file can be a reference whose data the
       // browser cannot read (an image picked from a clipboard history), which
@@ -264,8 +293,9 @@ async function run(id) {
       } catch (e) { throw cut.lost() ? Object.assign(new Error('connection'), { status: 0 }) : e; } finally { cut.end(); }
     }
     if (gone()) return;
-    const { owner, name } = uploadOf(id);
-    const el = imageElement(name, { ext: res.ext, mime: res.mime || mime, sha: res.sha });
+    const { owner, name, type, seconds } = uploadOf(id);
+    const el = type === 'audio' ? recordingElement(name, { sha: res.sha, seconds: res.seconds || seconds }) : imageElement(name, { ext: res.ext, mime: res.mime || mime, sha: res.sha });
+    if (job.audio) keptIsIn(id);
     const same = getState().repo && getState().repo.path === r.path;
     knownAs(id, res.sha);
     const ok = same && attach(job, id, owner, el);
@@ -275,15 +305,16 @@ async function run(id) {
   } catch (e) {
     if (gone()) return;
     job.tries = (job.tries || 0) + 1;
-    if (retryable(e.status) && job.tries < LOST_MAX) {
+    // (Signed out: a recording waits for the next sign-in.)
+    if (job.audio ? retryable(e.status) || e.status === 401 : retryable(e.status) && job.tries < LOST_MAX) {
       patch(id, { phase: 'lost', share: 0, error: 'connection' });
       // The connection may work again without having told: another try, unless the page knows it is offline.
-      setTimeout(() => { if (jobs.get(id) === job && (uploadOf(id) || {}).phase === 'lost' && navigator.onLine !== false && live.state === 'connected') retryUpload(id, { counted: true }); }, AGAIN_MS);
+      setTimeout(() => { if (jobs.get(id) === job && (uploadOf(id) || {}).phase === 'lost' && navigator.onLine !== false && live.state === 'connected') retryUpload(id, { counted: true }); }, Math.min(AGAIN_MS * (job.audio ? job.tries : 1), AGAIN_MAX));
       return;
     }
     patch(id, { phase: 'failed', error: retryable(e.status) ? 'connection' : reasonOf(e) });
     // Its message can't go: said here when another repository is shown (else the queue says it, actions.js).
-    if (job.message && (getState().repo || {}).path !== r.path) noticeUnsent({ ...job.message, repo: r });
+    if (job.message && (getState().repo || {}).path !== r.path) noticeUnsent({ ...job.message, repo: r, audio: !!job.audio });
     job.settle(null);
   }
 }
@@ -301,26 +332,30 @@ function next() {
  * copied, so later changes to the original leave the attachment intact.
  * Anything that is not an image is skipped; an image agents can't read (SVG,
  * BMP, AVIF, …) isn't attached and says so; HEIC/HEIF becomes a JPEG.
+ * items: { file } and { sent: a recording of a message that was sent ({ agent,
+ * sessionId, of: { name, sha, seconds } }), which the server takes from the
+ * conversation } together, in this order.
  * Resolves with the ids attached once each is in, has failed or is cancelled.
  */
-export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
+export async function addImages(owner, { files = [], repoPaths = [], items = [] } = {}) {
   const r = getState().repo;
   if (!r) return [];
   const to = owner.noteId ? { noteId: owner.noteId } : { draftId: owner.draftId || activeDraftId() };
   let refused = false;
   const uploads = {};
-  const add = (job, name, address) => {
+  const add = (job, name, address, more = {}) => {
     const id = uuid();
     const preview = job.file ? keepLocal(id, job.file) : address;
     order.set(id, order.size);
     sizes.set(id, job.file ? job.file.size : 0);
     const done = new Promise((settle) => { jobs.set(id, { ...job, repo: r, abort: new AbortController(), settle }); });
-    uploads[id] = { id, owner: to, name, preview, phase: 'uploading', share: 0, error: null };
+    uploads[id] = { id, owner: to, name, preview, phase: 'uploading', share: 0, error: null, ...more };
     waiting.push(id);
     return done;
   };
   const all = [];
-  for (const f of files) {
+  for (const { file: f, sent } of [...files.map((file) => ({ file })), ...items]) {
+    if (sent) { all.push(add({ sent: { agent: sent.agent, sessionId: sent.sessionId, sha: sent.of.sha } }, sent.of.name || '', null, { type: 'audio', seconds: sent.of.seconds })); continue; }
     const mime = imageMimeOf(f);
     if (!mime) continue;
     if (!attachableImage(mime)) { refused = true; continue; }
@@ -337,13 +372,40 @@ export async function addImages(owner, { files = [], repoPaths = [] } = {}) {
   return (await Promise.all(all)).filter(Boolean);
 }
 
+/**
+ * A recording made on this device: { id, owner, blob (WAV), name, seconds,
+ * repo ({ path, directoryOnly }), stored (the device keeps it until it is
+ * uploaded) }. It stands in its draft or Note at once, if that repository is
+ * open, and is uploaded in any case.
+ */
+export function addRecording({ id, owner, blob, name, seconds, repo, stored }) {
+  if (jobs.has(id)) return;
+  keepLocal(id, blob);
+  order.set(id, order.size);
+  sizes.set(id, blob.size);
+  jobs.set(id, { audio: { blob, name, seconds, stored }, body: blob, mime: AUDIO_MIME, joined: true, repo, abort: new AbortController(), settle: () => {} });
+  setState((s) => ({ uploads: { ...(s.uploads || {}), [id]: { id, type: 'audio', joined: true, owner, name, seconds, preview: null, phase: 'uploading', share: 0, error: null } } }));
+  if ((getState().repo || {}).path === repo.path) writeStore((st) => (st.elements[id] ? null : placed(st, id, owner, recordingElement(name, { seconds, pending: true }))));
+  waiting.push(id);
+  next();
+}
+/** Whether the device keeps a recording that is being uploaded (else closing the page asks first). */
+export function recordingStored(id, stored) { const job = jobs.get(id); if (job && job.audio) job.audio.stored = stored; }
+/** A recording was deleted with its draft or Note: nothing is left to upload. Its local copy stays, should it come back. */
+export function recordingGone(id) {
+  const job = jobs.get(id);
+  if (!job) return;
+  forget(id);
+  job.abort.abort();
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('online', resumeLost);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumeLost(); });
   live.on((msg) => { if (msg.type === 'connected') resumeLost(); });
   // The files are only here until they are uploaded: leaving the page meanwhile asks first (where the browser does).
   window.addEventListener('beforeunload', (e) => {
-    if (!Object.values(getState().uploads || {}).some((u) => u.phase !== 'failed' && (jobs.get(u.id) || {}).file)) return;
+    if (!Object.values(getState().uploads || {}).some((u) => { const j = jobs.get(u.id) || {}; return j.audio ? !j.audio.stored : u.phase !== 'failed' && j.file; })) return;
     e.preventDefault();
     e.returnValue = '';
   });

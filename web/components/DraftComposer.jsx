@@ -12,12 +12,14 @@ import { pressElement } from '../draftdrag.js';
 import { noteKey } from '../notekeys.js';
 import { NoteEditor, sendKeyHandler, imageDropProps, pasteImagesInto } from './NoteEditor.jsx';
 import { AttachmentChips, selectionClick, elementContextMenu, confirmDeleteElements } from './DraftElements.jsx';
+import { DeafNotice, Recording, RecordingStrip } from './Recording.jsx';
 import { openLightbox } from './Chrome.jsx';
 import { Picture } from './Picture.jsx';
 import { FileRefMarkdown, SuggestionText } from './ChatMessages.jsx';
 import { restoreNoteSelection, locateNote, screenshotNote } from '../notes.js';
 import { openReplyAnnotation } from '../replynotes.jsx';
 import { IconClose, IconEdit } from './icons.jsx';
+import { isAttachment } from '../../shared/recording.js';
 import { noteQuote } from '../../shared/message.js';
 import { noteQuoteAs } from '../../shared/draftmodel.js';
 import { noteColor } from '../pdf/PdfViewer.jsx';
@@ -166,7 +168,7 @@ export function DraftComposer({ agent, big = false, onSend, suggestion = null, o
           {target && !target.noteId && target.before == null && drag.types.includes('note') && <div class="note-gap-end" aria-hidden="true" />}
         </div>
       )}
-      <div class={`general ${target && !target.noteId && drag && drag.types.every((x) => x === 'image') ? 'drop-target' : ''}`} data-drop="general" {...imageDropProps(owner)}>
+      <div class={`general ${target && !target.noteId && drag && drag.types.every(isAttachment) ? 'drop-target' : ''}`} data-drop="general" {...imageDropProps(owner)}>
         <AttachmentChips images={draft.images} owner={{ draftId }} className="general-images" />
         {binding && (
           <div class="file-banner small rewind-banner" data-rewind={binding.rewound ? 'rewound' : 'pending'} role="status">
@@ -183,6 +185,8 @@ export function DraftComposer({ agent, big = false, onSend, suggestion = null, o
               onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); suggestion.dismiss(); }}><IconClose size={11} /></button>
           </div>
         )}
+        <DeafNotice agent={agent} />
+        <RecordingStrip owner={{ draftId }} />
         <div class={`general-wrap ${promptSelected ? 'el-selected' : ''} ${selecting ? 'el-selectable' : ''} ${promptId && lifted(promptId) ? 'lifted' : ''} ${handle ? 'handle-near' : ''}`}
           data-el-id={promptId || undefined} data-el-type="prompt"
           onPointerMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const near = e.clientX - r.left < 22; if (near !== handle) setHandle(near); }}
@@ -264,7 +268,7 @@ export function PreviewDialog({ agent, title = null, cwd = null, onClose, onSend
   const previewRef = useRef();
   const notesNow = useStore((s) => getDraft(s)).notes;
   useLayoutEffect(() => { if (view === 'preview') markSourceQuotes(previewRef.current, notesNow); });
-  const gallery = msg ? msg.images.map((x) => ({ pic: x, name: x.name })) : [];
+  const gallery = msg ? msg.images.filter((x) => x.type !== 'audio').map((x) => ({ pic: x, name: x.name })) : [];
   return (
     <div class="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div class="modal wide preview-dialog" role="dialog" aria-label={title || t('Preview & edit message')}>
@@ -280,7 +284,7 @@ export function PreviewDialog({ agent, title = null, cwd = null, onClose, onSend
             {msg.text != null && <FileRefMarkdown text={msg.text} cwd={cwd} onOpen={onClose} />}
             {msg.images.length > 0 && (
               <div class="msg-images">
-                {msg.images.map((img, i) => <Picture key={img.id} pic={img} alt={img.name} title={img.name} onClick={() => openLightbox(gallery, i)} />)}
+                {msg.images.map((img) => (img.type === 'audio' ? <Recording key={img.id} rec={img} /> : <Picture key={img.id} pic={img} alt={img.name} title={img.name} onClick={() => openLightbox(gallery, gallery.findIndex((x) => x.pic === img))} />))}
               </div>
             )}
             {msg.text == null && !msg.images.length && <div class="muted">{t('(empty message)')}</div>}

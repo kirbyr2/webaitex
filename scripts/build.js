@@ -73,6 +73,9 @@ for (const [kind, text] of [['js', fs.readFileSync(path.join(katexDist, 'katex.m
 fs.copyFileSync(path.join(root, 'node_modules/katex/LICENSE'), path.join(pageOut, 'LICENSE'));
 fs.writeFileSync(path.join(dist, 'page.json'), JSON.stringify(pageFiles));
 
+// What records a voice message, in the browser's audio thread (web/microphone.js).
+fs.copyFileSync(path.join(root, 'web/recorder-worklet.js'), path.join(assets, 'recorder-worklet.js'));
+
 const html = fs.readFileSync(path.join(root, 'web/index.html'), 'utf8').replaceAll('%BUILD%', String(Date.now()));
 fs.writeFileSync(path.join(dist, 'index.html'), html);
 // The logo (branding/): the small mark is the favicon, the medium one the sign-in page logo.

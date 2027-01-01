@@ -10,6 +10,7 @@ import { getState, setState, useStore } from '../store.js';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
 import { copyText, editSentMessage, retryReply, branchAtReply, toast } from '../actions.js';
+import { VOICE_TITLE, isAttachment, lengthText } from '../../shared/recording.js';
 import { can } from '../../shared/agentfeatures.js';
 import { copyMathSource } from '../math.js';
 import { redact } from '../../shared/message.js';
@@ -17,13 +18,15 @@ import { visibleItem, msOf } from '../../shared/chattimes.js';
 import { fullTime } from '../chattimes.js';
 import { BubbleTime, timeMark } from './ChatTimes.jsx';
 import { openLightbox } from './Chrome.jsx';
+import { Recording } from './Recording.jsx';
 import { Picture } from './Picture.jsx';
+import { contentOf } from '../pictures.js';
 import { renderMarkdown, codeBlockText, toggleQuoteFold } from '../markdown.js';
 import { fileRefClick, chatLinkDown } from '../filerefs.js';
 import { isMac } from '../prefs.js';
 import { replyBase } from '../replynotes.jsx';
 import { effortLabel } from './AgentPanel.jsx';
-import { IconCopy, IconInfo, IconImage, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
+import { IconCopy, IconInfo, IconImage, IconMicrophone, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
 import { AGENT_NAMES, agentName, agentIcon } from '../agentnames.js';
 import { foldReasoning } from '../chatfold.js';
 import { AgentIcon, UploadedIcon, UserMark, userAvatar } from './AgentIcon.jsx';
@@ -58,10 +61,10 @@ function ReplyMark({ agent, model }) {
   return <span class={`reply-mark agent-${agent}`} title={title} aria-hidden="true"><AgentIcon agent={agent} size={11} /></span>;
 }
 
-/** The images of a user message: live (attachment URLs) or from native history (inline data). */
+/** The images and recordings of a user message, in order: live (attachment URLs) or from native history (inline data). */
 export function messageImages(msg) {
   if (msg.images && msg.images.length) return msg.images;
-  return (msg.parts || []).filter((p) => p.type === 'image');
+  return (msg.parts || []).filter((p) => isAttachment(p.type));
 }
 
 /**
@@ -98,11 +101,12 @@ export function FileRefMarkdown({ text, cwd, className = 'md', onOpen = null, fo
 
 /**
  * A user message as Markdown with its images below (an image-only message
- * shows just the images, with no text container).
+ * shows just the images, with no text container). of: its conversation ({ agent,
+ * sessionId }), which has the recordings once their files in the drafts are gone.
  */
-export function UserMessageBody({ text, images, cwd = null, foldKey = null }) {
+export function UserMessageBody({ text, images, cwd = null, foldKey = null, of = null }) {
   const [broken, setBroken] = useState({}); // those that cannot be shown
-  const shown = images.filter((im) => im.url || im.data);
+  const shown = images.filter((im) => im.type !== 'audio' && (im.url || im.data));
   const gallery = shown.map((im) => ({ pic: im, name: im.name }));
   return (
     <>
@@ -110,6 +114,7 @@ export function UserMessageBody({ text, images, cwd = null, foldKey = null }) {
       {images.length > 0 && (
         <div class="msg-images">
           {images.map((im, i) => {
+            if (im.type === 'audio') return <Recording key={i} rec={im.lazy || !of || !contentOf(im) ? im : { ...im, also: `/api/agents/session/image?${new URLSearchParams({ agent: of.agent, id: of.sessionId, seq: '-1', path: '', sha: contentOf(im) })}` }} />;
             const at = shown.indexOf(im);
             // A reopened conversation's images load as they come into view, in space reserved by their size (update28).
             if (im.unavailable || broken[i]) return <span key={i} class="agent-image unavailable"><IconImage size={15} /> {t('Image preview unavailable')}{im.name ? <code>{im.name}</code> : null}</span>;
@@ -158,7 +163,8 @@ export function UserMessage({ msg, agent, sessionId, cwd = null }) {
   return (
     <div class={`msg user ${msg.pending ? 'pending' : ''} ${images.length && !(msg.text || '').trim() ? 'image-only' : ''}`} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined} data-time={timeMark(msg)}>
       {hasAvatar && <AvatarButton side="user" label={t('Avatar settings')} onClick={() => openSettingsAt('ui', { id: 'user-avatar' })}><UserMark /></AvatarButton>}
-      <UserMessageBody text={msg.text} images={images} cwd={cwd} foldKey={msg.id} />
+      <UserMessageBody text={msg.text} images={images} cwd={cwd} foldKey={msg.id} of={sessionId && { agent, sessionId }} />
+      {msg.voice && !images.length && <span class="rec-gone small muted"><IconMicrophone size={14} /> {t(VOICE_TITLE)}</span>}
       <BubbleTime msg={msg} />
       <div class="msg-actions" data-ui>
         {sessionId && !msg.pending && can(agent, 'rewind') && (
@@ -172,7 +178,8 @@ export function UserMessage({ msg, agent, sessionId, cwd = null }) {
         <pre class="msg-details">{redact({
           agent: AGENT_NAMES[agent],
           text: msg.text,
-          images: images.map((im) => `${im.name || im.path || 'image'} (${im.mime || 'image'})`),
+          images: images.filter((im) => im.type !== 'audio').map((im) => `${im.name || im.path || 'image'} (${im.mime || 'image'})`),
+          ...(images.some((im) => im.type === 'audio') ? { recordings: images.filter((im) => im.type === 'audio').map((im) => `${im.name || 'recording'} (${lengthText(im.seconds)})`) } : {}),
           parameters: msg.details ? { ...msg.details, text: undefined, images: undefined, locations: undefined } : (msg.params || {}),
           submittedAt: msOf(msg.at) ? fullTime(msOf(msg.at)) : undefined,
         })}</pre>

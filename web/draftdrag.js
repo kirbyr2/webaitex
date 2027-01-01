@@ -13,6 +13,7 @@
 import { getState, setState } from './store.js';
 import { t } from './i18n.js';
 import { storeOf, activeDraftId, writeStore, deleteElements, confirmDialog } from './actions.js';
+import { isAttachment } from '../shared/recording.js';
 import { effectiveSelection, moveElements, selectDraft, currentSelection, MAX_DRAFTS, locate } from './drafts.js';
 
 export const DRAG_THRESHOLD = 5;
@@ -147,7 +148,7 @@ function targetAt(x, y) {
   }
   const body = el.closest('.agent-panel .draft-body');
   if (!body) return null;
-  const onlyImages = drag.types.every((x) => x === 'image');
+  const onlyImages = drag.types.every(isAttachment);
   const card = el.closest('.note-card[data-note-id]');
   if (card && onlyImages && !drag.ids.includes(card.dataset.noteId)) {
     return { kind: 'draft', draftId: active, noteId: card.dataset.noteId, before: beforeIn(card.querySelectorAll('.attach-chips [data-el-id]'), x, 'x') };

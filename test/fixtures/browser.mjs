@@ -134,7 +134,11 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
       asked,
       /** This page in front of the others (behind them it draws no frames). */
       front: toFront,
-      async close() { await send('Target.closeTarget', { targetId }).catch(() => {}); },
+      async close() {
+        await send('Target.closeTarget', { targetId }).catch(() => {});
+        // (A page that asks before it is left goes on for a moment.)
+        for (let i = 0; i < 60 && (await send('Target.getTargets').catch(() => ({ targetInfos: [] }))).targetInfos.some((x) => x.targetId === targetId); i += 1) await new Promise((r) => setTimeout(r, 50));
+      },
       /** Load an address anew (also one that differs from the page's only after #, which a browser wouldn't load again). */
       async goto(u) {
         const { loaderId } = await call('Page.navigate', { url: u });

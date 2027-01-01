@@ -170,6 +170,8 @@ const KEY_ACTION_LIST = [
   // ⌘T / ⌘⇧T (update30): a browser opens a new tab or reopens a closed one with them, so they act in the desktop app.
   { id: 'newPromptTab', label: 'Prompt: New tab', where: 'The current agent panel (the last-used one when another panel is shown), wherever the focus is', defs: { mac: 'Mod+T', other: 'Mod+T' }, editable: true, browserMayTake: 'newTab' },
   { id: 'reopenPromptTab', label: 'Prompt: Reopen closed tab', where: 'The current agent panel (the last-used one when another panel is shown), wherever the focus is', defs: { mac: 'Mod+Shift+T', other: 'Mod+Shift+T' }, editable: true, browserMayTake: 'reopenTab' },
+  // Starts and ends a recording for the Note whose field or popup is open, else for the Prompt (update46).
+  { id: 'recordVoice', label: 'Prompt: Record a voice message', where: 'The Note that is open, else the current agent panel’s prompt; press it again to end the recording', defs: { mac: 'Mod+Ctrl+M', other: 'Alt+Shift+M' }, editable: true },
   // Conversation tabs (update29): the document pair plus Option on macOS; 1 / 2 above Q / W elsewhere (matched by physical key).
   { id: 'prevConvTab', label: 'Conversations: Previous tab', where: 'The current agent panel’s conversation tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Alt+A', other: 'Alt+Shift+1' }, editable: true },
   { id: 'nextConvTab', label: 'Conversations: Next tab', where: 'The current agent panel’s conversation tabs, wherever the focus is', defs: { mac: 'Mod+Ctrl+Alt+S', other: 'Alt+Shift+2' }, editable: true },

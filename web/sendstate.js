@@ -4,6 +4,7 @@
 import { t } from './i18n.js';
 import { holdWaiting, holdClock } from './holdui.js';
 import { agentName } from './agentnames.js';
+import { CANT_LISTEN } from '../shared/recording.js';
 
 /** Whether a Send to this conversation queues: sendDraft's own condition (a reply running or being rewritten, a queue, a usage-limit hold). */
 export const sendQueues = (chat) => !!(chat && (chat.running || chat.rewriting || (chat.queue || []).length || holdWaiting(chat.hold)));
@@ -23,16 +24,25 @@ export const btwAvailable = (chat, { agent, sessionId, draftEmpty }) => agent ==
  * empty queue: Send at {time} (the message waits for the reset).
  *   uploads: 'failed' | 'uploading' (imageuploads.js uploadBlock): an image to retry or remove first,
  *     or a rewritten message's images still on their way: { blocked: true }, labelled Uploading while they are
+ *   deaf: it holds a recording, and the model can't listen: { blocked: true } too
  */
-export function sendButtonState(chat, { uploads = null, ...o } = {}) {
+export function sendButtonState(chat, { uploads = null, deaf = false, ...o } = {}) {
   const st = conversationSendState(chat, o);
-  if (!uploads) return st;
-  const tip = uploadBlockText(uploads);
-  return { ...st, ...(uploads === 'uploading' ? { kind: 'uploading', label: t('Uploading') } : {}), tip, iconTip: tip, blocked: true };
+  if (!uploads && !deaf) return st;
+  const tip = deaf ? deafText(o.agent) : uploadBlockText(uploads);
+  return { ...st, ...(!deaf && uploads.startsWith('uploading') ? { kind: 'uploading', label: t('Uploading') } : {}), tip, iconTip: tip, blocked: true };
 }
 
-/** Why a draft cannot be sent yet ('uploading' or 'failed'). */
-export const uploadBlockText = (uploads) => (uploads === 'failed' ? t('An image could not be uploaded. Retry or remove it before sending.') : t('Images are still uploading. You can send once they are done.'));
+/** Why a draft with a recording can't go to this agent. */
+export const deafText = (agent) => (agent === 'claude' ? t('Claude takes no recordings. Codex and Antigravity do.') : t(CANT_LISTEN));
+
+/** Why a draft cannot be sent yet (imageuploads.js uploadBlock). */
+export const uploadBlockText = (uploads) => ({
+  failed: t('An image could not be uploaded. Retry or remove it before sending.'),
+  'failed-recording': t('A recording could not be uploaded. Retry or delete it before sending.'),
+  uploading: t('Images are still uploading. You can send once they are done.'),
+  'uploading-recording': t('The recording is still uploading. You can send once it is done.'),
+}[uploads]);
 
 function conversationSendState(chat, { count = 0, agent = null, sessionId = null, draftEmpty = true } = {}) {
   const name = agent ? agentName(agent) : '';

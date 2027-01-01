@@ -2,6 +2,7 @@
 // render the same component bound to the same draft state, so the quotation,
 // question and attachments stay synchronised while the user types.
 import { useTouchOnly } from '../touch.js';
+import { DeafNotice, MicButton, RecordingStrip } from './Recording.jsx';
 import { AttachmentChips, elementProps, useSelected, selectionClick, confirmDeleteElements } from './DraftElements.jsx';
 import { pressElement } from '../draftdrag.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -9,8 +10,9 @@ import { createPortal } from 'preact/compat';
 import { t } from '../i18n.js';
 import { notePages } from '../../shared/message.js';
 import { useStore, setState, getState } from '../store.js';
-import { updateNote, errorToast, attachmentUrl, activeDraftId, droppedImages, noteRecipient, chatKey, shownConversation, copyText } from '../actions.js';
+import { updateNote, errorToast, attachmentUrl, activeDraftId, droppedImages, noteRecipient, chatKey, shownConversation, copyText, agentHears, draftUnheard } from '../actions.js';
 import { startedId } from '../../shared/convid.js';
+import { recordingOf } from '../recorder.js';
 import { addImages, unreadableImageToast, imageMimeOf, uploadBlock, uploadsIn } from '../imageuploads.js';
 import { sendButtonState } from '../sendstate.js';
 import { noteUsesCapture, noteQuoteChoices, noteQuoteAs, isMarkdownRect, isMarkdownText } from '../../shared/draftmodel.js';
@@ -254,11 +256,12 @@ const isMarkdownNote = (note) => typeof note.doc === 'string' && note.doc.starts
  * toolbar), queued while that conversation works. Its colour, tooltip and
  * label follow the recipient at once; with every agent hidden it is off.
  */
-/** A popup's question field with its send icon in the corner; a card's field alone. */
+/** A Note's question field with its buttons in the corner: photos on a touch screen, the microphone, in a popup the send icon. A card's field without any stands alone. */
 function InputBox({ popup, owner, children }) {
   const photos = usePicksPhotos();
-  if (!popup && !photos) return children;
-  return <div class={`note-input-box${photos ? ' with-image' : ''}${popup ? '' : ' no-send'}`}>{children}<ImageButton owner={owner} className="note-image" />{popup && <NoteSendIcon />}</div>;
+  const mic = useStore((s) => { const a = noteRecipient(s); return recordingOf(owner(), s) || (!!a && agentHears(a, undefined, s) === true); });
+  const box = popup || photos || mic ? `note-input-box${photos ? ' with-image' : ''}${popup ? '' : ' no-send'}` : 'note-input-plain';
+  return <div class={box}>{children}<ImageButton owner={owner} className="note-image" /><MicButton owner={owner} className="note-mic" size={photos ? 17 : 15} />{popup && <NoteSendIcon />}</div>;
 }
 
 export function NoteSendIcon() {
@@ -268,7 +271,8 @@ export function NoteSendIcon() {
   const chat = useStore((s) => (agent ? (s.chats || {})[chatKey(agent, conversation)] || null : null));
   useStore((s) => (agent ? agentName(agent, s) : '')); // a new display name shows at once
   const uploads = useStore((s) => uploadBlock(activeDraftId(s), s));
-  const state = agent ? sendButtonState(chat, { agent, sessionId: startedId(conversation), draftEmpty: false, uploads }) : null;
+  const deaf = useStore((s) => draftUnheard(agent, activeDraftId(s), s));
+  const state = agent ? sendButtonState(chat, { agent, sessionId: startedId(conversation), draftEmpty: false, uploads, deaf }) : null;
   const label = state ? state.iconTip : t('Every agent is hidden in the toolbar');
   return (
     <button type="button" class={`note-send${agent ? ` send-${agent}` : ''}`} data-action="note-send" data-agent={agent || undefined} data-send-state={state ? state.kind : undefined}
@@ -284,7 +288,9 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
   // Phones: no source editing.
   const mobile = useStore((s) => !!s.mobile);
   const picked = useSelected(note.id);
-  const imageCount = (note.images || []).length + useStore((s) => uploadsIn(s.uploads, { noteId: note.id }).filter((u) => !(note.images || []).some((x) => x.id === u.id)).length);
+  const attached = note.images || [];
+  const audioCount = attached.filter((x) => x.type === 'audio').length;
+  const imageCount = attached.length - audioCount + useStore((s) => uploadsIn(s.uploads, { noteId: note.id }).filter((u) => !attached.some((x) => x.id === u.id)).length);
   const lifted = useStore((s) => !!(s.elementDrag && s.elementDrag.ids.includes(note.id)));
   // The card is a draft element: Cmd/Ctrl-click selects it, right-click opens
   // its menu; it is dragged by its header or number (onto a tab, +, or between cards).
@@ -544,6 +550,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
         <span class={`note-summary${sourceQuote ? ' source' : ''}`}>{usingCapture ? t('Screenshot') : sourceQuote || pointCode ? sentText(note).replace(/\s+/g, ' ').slice(0, 80) : (note.kind === 'rect' && !note.quote ? t('Selected region') : `“${(note.quote || '').slice(0, 80)}”`)}</span>
         {note.comment && <span class="note-q-hint">— {note.comment.slice(0, 40)}</span>}
         {imageCount > 0 && <span class="note-img-count muted small">· {t('{n} image(s)', { n: imageCount })}</span>}
+        {audioCount > 0 && <span class="note-img-count muted small">· {t('{n} recording(s)', { n: audioCount })}</span>}
         <IconChevronRight size={16} class="chev" />
       </div>
     );
@@ -622,6 +629,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       {handleTip && <QuoteTip rect={handleTip.rect} text={handleTip.text} />}
       {mode !== 'card' && quoteMsg && <div class="note-warn">{quoteMsg}</div>}
       {mode !== 'card' && note.sourceError && !quoteMsg && <div class="note-warn">{note.sourceError}</div>}
+      <RecordingStrip owner={{ noteId: note.id }} />
       <InputBox popup={mode === 'popup'} owner={owner}>
       <textarea
         ref={inputRef}
@@ -645,6 +653,7 @@ export function NoteEditor({ note, mode, onSend, onDelete, onLocate, collapsed, 
       />
       </InputBox>
       {mode === 'popup' && <NotSent noteId={note.id} />}
+      {mode === 'popup' && <DeafNotice noteId={note.id} />}
       <AttachmentChips images={note.images} owner={{ noteId: note.id }} />
     </div>
   );

@@ -12,6 +12,8 @@ import * as antigravity from './antigravity.js';
 import { AGENT_IDS } from '../../shared/activity.js';
 import { FEATURES } from '../../shared/agentfeatures.js';
 import { newTurn, addToTurn, turnSnapshot } from '../../shared/liveturn.js';
+import { canHear } from '../../shared/agentmodel.js';
+import { CANT_LISTEN, VOICE_TITLE } from '../../shared/recording.js';
 import { CLIS } from '../updates.js';
 import { settleType } from '../repotype.js';
 import { cliProgram, findExecutable, installCommand, signInCommand } from '../cliinstall.js';
@@ -204,10 +206,16 @@ class AgentService extends EventEmitter {
         entry.interruptRequested = false;
         entry.stopReason = null;
         // A usage limit ended it: the queue holds until the reset (agentqueue.js).
-        if (task) this.emit('taskEnd', { agent, repo, sessionId: session.sessionId, task, status, stopReason, limit: ev.limit || null, didWork: !!ev.didWork });
+        if (task) this.emit('taskEnd', { agent, repo, sessionId: session.sessionId, task, status, stopReason, error: ev.error || null, limit: ev.limit || null, didWork: !!ev.didWork });
       }
     });
     return entry;
+  }
+
+  /** A recording goes only to a model that can listen (update46): another would answer without it. */
+  checkHears(agent, session, settings, parts) {
+    if (!(parts || []).some((p) => p.type === 'audio')) return;
+    if (canHear(agent, this.capabilities(), settings || session.settings || {}, session.native) === false) throw new Error(CANT_LISTEN);
   }
 
   /**
@@ -225,8 +233,9 @@ class AgentService extends EventEmitter {
     const entry = pending || this.getSession(agent, repo, sessionId, settings);
     if (pending && settings) pending.session.applySettings(settings);
     if (entry.session.running) throw new Error('A task is already running in this conversation');
+    this.checkHears(agent, entry.session, settings, parts);
     const firstLine = plainLinks((parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join(' ')).replace(/\s+/g, ' ').trim().slice(0, 80);
-    const task = { id: (typeof clientTaskId === 'string' && /^[\w-]{1,64}$/.test(clientTaskId)) ? clientTaskId : crypto.randomBytes(6).toString('hex'), paper: paper || null, startedAt: Date.now(), rounds: null, title: firstLine };
+    const task = { id: (typeof clientTaskId === 'string' && /^[\w-]{1,64}$/.test(clientTaskId)) ? clientTaskId : crypto.randomBytes(6).toString('hex'), paper: paper || null, startedAt: Date.now(), rounds: null, title: firstLine || ((parts || []).some((p) => p.type === 'audio') ? VOICE_TITLE : '') };
     // A new conversation's name until it has its id: the page's, else this task's (shared/convid.js).
     if (!sessionId) task.fresh = isNewConversation(fresh) ? fresh : newConversationId(task.id);
     // The message itself, for sending it again after a usage limit refused it (never broadcast).
@@ -242,7 +251,7 @@ class AgentService extends EventEmitter {
     } catch (e) {
       entry.task = null;
       entry.turn = null;
-      this.emit('taskEnd', { agent, repo, sessionId: entry.session.sessionId, task, status: 'failed', error: e.message });
+      this.emit('taskEnd', { agent, repo, sessionId: entry.session.sessionId, task, status: 'failed', error: e.message, refused: true });
       throw e;
     }
     return { sessionId: entry.session.sessionId, tempKey: entry.tempKey, task, details };
@@ -273,7 +282,7 @@ class AgentService extends EventEmitter {
     if (!sessionId) throw new Error('The conversation has not started yet');
     return this.serial(agent, sessionId, async () => {
       const entry = this.getSession(agent, repo, sessionId, settings);
-      try { await entry.session.rewindTo(target); } catch (e) { e.stage = 'rewind'; throw e; }
+      try { this.checkHears(agent, entry.session, settings, parts); await entry.session.rewindTo(target); } catch (e) { e.stage = 'rewind'; throw e; }
       this.emit('event', { agent, repo, sessionId, type: 'rewound', target });
       try {
         return { ...(await this.send({ agent, repo, sessionId, parts, settings, onStart, clientTaskId, inner: true })), rewound: true };
@@ -329,6 +338,7 @@ class AgentService extends EventEmitter {
     const e = sessionId ? this.find(agent, sessionId) : null;
     if (!e || !e.session.running) throw new Error('The reply has already finished');
     if (!e.session.steer) throw new Error('This agent cannot take a message during a reply');
+    this.checkHears(agent, e.session, null, parts);
     e.lastActive = Date.now();
     return e.session.steer(parts, clientId);
   }

@@ -112,6 +112,7 @@ In **Review** mode, **Other changes** lists every change of the round as cards i
 | ⌘⌃A / ⌘⌃S (Cmd+Control+A / S) | Alt+Shift+A / S | Document tabs, or draft tabs while the agent panel has focus | Previous / next tab |
 | ⌘⌃⌥A / ⌘⌃⌥S (Cmd+Control+Option+A / S) | Alt+Shift+1 / 2 | Agent panel | Previous / next conversation tab (also Ctrl+Tab / Ctrl+Shift+Tab while the conversation has focus) |
 | ⌘T / ⌘⇧T (Cmd+T / Cmd+Shift+T) | Ctrl+T / Ctrl+Shift+T | Anywhere (the agent panel opens if needed); the desktop app, as browsers keep these keys | New draft tab / reopen the last closed draft |
+| ⌘⌃M (Cmd+Control+M) | Alt+Shift+M | The Note that is open, else the current agent panel's prompt (agents that can listen: Codex and Antigravity) | Start / end a recording |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V (Cmd+Control+X / C / V) | Alt+Shift+X / C / V | TeX, Markdown and HTML tabs | Show source / preview / split view |
 | ⌘⌃Z (Cmd+Control+Z) | Alt+Shift+Z | Chat history and document readers | Swap with the return position |
 | ⌘⌃E (Cmd+Control+E) | Alt+Shift+E | Document workspace | Toggle document full screen |

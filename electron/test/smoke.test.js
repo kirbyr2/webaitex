@@ -26,7 +26,7 @@ test('the app loads and registers its startup hooks and channels', () => {
     const r = load('src/main.js', { WEBAITEX_DESKTOP_CONFIG_DIR: dir });
     assert.ok(r.whenReady, 'app.whenReady');
     for (const ev of ['second-instance', 'window-all-closed', 'open-url', 'open-file', 'will-quit']) assert.ok(r.on.includes(ev), `app.on('${ev}')`);
-    for (const ch of ['desktop:state', 'desktop:show-root-dialog', 'desktop:open-pdf', 'desktop:set-language', 'servers:state', 'servers:add', 'servers:connect', 'servers:check-checkout']) assert.ok(r.ipc.includes(ch), ch);
+    for (const ch of ['desktop:state', 'desktop:show-root-dialog', 'desktop:open-pdf', 'desktop:microphone-open', 'desktop:microphone-close', 'desktop:set-language', 'servers:state', 'servers:add', 'servers:connect', 'servers:check-checkout']) assert.ok(r.ipc.includes(ch), ch);
     // The page can't change the server (the menu and the server list do).
     assert.ok(!r.ipc.includes('desktop:show-server-dialog'));
     // The language goes from the app to the pages, never back.
@@ -41,7 +41,7 @@ test('the preload has no server-dialog bridge and no language observer', () => {
 });
 
 test('the preload and the server list page parse', () => {
-  for (const f of ['src/shared/preload.js', 'src/pages/servers.js']) {
+  for (const f of ['src/shared/preload.js', 'src/shared/microphone-preload.js', 'src/pages/servers.js', 'src/pages/microphone.js']) {
     const r = spawnSync(process.execPath, ['--check', path.join(root, f)], { encoding: 'utf8' });
     assert.equal(r.status, 0, `${f}:\n${r.stderr}`);
   }

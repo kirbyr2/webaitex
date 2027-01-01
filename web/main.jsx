@@ -28,6 +28,7 @@ import { MobileApp } from './mobile/MobileApp.jsx';
 import { watchMobile } from './mobile/mode.js';
 import { NotificationPopups, PauseLinkDialog, handleNotification, handleNotifyLink, loadNotifications } from './components/Notifications.jsx';
 import { TaskSettingsDialog } from './components/GoalTask.jsx';
+import { RecordingMark } from './components/Recording.jsx';
 import { DesktopProjects, startDesktopProjects } from './components/Projects.jsx';
 import { TitleBar, hasTitleBar } from './components/TitleBar.jsx';
 import { AddressField } from './components/AddressField.jsx';
@@ -160,6 +161,7 @@ function App() {
       <NotificationPopups />
       <PauseLinkDialog />
       <TaskSettingsDialog />
+      <RecordingMark />
       <DesktopProjects />
       <OpenInAppPrompt />
     </>

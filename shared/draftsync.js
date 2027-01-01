@@ -15,6 +15,7 @@
 // of its own with a new id ("moved": the page that had it goes on in it).
 // Different parts of one draft (a Note here, the text there) are put together.
 import { uuid, isUuid, normalizeStore, pruneElements, MAX_CLOSED } from './draftmodel.js';
+import { isAttachment } from './recording.js';
 
 /** v with its keys in one order, as text: equal exactly when the values are. */
 export function canon(v) {
@@ -157,8 +158,8 @@ function renamed(s, ids) {
   }
   return { ...s, d: { ...s.d, members: s.d.members.map((m) => ({ ...m, uuid: x(m.uuid) })) }, elements };
 }
-/** The image files a draft's uuids name (old names in ids). */
-const filesIn = (s, ids) => Object.keys(ids).filter((u) => (s.elements[u] || { type: 'image' }).type === 'image');
+/** The attachment files a draft's uuids name (old names in ids). */
+const filesIn = (s, ids) => Object.keys(ids).filter((u) => isAttachment((s.elements[u] || { type: 'image' }).type));
 
 const NOTHING = { v: 2, order: [], active: null, drafts: {}, elements: {} };
 

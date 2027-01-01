@@ -19,6 +19,10 @@ export function placeName(line) {
   return noteSource(l) ? compactLabel(plain(label), target) || shortName(plain(label)) : null;
 }
 
+const OWN = /^(?:(?:See|Listen to) (?:the (?:image|recording)|(?:image|recording) \d+|(?:image|recording)s \d+[\d–, ]*)\.(?:\s+|$))+/;
+/** A section without the names of its images and recordings (message.js), which the user didn't write. */
+const written = (s) => s.replace(OWN, '');
+
 /** A Note's section of a message: what was written in it, or its place's name; null for other text. */
 function noteText(section) {
   const lines = section.replace(/^\n+/, '').split('\n');
@@ -26,8 +30,8 @@ function noteText(section) {
   if (!name) return null;
   let k = 1;
   while (k < lines.length && /^>/.test(lines[k])) k += 1;
-  const own = lines.slice(k).join('\n').trim().replace(/^See (?:the image|image \d+|images [\d–, ]+)\.\s*/, '');
-  return own || name;
+  const own = lines.slice(k).join('\n').trim();
+  return written(own) || name;
 }
 
 /** Display formulas on one line, as inline ones. */
@@ -48,8 +52,8 @@ export function promptLines(text, max = 160) {
   const lines = [];
   for (const p of parts) {
     // (The message begins with a Note: each Note by what was written in it.)
-    const own = noteText(p);
-    lines.push(...plainLinks(flat(own ?? p)).split('\n').map((l) => l.trim()).filter(Boolean));
+    const own = noteText(p) ?? (parts.length > 1 ? written(p) : p);
+    lines.push(...plainLinks(flat(own)).split('\n').map((l) => l.trim()).filter(Boolean));
     if (lines.length > 1) break;
   }
   return cutLine(lines.slice(0, 2).join('\n'), max);

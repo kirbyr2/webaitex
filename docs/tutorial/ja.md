@@ -112,6 +112,7 @@
 | ⌘⌃A / ⌘⌃S（Cmd+Control+A / S） | Alt+Shift+A / S | ドキュメントのタブ（エージェントパネルにフォーカスがあるときは下書きのタブ） | 前 / 次のタブ |
 | ⌘⌃⌥A / ⌘⌃⌥S（Cmd+Control+Option+A / S） | Alt+Shift+1 / 2 | エージェントパネル | 前 / 次の会話タブ（会話にフォーカスがあるときは Ctrl+Tab / Ctrl+Shift+Tab でも） |
 | ⌘T / ⌘⇧T（Cmd+T / Cmd+Shift+T） | Ctrl+T / Ctrl+Shift+T | どこでも（必要ならエージェントパネルを開く）。ブラウザーはこれらのキーを使うのでデスクトップアプリで | 新しい下書きタブ / 最後に閉じた下書きを開き直す |
+| ⌘⌃M（Cmd+Control+M） | Alt+Shift+M | 開いている Note、なければ現在のエージェントパネルのプロンプト（音声を聞けるエージェント：Codex と Antigravity） | 録音を開始 / 終了 |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V（Cmd+Control+X / C / V） | Alt+Shift+X / C / V | TeX、Markdown、HTML のタブ | ソース / プレビュー / 分割表示 |
 | ⌘⌃Z（Cmd+Control+Z） | Alt+Shift+Z | チャット履歴とドキュメントリーダー | 戻り位置と入れ替え |
 | ⌘⌃E（Cmd+Control+E） | Alt+Shift+E | ドキュメント領域 | ドキュメントの全画面表示を切り替え |

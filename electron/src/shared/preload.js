@@ -96,6 +96,14 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
   // The browser passkey sign-in's progress.
   const passkeyHandlers = new Set();
   ipcRenderer.on('desktop:browser-passkey', (_e, ev) => { for (const fn of passkeyHandlers) fn(ev && typeof ev === 'object' ? { state: String(ev.state || ''), code: ev.code ? String(ev.code) : undefined, reason: ev.reason ? String(ev.reason) : undefined, message: ev.message ? String(ev.message) : undefined } : null); });
+  // The microphone (update46): what the app's own page hears, for the recordings started here.
+  const microphones = new Map(); // id -> the page's callback
+  let lastMicrophone = 0;
+  ipcRenderer.on('desktop:microphone', (_e, id, msg) => {
+    const fn = microphones.get(id);
+    if (!fn || !msg) return;
+    if (msg.ended) { microphones.delete(id); fn({ ended: true }); } else fn({ samples: msg.samples, rate: msg.rate });
+  });
   const str = (v) => (typeof v === 'string' ? v.slice(0, 4096) : undefined);
   const bool = (v) => v === true;
   // The title bar the page draws (update28): its information changes with the repository, the server list and the backend.
@@ -139,6 +147,20 @@ if (location.protocol === 'http:' || location.protocol === 'https:') {
     },
     /** Print… a PDF: a copy downloaded through the window's session opens in the system's PDF app ({ url, name }). */
     openPdf: (r) => ipcRenderer.invoke('desktop:open-pdf', { url: str(r && r.url), name: str(r && r.name) }),
+    /**
+     * Listen: resolves to { id }, or { error: 'denied' | 'none' | 'busy' }. fn gets { samples
+     * (Float32Array), rate } again and again, and { ended: true } when it ended by itself.
+     */
+    openMicrophone: async (fn) => {
+      const id = ++lastMicrophone;
+      microphones.set(id, fn);
+      let r;
+      try { r = await ipcRenderer.invoke('desktop:microphone-open', id); } catch { r = { error: 'busy' }; }
+      if (!r || !r.error) return { id };
+      microphones.delete(id);
+      return { error: r.error };
+    },
+    closeMicrophone: (id) => { microphones.delete(id); ipcRenderer.send('desktop:microphone-close', Number(id)); },
     /** Open a local folder or entry by its path. */
     openPath: (p) => ipcRenderer.invoke('desktop:open-native', [str(p)]),
     /**

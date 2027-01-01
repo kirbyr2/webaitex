@@ -12,6 +12,8 @@ import { skipEnterAnimation, cyclicIndex } from './tabstrip.js';
 import { uuid, closeDraftIn, reopenClosedIn } from '../shared/draftmodel.js';
 import { storeOf, writeStore, activeDraftId, draftView, isDraftEmpty, toast, dismissToast, scheduleWorkspaceSave } from './actions.js';
 import { moveUploads } from './imageuploads.js';
+import { finishRecording, recordingIn } from './recorder.js';
+import { VOICE_TITLE, isAttachment } from '../shared/recording.js';
 import { keepAsOwn } from './draftsync.js';
 import { keyBinding, keyLabel } from './prefs.js';
 import { touchOnly } from './touch.js';
@@ -30,7 +32,7 @@ export function draftTitle(v, max = 22) {
     if ((n.quote || '').trim()) return clip(n.quote);
   }
   const img = (v.images || [])[0] || (v.notes || []).flatMap((n) => n.images || [])[0];
-  if (img) return clip(img.name || t('Image'));
+  if (img) return clip(img.type === 'audio' ? t(VOICE_TITLE) : img.name || t('Image'));
   for (const n of v.notes || []) if (n.source || n.pdfPath) return clip((n.source ? n.source.file : n.pdfPath).split('/').pop());
   return '';
 }
@@ -141,6 +143,7 @@ const dropClosedNotice = () => { if (closedNotice) { dismissToast(closedNotice);
 export function closeDraft(id) {
   if (!storeOf().order.includes(id)) return;
   dropClosedNotice();
+  if (recordingIn(id)) finishRecording();
   const kept = !isDraftEmpty(id);
   writeStore((s) => closeDraftIn(s, id, { keepEmpty: kept })); // (kept also with only images on their way)
   setState((s) => ({ elementSelection: s.elementSelection && s.elementSelection.draftId === id ? null : s.elementSelection, activeNoteId: null, popupNoteId: null }));
@@ -310,7 +313,7 @@ export function locate(st, id) {
     for (const m of d.members) {
       if (m.uuid === id) return { draftId: did, noteId: null, type: m.type };
       const el = st.elements[m.uuid];
-      if (el && el.type === 'note' && (el.attachments || []).some((a) => a.uuid === id)) return { draftId: did, noteId: m.uuid, type: 'image' };
+      if (el && el.type === 'note' && (el.attachments || []).some((a) => a.uuid === id)) return { draftId: did, noteId: m.uuid, type: (st.elements[id] || {}).type || 'image' };
     }
   }
   return null;
@@ -337,7 +340,7 @@ export function effectiveSelection(ids, st = storeOf()) {
 }
 
 /**
- * Move elements (Notes with their attachments, images, the prompt text).
+ * Move elements (Notes with their attachments, images and recordings, the prompt text).
  *   dest: { draftId } — a draft, or '+' for a new draft before +;
  *         { draftId, noteId } — images into a Note's attachments;
  *         before: the element id to insert before (null: after the last
@@ -392,7 +395,7 @@ export function moveElements(ids, dest0, { select = false, inPlace = false } = {
       let i = dest.before ? members.findIndex((x) => x.uuid === dest.before) : -1;
       if (i < 0) {
         let last = -1;
-        members.forEach((x, k) => { if (x.type === m.type) last = k; });
+        members.forEach((x, k) => { if (x.type === m.type || (isAttachment(x.type) && isAttachment(m.type))) last = k; });
         i = last >= 0 ? last + 1 : members.length;
       }
       members.splice(i, 0, m);
@@ -409,9 +412,9 @@ export function moveElements(ids, dest0, { select = false, inPlace = false } = {
           if (existing) { members.splice(members.indexOf(existing), 1); delete elements[existing.uuid]; }
           insertMember({ uuid: x.uuid, type: 'prompt' });
         }
-      } else if (x.type === 'image' && noteAtt) {
+      } else if (isAttachment(x.type) && noteAtt) {
         const i = dest.before ? noteAtt.findIndex((a) => a.uuid === dest.before) : -1;
-        noteAtt.splice(i < 0 ? noteAtt.length : i, 0, { uuid: x.uuid, type: 'image' });
+        noteAtt.splice(i < 0 ? noteAtt.length : i, 0, { uuid: x.uuid, type: x.type });
       } else insertMember({ uuid: x.uuid, type: x.type });
     }
     d = { ...d, members };
@@ -453,7 +456,7 @@ export function mergeDraft(srcId, destId) {
   const src = st.drafts[srcId];
   if (!src || !st.drafts[destId] || srcId === destId) return false;
   const notes = src.members.filter((m) => m.type === 'note').map((m) => m.uuid);
-  const images = src.members.filter((m) => m.type === 'image').map((m) => m.uuid);
+  const images = src.members.filter((m) => isAttachment(m.type)).map((m) => m.uuid);
   const prompt = src.members.filter((m) => m.type === 'prompt').map((m) => m.uuid);
   if (notes.length) moveElements(notes, { draftId: destId });
   if (images.length) moveElements(images, { draftId: destId });

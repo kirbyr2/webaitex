@@ -186,7 +186,7 @@ class CodexServer extends EventEmitter {
       const models = all.filter((m) => !m.hidden).map((m) => ({
         id: m.model || m.id, displayName: m.displayName, description: m.description,
         efforts: (m.supportedReasoningEfforts || []).map((e) => e.reasoningEffort), defaultEffort: m.defaultReasoningEffort, isDefault: m.isDefault,
-        images: (m.inputModalities || []).includes('image'),
+        images: (m.inputModalities || []).includes('image'), audio: (m.inputModalities || []).includes('audio'),
         // Native service tiers, e.g. { id: 'priority', name: 'Fast', description: '1.5x speed' }.
         speeds: (m.serviceTiers || []).map((t) => ({ id: t.id, name: t.name || t.id, description: t.description || '' })),
         defaultSpeed: m.defaultServiceTier || 'standard',
@@ -566,11 +566,7 @@ export class CodexSession extends EventEmitter {
   async sendLoaded(parts, at) {
     await this.cancelSample();
     await this.ensureThread();
-    const input = [];
-    for (const p of parts) {
-      if (p.type === 'text') input.push({ type: 'text', text: p.text, text_elements: [] });
-      else if (p.type === 'image') input.push({ type: 'image', url: `data:${p.mime || 'image/png'};base64,${p.data}` });
-    }
+    const input = userInput(parts);
     if (!input.length) input.push({ type: 'text', text: '', text_elements: [] });
     const plan = this.planMode();
     const mode = this.settings.permissionMode || null;
@@ -646,11 +642,7 @@ export class CodexSession extends EventEmitter {
    */
   async steer(parts, clientId) {
     if (!this.running || !this.turnId || !this.sessionId) throw new Error('No reply is running to steer');
-    const input = [];
-    for (const p of parts) {
-      if (p.type === 'text') input.push({ type: 'text', text: p.text, text_elements: [] });
-      else if (p.type === 'image') input.push({ type: 'image', url: `data:${p.mime || 'image/png'};base64,${p.data}` });
-    }
+    const input = userInput(parts);
     if (!input.length) throw new Error('The message is empty');
     await this.call('turn/steer', { threadId: this.sessionId, expectedTurnId: this.turnId, input });
     const when = this.times ? this.times.steer() : {};
@@ -1023,6 +1015,12 @@ export function dedupeThreads(list) {
   return [...byId.values()].map((t) => ({ id: t.id, agent: 'codex', title: (t.name || plainLinks(t.preview) || '(untitled)').slice(0, 200), cwd: t.cwd, updatedAt: (t.updatedAt || t.createdAt) * 1000 }));
 }
 
+/** A message as Codex takes it. Images and recordings go as their content: of a file it would remember only the path. */
+function userInput(parts) {
+  return (parts || []).map((p) => (p.type === 'text' ? { type: 'text', text: p.text, text_elements: [] }
+    : p.type === 'image' || p.type === 'audio' ? { type: p.type, url: `data:${p.mime || (p.type === 'audio' ? 'audio/wav' : 'image/png')};base64,${p.data}` } : null)).filter(Boolean);
+}
+
 function userInputToParts(content) {
   const parts = [];
   for (const c of content || []) {
@@ -1031,6 +1029,10 @@ function userInputToParts(content) {
       const m = /^data:([^;]+);base64,(.*)$/.exec(c.url || '');
       parts.push(m ? { type: 'image', mime: m[1], data: m[2] } : { type: 'image', url: c.url });
     } else if (c.type === 'localImage') parts.push({ type: 'image', path: c.path, name: c.path });
+    else if (c.type === 'audio') {
+      const m = /^data:([^;]+);base64,(.*)$/.exec(c.url || '');
+      parts.push(m ? { type: 'audio', mime: m[1], data: m[2] } : { type: 'audio', unavailable: true });
+    } else if (c.type === 'localAudio') parts.push({ type: 'audio', name: String(c.path || '').split('/').pop() || undefined, unavailable: true });
   }
   return parts;
 }

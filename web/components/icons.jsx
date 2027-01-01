@@ -95,6 +95,8 @@ export const IconPointer = (p) => <S {...p}><path d="m5 3 14 10-7 1-3 7z" /></S>
 export const IconTextCursor = (p) => <S {...p}><path d="M9 4h6M9 20h6M12 4v16" /></S>;
 export const IconRect = (p) => <S {...p}><rect x="4" y="5" width="16" height="14" rx="1.5" stroke-dasharray="3 2.5" /></S>;
 export const IconChanges = (p) => <S {...p}><path d="M7 3h7l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M14 3v4h4" /><path d="M11.5 9.5v5M9 12h5M9 17h5" /></S>;
+export const IconPause = ({ size = 18, ...p }) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...p}><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" fill="currentColor" /></svg>;
+export const IconMicrophone = (p) => <S {...p}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6" /></S>;
 export const IconPlay = ({ size = 18, ...p }) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...p}><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" /></svg>;
 export const IconMore = (p) => <S {...p}><circle cx="5" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="19" cy="12" r="1" fill="currentColor" /></S>;
 export const IconCheck = (p) => <S {...p}><path d="M5 12.5l4.5 4.5L19 7.5" /></S>;

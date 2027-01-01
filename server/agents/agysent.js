@@ -1,9 +1,10 @@
 // Messages sent to Antigravity from WebAiTeX, with copies of their images
-// (update37) and the times of the messages and replies (update43).
-// Antigravity's replayed history has no times, and may leave images out (an
-// image-only message then vanishes altogether) or name only a file of its
-// own, so each prompt is recorded as it is sent, and merged into the history
-// when it is read: every image on its own message, in order, once. Kept in
+// (update37) and recordings (update46) and the times of the messages and
+// replies (update43). Antigravity's replayed history has no times, no
+// recordings, and may leave images out (a message of these alone then
+// vanishes altogether) or name only a file of its own, so each prompt is
+// recorded as it is sent, and merged into the history when it is read: every
+// image and recording on its own message, in order, once. Kept in
 // the configuration directory: antigravity/sent/<conversation>.json and
 // antigravity/images/<sha256>.<ext>.
 import fs from 'node:fs';
@@ -13,12 +14,13 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_DIR, writeJsonAtomic } from '../config.js';
 import { imageSize, contentName } from '../convpage.js';
+import { AUDIO_MIME, wavSeconds } from '../../shared/recording.js';
 import { addTook } from '../../shared/chattimes.js';
 
-const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
-const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', [AUDIO_MIME]: 'wav' };
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', wav: AUDIO_MIME };
 const KEEP_BYTES = 500 * 1024 * 1024; // all copies together; the oldest go first
-const COPY = /^[0-9a-f]{64}\.(?:png|jpg|gif|webp)$/;
+const COPY = /^[0-9a-f]{64}\.(?:png|jpg|gif|webp|wav)$/;
 export const REPLY_CHARS = 200; // how much of a reply's first text marks its start
 const ID = /^[\w.-]{1,128}$/;
 const imagesDir = () => path.join(CONFIG_DIR, 'antigravity', 'images');
@@ -38,13 +40,14 @@ function prune(maxBytes) {
   for (const x of all) { total += x.size; if (total > maxBytes && x !== all[0]) { try { fs.unlinkSync(path.join(dir, x.n)); } catch { /* gone */ } } }
 }
 
-function storeImage(p, maxBytes) {
-  const ext = EXT[p.mime] || 'png';
+function storeCopy(p, maxBytes) {
+  const ext = p.type === 'audio' ? 'wav' : EXT[p.mime] || 'png';
   const buf = Buffer.from(p.data, 'base64');
   const copy = `${contentName(buf)}.${ext}`;
   const f = path.join(imagesDir(), copy);
   fs.mkdirSync(imagesDir(), { recursive: true, mode: 0o700 });
   if (fs.existsSync(f)) { const now = new Date(); fs.utimesSync(f, now, now); } else { fs.writeFileSync(f, buf, { mode: 0o600 }); prune(maxBytes); }
+  if (p.type === 'audio') return { copy, mime: p.mime || AUDIO_MIME, seconds: p.seconds || wavSeconds(buf) || 0 };
   const size = imageSize(p.data);
   return { copy, mime: MIME[ext], ...(size || {}) };
 }
@@ -66,7 +69,7 @@ export function recordSent(id, parts, { at = Date.now(), steer = false, maxBytes
   if (!ID.test(String(id || ''))) return null;
   try {
     const list = readSent(id);
-    const images = (parts || []).filter((p) => p.type === 'image' && p.data).map((p) => storeImage(p, maxBytes));
+    const images = (parts || []).filter((p) => (p.type === 'image' || p.type === 'audio') && p.data).map((p) => storeCopy(p, maxBytes));
     // Text is kept only as a digest: Antigravity's own history has it.
     const text = textParts(parts);
     const rec = { id: crypto.randomBytes(6).toString('hex'), at, text: norm(text) ? digest(text) : '', images, ...(steer ? { steer } : {}) };
@@ -75,10 +78,24 @@ export function recordSent(id, parts, { at = Date.now(), steer = false, maxBytes
   } catch (e) { console.error('antigravity images', e.message); return null; }
 }
 
+/** The recordings of a refused prompt: they are in no conversation, so their copies go (unless another message has the same). */
+function dropRecordings(rec) {
+  const gone = rec.images.filter((x) => isAudio(x) && copyFile(x.copy));
+  if (!gone.length) return;
+  const dir = path.dirname(sentFile('x'));
+  const used = new Set(fs.readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => readSent(f.slice(0, -5))).filter((r) => !r.dropped).flatMap((r) => (r.images || []).map((x) => x.copy)));
+  for (const x of gone) if (!used.has(x.copy)) fs.rmSync(path.join(imagesDir(), x.copy), { force: true });
+}
+
 /** What is known of a recorded prompt later: where its reply starts ({ mid, tool, text }), when that was finished (done), or that it was refused. */
 export function noteSent(id, recId, patch) {
   if (!recId) return;
-  try { writeJsonAtomic(sentFile(id), readSent(id).map((r) => (r.id === recId ? { ...r, ...patch } : r))); } catch (e) { console.error('antigravity images', e.message); }
+  try {
+    const list = readSent(id).map((r) => (r.id === recId ? { ...r, ...patch } : r));
+    writeJsonAtomic(sentFile(id), list);
+    const rec = list.find((r) => r.id === recId);
+    if (patch.dropped && rec) dropRecordings(rec);
+  } catch (e) { console.error('antigravity images', e.message); }
 }
 
 /** An image Antigravity names by a file of its own: read from its data directory only. */
@@ -93,13 +110,20 @@ function ownFile(uri) {
 }
 
 const urlOf = (id, copy) => `/api/agents/session/image?${new URLSearchParams({ agent: 'antigravity', id, copy })}`;
-/** A record's images as message parts; `replayed`: what the history itself has, for a copy that is gone. */
-const partsOf = (id, rec, replayed) => rec.images.map((im, i) => {
-  if (copyFile(im.copy)) return { type: 'image', mime: im.mime, sha: im.copy.split('.')[0], url: urlOf(id, im.copy), lazy: true, w: im.w, h: im.h };
-  return replayed.length === rec.images.length ? resolve(replayed[i]) : { type: 'image', mime: im.mime, unavailable: true };
-});
+const isAudio = (x) => /\.wav$/.test(x.copy);
+/** A record's images and recordings as message parts; `replayed`: the images the history itself has, for a copy that is gone. */
+const partsOf = (id, rec, replayed) => {
+  const pictures = rec.images.filter((x) => !isAudio(x));
+  return rec.images.map((im) => {
+    const there = copyFile(im.copy) && { mime: im.mime, sha: im.copy.split('.')[0], url: urlOf(id, im.copy), lazy: true };
+    if (isAudio(im)) return { type: 'audio', seconds: im.seconds, ...(there || { mime: im.mime, sha: im.copy.split('.')[0], unavailable: true }) };
+    if (there) return { type: 'image', ...there, w: im.w, h: im.h };
+    return replayed.length === pictures.length ? resolve(replayed[pictures.indexOf(im)]) : { type: 'image', mime: im.mime, unavailable: true };
+  });
+};
 const resolve = (p) => {
   if (p.data) return p;
+  if (p.type === 'audio') return { type: 'audio', mime: p.mime, unavailable: true };
   const own = p.uri ? ownFile(p.uri) : null;
   return own ? { type: 'image', ...own } : { type: 'image', mime: p.mime, name: p.name, unavailable: true };
 };
@@ -140,13 +164,13 @@ export function mergeSent(id, messages, records = readSent(id)) {
     if (found != null || same.length <= records.slice(0, r + 1).filter((x) => !x.dropped && x.text === records[r].text).length) sure.add(records[r]);
   }
   const paired = new Set(pair.values());
-  for (const m of out) if (m.role === 'user' && !paired.has(m)) m.parts = m.parts.map((p) => (p.type === 'image' ? resolve(p) : p));
+  for (const m of out) if (m.role === 'user' && !paired.has(m)) m.parts = m.parts.map((p) => (p.type === 'text' ? p : resolve(p)));
   for (const [rec, m] of pair) {
     const replayed = m.parts.filter((p) => p.type === 'image');
-    if (replayed.length === rec.images.length && replayed.every((p) => p.data)) continue;
-    m.parts = [...m.parts.filter((p) => p.type !== 'image'), ...(rec.images.length ? partsOf(id, rec, replayed) : replayed.map(resolve))];
+    if (replayed.length === rec.images.length && replayed.every((p) => p.data) && !rec.images.some(isAudio)) continue;
+    m.parts = [...m.parts.filter((p) => p.type === 'text'), ...(rec.images.length ? partsOf(id, rec, replayed) : m.parts.filter((p) => p.type !== 'text').map(resolve))];
   }
-  // A message of images alone that the history leaves out: put back before its reply.
+  // A message of images or recordings alone that the history leaves out: put back before its reply.
   records.forEach((rec, r) => {
     if (rec.dropped || pair.has(rec) || rec.text || !rec.images.length) return;
     const before = records.slice(0, r).reverse().map((x) => out.indexOf(pair.get(x))).find((i) => i >= 0);

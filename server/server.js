@@ -43,6 +43,7 @@ import { getRepoContext, openRepoContext, allContexts, dropRepoContext } from '.
 import { normalizeStore, draftIsEmpty } from '../shared/draftmodel.js';
 import * as git from './git.js';
 import { nameOfImage } from './imagenames.js';
+import { hasAudio, watchRecordings } from './voicesend.js';
 import { currentType, peekType, setType, settleType, promiseType } from './repotype.js';
 import { lastProjects, listProjects, projectsChanged, makeProjects, folderKind, projectOpened, readFilter, createFilter, saveFilter } from './projects.js';
 import { isProject, peekNotes, setTags } from './projectnotes.js';
@@ -58,7 +59,7 @@ import { attachTerminal, closeTerminals, terminalDirectory } from './terminal.js
 import { temDir, alignRows } from './review.js';
 import { ENCODINGS, normalizeEncoding, newTexContent } from './encoding.js';
 import { paperCompletions, mathPreview, resolveGraphic } from './texassist.js';
-import { conversationMeta, setConversationMeta } from './conversations.js';
+import { conversationMeta, nativeTitle, setConversationMeta } from './conversations.js';
 import * as notify from './notify.js';
 import { watchAgents } from './notify-agents.js';
 import { startMarkdownRound, endMarkdownRound, markdownChange, markdownSources, markdownCounts, markMarkdownSeen } from './mdrounds.js';
@@ -75,11 +76,12 @@ import * as entries from './entries.js';
 import { holdIndex, releaseIndex } from './fileindex.js';
 import { readMargins, writeMargins, validMargins } from './pdfmargins.js';
 import { codexServer, lastFinishedTurn } from './agents/codex.js';
-import { localDir, openWorkspace, positionsFromPhone, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, attachmentPath, draftMessage, draftGone, workspaceDir, withoutDrafts, releaseSavedDraft, imageArrived, missingImages, withArrived, mergeDrafts, currentDrafts, draftsChanged, draftsRev } from './draftstore.js';
+import { localDir, openWorkspace, positionsFromPhone, readWorkspace, writeWorkspace, afterSave, saveAttachment, copyRepoImage, writeAttachment, attachmentPath, draftMessage, keepDraft, draftGone, workspaceDir, withoutDrafts, releaseSavedDraft, imageArrived, missingImages, withArrived, mergeDrafts, currentDrafts, draftsChanged, draftsRev } from './draftstore.js';
 import { createQueues } from './agentqueue.js';
 import { isNewConversation } from '../shared/convid.js';
 import { conversationSettings } from '../web/agentsettings.js';
 import { isUuid } from '../shared/draftmodel.js';
+import { AUDIO_MIME } from '../shared/recording.js';
 import { publicIp, peerAddress } from '../shared/ip.js';
 import { localCheck, isLoopbackHost, serverSignals, localModeWarning, reportedAddress, isLocalHostName } from './localmode.js';
 
@@ -1439,8 +1441,9 @@ route('GET', '/api/drafts', async ({ url }) => {
   return currentDrafts(localDir(dir, directoryOnly), { page: q(url, 'page'), seen: Number(q(url, 'seen')) || 0, sent: queues.sentDrafts(dir) });
 });
 
-// Draft image attachments: uploaded originals (pasted or dropped from this
-// device), copies of repository images, and their files for thumbnails.
+// Draft attachments: uploaded originals (images pasted or dropped, recordings
+// made on this device), copies of repository images and of what a sent message
+// has, and their files for thumbnails and for playing.
 route('PUT', '/api/drafts/attachment', async ({ url, req }) => {
   const { dir, directoryOnly } = workspaceDir({ repo: q(url, 'repo'), directoryOnly: q(url, 'directoryOnly') });
   const r = await saveAttachment(localDir(dir, directoryOnly), q(url, 'id'), q(url, 'mime'), req);
@@ -1453,12 +1456,22 @@ route('POST', '/api/drafts/attachment/copy', async ({ body }) => {
   attachmentIn(repo, false, r.id);
   return r;
 });
+// What a sent message has, from the conversation's history, for a draft that rewrites it: nothing is downloaded for it.
+route('POST', '/api/drafts/attachment/sent', async ({ body }) => {
+  const { dir, directoryOnly } = workspaceDir(body);
+  if (!AGENTS.includes(body.agent) || typeof body.sessionId !== 'string') throw new HttpError(400, 'Unknown conversation');
+  const x = convpage.imageAt((await conversation(body.agent, body.sessionId)).messages || [], -1, '', String(body.sha || ''));
+  if (!x) throw new HttpError(404, 'This is no longer in the conversation');
+  const r = await writeAttachment(localDir(dir, directoryOnly), body.id, Buffer.from(x.data, 'base64'), x.type === 'audio' ? AUDIO_MIME : x.mime);
+  return { ...r, name: nameOfImage(r.sha) };
+});
 /** An image is saved: the drafts and the queued messages that were sent without waiting for it have it (update39). */
 function attachmentIn(dir, directoryOnly, id) {
   const local = localDir(dir, directoryOnly);
   const store = imageArrived(local, id);
   if (store) broadcastDrafts(dir, local, store);
-  queues.imageIn(id);
+  const el = store && store.elements[id];
+  queues.imageIn(id, el ? { sha: el.sha, name: el.name, mime: el.mime, ...(el.type === 'audio' ? { seconds: el.seconds } : {}) } : null);
 }
 route('GET', '/api/drafts/message', async ({ url }) => {
   const { dir, directoryOnly } = workspaceDir({ repo: q(url, 'repo'), directoryOnly: q(url, 'directoryOnly') });
@@ -1468,7 +1481,9 @@ route('GET', '/api/drafts/message', async ({ url }) => {
 });
 route('GET', '/api/drafts/attachment', async ({ url, req, res }) => {
   const { dir, directoryOnly } = workspaceDir({ repo: q(url, 'repo'), directoryOnly: q(url, 'directoryOnly') });
-  await streamFile(req, res, attachmentPath(localDir(dir, directoryOnly), q(url, 'id')), { keep: 'always' });
+  const file = attachmentPath(localDir(dir, directoryOnly), q(url, 'id'));
+  // (Nobody keeps a recording: the browser neither.)
+  await streamFile(req, res, file, { keep: file.endsWith('.wav') ? null : 'always' });
   return undefined;
 });
 // Reset WebAiTeX state for a repository (or another project): empty its
@@ -1815,7 +1830,8 @@ route('GET', '/api/agents/sessions', async ({ url }) => {
   const meta = conversationMeta();
   const sessions = (r.sessions || []).map((x) => {
     const m = meta[`${agent}:${x.id}`] || {};
-    return { ...x, nativeTitle: x.title, title: m.title || x.title, pinned: !!m.pinned, hidden: !!m.hidden };
+    const native = nativeTitle(agent, x);
+    return { ...x, nativeTitle: native, title: m.title || native, pinned: !!m.pinned, hidden: !!m.hidden };
   });
   return { ...r, sessions };
 });
@@ -1835,7 +1851,9 @@ route('GET', '/api/agents/session', async ({ url }) => {
   const agent = q(url, 'agent');
   const id = q(url, 'id');
   const page = q(url, 'page');
-  if (!page) return agents.readSession(agent, id);
+  const imageUrl = (seq) => (p, sha) => `/api/agents/session/image?${new URLSearchParams({ agent, id, seq: String(seq), path: p, sha })}`;
+  // (A recording is loaded when it is played, never with the conversation.)
+  if (!page) { const whole = await agents.readSession(agent, id); return { ...whole, messages: (whole.messages || []).map((m, i) => (hasAudio(m.parts) ? convpage.lazyImages(m, imageUrl(i), nameOfImage, 'audio') : m)) }; }
   const full = await conversation(agent, id);
   const sl = convpage.slice(full.messages || [], {
     before: page === 'before' ? q(url, 'before') : null,
@@ -1844,7 +1862,6 @@ route('GET', '/api/agents/session', async ({ url }) => {
     aroundSeq: page === 'around' && q(url, 'seq') ? q(url, 'seq') : null,
     limit: q(url, 'limit') || convpage.BATCH,
   });
-  const imageUrl = (seq) => (p, sha) => `/api/agents/session/image?${new URLSearchParams({ agent, id, seq: String(seq), path: p, sha })}`;
   // The navigation rail's index (update31): sent unless the page already has it for this many messages (railHave).
   const index = convpage.userIndex(full);
   const count = (full.messages || []).length;
@@ -1854,20 +1871,20 @@ route('GET', '/api/agents/session', async ({ url }) => {
   const timed = (m) => (since ? whileRunning(m, since, m.seq === count - 1) : m);
   return { ...rest, ...sl, ...rail, messages: sl.messages.map((m) => convpage.lazyImages(timed(m), imageUrl(m.seq), nameOfImage)) };
 });
-// An image of a batch, on demand. Its address names its content (update39), so the browser keeps it for good.
+// An image of a batch, on demand. Its address names its content (update39), so the browser keeps it for good. A recording likewise, but the browser doesn't keep it.
 route('GET', '/api/agents/session/image', async ({ url, req, res }) => {
   if (q(url, 'copy')) {
     // WebAiTeX's own copy of an image sent to Antigravity (agysent.js).
     const c = agyImageCopy(q(url, 'copy'));
     if (!c) throw new HttpError(404, 'The image is no longer in this conversation');
-    await streamFile(req, res, c.file, { contentType: c.mime, keep: 'always' });
+    await streamFile(req, res, c.file, { contentType: c.mime, keep: c.mime.startsWith('audio/') ? null : 'always' });
     return undefined;
   }
   const full = await conversation(q(url, 'agent'), q(url, 'id'));
   const img = convpage.imageAt(full.messages || [], Number(q(url, 'seq')), q(url, 'path'), q(url, 'sha'));
-  if (!img || !/^image\/[\w.+-]+$/.test(img.mime)) throw new HttpError(404, 'The image is no longer in this conversation');
+  if (!img || !/^(?:image|audio)\/[\w.+-]+$/.test(img.mime)) throw new HttpError(404, 'The image is no longer in this conversation');
   const data = Buffer.from(img.data, 'base64');
-  res.writeHead(200, { 'Content-Type': img.mime, 'Content-Length': data.length, 'Cache-Control': KEPT, 'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(200, { 'Content-Type': img.mime, 'Content-Length': data.length, 'Cache-Control': img.type === 'audio' ? 'no-store' : KEPT, 'X-Content-Type-Options': 'nosniff' });
   res.end(data);
   return undefined;
 });
@@ -1926,7 +1943,7 @@ route('POST', '/api/agents/send', async ({ body, session, req }) => {
     auth.touch(session, clientIp(req), `Sent a message to ${NATIVE_NAMES[body.agent]}`);
     const r = await agents.send({
       agent: body.agent, repo, sessionId: body.sessionId || null, fresh: body.fresh, pendingKey: typeof body.pendingKey === 'string' ? body.pendingKey : null, paper: body.paper || null, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId,
-      onStart: taskRounds({ repo, directoryOnly, paper: body.paper, agent: body.agent, sessionId: body.sessionId, ctx }),
+      onStart: turnStart(taskRounds({ repo, directoryOnly, paper: body.paper, agent: body.agent, sessionId: body.sessionId, ctx }), { msg, draftId: body.draftId, paper: body.paper || null, repo, directoryOnly }),
     });
     // The agent took it: the draft leaves the saved drafts here, as a queued one does, so leaving the
     // project before the page releases it can't bring its Notes back (update36).
@@ -1947,6 +1964,14 @@ function taskRounds({ repo, directoryOnly, paper, agent, sessionId, ctx }) {
     const c = ctx || getRepoContext(repo);
     await c.undo.scan().catch((e) => console.error('undo history', e)); // what changed before the turn isn't the agent's
     return c.review.startRounds({ paper, others: c.modes.openRoots(), agent, sessionId, task: task.id });
+  };
+}
+
+/** What happens when a turn starts: rounds (taskRounds), and the recordings of its message are watched over (voicesend.js). */
+function turnStart(rounds, { msg, draftId = null, paper = null, repo, directoryOnly }) {
+  return (task) => {
+    recordings.give(task, { kept: draftId && hasAudio(msg.parts) ? keepDraft(repo, directoryOnly, draftId, msg.ids) : null, parts: msg.parts, paper, dir: repo, directoryOnly });
+    return rounds ? rounds(task) : null;
   };
 }
 
@@ -2000,13 +2025,16 @@ route('POST', '/api/agents/steer', async ({ body, session, req }) => {
   const msg = await draftMessage(dir, directoryOnly, body.draftId);
   auth.touch(session, clientIp(req), `Steered ${NATIVE_NAMES[body.agent]}`);
   const key = `${body.agent}:${body.sessionId}`;
+  const { task = null } = agents.find(body.agent, body.sessionId) || {};
   queues.setStatus(key, clientId, 'steering');
+  if (task) recordings.give(task, { kept: hasAudio(msg.parts) ? keepDraft(dir, directoryOnly, body.draftId, msg.ids) : null, parts: msg.parts, paper: task.paper, dir, directoryOnly, steer: true });
   try {
     const r = await agents.steer({ agent: body.agent, sessionId: body.sessionId, parts: msg.parts, clientId });
     try { releaseQueued(dir, directoryOnly, body.draftId); } catch (e) { console.error('release draft', e.message); }
     queues.markSent(dir, body.draftId);
     return r;
   } catch (e) {
+    if (task && hasAudio(msg.parts)) recordings.refused(task);
     queues.setStatus(key, clientId, 'steerFailed', e.message);
     throw new HttpError(409, e.message);
   } finally { msg.release(); }
@@ -2026,16 +2054,20 @@ route('POST', '/api/agents/rewind-send', async ({ body, session, req }) => {
     const hist = await agents.readSession(body.agent, body.sessionId);
     const m = (hist.messages || []).find((x) => x.role === 'user' && (body.agent === 'codex' ? x.turnId === target.turnId : x.id === target.messageUuid));
     if (!m) throw new HttpError(409, 'The message is no longer part of this conversation', { stage: 'rewind' });
-    const parts = (m.parts || []).filter((p) => p.type === 'text' || (p.type === 'image' && p.data));
+    // A recording that is gone is never left out silently.
+    if ((m.parts || []).some((p) => p.type === 'audio' && !p.data)) throw new HttpError(409, 'A recording of this message is no longer kept, so the message can’t be sent again.', { stage: 'rewind', code: 'recording-gone' });
+    const parts = (m.parts || []).filter((p) => p.type === 'text' || ((p.type === 'image' || p.type === 'audio') && p.data)).map((p) => (p.type === 'audio' ? { ...p, name: nameOfImage(convpage.contentName(Buffer.from(p.data, 'base64'))) } : p));
     if (!parts.length) throw new HttpError(409, 'The original input of this turn is not available', { stage: 'rewind' });
-    msg = { parts, imageCount: parts.filter((p) => p.type === 'image').length, release: () => {} };
+    msg = { parts, imageCount: parts.filter((p) => p.type !== 'text').length, release: () => {} };
   }
   auth.touch(session, clientIp(req), `Rewrote a conversation of ${NATIVE_NAMES[body.agent]}`);
   try {
-    const r = await agents.rewindSend({ agent: body.agent, repo, sessionId: body.sessionId, target, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId });
+    const r = await agents.rewindSend({ agent: body.agent, repo, sessionId: body.sessionId, target, parts: msg.parts, settings: body.settings || {}, clientTaskId: body.clientTaskId, onStart: turnStart(null, { msg, draftId: body.draftId, repo, directoryOnly }) });
     releaseSent(repo, directoryOnly, body.draftId);
     return { sessionId: r.sessionId, task: r.task, rewound: true, details: { ...r.details, images: msg.imageCount } };
   } catch (e) {
+    // The conversation no longer has the message, and no draft does: its recordings would be lost.
+    if (e.stage === 'send' && !body.draftId && hasAudio(msg.parts)) queues.refused({ agent: body.agent, sessionId: body.sessionId, repo, directoryOnly, message: recordings.putBack({ parts: msg.parts, dir: repo, directoryOnly }), error: e.message });
     throw new HttpError(e.stage === 'send' ? 502 : 409, e.message, { stage: e.stage || 'rewind' });
   } finally { msg.release(); }
 });
@@ -2043,7 +2075,12 @@ route('POST', '/api/agents/branch', async ({ body }) => {
   const { dir: repo } = workspaceDir(body);
   if (!AGENTS.includes(body.agent)) throw new HttpError(400, 'Unknown agent');
   const last = body.last ? branchPoint(body.sessionId, body.before) : null;
-  try { return await agents.branch({ agent: body.agent, repo, sessionId: body.sessionId, at: body.at || null, last }); } catch (e) { throw new HttpError(409, e.message); }
+  try {
+    const r = await agents.branch({ agent: body.agent, repo, sessionId: body.sessionId, at: body.at || null, last });
+    // (A branch begins with the same message.)
+    if (r.sessionId && (conversationMeta()[`${body.agent}:${body.sessionId}`] || {}).voice) setConversationMeta(body.agent, r.sessionId, { voice: true });
+    return r;
+  } catch (e) { throw new HttpError(409, e.message); }
 });
 route('POST', '/api/agents/btw', async ({ body }) => {
   if (typeof body.question !== 'string' || !body.question.trim()) throw new HttpError(400, 'The question is empty');
@@ -2255,20 +2292,22 @@ async function sendingDraft(dir, directoryOnly, draftId, fn, { queued = false } 
 async function sendQueued(conv, item) {
   const { repo, directoryOnly, agent } = conv;
   const paper = directoryOnly ? null : item.paper || null;
-  const send = (parts) => agents.send({
-    agent, repo, sessionId: conv.sessionId || null, fresh: conv.fresh, pendingKey: conv.pendingKey || null, paper, parts, settings: queueSettings(conv), clientTaskId: item.id,
-    onStart: taskRounds({ repo, directoryOnly, paper, agent, sessionId: conv.sessionId }),
+  const send = (msg) => agents.send({
+    agent, repo, sessionId: conv.sessionId || null, fresh: conv.fresh, pendingKey: conv.pendingKey || null, paper, parts: msg.parts, settings: queueSettings(conv), clientTaskId: item.id,
+    onStart: turnStart(taskRounds({ repo, directoryOnly, paper, agent, sessionId: conv.sessionId }), { msg, draftId: item.draftId, paper, repo, directoryOnly }),
   });
-  if (!item.draftId) return send(Array.isArray(item.parts) && item.parts.length ? item.parts : [{ type: 'text', text: item.text || '' }]);
+  if (!item.draftId) return send({ parts: Array.isArray(item.parts) && item.parts.length ? item.parts : [{ type: 'text', text: item.text || '' }] });
   return sendingDraft(repo, directoryOnly, item.draftId, async (msg) => {
-    const r = await send(msg.parts);
+    const r = await send(msg);
     releaseQueued(repo, directoryOnly, item.draftId);
     return r;
   }, { queued: true });
 }
+const recordings = watchRecordings(agents, { changed: (dir, directoryOnly, store) => broadcastDrafts(dir, localDir(dir, directoryOnly), store) });
 const queues = createQueues({
   agents,
   sendItem: sendQueued,
+  putBack: (task, end) => { if (end.refused) { recordings.refused(task); return []; } return recordings.ended(task, end); },
   broadcast: (repo, msg) => broadcastRepo(repo, msg),
   notify: (type, ev) => {
     const title = (ev.sessionId && (conversationMeta()[`${ev.agent}:${ev.sessionId}`] || {}).title) || ev.title || ev.first || '';

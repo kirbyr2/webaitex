@@ -6,6 +6,7 @@ import { useMemo } from 'preact/hooks';
 import { positionOf } from '../chatrail.js';
 import { edgeBody, railAt, scrollBarWidth, RAIL_W } from '../rails.js';
 import { mathLine } from '../math.js';
+import { titleHere } from '../voicetitle.js';
 import { Rail } from './Rail.jsx';
 
 const EDGE = 6;
@@ -48,7 +49,7 @@ export function ChatRail({ turns, reader, listRef, reading, isLoaded, onGo, onDr
     const pos = reading ? positionOf(turns, layout, reading.seq, reading.frac) : null;
     return pos && { ...pos, start: reading.seq === turns[pos.i].seq && reading.frac < 0.05 };
   };
-  const text = (s) => <span dangerouslySetInnerHTML={{ __html: mathLine(s || '…') }} />;
+  const text = (s) => <span dangerouslySetInnerHTML={{ __html: mathLine(titleHere(s) || '…') }} />;
   return (
     <Rail which="chat" n={n} placeOf={() => placeOf(listRef.current)} position={position} isLoaded={isLoaded} onGo={onGo} onDrag={onDrag} control={control} tips={tips} reading={reader && ((i, width) => reader(turns[i], width))}
       line={(i) => text(String(turns[i].text || '').split('\n')[0])}

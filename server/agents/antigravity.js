@@ -245,8 +245,9 @@ const commandOf = (tc) => {
   return c ? (Array.isArray(c) ? c.join(' ') : String(c)) : '';
 };
 
-/** An image of a user message: its data, or (some histories) only the file it is kept in. */
-function imagePart(c) {
+/** An image or a recording of a user message: its data, or (some histories) only the file it is kept in. */
+function attachedPart(c) {
+  if (c.type === 'audio') return { type: 'audio', mime: c.mimeType || 'audio/wav', ...(c.data ? { data: c.data } : {}) };
   const mime = c.mimeType || (c.type === 'image' ? 'image/png' : null);
   if (c.type === 'image') return { type: 'image', mime, ...(c.data ? { data: c.data } : { uri: c.uri || null, name: c.uri ? path.basename(c.uri) : undefined }) };
   if (c.type === 'resource_link' && (/^image\//.test(mime || '') || /\.(?:png|jpe?g|gif|webp)$/i.test(c.uri || ''))) return { type: 'image', mime: mime || 'image/png', uri: c.uri, name: c.name || path.basename(c.uri || '') };
@@ -286,9 +287,9 @@ export class Transcript {
       case 'user_message_chunk': {
         const m = this.user(u.messageId || null);
         const c = u.content || {};
-        const image = imagePart(c);
+        const attached = attachedPart(c);
         const last = this.sent[this.sent.length - 1];
-        if (image) this.sent.push(image);
+        if (attached) this.sent.push(attached);
         else if (last && last.type === 'text') last.text += textOf(c);
         else this.sent.push({ type: 'text', text: textOf(c) });
         m.parts = this.sent.map((p) => (p.type === 'text' ? { type: 'text', text: withoutEnvironment(p.text) } : p)).filter((p) => p.type !== 'text' || p.text);
@@ -481,7 +482,10 @@ class AcpShared {
         writeJsonAtomic(PROBE_FILE, { sessionId: probe });
       }
       const o = sessionOptions(r);
-      const images = !!(((c.info || {}).agentCapabilities || {}).promptCapabilities || {}).image;
+      const takes = ((c.info || {}).agentCapabilities || {}).promptCapabilities || {};
+      const images = !!takes.image;
+      // (Only its Gemini models listen.)
+      const audio = (ch) => !!takes.audio && /gemini/i.test(`${ch.value} ${ch.name}`);
       const efforts = {};
       const effortNames = {};
       const note = (model, opts) => {
@@ -504,7 +508,7 @@ class AcpShared {
         }
       }
       const models = o.model ? o.model.choices.map((ch) => ({
-        id: ch.value, displayName: ch.name, description: ch.description, isDefault: ch.value === o.model.current, images,
+        id: ch.value, displayName: ch.name, description: ch.description, isDefault: ch.value === o.model.current, images, audio: audio(ch),
         efforts: (efforts[ch.value] || {}).list || [], defaultEffort: (efforts[ch.value] || {}).current || null, effortNames, speeds: [],
       })) : [];
       const cur = models.find((m) => m.isDefault);
@@ -680,6 +684,7 @@ export class AntigravitySession extends EventEmitter {
     for (const p of parts || []) {
       if (p.type === 'text' && p.text) out.push({ type: 'text', text: p.text });
       else if (p.type === 'image' && p.data) out.push({ type: 'image', mimeType: p.mime || 'image/png', data: p.data });
+      else if (p.type === 'audio' && p.data) out.push({ type: 'audio', mimeType: p.mime || 'audio/wav', data: p.data });
     }
     if (out.length === (first ? 1 : 0)) out.push({ type: 'text', text: '' });
     return out;
@@ -927,7 +932,7 @@ export class AntigravitySession extends EventEmitter {
   async steer(parts, clientId) {
     if (!this.running || !this.conn || !this.loaded) throw new Error('No reply is running to steer');
     const prompt = this.input(parts, false);
-    if (!prompt.some((b) => b.type === 'image' || b.text)) throw new Error('The message is empty');
+    if (!prompt.some((b) => b.type !== 'text' || b.text)) throw new Error('The message is empty');
     this.flush();
     const more = (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n');
     this.asked += `\n${more}`;

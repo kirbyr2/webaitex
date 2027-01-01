@@ -208,6 +208,7 @@ function setupBackground(electron, shell) {
         const others = shell.entries().filter((x) => x.win !== win && x.win.isVisible());
         if (others.length || closeAction({ quitting, keepInBackground: keep(), platform: platform }) !== 'hide') return;
         e.preventDefault();
+        if (shell.onHide) shell.onHide(win);
         if (win.isFullScreen()) { win.once('leave-full-screen', () => win.hide()); win.setFullScreen(false); } else win.hide();
         if (!hintShown && Notification.isSupported()) {
           hintShown = true;

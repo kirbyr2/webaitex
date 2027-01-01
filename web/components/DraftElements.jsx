@@ -12,7 +12,9 @@ import { storeOf, activeDraftId, attachmentUrl, deleteElements, deleteElementsSa
 import { toggleElementSelection, currentSelection, effectiveSelection, moveElements, tabTitle, MAX_DRAFTS, locate } from '../drafts.js';
 import { pressElement } from '../draftdrag.js';
 import { uploadsIn, placeByOrder, cancelUpload, retryUpload, reasonText, addAgain } from '../imageuploads.js';
+import { forgetRecording, Recording } from './Recording.jsx';
 import { dropLocal, isLocal } from '../pictures.js';
+import { isAttachment } from '../../shared/recording.js';
 import { Picture } from './Picture.jsx';
 
 const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey);
@@ -95,7 +97,7 @@ export function elementContextMenu(e, id) {
 function moveMenu(at, ids) {
   const st = storeOf();
   const moving = effectiveSelection(ids, st);
-  const onlyImages = moving.every((x) => (locate(st, x) || {}).type === 'image');
+  const onlyImages = moving.every((x) => isAttachment((locate(st, x) || {}).type));
   const active = activeDraftId();
   const items = [{ heading: t('Move to draft') }];
   st.order.forEach((id, i) => {
@@ -145,6 +147,27 @@ function UploadChip({ up, onOpen }) {
   );
 }
 
+/** A recording in a draft or a Note: played, dragged, selected, deleted; its upload's progress below it. up: this page uploads it; img.pending without it: another device does. */
+function RecordingChip({ img, up, sel }) {
+  const failed = !!up && up.phase === 'failed';
+  const lost = !!up && up.phase === 'lost';
+  const rec = { id: img.id, sha: img.sha, name: img.name, seconds: img.seconds, url: attachmentUrl(img.id), waits: img.pending };
+  const remove = (e) => { e.stopPropagation(); forgetRecording(rec); if (up && !up.joined) cancelUpload(img.id); else deleteElements([img.id]); };
+  const percent = up ? Math.round(up.share * 100) : 0;
+  return (
+    <span class={`attach-chip audio ${up ? `uploading ${up.phase}` : ''} ${sel && sel.ids.includes(img.id) ? 'el-selected' : ''} ${sel ? 'el-selectable' : ''}`} {...elementProps(img.id, 'audio')} data-upload={up ? up.id : undefined} data-phase={up ? up.phase : img.pending ? 'elsewhere' : undefined}>
+      <span class="audio-chip-main">
+        <Recording rec={rec} />
+        {up && !failed && !lost && <span class="upload-bar" role="progressbar" aria-label={t('Uploading')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={up.phase === 'processing' ? undefined : percent}><span class="upload-fill" style={up.phase === 'processing' ? undefined : { width: `${percent}%` }} /></span>}
+        {lost && <span class="audio-note small muted">{t('The connection was lost.')} {t('The upload goes on when it is back.')}</span>}
+        {failed && <span class="upload-failed" role="alert"><span class="upload-reason">{reasonText(up.error, 'audio')}</span> <button class="linkish" data-action="retry-upload" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); retryUpload(up.id); }}>{t('Retry')}</button></span>}
+        {img.pending && !up && <span class="audio-note small muted">{t('Not uploaded yet by the device it was recorded on.')}</span>}
+      </span>
+      <button class="chip-x" data-action="delete-recording" title={t('Delete')} aria-label={t('Delete')} onPointerDown={(e) => e.stopPropagation()} onClick={remove}><IconClose size={12} /></button>
+    </span>
+  );
+}
+
 /** An image that was sent while uploading and isn't on the server (its page was closed, or another device uploads it): it can be chosen again. */
 function MissingChip({ img }) {
   const pick = useRef();
@@ -162,25 +185,26 @@ function MissingChip({ img }) {
   );
 }
 
-/** Image thumbnails of a draft or a Note (owner { draftId } or { noteId }): drag, select, open, remove; those on their way among them, in the order added. */
+/** Image thumbnails and recordings of a draft or a Note (owner { draftId } or { noteId }): drag, select, open, remove; those on their way among them, in the order added. */
 export function AttachmentChips({ images, owner, className = '' }) {
   const repo = useStore((s) => s.repo);
   const sel = useStore((s) => currentSelection(s));
-  const all = uploadsIn(useStore((s) => s.uploads), owner);
+  const uploads = useStore((s) => s.uploads);
+  const all = uploadsIn(uploads, owner);
   const list = images || [];
   if (!list.length && !all.length) return null;
   // (One that was sent while uploading and came back has its place in the list already.)
   const ups = all.filter((up) => !list.some((x) => x.id === up.id));
   const pic = (x) => ({ id: x.id, sha: x.sha, mime: x.mime, url: attachmentUrl(x.id) });
-  const rows = ups.reduce((all, up) => placeByOrder(all, { id: up.id, up }), list.map((img) => ({ id: img.id, img, up: img.pending && all.find((x) => x.id === img.id) })));
+  const rows = ups.reduce((all, up) => placeByOrder(all, { id: up.id, up }), list.map((img) => ({ id: img.id, img, up: img.pending && (uploads || {})[img.id] })));
   // Enlarged: all of them, those still uploading from their local file.
   const open = (id) => {
-    const shown = rows.filter(({ up, img }) => (up ? isLocal(up) : !img.pending)).map(({ id: x, up, img }) => ({ id: x, name: (up || img).name, pic: up ? { id: x } : pic(img) }));
+    const shown = rows.filter(({ up, img }) => (up || img).type !== 'audio').filter(({ up, img }) => (up ? isLocal(up) : !img.pending)).map(({ id: x, up, img }) => ({ id: x, name: (up || img).name, pic: up ? { id: x } : pic(img) }));
     openLightbox(shown, shown.findIndex((x) => x.id === id));
   };
   return (
     <div class={`attach-chips ${className}`}>
-      {rows.map(({ up, img }) => (up ? <UploadChip key={up.id} up={up} onOpen={() => open(up.id)} /> : img.pending ? <MissingChip key={img.id} img={img} /> : (
+      {rows.map(({ up, img }) => ((up || img).type === 'audio' ? <RecordingChip key={(up || img).id} img={img || { ...up, pending: true }} up={up} sel={sel} /> : up ? <UploadChip key={up.id} up={up} onOpen={() => open(up.id)} /> : img.pending ? <MissingChip key={img.id} img={img} /> : (
         <span class={`attach-chip ${sel && sel.ids.includes(img.id) ? 'el-selected' : ''} ${sel ? 'el-selectable' : ''}`} key={img.id} {...elementProps(img.id, 'image')} title={img.name}>
           <button class="chip-open" data-drag-ok title={t('View image')} onClick={(e) => { e.stopPropagation(); open(img.id); }}>
             {repo && <Picture class="attachment-thumbnail" pic={pic(img)} alt={img.name} draggable={false} />}

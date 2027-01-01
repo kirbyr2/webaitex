@@ -112,6 +112,7 @@
 | ⌘⌃A / ⌘⌃S（Cmd+Control+A / S） | Alt+Shift+A / S | 文件分頁；代理面板有焦點時為草稿分頁 | 上一個 / 下一個分頁 |
 | ⌘⌃⌥A / ⌘⌃⌥S（Cmd+Control+Option+A / S） | Alt+Shift+1 / 2 | 代理面板 | 上一個 / 下一個對話分頁（對話有焦點時也可用 Ctrl+Tab / Ctrl+Shift+Tab） |
 | ⌘T / ⌘⇧T（Cmd+T / Cmd+Shift+T） | Ctrl+T / Ctrl+Shift+T | 任何位置（需要時開啟代理程式面板）；桌面應用程式，瀏覽器會佔用這兩個快速鍵 | 新增草稿分頁 / 重新開啟最近關閉的草稿 |
+| ⌘⌃M（Cmd+Control+M） | Alt+Shift+M | 開啟的 Note，否則是目前代理程式面板的輸入框（能聽錄音的代理程式：Codex 和 Antigravity） | 開始 / 結束錄音 |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V（Cmd+Control+X / C / V） | Alt+Shift+X / C / V | TeX、Markdown 和 HTML 分頁 | 顯示原始碼 / 預覽 / 分割檢視 |
 | ⌘⌃Z（Cmd+Control+Z） | Alt+Shift+Z | 聊天記錄和文件閱讀器 | 與返回位置互換 |
 | ⌘⌃E（Cmd+Control+E） | Alt+Shift+E | 文件工作區 | 切換文件全螢幕 |

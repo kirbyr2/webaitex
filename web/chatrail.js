@@ -8,6 +8,7 @@
 // under it, like scrubbing a video timeline.
 import { messageWeight } from '../shared/chatweight.js';
 import { promptLines } from '../shared/promptline.js';
+import { VOICE_TITLE, isSpoken } from '../shared/recording.js';
 
 export const MIN_ENTRIES = 2; // fewer prompts, or entries of a document: no button
 export const MIN_GAP = 8;
@@ -16,7 +17,7 @@ export const REST_MS = 250; // dragging: an unloaded turn loads once the pointer
 const opening = (m) => {
   let text = typeof m.text === 'string' ? m.text : '';
   if (!text && Array.isArray(m.parts)) text = m.parts.filter((p) => p && p.type === 'text').map((p) => p.text || '').join('\n');
-  return promptLines(text);
+  return promptLines(text) || (isSpoken(m) ? VOICE_TITLE : '');
 };
 
 /**

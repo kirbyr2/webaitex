@@ -11,6 +11,7 @@ import { errorToast, toast, showDialog, confirmDialog, openRepo, selectConversat
 import { IconClose, IconSettings, IconBell } from './icons.jsx';
 import { TaskNoticePopup } from './GoalTask.jsx';
 import { AGENT_NAMES } from '../agentnames.js';
+import { titleHere } from '../voicetitle.js';
 
 export const EVENT_LABELS = {
   loginCode: 'Login verification code',
@@ -321,10 +322,10 @@ function describe(ev) {
       : ev.outcome === 'success' ? t('finished') : ev.outcome === 'interrupted' ? t('was interrupted') : t('failed');
     return { head: t('{a} {h} after {m} min', { a: AGENT[ev.agent] || ev.agent, h: how, m: ev.activeMin }), body: `${ev.repoName || ''}${ev.final ? ` · ${String(ev.final).replace(/\s+/g, ' ').slice(0, 140)}` : ''}` };
   }
-  if (ev.type === 'taskRunning') return { head: t('{a} is still working after {m} min', { a: AGENT[ev.agent] || ev.agent, m: ev.activeMin }), body: [ev.repoName, ev.title].filter(Boolean).join(' · ') };
+  if (ev.type === 'taskRunning') return { head: t('{a} is still working after {m} min', { a: AGENT[ev.agent] || ev.agent, m: ev.activeMin }), body: [ev.repoName, titleHere(ev.title)].filter(Boolean).join(' · ') };
   if (ev.type === 'taskStopFailed') return { head: t('{a} could not be stopped', { a: AGENT[ev.agent] || ev.agent }), body: `${ev.error || ''} · ${ev.repoName || ''}` };
   const a = AGENT[ev.agent] || ev.agent;
-  const where = [ev.repoName, ev.title].filter(Boolean).join(' · ');
+  const where = [ev.repoName, titleHere(ev.title)].filter(Boolean).join(' · ');
   if (ev.type === 'limitHit') return { head: ev.until ? t('{a} reached its usage limit · the queue sends at {t} (in {d})', { a, t: holdClock(ev.until), d: holdDuration(ev.until) }) : t('{a} reached its usage limit', { a }), body: where };
   if (ev.type === 'queueStarted') return { head: t('{a}: the usage limit has reset, the queue is being sent', { a }), body: where };
   if (ev.type === 'queuePaused') return { head: t('{a}: the queue is paused after {n} rejected tries', { a, n: ev.rejections || 3 }), body: where };

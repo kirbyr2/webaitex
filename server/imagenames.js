@@ -1,5 +1,5 @@
-// The names of the images sent to an agent, by content (SHA-256): the CLIs'
-// histories keep only the image, and it is downloaded under its own name also
+// The names of the images and recordings sent to an agent, by content
+// (SHA-256): the CLIs' histories keep only the content, and it is downloaded under its own name also
 // after a reload and on another device (update44 §8). In the configuration
 // directory, the latest KEEP of them.
 import fs from 'node:fs';

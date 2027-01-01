@@ -3,13 +3,15 @@
 // conversation changes), then served in slices: the latest batch, the batch
 // before or after a position, or a window around a message. Each message
 // carries its position (seq) in the whole conversation. Large inline images
-// are replaced by their dimensions and an address that serves them on demand.
+// are replaced by their dimensions and an address that serves them on demand,
+// recordings always, by their length (they are loaded when they are played).
 // Search runs on the server over every message of the conversation.
 
 import crypto from 'node:crypto';
 import { messageWeight } from '../shared/chatweight.js';
 import { promptLines } from '../shared/promptline.js';
 import { namedReply } from './agents/replynames.js';
+import { VOICE_TITLE, isSpoken, wavSeconds } from '../shared/recording.js';
 
 export const BATCH = 40;
 const KEEP = 8; // conversations kept parsed
@@ -71,6 +73,9 @@ function nameOf(image) {
   return n;
 }
 const isImage = (v) => typeof v.data === 'string' && (v.type === 'image' || v.kind === 'image' || /^image\//.test(v.mime || ''));
+const isAudio = (v) => v.type === 'audio' && typeof v.data === 'string';
+/** How long a recording of a history plays, from the beginning of its base64 data. */
+const secondsOf = (v) => { const pad = /={0,2}$/.exec(v.data)[0].length; return v.seconds || wavSeconds(Buffer.from(v.data.slice(0, 5464), 'base64'), (v.data.length / 4) * 3 - pad) || 0; };
 
 const LAZY_MIN = 2048; // inline images smaller than this stay inline
 /**
@@ -79,39 +84,46 @@ const LAZY_MIN = 2048; // inline images smaller than this stay inline
  * becomes { sha, url, w, h } (its data is served by imageAt).
  * urlFor(path, sha): its address; path: the property path, to find it again.
  * nameFor(sha): the name it was sent under, for one without its own.
+ * only: 'audio' for its recordings alone.
  */
-export function lazyImages(msg, urlFor, nameFor = () => null) {
+export function lazyImages(msg, urlFor, nameFor = () => null, only = null) {
   const named = (v, sha) => { const name = v.name || nameFor(sha); return name ? { name } : {}; };
   const walk = (v, path) => {
     if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}.${i}`));
     if (!v || typeof v !== 'object') return v;
-    if (isImage(v)) {
+    if (isAudio(v)) {
+      const { data, ...rest } = v;
+      const sha = nameOf(v);
+      return { ...rest, sha, ...named(v, sha), url: urlFor(path.slice(1), sha), lazy: true, seconds: secondsOf(v) };
+    }
+    if (isImage(v) && only !== 'audio') {
       const { data, ...rest } = v;
       const sha = nameOf(v);
       if (data.length < LAZY_MIN) return { ...v, sha, ...named(v, sha) };
       const size = imageSize(data);
       return { ...rest, sha, ...named(v, sha), url: urlFor(path.slice(1), sha), lazy: true, ...(size ? { w: size.w, h: size.h } : {}) };
     }
-    const out = v.type === 'image' && v.sha ? named(v, v.sha) : {};
+    const out = (v.type === 'image' || v.type === 'audio') && v.sha ? named(v, v.sha) : {};
     for (const [k, x] of Object.entries(v)) out[k] = walk(x, `${path}.${k}`);
     return out;
   };
   return walk(msg, '');
 }
 
-/** The image named `sha` in a conversation's messages: at that place, else (the messages before it changed) wherever it is now. { mime, data } or null. */
+/** The image or recording named `sha` in a conversation's messages: at that place, else (the messages before it changed) wherever it is now. { type, mime, data } or null. */
 export function imageAt(messages, seq, path, sha) {
   let v = messages[seq];
   for (const k of String(path || '').split('.').filter(Boolean)) v = v == null ? null : v[k];
-  const found = v && typeof v === 'object' && isImage(v) && nameOf(v) === sha ? v : null;
+  const isIt = (x) => isImage(x) || isAudio(x);
+  const found = v && typeof v === 'object' && isIt(v) && nameOf(v) === sha ? v : null;
   const walk = (x) => {
     if (!x || typeof x !== 'object') return null;
-    if (!Array.isArray(x) && isImage(x)) return nameOf(x) === sha ? x : null;
+    if (!Array.isArray(x) && isIt(x)) return nameOf(x) === sha ? x : null;
     for (const y of Object.values(x)) { const r = walk(y); if (r) return r; }
     return null;
   };
   const im = found || walk(messages);
-  return im ? { mime: im.mime || 'image/png', data: im.data } : null;
+  return im ? { type: isAudio(im) ? 'audio' : 'image', mime: im.mime || 'image/png', data: im.data } : null;
 }
 
 // The navigation rail's index (update30, update31): every user message's
@@ -121,11 +133,11 @@ export function imageAt(messages, seq, path, sha) {
 // conversation. Kept with the parsed history.
 const RAIL_TEXT = 160;
 
-/** The opening text of a user message (shared/promptline.js), cut to RAIL_TEXT characters. */
+/** The opening text of a user message (shared/promptline.js), cut to RAIL_TEXT characters; of one without text but with a recording, VOICE_TITLE. */
 export function openingText(m) {
   let text = typeof m.text === 'string' ? m.text : '';
   if (!text && Array.isArray(m.parts)) text = m.parts.filter((p) => p && p.type === 'text' && typeof p.text === 'string').map((p) => p.text).join('\n');
-  return promptLines(text, RAIL_TEXT);
+  return promptLines(text, RAIL_TEXT) || (isSpoken(m) ? VOICE_TITLE : '');
 }
 
 /**

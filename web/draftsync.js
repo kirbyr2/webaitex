@@ -7,6 +7,7 @@ import { getState, setState } from './store.js';
 import { api } from './api.js';
 import { storeOf, PAGE_ID } from './actions.js';
 import { draftUploads, joinUploads, moveDraftUploads } from './imageuploads.js';
+import { draftsAreSaved, resumeRecordings } from './keptrecordings.js';
 import { noteCalled } from './notekeys.js';
 import { normalizeStore } from '../shared/draftmodel.js';
 import { draftChanges, moveBase, moveDraft, rebase, snapOf } from '../shared/draftsync.js';
@@ -23,6 +24,7 @@ export function whenDraftsDiffer(now) { saveSoon = now; }
 /** A workspace is opened with these drafts. */
 export function openDrafts(repo, directoryOnly, store, rev) {
   open = { repo, directoryOnly: !!directoryOnly, base: { store, over: {} }, seen: rev || 0, sending: null, held: [], left: null };
+  setTimeout(resumeRecordings, 0);
 }
 /** It is left: what is still to be saved goes on without the page. */
 export function leaveDrafts() {
@@ -111,6 +113,7 @@ function take(w, msg, base, { stay = false } = {}) {
   if (!r) { if (w === open) saveSoon(); return; } // (the server tells them apart; until then nothing changes here)
   w.base = r.base;
   w.seen = msg.rev;
+  draftsAreSaved(w.repo, theirs);
   if (w.left) { w.left = r.store; return; }
   for (const m of msg.moved || []) movedHere(m);
   if (r.store !== getState().draftStore) setState({ draftStore: r.store });

@@ -112,6 +112,7 @@ Im Modus **Prüfen** listet **Weitere Änderungen** alle Änderungen der Runde a
 | ⌘⌃A / ⌘⌃S (Cmd+Control+A / S) | Alt+Shift+A / S | Dokument-Tabs, oder Entwurfs-Tabs, wenn der Agentenbereich den Fokus hat | Vorheriger / nächster Tab |
 | ⌘⌃⌥A / ⌘⌃⌥S (Cmd+Control+Option+A / S) | Alt+Shift+1 / 2 | Agentenbereich | Vorheriger / nächster Unterhaltungs-Tab (auch Strg+Tab / Strg+Shift+Tab, wenn die Unterhaltung den Fokus hat) |
 | ⌘T / ⌘⇧T (Cmd+T / Cmd+Shift+T) | Strg+T / Strg+Shift+T | Überall (der Agentenbereich öffnet sich bei Bedarf); in der Desktop-App, da Browser diese Tasten belegen | Neuer Entwurfs-Tab / zuletzt geschlossenen Entwurf wieder öffnen |
+| ⌘⌃M (Cmd+Control+M) | Alt+Shift+M | Geöffnete Notiz, sonst der Prompt des aktuellen Agentenbereichs (bei Agenten, die zuhören können: Codex und Antigravity) | Aufnahme starten / beenden |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V (Cmd+Control+X / C / V) | Alt+Shift+X / C / V | TeX-, Markdown- und HTML-Tabs | Quelltext / Vorschau / geteilte Ansicht zeigen |
 | ⌘⌃Z (Cmd+Control+Z) | Alt+Shift+Z | Chatverlauf und Dokument-Reader | Mit der Rückkehrposition tauschen |
 | ⌘⌃E (Cmd+Control+E) | Alt+Shift+E | Dokumentbereich | Dokument-Vollbild ein/aus |

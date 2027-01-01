@@ -112,6 +112,7 @@
 | ⌘⌃A / ⌘⌃S（Cmd+Control+A / S） | Alt+Shift+A / S | 文档标签页；代理面板有焦点时为草稿标签页 | 上一个 / 下一个标签页 |
 | ⌘⌃⌥A / ⌘⌃⌥S（Cmd+Control+Option+A / S） | Alt+Shift+1 / 2 | 代理面板 | 上一个 / 下一个对话标签页（对话有焦点时也可用 Ctrl+Tab / Ctrl+Shift+Tab） |
 | ⌘T / ⌘⇧T（Cmd+T / Cmd+Shift+T） | Ctrl+T / Ctrl+Shift+T | 任何位置（需要时打开智能体面板）；桌面应用，浏览器会占用这两个快捷键 | 新建草稿标签页 / 重新打开最近关闭的草稿 |
+| ⌘⌃M（Cmd+Control+M） | Alt+Shift+M | 打开的 Note，否则是当前智能体面板的输入框（能听录音的智能体：Codex 和 Antigravity） | 开始 / 结束录音 |
 | ⌘⌃X / ⌘⌃C / ⌘⌃V（Cmd+Control+X / C / V） | Alt+Shift+X / C / V | TeX、Markdown 和 HTML 标签页 | 显示源码 / 预览 / 分栏视图 |
 | ⌘⌃Z（Cmd+Control+Z） | Alt+Shift+Z | 聊天记录和文档阅读器 | 与返回位置互换 |
 | ⌘⌃E（Cmd+Control+E） | Alt+Shift+E | 文档工作区 | 切换文档全屏 |

@@ -13,7 +13,12 @@
 // The pages that upload images say which they still have and which failed
 // (uploads); an image no page has any more is gone. Such a message is "not
 // sent" until it is retried, sent without the image or taken back, and goes on
-// by itself when the image arrives after all.
+// by itself when the image arrives after all. A recording (update46) is kept
+// on the device that made it until it is uploaded, so it is never gone: its
+// message waits, however long that device is away.
+//
+// A message with recordings that the agent didn't take is a draft again
+// (putBack, voicesend.js), at the head of its queue with the reason.
 //
 // Usage limits: when a turn ends with a limit that has a reset time, the
 // conversation is held until the reset plus one minute (an absolute instant).
@@ -35,6 +40,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { CONFIG_DIR, writeJsonAtomic } from './config.js';
 import { holdStart, MAX_REJECTIONS, CONTINUE_TEXT } from '../shared/holdtime.js';
+import { VOICE_TITLE } from '../shared/recording.js';
 
 const FILE = () => path.join(CONFIG_DIR, 'queues.json');
 const newId = () => `q-${crypto.randomBytes(6).toString('hex')}`;
@@ -49,6 +55,9 @@ const SAME_RESET_MS = 2 * 60_000;
 /** The first line of a message, for notices and titles. */
 export const firstLine = (text) => plainLinks(text).split('\n').map((l) => l.trim()).find(Boolean) || '';
 
+/** What a message is called in a notice: its first line, or that it is a recording. */
+const nameOf = (text, attached) => firstLine(text) || ((attached || []).some((x) => x.type === 'audio') ? VOICE_TITLE : '');
+
 /** The text of message parts (images are named). */
 const partsText = (parts) => (parts || []).filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n');
 
@@ -58,11 +67,12 @@ const partsText = (parts) => (parts || []).filter((p) => p.type === 'text' && p.
  * @param {Function} o.sendItem  async (conv, item) → { task } : starts the turn (server.js)
  * @param {Function} o.notify    (type, ev) → delivers a notice (notify.js deliver)
  * @param {Function} o.broadcast (repo, msg)
+ * @param {Function} [o.putBack] (task, end of its turn) → the messages it didn't take: [{ draftId, text, images, paper, steer }]
  * @param {Function} [o.now]
  * @param {string} [o.file]
  * @param {number} [o.awayMs]    how long images stay on their way after their page's connection was lost
  */
-export function createQueues({ agents, sendItem, notify = () => {}, broadcast = () => {}, now = Date.now, file = null, startDelayMs = 3000, awayMs = AWAY_MS }) {
+export function createQueues({ agents, sendItem, notify = () => {}, broadcast = () => {}, putBack = () => [], now = Date.now, file = null, startDelayMs = 3000, awayMs = AWAY_MS }) {
   const where = () => file || FILE();
   const convs = new Map(); // key -> conv
   const inflight = new Map(); // taskId -> { key, item, forced }
@@ -161,7 +171,8 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       let any = false;
       c.items = c.items.map((i) => {
         if (!i.needs || !i.needs.length) return i;
-        const lost = Object.fromEntries(i.needs.map((id) => [id, lostBecause(id)]).filter(([, why]) => why));
+        const spoken = new Set((i.images || []).filter((x) => x.type === 'audio').map((x) => x.id));
+        const lost = Object.fromEntries(i.needs.map((id) => [id, lostBecause(id)]).filter(([id, why]) => why && !(why === 'gone' && spoken.has(id))));
         const status = Object.keys(lost).length ? 'failed' : 'images';
         if (status === i.status && JSON.stringify(lost) === JSON.stringify(i.lost || {})) return i;
         any = true;
@@ -248,7 +259,7 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
           c.hold.phase = 'running';
           if (!force && c.hold.notifyStart !== false && !c.hold.startedNotified) {
             c.hold.startedNotified = true;
-            notify('queueStarted', noticeOf(c, { first: firstLine(head.text) }));
+            notify('queueStarted', noticeOf(c, { first: nameOf(head.text, head.images) }));
           }
         }
       }
@@ -301,22 +312,27 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
 
   agents.on('taskStart', ({ agent, sessionId, task }) => { gotId(agent, task, sessionId); });
 
-  agents.on('taskEnd', ({ agent, repo, sessionId, task, limit, didWork }) => {
+  agents.on('taskEnd', ({ agent, repo, sessionId, task, status, error = null, limit, didWork, refused = false }) => {
     gotId(agent, task, sessionId);
     const f = task ? inflight.get(task.id) : null;
     if (task) inflight.delete(task.id);
     let c = (sessionId && convs.get(`${agent}:${sessionId}`)) || (task && task.fresh && convs.get(keyOf(agent, null, task.fresh))) || (f && convs.get(f.key)) || null;
     // A new conversation's first turn ended without a conversation: the queue starts a new one.
-    if (task && !sessionId) notStarted(task.id);
+    if (task && !sessionId) { notStarted(task.id); if (c && !convs.has(c.key)) c = null; }
+    const back = task ? putBack(task, { status, limit, didWork, refused }) : [];
+    if (!c && ((limit && limit.resetAt) || back.length)) {
+      const fresh = sessionId ? null : (task && task.fresh) || null;
+      if (!sessionId && !fresh) return;
+      c = { key: keyOf(agent, sessionId, fresh), agent, sessionId: sessionId || null, fresh, taskId: null, repo, directoryOnly: !fs.existsSync(path.join(repo, '.git')), items: [], hold: null };
+      convs.set(c.key, c);
+    }
     if (limit && limit.resetAt) {
-      if (!c) {
-        const fresh = sessionId ? null : (task && task.fresh) || null;
-        if (!sessionId && !fresh) return;
-        c = { key: keyOf(agent, sessionId, fresh), agent, sessionId: sessionId || null, fresh, taskId: null, repo, directoryOnly: !fs.existsSync(path.join(repo, '.git')), items: [], hold: null };
-        convs.set(c.key, c);
-      }
-      onLimit(c, { limit, didWork, task, forced: !!(f && f.forced), fromQueue: !!f, item: f ? f.item : null });
+      onLimit(c, { limit, didWork, task, forced: !!(f && f.forced), fromQueue: !!f, item: f ? f.item : null, back });
       return;
+    }
+    if (back.length) {
+      c.items = [...back.map((x) => again(x, { status: 'failed', error: error || 'The agent did not take this message.' })), ...c.items];
+      changed(c);
     }
     if (limit && !limit.resetAt) {
       // No reset time reported: shown, nothing held; notified at most once per agent per hour.
@@ -353,14 +369,19 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
     }
   }
 
-  function onLimit(c, { limit, didWork, task, forced, fromQueue, item }) {
+  /** A message that is a draft again, as an item. */
+  const again = ({ draftId, text, images, paper = null }, more = {}) => ({ id: newId(), kind: 'message', draftId, text: String(text || '').slice(0, 200000), images: images || [], paper, status: 'queued', at: new Date(now()).toISOString(), ...more });
+
+  function onLimit(c, { limit, didWork, task, forced, fromQueue, item, back = [] }) {
     const until = holdStart(limit.resetAt);
     const input = task && task.input;
     // The turn did work: the official continuation. Refused before doing anything: the message again.
-    const again = didWork
+    const spoken = back.find((x) => !x.steer);
+    const next = didWork
       ? { id: newId(), kind: 'continue', text: CONTINUE_TEXT, images: [], status: 'queued', at: new Date(now()).toISOString() }
+      : spoken ? again(spoken)
       : { id: newId(), kind: 'resend', text: (item && item.text) || partsText(input), images: (item && item.images) || [], parts: input || (item && item.parts) || null, paper: (item && item.paper) || (task && task.paper) || null, status: 'queued', at: new Date(now()).toISOString() };
-    c.items = [again, ...c.items];
+    c.items = [next, ...back.filter((x) => x.steer).map((x) => again(x)), ...c.items];
     const fresh = !c.hold;
     if (fresh) c.hold = { notifyStart: true, notifyFinish: true, rejections: 0 };
     // A queued message refused again counts (Force send now does not); three in a row pause the queue.
@@ -370,7 +391,7 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
     // A forced send refused again waits for the new time (resumed), it does not pause again.
     if (counted && c.hold.rejections >= MAX_REJECTIONS && !c.hold.paused) {
       c.hold.paused = true;
-      notify('queuePaused', noticeOf(c, { rejections: c.hold.rejections, first: firstLine(c.items[0].text) }));
+      notify('queuePaused', noticeOf(c, { rejections: c.hold.rejections, first: nameOf(c.items[0].text, c.items[0].images) }));
     }
     // One notice per agent and reset (holds are per conversation, the limit is the account's).
     if (fresh) {
@@ -378,7 +399,7 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       const same = last && Math.abs(last.resetAt - limit.resetAt) <= SAME_RESET_MS && last.limitType === (limit.type || null);
       if (!same) {
         lastLimitHit.set(c.agent, { resetAt: limit.resetAt, limitType: limit.type || null });
-        notify('limitHit', noticeOf(c, { first: firstLine(c.items[0].text), title: task && task.title }));
+        notify('limitHit', noticeOf(c, { first: nameOf(c.items[0].text, c.items[0].images), title: task && task.title }));
       }
     }
     schedule(c);
@@ -399,6 +420,14 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
     sentDrafts(repo) { return sent.filter((s) => s.repo === repo).map((s) => s.draftId); },
     /** A draft sent outside the queue (a direct send or steering, update36): remembered like a queued one. */
     markSent(repo, draftId) { if (!repo || !draftId) return; sent.push({ repo, draftId }); sent = sent.slice(-SENT_KEEP); save(); },
+    /** A message that is a draft again and didn't go out: first in its conversation's queue, with the reason. */
+    refused({ agent, sessionId, repo, directoryOnly = false, message: x, error }) {
+      const key = keyOf(agent, sessionId);
+      const c = convs.get(key) || { key, agent, sessionId, fresh: null, taskId: null, repo, directoryOnly: !!directoryOnly, items: [], hold: null };
+      convs.set(key, c);
+      c.items = [again(x, { status: 'failed', error }), ...c.items];
+      changed(c);
+    },
     /** The ids that new conversations got, for a page that still calls them by their first name. */
     named() { return Object.fromEntries(named); },
     /** The same for one named outside a turn (a goal set in it). */
@@ -473,12 +502,12 @@ export function createQueues({ agents, sendItem, notify = () => {}, broadcast = 
       else if (c.items.length) setTimeout(() => drain(key), 0); // what waited behind it
       return publicItem(it);
     },
-    /** An attachment is on the server: the messages that waited for it go on. */
-    imageIn(id) {
+    /** An attachment is on the server: the messages that waited for it go on. known: { sha, name, mime, … }, what is known of it now (another device finds it in the conversation by sha). */
+    imageIn(id, known = null) {
       for (const p of pages.values()) p.images.delete(id);
       for (const c of [...convs.values()]) {
         if (!c.items.some((i) => (i.needs || []).includes(id))) continue;
-        c.items = c.items.map((i) => ((i.needs || []).includes(id) ? lessNeeds(i, [id]) : i));
+        c.items = c.items.map((i) => ((i.needs || []).includes(id) ? { ...lessNeeds(i, [id]), ...(known ? { images: (i.images || []).map((x) => (x.id === id ? { ...x, ...known } : x)) } : {}) } : i));
         changed(c);
         drain(c.key);
       }

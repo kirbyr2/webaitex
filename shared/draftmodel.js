@@ -11,11 +11,14 @@
 //   }
 //
 // A draft is the unit of submission. Its members are its direct elements in
-// order: the general Prompt text ({ type: 'prompt', text }), standalone image
-// attachments ({ type: 'image', name, mime, ext }) and Notes
-// ({ type: 'note', comment, attachments: [{ uuid, type: 'image' }], … }).
-// A Note's own images are referenced from its attachment list, never from a
-// draft. Image bytes live once in .webaitex-local/attachments/<uuid>.<ext>.
+// order: the general Prompt text ({ type: 'prompt', text }), standalone
+// attachments (an image: { type: 'image', name, mime, ext }; a recording,
+// recording.js: { type: 'audio', …, seconds }) and Notes
+// ({ type: 'note', comment, attachments: [{ uuid, type: 'image' | 'audio' }], … }).
+// A Note's own attachments are referenced from its list, never from a draft.
+// Their bytes live once in .webaitex-local/attachments/<uuid>.<ext>. Where a
+// list is called `images`, recordings are in it as well: they stand, are
+// dragged and are sent together, in one order.
 // Every identifier is a UUIDv4 internal to WebAiTeX; none is shown to the
 // user or sent to a model.
 //
@@ -25,6 +28,8 @@
 // first, at most MAX_CLOSED, keeps a closed draft with content (its record,
 // elements and attachments) for Reopen closed tab; one dropping off the list
 // goes for good.
+
+import { isAttachment } from './recording.js';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const isUuid = (s) => typeof s === 'string' && UUID_RE.test(s);
@@ -68,7 +73,7 @@ export function normalizeStore(v) {
   const drafts = {};
   for (const [id, d] of Object.entries(v.drafts)) {
     if (!isUuid(id) || !d || !Array.isArray(d.members)) continue;
-    drafts[id] = { ...d, members: d.members.filter((m) => m && isUuid(m.uuid) && v.elements[m.uuid] && ['note', 'prompt', 'image'].includes(m.type)) };
+    drafts[id] = { ...d, members: d.members.filter((m) => m && isUuid(m.uuid) && v.elements[m.uuid] && (m.type === 'note' || m.type === 'prompt' || isAttachment(m.type))) };
   }
   const order = (Array.isArray(v.order) ? v.order : []).filter((id, i, a) => drafts[id] && a.indexOf(id) === i);
   const closed = (Array.isArray(v.closed) ? v.closed : [])
@@ -160,14 +165,14 @@ export function referencedElements(store) {
   return out;
 }
 
-/** Attachment files (images and captures) the store references: uuid → ext. */
+/** Attachment files (images, recordings and captures) the store references: uuid → ext. */
 export function referencedFiles(store) {
   const out = new Map();
   if (!store || !store.elements) return out;
   const refs = referencedElements(store);
   for (const id of refs) {
     const el = store.elements[id];
-    if (el && el.type === 'image') out.set(id, el.ext || extForMime(el.mime) || 'png');
+    if (el && isAttachment(el.type)) out.set(id, el.ext || extForMime(el.mime) || 'png');
   }
   for (const id of refs) {
     const el = store.elements[id];
@@ -197,7 +202,7 @@ export function promptOf(store, draftId) {
  * A draft resolved for display and for building the message:
  *   { id, notes: [note + { id, num, images: [image + { id }] }],
  *     prompt: { id, text } | null, images: [image + { id }], members }
- * Notes are numbered from 1 in member order.
+ * Notes are numbered from 1 in member order; images: the recordings too.
  */
 export function resolveDraft(store, draftId) {
   const d = store && store.drafts[draftId];
@@ -210,19 +215,23 @@ export function resolveDraft(store, draftId) {
       const images = (el.attachments || []).map((a) => store.elements[a.uuid] && { ...store.elements[a.uuid], id: a.uuid }).filter(Boolean);
       out.notes.push({ ...el, id: m.uuid, num: out.notes.length + 1, images });
     } else if (m.type === 'prompt') out.prompt = { id: m.uuid, text: el.text || '' };
-    else if (m.type === 'image') out.images.push({ ...el, id: m.uuid });
+    else if (isAttachment(m.type)) out.images.push({ ...el, id: m.uuid });
   }
   return out;
 }
 
-/** Whitespace-only text and no Note or image (Notes' own images included). */
+/** Whitespace-only text and no Note, image or recording (Notes' own included). */
 export function draftIsEmpty(store, draftId) {
   const d = store && store.drafts[draftId];
   if (!d) return true;
   return !d.members.some((m) => m.type !== 'prompt' || ((store.elements[m.uuid] || {}).text || '').trim());
 }
 
-/** Whether the draft holds any image (standalone, a Note's, or a Note's capture). */
+/** The attachments of a draft, its Notes' included, in the order they are sent. */
+const attachedIn = (v) => [...v.notes.flatMap((n) => n.images), ...v.images];
+/** Whether the draft holds a recording, in a Note or outside. */
+export const draftHasAudio = (store, draftId) => attachedIn(resolveDraft(store, draftId)).some((x) => x.type === 'audio');
+/** Whether the draft holds any image or recording (standalone, a Note's, or a Note's capture). */
 export function draftHasImage(store, draftId) {
   const v = resolveDraft(store, draftId);
   return v.images.length > 0 || v.notes.some((n) => n.images.length > 0 || noteUsesCapture(n));

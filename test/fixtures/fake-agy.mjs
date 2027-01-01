@@ -23,12 +23,16 @@
 // $FAKE_AGY_IMAGES: how the history keeps a prompt's images: as sent (default),
 // 'drop' (left out: an image-only prompt leaves nothing), or 'uri' (a file://
 // address without data).
+// $FAKE_AGY_AUDIO: it takes recordings (its Gemini models do; there is one
+// other). As tried with the real one, its history has none, and a prompt that
+// is only a recording is missing from it.
 // $FAKE_AGY_LIMITS: a JSON file with a list; each turn takes its first entry
 // (null: a normal turn). { limit: 'before' } refuses the prompt with the quota
 // error, 'after' does so after a reply and a command; 'text' ends the reply with the
 // warning, 'pieces' sends it in several chunks, 'only' sends nothing else.
 // `in` is the duration it names ("163h53m53s"; none: no reset time), `at` an
-// ISO time in the error's data.
+// ISO time in the error's data. { error: '<why>' } fails the turn with it
+// before any reply.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,7 +61,7 @@ const result = (id, r) => out({ jsonrpc: '2.0', id, result: r });
 const error = (id, code, message, data) => out({ jsonrpc: '2.0', id, error: { code, message, ...(data ? { data } : {}) } });
 const update = (s, u, keep = true) => { out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: s.id, update: u } }); if (keep) { s.updates.push(u); s.updatedAt = new Date().toISOString(); saveS(s); } };
 
-const MODELS = [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' }];
+const MODELS = [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' }, ...(process.env.FAKE_AGY_AUDIO ? [{ value: 'claude-sonnet-5', name: 'Claude Sonnet 5' }] : [])];
 const EFFORTS = { 'gemini-4-neon': [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] };
 const MODES = [{ id: 'default', name: 'Default' }, { id: 'accept-edits', name: 'Accept edits' }, ...(process.env.FAKE_AGY_NO_AUTO ? [] : [{ id: 'auto', name: 'Auto' }]), { id: 'plan', name: 'Plan' }];
 const live = new Map(); // id -> { s, model, effort, mode, turn }
@@ -84,6 +88,7 @@ const nextLimit = () => {
 };
 const say = (s, text) => update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
 async function runLimited(s, q) {
+  if (q.error) throw Object.assign(new Error(q.error), { code: -32603 });
   const warning = `Individual quota reached. Please upgrade your subscription to increase your limits.${q.in ? ` Resets in ${q.in}.` : ''}`;
   if (q.limit !== 'before' && q.limit !== 'only') {
     say(s, 'I read the paper and started.');
@@ -148,7 +153,7 @@ async function runTurn(l, firstText) {
 const handlers = {
   initialize: () => ({
     protocolVersion: 1,
-    agentCapabilities: { loadSession: true, promptCapabilities: { image: true, audio: false, embeddedContext: true }, sessionCapabilities: { list: {}, resume: {}, close: {} } },
+    agentCapabilities: { loadSession: true, promptCapabilities: { image: true, audio: !!process.env.FAKE_AGY_AUDIO, embeddedContext: true }, sessionCapabilities: { list: {}, resume: {}, close: {} } },
     authMethods: [{ id: 'oauth-personal', name: 'Continue with Google' }],
     agentInfo: { name: 'Antigravity ACP Server', title: 'Antigravity', version: '1.5.31' },
   }),
@@ -195,7 +200,7 @@ const handlers = {
     const text = textOf(prompt);
     const images = process.env.FAKE_AGY_IMAGES;
     for (const b of prompt || []) {
-      if (b.type === 'image' && images === 'drop') continue;
+      if (b.type === 'audio' || (b.type === 'image' && images === 'drop')) continue;
       update(l.s, { sessionUpdate: 'user_message_chunk', content: b.type === 'image' && images === 'uri' ? { type: 'image', mimeType: b.mimeType, data: '', uri: `file://${DIR}/uploaded_media_${l.s.updates.length}.png` } : b });
     }
     if (!l.s.title) { l.s.title = text.trim().slice(0, 2000); saveS(l.s); }

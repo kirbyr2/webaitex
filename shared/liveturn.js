@@ -22,7 +22,8 @@ export function newTurn({ id = null, parts = null, at = Date.now() } = {}) {
   if (parts) {
     const text = parts.filter((p) => p.type === 'text' && p.text).map((p) => p.text).join('\n\n');
     const images = parts.filter((p) => p.type === 'image').length;
-    turn.messages.push({ id: `turn-${id}-u`, role: 'user', text, ...(images ? { imageCount: images } : {}), at, task: id, fromServer: true });
+    const voice = !text && !images && parts.some((p) => p.type === 'audio'); // (nothing but recordings; they are in the history)
+    turn.messages.push({ id: `turn-${id}-u`, role: 'user', text, ...(images ? { imageCount: images } : {}), ...(voice ? { voice } : {}), at, task: id, fromServer: true });
   }
   return turn;
 }

@@ -2763,11 +2763,11 @@ input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--f
 .note-card.card .note-preview-text:hover { outline: none; }
 .note-card.card .note-preview.shot { cursor: default; max-height: calc(2 * 1.4 * 12px + 12px); overflow-y: auto; border-radius: 6px; }
 .note-card.card .note-preview.shot .note-shot { width: 100%; height: auto; }
-.note-card.card > .note-input { font-size: 12px; line-height: 1.4; min-height: 0; padding: 5px 8px; overflow-y: auto; }
+.note-card.card .note-input { font-size: 12px; line-height: 1.4; min-height: 0; padding: 5px 8px; overflow-y: auto; }
 .note-card.card.typing .note-preview-text { font-size: 15px; max-height: calc(8 * 1.4em + 12px); }
 .note-card.card.typing .note-preview-text.code { font-size: 13px; }
 .note-card.card.typing .note-preview.shot { max-height: calc(8 * 1.4 * 15px + 12px); }
-.note-card.card.typing > .note-input { font-size: 15px; }
+.note-card.card.typing .note-input { font-size: 15px; }
 /* The quotation of a Note on a reply with its handles (update39), in the card's own text and size. */
 .note-card.card .note-quote.reply-quote { font-family: var(--serif); font-size: 12px; line-height: 1.4; max-height: calc(2 * 1.4em + 12px); padding: 6px 10px; overflow-wrap: anywhere; }
 .note-card.card.typing .note-quote.reply-quote { font-size: 15px; max-height: calc(8 * 1.4em + 12px); }
@@ -3241,3 +3241,53 @@ button.pj-tag:hover { box-shadow: inset 0 0 0 1px var(--accent); }
 .pj-two .m-main { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .pj-two .pj-name { font-weight: 600; }
 .pj-below { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+
+/* ---- Voice messages (update46) ---- */
+.note-input-plain { display: contents; }
+.mic-btn { color: var(--muted); }
+.agent-panel .composer-row > .mic-btn { flex: none; }
+.mic-btn.on, .agent-panel .composer-row > .mic-btn.on { color: var(--c-button-on-text); background: var(--red); border-color: transparent; }
+.note-mic { flex: none; display: grid; place-items: center; width: 26px; height: 26px; margin: 0 2px 5px 0; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.note-input-box.no-send .note-mic { margin-right: 5px; }
+.note-card.card:not(.typing) .note-input-box:not(.with-image) .note-mic { height: 22px; margin-bottom: 3px; }
+.note-mic:hover:not(.on) { background: var(--bg-sunken); }
+.split-btn .main.speaks { display: inline-grid; place-items: center; min-width: 52px; }
+.rec-strip { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px 4px 10px; border: 1px solid color-mix(in srgb, var(--red) 45%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--red) 7%, var(--bg)); }
+.rec-strip > .btn { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.rec-strip > .muted { flex: 1; min-width: 0; }
+.rec-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
+.rec-dot.on { animation: rec-pulse 1.4s ease-in-out infinite; }
+.rec-dot.starting { background: var(--muted); }
+@keyframes rec-pulse { 50% { opacity: .35; } }
+.rec-time, .rec-length { flex: none; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.rec-level { flex: 1; min-width: 24px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.rec-level > span { display: block; height: 100%; border-radius: 3px; background: var(--red); transform-origin: left; transition: transform .08s linear; }
+.rec-mark { position: fixed; z-index: 75; left: 50%; bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px)); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border: 1px solid color-mix(in srgb, var(--red) 55%, var(--border)); border-radius: 999px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); cursor: pointer; }
+.recording { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; }
+.rec-play { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: var(--accent-fill); color: var(--c-button-on-text); cursor: pointer; }
+.rec-play:disabled { background: var(--muted); opacity: .45; cursor: default; }
+.rec-play .spinner { margin: 0; width: 13px; height: 13px; }
+.rec-track { flex: 1 1 64px; width: 64px; min-width: 28px; height: 18px; display: flex; align-items: center; cursor: pointer; background: linear-gradient(var(--border), var(--border)) center / 100% 4px no-repeat; }
+.rec-far { height: 4px; border-radius: 2px; background: var(--accent-fill); }
+.rec-save { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+.rec-save:hover { background: var(--bg-sunken); color: var(--text); }
+.rec-gone { display: inline-flex; align-items: center; gap: 5px; }
+.rec-failed { color: var(--red); }
+.attach-chip.audio { flex: 0 1 184px; padding: 4px; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.attach-chip.audio .rec-track { width: auto; }
+.audio-chip-main { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.attach-chip.audio .upload-bar { height: 4px; }
+.attach-chip.audio .recording { display: flex; }
+html.phone .attach-chip.audio { flex-basis: 236px; }
+.attach-chip.audio .audio-note { max-width: 240px; line-height: 1.3; }
+.msg-images .recording { align-self: center; padding: 4px 8px 4px 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); }
+.msg-images .rec-track { width: 90px; flex-basis: 90px; }
+.queued-recordings { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.deaf-notice { margin: 0; }
+html.phone .rec-play { width: 36px; height: 36px; }
+html.phone .rec-save { width: 40px; height: 40px; }
+html.phone .rec-strip > .btn { min-height: 40px; }
+html.phone .rec-track { height: 36px; }
+html.phone .rec-mark { padding: 10px 17px; font-size: 15px; }
+.mobile-app .note-popup .note-mic { width: 40px; height: 44px; margin: 0 0 5px 0; }
+@media (prefers-reduced-motion: reduce) { .rec-dot.on { animation: none; } }

@@ -26,7 +26,7 @@ export function messageWeight(m) {
     let text = typeof m.text === 'string' ? m.text : '';
     const parts = Array.isArray(m.parts) ? m.parts : [];
     if (!text) text = parts.filter((p) => p && p.type === 'text' && typeof p.text === 'string').map((p) => p.text).join('\n');
-    n = textLines(text) + parts.filter((p) => p && p.type === 'image').length * IMAGE_LINES;
+    n = textLines(text) + parts.filter((p) => p && p.type === 'image').length * IMAGE_LINES + parts.filter((p) => p && p.type === 'audio').length * 2;
   } else if (Array.isArray(m.items)) {
     for (const it of m.items) {
       if (!it) continue;

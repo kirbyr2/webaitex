@@ -10,7 +10,7 @@ import {
   shownConversation, keyNow, underWay, convTabRow, stepConversationTab, closeConversationTab, moveConversationTab, loadOlder, loadNewer, loadAround, seqLoaded, trimChatTop, jumpToLatest, getDraft, activeDraftId, isDraftEmpty, setPromptText, selectConversation, loadChat, ensureHistory, chatKey, sendDraft,
   agentSettingsFor, setAgentSettings, restoreAgentDefaults, newConversation, refreshModels, stopAgent, promptText, errorToast, toast, openTaskSettings,
   dismissSuggestion, currentSuggestion, setConversationMeta, copyText, chooseRepo, isChosen, openRepo, openDirectoryWorkspace, activeTab,
-  forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, confirmDialog, sendButtonState, holdLineState, openContextPanel,
+  forceSendQueue, setHoldNotices, storeOf, draftView, draftMessagePreview, askSideQuestion, dismissSideQuestion, draftHasImageIn, confirmDialog, agentHears, draftUnheard, sendButtonState, holdLineState, openContextPanel,
   chatTool, selectChatTool, pinChatTool, togglePinChatTool, chatToolActionDone,
 } from '../actions.js';
 import { openContextMenu } from './ContextMenu.jsx';
@@ -29,6 +29,10 @@ import { UserMessage, AssistantMessage, RetryDialog } from './ChatMessages.jsx';
 import { dayLines } from './ChatTimes.jsx';
 import { DraftComposer, PreviewDialog } from './DraftComposer.jsx';
 import { ImageButton } from './NoteEditor.jsx';
+import { MicButton } from './Recording.jsx';
+import { canRecordHere } from '../microphone.js';
+import { doubleClick, startRecording } from '../recorder.js';
+import { saidIn, titledHere } from '../voicetitle.js';
 import { useNoTouchPan } from '../touchpan.js';
 import { useReplyGestures, useChatToolClass, ReplyMarkers } from '../replynotes.jsx';
 import { noteTitles, useReplyTitles } from '../replylabel.js';
@@ -42,10 +46,11 @@ import { repoTypeName, useProjectInfo } from '../repotype.js';
 import { QueuedMessages } from './QueuedMessages.jsx';
 import { isNewConversation, startedId } from '../../shared/convid.js';
 import { uploadBlock } from '../imageuploads.js';
-import { IconChevronDown, IconChevronRight, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
+import { IconChevronDown, IconChevronRight, IconMicrophone, IconStop, IconPlus, IconRefresh, IconGpt, IconClaude, IconShield, IconBolt, IconUndo, IconCheck, IconPin, IconClose, IconInfo,
   IconShieldPencil, IconShieldSparkle, IconShieldSlash, IconShieldCheck, IconClipboardPlan, IconWarning, IconPointer, IconTextCursor, IconRect } from './icons.jsx';
 import { FULL_ACCESS, menuModes, modeKind, modeLabel, networkOn } from '../../shared/permission-modes.js';
 import { can } from '../../shared/agentfeatures.js';
+import { effectiveModel, findModel } from '../../shared/agentmodel.js';
 import { ApprovalCard, ApprovalDock } from './Approval.jsx';
 import { registerPromptSend } from '../promptsend.js';
 import { registerPrompt, focusPromptAfterReply, isCatcher } from '../typefocus.js';
@@ -308,19 +313,15 @@ export const effortLabel = (e, entry) => (e ? (EFFORT_LABELS[e] ? t(EFFORT_LABEL
 /** "1.5x speed" → "1.5×" (the native multiplier, when the CLI states one). */
 const speedFactor = (tier) => { const m = /(\d+(?:\.\d+)?)\s*x\b/i.exec((tier && (tier.description || tier.name)) || ''); return m ? `${m[1]}×` : null; };
 
-const findModel = (models, id) => (id ? models.find((m) => m.id === id) || models.find((m) => m.model === id) || null : null);
 
 /**
  * What the next request will use: the user's settings for this conversation,
  * else what the running native session reported, else the CLI's defaults.
  */
 export function resolveAgentSettings(agent, caps, settings, native) {
-  const c = (caps && caps[agent]) || {};
-  const models = c.models || [];
-  const nd = c.nativeDefaults || {};
+  const { models, modelId, entry } = effectiveModel(agent, caps, settings, native);
+  const nd = ((caps && caps[agent]) || {}).nativeDefaults || {};
   const nat = settings.useDefaults ? {} : native || {};
-  const modelId = settings.model || nat.model || nd.model || null;
-  const entry = findModel(models, modelId) || (!settings.model && agent === 'claude' ? findModel(models, nd.model) : null);
   const modelName = (entry && entry.displayName) || (!settings.model && nd.modelName) || modelId || t('Follow CLI default');
   const efforts = entry ? entry.efforts || [] : [];
   let effort = settings.effort || null;
@@ -918,16 +919,16 @@ export function AgentPanel({ agent }) {
   const loadSessions = async (sc = scope) => {
     try {
       const r = await api.get('/api/agents/sessions', { agent, repo: repo.path, directoryOnly: repo.directoryOnly, scope: sc });
-      setSessions(r.sessions || []);
-      noteTitles(agent, r.sessions);
-      if (sc === 'repo') setRecent(r.sessions || []);
+      setSessions(titledHere(r.sessions));
+      noteTitles(agent, titledHere(r.sessions));
+      if (sc === 'repo') setRecent(titledHere(r.sessions));
     } catch (e) { setSessions([]); errorToast(e); }
   };
   const loadRecent = async () => {
     try {
       const r = await api.get('/api/agents/sessions', { agent, repo: repo.path, directoryOnly: repo.directoryOnly, scope: 'repo' });
-      setRecent(r.sessions || []);
-      noteTitles(agent, r.sessions);
+      setRecent(titledHere(r.sessions));
+      noteTitles(agent, titledHere(r.sessions));
     } catch { setRecent([]); }
   };
   useEffect(() => { loadRecent(); setEditing(null); }, [agent, repo && repo.path, sessionId]);
@@ -1029,7 +1030,11 @@ export function AgentPanel({ agent }) {
   const hasImage = useStore((s) => draftHasImageIn(activeDraftId(s), s));
   // Send, Queue or Send at: the same decision as sendDraft's (and a Note's Send).
   const uploads = useStore((s) => uploadBlock(activeDraftId(s), s));
-  const sendState = sendButtonState(chat, { count: numbered.length, agent, sessionId, draftEmpty, uploads });
+  const deaf = useStore((s) => draftUnheard(agent, activeDraftId(s), s));
+  const sendState = sendButtonState(chat, { count: numbered.length, agent, sessionId, draftEmpty, uploads, deaf });
+  // With nothing in the draft, Send is a microphone: the whole message is spoken (update46).
+  const hears = useStore((s) => agentHears(agent, conversation, s) === true);
+  const speaks = draftEmpty && hears && canRecordHere();
   // While Claude Code works on a nonempty draft: Queue (Enter) and BTW (Cmd/Ctrl+Enter).
   const btwMode = sendState.btw;
 
@@ -1042,6 +1047,10 @@ export function AgentPanel({ agent }) {
     // (Not the second of two quick presses, which meets the new empty draft.)
     if (draftEmpty && convSuggestion) { if (justSent()) return; dismissSuggestion(agent, conversation); setPromptText(convSuggestion); }
     doSend(null, from !== 'note');
+  };
+  const onSendClick = () => {
+    if (!speaks) { if (!doubleClick()) onSend(); return; }
+    if (!justSent()) { stayed.current = cKey; startRecording({ draftId: activeDraftId() }, { whole: true }); } // (not the second click of a double click on Send)
   };
   // Enter in a Note popup's question field submits this prompt box's draft (update24).
   const onSendRef = useRef(onSend);
@@ -1121,7 +1130,7 @@ export function AgentPanel({ agent }) {
   const known = sessionId ? ((sessions || []).find((x) => x.id === sessionId) || (recent || []).find((x) => x.id === sessionId)) : null;
   const [titleMeta, setTitleMeta] = useState(null);
   useEffect(() => { setTitleMeta(null); }, [sessionId]);
-  const sessionTitle = sessionId ? ((titleMeta && titleMeta.title) || (known && known.title) || (chat && chat.title) || (chat && chat.messages && chat.messages.find((m) => m.role === 'user')?.text) || sessionId) : (chat && chat.branchOf ? t('Branch of a conversation') : t('New conversation'));
+  const sessionTitle = sessionId ? ((titleMeta && titleMeta.title) || (known && known.title) || (chat && chat.title) || (chat && chat.messages && saidIn(chat.messages.find((m) => m.role === 'user'))) || sessionId) : (chat && chat.branchOf ? t('Branch of a conversation') : t('New conversation'));
   const current = sessionId ? { ...(known || { id: sessionId, cwd: chat && chat.cwd, updatedAt: 0 }), ...(titleMeta || {}), id: sessionId, title: String(sessionTitle).replace(/\s+/g, ' ') } : null;
   /** A conversation tab's conversation, for its menu and renaming. */
   const tabSession = (id) => {
@@ -1129,7 +1138,7 @@ export function AgentPanel({ agent }) {
     const k = (sessions || []).find((x) => x.id === id) || (recent || []).find((x) => x.id === id);
     const c = getState().chats[chatKey(agent, id)];
     const first = c && c.messages && c.messages.find((m) => m.role === 'user');
-    return { ...(k || { id, cwd: c && c.cwd, updatedAt: 0 }), id, title: String((k && k.title) || (c && c.title) || (first && first.text) || id).replace(/\s+/g, ' ') };
+    return { ...(k || { id, cwd: c && c.cwd, updatedAt: 0 }), id, title: String((k && k.title) || (c && c.title) || (first && saidIn(first)) || id).replace(/\s+/g, ' ') };
   };
   // After a jump the newer messages are unloaded: live ones arriving meanwhile wait below (update28).
   const msgs = ((chat && chat.messages) || []).filter((m) => !(chat.bottomCollapsed && (m.seq == null || m.turn)));
@@ -1165,9 +1174,9 @@ export function AgentPanel({ agent }) {
           const k = (sessions || []).find((x) => x.id === id) || (recent || []).find((x) => x.id === id);
           const c = (s.chats || {})[chatKey(agent, id)];
           const first = c && c.messages && c.messages.find((m) => m.role === 'user');
-          // A new conversation is called after its first message, also while that one waits for its images.
-          const waits = isNewConversation(id) && (((c && c.queue) || [])[0] || {}).text;
-          const title = String((id === sessionId && titleMeta && titleMeta.title) || (k && k.title) || (c && c.title) || (first && first.text) || (id === sessionId && sessionTitle) || waits || (isNewConversation(id) ? t('New conversation') : id)).replace(/\s+/g, ' ').slice(0, 200);
+          // A new conversation is called after its first message, also while that one waits for its images, or was refused.
+          const waits = (isNewConversation(id) || (c && c.messages && !c.messages.length)) && saidIn(((c && c.queue) || [])[0]);
+          const title = String((id === sessionId && titleMeta && titleMeta.title) || (k && k.title) || (c && c.title) || (first && saidIn(first)) || (id === sessionId && sessionTitle) || waits || (isNewConversation(id) ? t('New conversation') : id)).replace(/\s+/g, ' ').slice(0, 200);
           const pinned = id === sessionId && titleMeta && titleMeta.pinned != null ? !!titleMeta.pinned : !!(k && k.pinned);
           return { title, pinned };
         }}
@@ -1260,6 +1269,7 @@ export function AgentPanel({ agent }) {
           <ModelSelector agent={agent} sessionId={conversation} />
           <ChatToolButton agent={agent} sessionId={sessionId} />
           <ImageButton owner={() => ({ draftId: activeDraftId() })} className="btn ghost icon small" />
+          <MicButton owner={() => ({ draftId: activeDraftId() })} agent={agent} className="btn ghost icon small" />
           <span class="spacer" />
           {running && <button class="btn danger" data-action="stop" disabled={!!(chat && chat.stopping)} title={chat && chat.goal && chat.goal.status === 'active' ? t('Stop the whole execution, including the goal’s further turns') : t('Stop the running turn')} onClick={() => stopAgent(agent, conversation)}><IconStop size={14} /> {chat && chat.stopping ? t('Stopping…') : t('Stop')}</button>}
           {btwMode && (
@@ -1268,7 +1278,8 @@ export function AgentPanel({ agent }) {
             </span>
           )}
           <div class={`split-btn send-${agent}`} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu(true); }}>
-            <button class="btn primary main" data-action="send" disabled={foreign || !!sendState.blocked} data-send-state={sendState.kind} {...hint(sendState.blocked ? sendState.tip : clickTip(sendState.tip, t('open send options')))} onClick={onSend}>{sendState.label}</button>
+            <button class={`btn primary main${speaks ? ' speaks' : ''}`} data-action="send" disabled={foreign || !!sendState.blocked} data-send-state={speaks ? 'voice' : sendState.kind} aria-label={speaks ? t('Speak the message') : undefined}
+              {...hint(sendState.blocked ? sendState.tip : clickTip(speaks ? t('speak the message') : sendState.tip, t('open send options')))} onClick={onSendClick}>{speaks ? <IconMicrophone size={17} /> : sendState.label}</button>
             <button class="btn primary arrow" {...hint(clickTip(t('open send options'), t('open send options')))} aria-label={t('More send options')} aria-haspopup="menu" onClick={() => setMenu(!menu)}><IconChevronDown size={14} /></button>
             <Popover open={menu} onClose={() => setMenu(false)} className="send-menu">
               {menuItems().map((it) => (it.sub || it.openAt

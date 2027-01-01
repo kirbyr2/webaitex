@@ -356,8 +356,8 @@ function TagsForm({ d }) {
   const [text, setText] = useState('');
   const input = useRef();
   const close = () => setState({ tagsDialog: null });
-  useLayoutEffect(() => input.current.focus(), []); // (with the dialog, so nothing typed goes elsewhere)
-  useEffect(() => { const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }; document.addEventListener('keydown', esc); return () => document.removeEventListener('keydown', esc); }, []);
+  useLayoutEffect(() => input.current.focus(), []); // (with the dialog, so nothing typed goes elsewhere, Esc included)
+  useLayoutEffect(() => { const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }; document.addEventListener('keydown', esc); return () => document.removeEventListener('keydown', esc); }, []);
   const known = tagCounts(d.projects);
   const fresh = Object.keys(change).filter((x) => !known.some((k) => k.tag === x));
   const stateOf = (x) => { if (x in change) return change[x] ? 'all' : 'none'; const n = mine.filter((p) => p.tags.includes(x)).length; return n === mine.length && n ? 'all' : n ? 'some' : 'none'; };

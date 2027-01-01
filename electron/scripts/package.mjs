@@ -49,6 +49,9 @@ function macDocumentTypes() {
   };
 }
 
+/** Info.plist: what macOS shows when it asks for the microphone (without it the app is ended). */
+const macMicrophone = () => ({ NSMicrophoneUsageDescription: 'WebAiTeX records the voice messages you send to an agent.' });
+
 const copyDir = (from, to) => fs.cpSync(from, to, { recursive: true, filter: (f) => !/(^|[\\/])(\.DS_Store|node_modules)$/.test(f) });
 
 async function main() {
@@ -90,7 +93,7 @@ async function main() {
     appCategoryType: 'public.app-category.productivity',
     // macOS: folders and project entries can be dropped on the Dock icon or opened with the
     // app; folders only as an alternative (Finder stays their default), entries by choice.
-    extendInfo: macDocumentTypes(),
+    extendInfo: { ...macDocumentTypes(), ...macMicrophone() },
     appCopyright: `© ${new Date().getFullYear()} kirbyr2`,
     win32metadata: { CompanyName: 'kirbyr2', ProductName: APP_NAME, FileDescription: APP_NAME, OriginalFilename: `${EXECUTABLE}.exe`, InternalName: EXECUTABLE },
   });

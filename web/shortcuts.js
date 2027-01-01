@@ -16,6 +16,7 @@ import { stepDraftTab, newDraftTab, reopenDraftTab } from './drafts.js';
 import { tabSourceFile, undoFile, redoFile } from './edithistory.js';
 import { noteKeyAction } from './desktopmenu.js';
 import { desktop } from './desktop.js';
+import { recordShortcut } from './recordkey.js';
 
 /** The document tab a view shortcut targets: the last clicked pane of a split layout, else the active tab. */
 export function targetTab() {
@@ -31,6 +32,7 @@ const ACTIONS = [
   ['nextPromptTab', () => stepDraftTab(1)],
   ['newPromptTab', () => newDraftTab()],
   ['reopenPromptTab', () => reopenDraftTab()],
+  ['recordVoice', () => recordShortcut()],
   ['prevConvTab', () => stepConversationTab(-1)],
   ['nextConvTab', () => stepConversationTab(1)],
   ['viewSource', () => { const t = targetTab(); if (t) switchView(t.id, 'source'); }],

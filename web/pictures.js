@@ -15,13 +15,16 @@ import { setState } from './store.js';
 const local = new Map(); // attachment id → object URL of the file it was added from
 const heic = new Set(); // … of those that are HEIC
 const ids = new Map(); // content → attachment id
+const contents = new Map(); // attachment id → content
 const loaded = new Map(); // content → the address it was loaded from
 const drawn = new Set(); // addresses that have been shown
 
 /** The local file of an attachment added on this page. */
 export function keepLocal(id, file) { const u = URL.createObjectURL(file); local.set(id, u); if (/hei[cf]/i.test(`${file.type} ${file.name}`)) heic.add(u); return u; }
 /** The server has an attachment: what its content is called. */
-export function knownAs(id, sha) { if (id && sha && !ids.has(sha)) ids.set(sha, id); }
+export function knownAs(id, sha) { if (!id || !sha) return; if (!ids.has(sha)) ids.set(sha, id); contents.set(id, sha); }
+/** What the content of a picture or a recording is called, if it is known. */
+export const contentOf = (p) => p.sha || contents.get(p.id) || null;
 /**
  * The images of messages sent from this page, found in the history just read:
  * an agent may keep them in another size or format, under another name.
@@ -64,6 +67,11 @@ export function pictureLost(p, src) {
   if (src === loaded.get(p.sha)) { loaded.delete(p.sha); if (src !== ownOf(p)) { setState((s) => ({ pictures: (s.pictures || 0) + 1 })); return true; } }
   return false;
 }
+
+/** Whether a name (an id or a content) is this recording's: it has both as soon as its upload is in. */
+export const isCalled = (p, name) => name === p.sha || name === p.id || (!!p.id && name === contents.get(p.id)) || (!!p.sha && name === ids.get(p.sha));
+/** The local copy of a recording made on this page (its address), or null. */
+export const localCopy = (p) => localOf(p);
 
 /** Whether a picture shows from its local file, and whether an address has been shown (it can be drawn at once). */
 export const isLocal = (p) => !!localOf(p);

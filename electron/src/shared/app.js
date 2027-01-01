@@ -64,6 +64,7 @@ const { startBackend, probe } = require('./backend');
 const { checkCheckout, guideUrl } = require('./checkout');
 const { PROMPTS, STARTS, INSTALL_AGENT_URL } = require('./prompts');
 const { createBrowserPasskey, cookieDetails } = require('./browserpasskey');
+const { createMicrophones } = require('./microphone');
 const { ensureShortcut } = require('./winshortcut');
 
 /** Window backgrounds before the page paints: the default theme's --bg in each scheme (web/styles.css). */
@@ -71,7 +72,8 @@ const WINDOW_BG = { light: '#ffffff', dark: '#1d1f24' };
 
 const REPO_URL = 'https://github.com/kirbyr2/webaitex';
 const SERVERS_PAGE = path.join(__dirname, '..', 'pages', 'servers.html');
-// Browser features WebAiTeX uses; every other permission request is refused.
+// Browser features WebAiTeX uses; every other permission request is refused (also the microphone:
+// voice messages are recorded by a page of the app's own, microphone.js).
 const PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write', 'notifications', 'fullscreen']);
 const PAGE_ACTION_IDS = new Set(Object.keys(PAGE_ACTIONS));
 /** The session of windows without a server (the server list). */
@@ -549,6 +551,11 @@ function createApp() {
 
   // Quitting stops the servers the app started; a shutdown or logout is never held (quitting.js).
   const quitting = setupQuitting({ app, stopServers: () => runner.stopAll() });
+  // Voice messages (update46): a page of the app's own listens, for the one that asked alone.
+  const microphones = createMicrophones({ BrowserWindow, session, systemPreferences: electron.systemPreferences });
+  ipcMain.handle('desktop:microphone-open', guard((ev, id) => microphones.open(ev.sender, Number(id))));
+  ipcMain.on('desktop:microphone-close', (ev, id) => { if (fromApp(ev)) microphones.close(ev.sender, Number(id)); });
+
   const background = setupBackground(electron, {
     quit: () => quitting.quit(),
     store, t, icon, aumid: AUMID,
@@ -560,6 +567,7 @@ function createApp() {
     appName: () => app.getName(),
     reopen: () => activate(),
     onChange: () => rebuildMenu(),
+    onHide: (win) => microphones.interrupt(win.webContents), // (nothing records unseen)
   });
 
   const projects = setupProjects(electron, {

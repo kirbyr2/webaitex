@@ -20,17 +20,20 @@ import { t, withLanguage } from './i18n.js';
 import { buildMessage } from '../shared/message.js';
 import { newConversationId, isNewConversation, startedId } from '../shared/convid.js';
 import { replyLabel } from './replylabel.js';
-import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasImage, uuid } from '../shared/draftmodel.js';
+import { emptyStore, normalizeStore, resolveDraft, pruneElements, draftIsEmpty as draftIsEmptyIn, draftHasAudio, draftHasImage, uuid } from '../shared/draftmodel.js';
 import { readerDefaults, newViewPrefs, newTabView, KEY_SET } from './prefs.js';
 import { isExplainPage } from '../shared/explain.js';
 import { goToAnchor, htmlView, isPage } from './pages.js';
 import { visibleActivities, visibleAgents, activityLayout, AGENT_IDS } from '../shared/activity.js';
 import { newConversationSettings, conversationSettings, withSettingsPatch, mergeNotes } from './agentsettings.js';
 import { holdWaiting } from './holdui.js';
-import { sendQueues, sendButtonState, holdLineState, btwAvailable, uploadBlockText } from './sendstate.js';
+import { sendQueues, sendButtonState, holdLineState, btwAvailable, deafText, uploadBlockText } from './sendstate.js';
 import { openDrafts, leaveDrafts, draftsToSave, draftsDiffer, draftsBody, draftsBodyClosing, draftsSaved, draftsNotSaved, remoteDrafts, refreshDrafts, whenDraftsDiffer, followDraft, unfollow } from './draftsync.js';
 import { addImages, draftUploads, uploadBlock, imageMimeOf, joinUploads, cancelUpload, leaveUploads, imagesIn } from './imageuploads.js';
-import { pictureSrc, namesFromHistory } from './pictures.js';
+import { finishRecording, recordingIn, recordingOf } from './recorder.js';
+import { canHear } from '../shared/agentmodel.js';
+import { CANT_LISTEN, isAttachment } from '../shared/recording.js';
+import { contentOf, pictureSrc, namesFromHistory } from './pictures.js';
 import { agentName } from './agentnames.js';
 import { MAX_CONV_TABS } from './convtabs.js';
 import { turnPart, joinTurn, withSnapshot } from '../shared/liveturn.js';
@@ -106,7 +109,7 @@ export async function discardReviewRounds() {
   } catch (e) { errorToast(e); return false; }
 }
 
-export function errorToast(e) { toast(e && e.message ? e.message : String(e), 'error', 6000); }
+export function errorToast(e) { toast(e && e.message ? (e.message === CANT_LISTEN ? t(CANT_LISTEN) : e.message) : String(e), 'error', 6000); }
 
 /**
  * Codex lets one program at a time use a conversation (update39). A message it
@@ -1758,8 +1761,16 @@ export function getDraft(s = getState()) { return draftView(s, activeDraftId(s))
 /** Whether a draft holds an image (standalone, a Note's, or a Note's capture). */
 export const draftHasImageIn = (id, s = getState()) => draftHasImage(storeOf(s), id) || draftUploads(id, s).length > 0;
 
-/** Whether a draft is empty (no text, Note or image, also none on its way). */
-export const isDraftEmpty = (id, s = getState()) => draftIsEmptyIn(storeOf(s), id) && !draftUploads(id, s).length;
+/** Whether a draft is empty (no text, Note, image or recording, also none on its way, and none is being recorded). */
+export const isDraftEmpty = (id, s = getState()) => draftIsEmptyIn(storeOf(s), id) && !draftUploads(id, s).length && !recordingIn(id, s);
+
+/** Whether the model a conversation's next message goes to can listen to recordings; null: not known. */
+export function agentHears(agent, conversation = shownConversation(agent), s = getState()) {
+  const key = chatKey(agent, conversation);
+  return canHear(agent, s.caps, conversationSettings(s.agentSettings, key, !startedId(conversation), ((s.settings || {}).agentDefaults || {})[agent] || {}), ((s.chats || {})[key] || {}).native);
+}
+/** Whether a draft holds a recording, also one that is running, and the model it would go to can't listen. */
+export const draftUnheard = (agent, id, s = getState()) => !!agent && (draftHasAudio(storeOf(s), id) || recordingIn(id, s)) && agentHears(agent, shownConversation(agent, s), s) === false;
 
 /** The selected draft's Notes, numbered from 1 in member order; with doc, only that document's. */
 export function numberedNotes(view, doc = null) {
@@ -1819,6 +1830,8 @@ export function updateNote(id, patch) {
 /** Remove elements (Notes with their attachments, images, prompt text) from wherever they are. */
 export function deleteElements(ids) {
   const set = new Set(ids);
+  // (A recording that runs in a Note goes with it, and comes back with it if it can't be deleted.)
+  if (ids.some((id) => recordingOf({ noteId: id }))) finishRecording();
   writeStore((st) => {
     const drafts = {};
     for (const [id, d] of Object.entries(st.drafts)) drafts[id] = { ...d, members: d.members.filter((m) => !set.has(m.uuid)) };
@@ -2849,7 +2862,7 @@ export function targetAgent(s = getState()) {
 export function draftMessagePreview(draftId, { to = null, s = getState() } = {}) {
   const view = draftView(s, draftId);
   const m = buildMessage(to ? { ...view, notes: view.notes.map((n) => (n.reply ? { ...n, reply: { ...n.reply, label: replyLabel(n.reply, to, s) } } : n)) } : view);
-  return { text: m.text, images: m.images.map((img) => ({ id: img.id, name: img.name, mime: img.mime, sha: img.sha, url: attachmentUrl(img.id, s) })) };
+  return { text: m.text, images: m.images.map((img) => ({ id: img.id, name: img.name, mime: img.mime, sha: img.sha, url: attachmentUrl(img.id, s), ...(img.type === 'audio' ? { type: 'audio', seconds: img.seconds } : {}) })) };
 }
 
 /** A draft is being sent: the labels of its links to agent replies are the ones of this moment (the server builds the message from them). */
@@ -2869,11 +2882,13 @@ function labelReplies(draftId, to) {
  * Whether images of the draft keep it from being sent now (Enter says why;
  * the Send button shows it): one that failed, to be retried or removed first,
  * or, when the draft rewrites an earlier message, one on its way (that doesn't
- * go through the queue, where a message waits for its images).
+ * go through the queue, where a message waits for its images). agent: also
+ * whether its model can't listen to the draft's recordings.
  */
-export function uploadsBlockSend(did = activeDraftId()) {
+export function uploadsBlockSend(did = activeDraftId(), agent = null) {
+  if (draftUnheard(agent, did)) { toast(deafText(agent), 'error', 7000); return true; }
   const block = uploadBlock(did);
-  if (block) toast(uploadBlockText(block), block === 'failed' ? 'error' : 'info', 5000);
+  if (block) toast(uploadBlockText(block), block.startsWith('failed') ? 'error' : 'info', 5000);
   return !!block;
 }
 
@@ -2884,11 +2899,15 @@ export function uploadsBlockSend(did = activeDraftId()) {
  * conversation, or images of it are still uploading, it is queued, and the
  * server delivers it when the reply finishes and the images are in. It is
  * released once the agent has taken it; a failure puts it back for retry.
+ * A recording that runs in it ends and goes with it. A message with recordings
+ * always goes through the queue: it is back there when the agent refuses it.
  */
 export async function sendDraft({ agent, tab, draftId = null }) {
   const s = getState();
   const did = draftId || activeDraftId(s);
   if (isDraftEmpty(did, s)) return false;
+  if (draftUnheard(agent, did)) { uploadsBlockSend(did, agent); return false; }
+  if (recordingIn(did, s)) { finishRecording(); if (isDraftEmpty(did)) return false; } // (it had only begun)
   if (uploadsBlockSend(did)) return false;
   // The repository-creation request still names its placeholder folder: ask for the name.
   const token = `\`${PROJECT_NAME_PLACEHOLDER}\``;
@@ -2922,7 +2941,7 @@ export async function sendDraft({ agent, tab, draftId = null }) {
   const item = followDraft(queueItem(did, tab, { agent, conversation: conversation || newConversationId(id), id }));
   const here = () => getState().repo?.path === s.repo.path && !!getState().repo?.directoryOnly === !!s.repo.directoryOnly;
   // A reply running, a queue, a usage-limit hold, or images to wait for: the server's queue takes it (at the end).
-  const queues = item.needs.length > 0 || sendQueues(getState().chats[key]);
+  const queues = item.needs.length > 0 || item.images.some((x) => x.type === 'audio') || sendQueues(getState().chats[key]);
   takeOutDraft(did);
   setState({ popupNoteId: null, activeNoteId: null, elementSelection: null });
   // (Its draft may go on under another id while it is saved, draftsync.js: item.draftId is its id now.)
@@ -3111,12 +3130,12 @@ function noticeLostImages(conv, key, before) {
   }
 }
 /** "A message was not sent": unless its conversation is what the user looks at; Show leads to it, also in another repository. */
-export function noticeUnsent({ agent, conversation, repo }) {
+export function noticeUnsent({ agent, conversation, repo, audio = false }) {
   const s = getState();
   const same = s.repo && s.repo.path === repo.path;
   if (same && s.activity === agent && shownConversation(agent, s) === conversation && (!s.mobile || s.mobileDrawer)) return;
   if ((s.toasts || []).some((x) => x.unsent === conversation)) return;
-  const id = toast(t('A message to {a} was not sent: an image is missing.', { a: agentName(agent) }), 'error', 30_000, {
+  const id = toast(t(audio ? 'A message to {a} was not sent: its recording could not be uploaded.' : 'A message to {a} was not sent: an image is missing.', { a: agentName(agent) }), 'error', 30_000, {
     unsent: conversation,
     action: {
       name: 'show-unsent', label: t('Show'), onClick: async () => {
@@ -3243,8 +3262,12 @@ async function nativeMessage(agent, sessionId, msg) {
   return { msg: found, history: r };
 }
 
+/** A recording of a sent message that its conversation no longer has: the message can't be sent again without it. */
+const recordingLost = (m) => (m.parts || []).some((p) => p.type === 'audio' && p.unavailable);
+const sayRecordingLost = () => toast(t('A recording of this message is no longer kept, so the message can’t be sent again.'), 'error', 8000);
+
 /**
- * Pencil on a sent message: its Markdown and images become a draft (a new
+ * Pencil on a sent message: its Markdown, images and recordings become a draft (a new
  * tab when the selected draft has content) bound to the agent, conversation
  * and native target. The running task goes on; Send rewrites the
  * conversation from that message.
@@ -3257,6 +3280,7 @@ export async function editSentMessage({ agent, sessionId, msg }) {
   const m = found.msg;
   const target = m && nativeUserId(agent, m);
   if (!target) { toast(t('This message cannot be edited: its native id is not in the conversation history.'), 'error', 6000); return; }
+  if (recordingLost(m)) { sayRecordingLost(); return; }
   let withinTurn = false;
   if (agent === 'codex') {
     const hist = found.history ? found.history.messages : (getState().chats[chatKey(agent, sessionId)] || {}).messages || [];
@@ -3266,16 +3290,19 @@ export async function editSentMessage({ agent, sessionId, msg }) {
   let did = activeDraftId();
   if (!isDraftEmpty(did)) { did = newBlankDraft({ focus: false }); if (!did) return; }
   setPromptText(m.text || '', did);
-  const files = [];
-  for (const p of (m.parts || []).filter((x) => x.type === 'image' && x.data)) {
-    const bin = Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0));
-    files.push(new File([bin], p.name || `image.${(p.mime || 'image/png').split('/')[1]}`, { type: p.mime || 'image/png' }));
-  }
-  for (const img of [...(m.images || []), ...(m.parts || []).filter((x) => x.type === 'image')].filter((x) => x.url && !x.data)) {
-    try { const b = await (await fetch(pictureSrc(img))).blob(); files.push(new File([b], img.name || 'image.png', { type: b.type || img.mime || 'image/png' })); } catch { /* unavailable */ }
+  // In the order they stand in; the server takes those it can name from the conversation itself.
+  const attached = (m.parts || []).some((x) => isAttachment(x.type)) ? m.parts.filter((x) => isAttachment(x.type)) : m.images || [];
+  const items = [];
+  for (const x of attached) {
+    if (x.type !== 'audio' && !x.data && x.url) {
+      try { const b = await (await fetch(pictureSrc(x))).blob(); items.push({ file: new File([b], x.name || 'image.png', { type: b.type || x.mime || 'image/png' }) }); } catch { /* unavailable */ }
+    } else if (x.type !== 'audio' && x.data) {
+      const bin = Uint8Array.from(atob(x.data), (c) => c.charCodeAt(0));
+      items.push({ file: new File([bin], x.name || `image.${(x.mime || 'image/png').split('/')[1]}`, { type: x.mime || 'image/png' }) });
+    } else if (x.type === 'audio') items.push({ sent: { agent, sessionId, of: { ...x, sha: contentOf(x) } } });
   }
   if (!here()) return;
-  if (files.length) await addImages({ draftId: did }, { files });
+  if (items.length) await addImages({ draftId: did }, { items }); // (one that fails stays there and says why)
   if (!here()) return;
   setDraftBinding(did, { agent, sessionId, target, withinTurn, msgId: m.id });
   writeStore((st) => ({ ...st, active: did }));
@@ -3430,6 +3457,7 @@ export async function retryReply({ agent, sessionId, msgId, settings }) {
   } catch (e) {
     taskChats.delete(clientTaskId);
     if (!here()) errorToast(e);
+    else if (e.data && e.data.code === 'recording-gone') sayRecordingLost();
     else if (e.data && e.data.stage === 'send') { loadChat(agent, sessionId); toast(t('Conversation rewound. The reply was not regenerated: {e}', { e: e.message }), 'error', 8000); }
     else if (!refusedInUse(agent, sessionId, e, { again: () => retryReply({ agent, sessionId, msgId, settings }) })) errorToast(e);
   }

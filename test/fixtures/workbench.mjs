@@ -20,8 +20,8 @@ export const paperSkip = skip || (!LATEXMK && 'latexmk is not installed');
 export const q = JSON.stringify;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** files: { path: text or Buffer }; config: more of config.json; env: more of the server's environment. */
-export async function startWorkbench({ files = {}, config = {}, env = {} } = {}) {
+/** files: { path: text or Buffer }; config: more of config.json; env: more of the server's environment; chrome: more of Chrome's arguments. */
+export async function startWorkbench({ files = {}, config = {}, env = {}, chrome = [] } = {}) {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-wb-')));
   const repo = path.join(tmp, 'project');
   const scripts = path.join(tmp, 'scripts.json');
@@ -39,7 +39,7 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
   let base = null;
   const start = async (port = 0) => {
     const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'webaitex.js'), 'serve', '--local', '--port', String(port)], {
-      env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_LOG: path.join(tmp, 'claude.log'), FAKE_AGY_DIR: path.join(tmp, 'agy'), FAKE_CODEX_DIR: path.join(tmp, 'codex'), FAKE_CODEX_LOG: path.join(tmp, 'codex.log'), FAKE_CODEX_SCRIPT: path.join(tmp, 'codex-script.json'), CODEX_HOME: path.join(tmp, 'codex-home'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CLAUDE_LOG: path.join(tmp, 'claude.log'), FAKE_AGY_DIR: path.join(tmp, 'agy'), FAKE_AGY_LOG: path.join(tmp, 'agy.log'), FAKE_AGY_LIMITS: path.join(tmp, 'agy-script.json'), FAKE_CODEX_DIR: path.join(tmp, 'codex'), FAKE_CODEX_LOG: path.join(tmp, 'codex.log'), FAKE_CODEX_SCRIPT: path.join(tmp, 'codex-script.json'), CODEX_HOME: path.join(tmp, 'codex-home'), ...env }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     server = child;
     base = await new Promise((resolve, reject) => {
@@ -52,7 +52,7 @@ export async function startWorkbench({ files = {}, config = {}, env = {} } = {})
   };
   const stop = async () => { const c = server; if (!c) return; server = null; const gone = new Promise((r) => c.once('exit', r)); c.kill('SIGKILL'); await gone; };
   await start();
-  const browser = await launchBrowser(CHROME);
+  const browser = await launchBrowser(CHROME, { args: chrome });
   const pages = [];
   const tunnels = [];
 
