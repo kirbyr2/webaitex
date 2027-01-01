@@ -15,6 +15,7 @@ import { keepHere } from './keptrecordings.js';
 import { canRecordHere, openMicrophone } from './microphone.js';
 import { beginStored, patchStored, removeStored, storeSamples } from './recstore.js';
 import { stopPlaying } from './player.js';
+import { stopReading } from './readaloud.js';
 import { desktop } from './desktop.js';
 import { isMac } from './prefs.js';
 import { touchOnly } from './touch.js';
@@ -60,6 +61,7 @@ export async function startRecording(owner, { whole = false } = {}) {
   if (!canRecordHere()) { explain('address'); return false; }
   finishRecording();
   stopPlaying();
+  stopReading();
   const at = new Date();
   const mine = { id: uuid(), repo, name: recordingName(at), chunks: [], samples: 0, stored: 0, parts: 0, level: 0, resampler: null, close: null, heardAt: Date.now(), watch: 0, kept: null };
   rec = mine;

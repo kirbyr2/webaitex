@@ -2380,4 +2380,6 @@ export default {
   "The recording could not be uploaded.": "Не удалось загрузить запись.",
   "Prompt: Record a voice message": "Запрос: записать голосовое сообщение",
   "The Note that is open, else the current agent panel’s prompt; press it again to end the recording": "Открытая заметка, иначе запрос текущей панели агента; повторное нажатие завершает запись",
+  "Read aloud": "Прочитать вслух",
+  "This device could not read the reply aloud.": "Устройству не удалось прочитать ответ вслух.",
 };

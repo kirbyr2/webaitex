@@ -10,6 +10,7 @@ import { getState, setState, useStore } from '../store.js';
 import { api } from '../api.js';
 import { t } from '../i18n.js';
 import { copyText, editSentMessage, retryReply, branchAtReply, toast } from '../actions.js';
+import { isRead, startReading, stopReading, voiceOf } from '../readaloud.js';
 import { VOICE_TITLE, isAttachment, lengthText } from '../../shared/recording.js';
 import { can } from '../../shared/agentfeatures.js';
 import { copyMathSource } from '../math.js';
@@ -26,7 +27,7 @@ import { fileRefClick, chatLinkDown } from '../filerefs.js';
 import { isMac } from '../prefs.js';
 import { replyBase } from '../replynotes.jsx';
 import { effortLabel } from './AgentPanel.jsx';
-import { IconCopy, IconInfo, IconImage, IconMicrophone, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
+import { IconCopy, IconInfo, IconImage, IconMicrophone, IconSpeaker, IconStop, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
 import { AGENT_NAMES, agentName, agentIcon } from '../agentnames.js';
 import { foldReasoning } from '../chatfold.js';
 import { AgentIcon, UploadedIcon, UserMark, userAvatar } from './AgentIcon.jsx';
@@ -427,7 +428,7 @@ function watchCopy(on) {
 }
 
 export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, running = false, model = null }) {
-  useStore((s) => `${s.texDisplayVersion} ${s.replyLinksVersion}`); // the papers' macros and numbers (update35), links to replies that are gone
+  useStore((s) => `${s.texDisplayVersion} ${s.replyLinksVersion} ${isRead(agent, sessionId, msg, s)}`); // the papers' macros and numbers (update35), links to replies that are gone, this one read aloud
   if (!msg.live && !msg.items.some(visibleItem)) return null;
   const original = msg.items.filter((it) => it.kind === 'assistant').map((it) => it.text).join('\n\n');
   const mdOpts = { roots: [getState().repo && getState().repo.path, cwd] };
@@ -451,7 +452,7 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
           const base = it.streaming ? null : replyBase(agent, sessionId, { ...it, turnId: it.turnId || msg.turnId });
           return (
             <div key={it.id || i} data-item-id={it.id || undefined}>
-              <div class={`md ${it.streaming ? 'streaming' : ''}`} data-reply-ref={base || undefined} dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text, it.streaming ? { ...mdOpts, streaming: true } : mdOpts) }} />
+              <div class={`md ${it.streaming ? 'streaming' : ''}`} data-reply-text data-reply-ref={base || undefined} dangerouslySetInnerHTML={{ __html: renderMarkdown(it.text, it.streaming ? { ...mdOpts, streaming: true } : mdOpts) }} />
             </div>
           );
         }
@@ -464,14 +465,24 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
       })}
       {done && <BubbleTime msg={msg} />}
       {done && (original || msg.doneAt) && (
-        <div class="msg-tools reply-tools" data-ui>
+        <div class={`msg-tools reply-tools ${original && isRead(agent, sessionId, msg) ? 'reading' : ''}`} data-ui>
           {original && <button class="btn icon tiny" data-action="copy-reply" title={t('Copy original text')} aria-label={t('Copy original text')} onClick={() => copyText(original)}><IconCopy size={14} /></button>}
           {original && sessionId && can(agent, 'rewind') && <button class="btn icon tiny" data-action="retry" title={t('Retry')} aria-label={t('Retry')} onClick={() => setState({ retryDialog: { agent, sessionId, msgId: msg.id, later } })}><IconRefresh size={14} /></button>}
           {original && sessionId && can(agent, 'branch') && <button class="btn icon tiny" data-action="branch" title={t('Branch conversation')} aria-label={t('Branch conversation')} disabled={running && agent === 'codex'} onClick={() => branchAtReply({ agent, sessionId, msg })}><IconBranch /></button>}
+          {original && <ReadAloud agent={agent} sessionId={sessionId} msg={msg} text={original} />}
         </div>
       )}
     </div>
   );
+}
+/** Reads the reply aloud, and stops (update46). Without a voice for its language on the device: nothing. */
+function ReadAloud({ agent, sessionId, msg, text }) {
+  const on = useStore((s) => isRead(agent, sessionId, msg, s));
+  useStore((s) => s.voicesVersion);
+  if (on) return <button class="btn icon tiny" data-action="stop-reading" title={t('Stop')} aria-label={t('Stop')} onClick={() => stopReading()}><IconStop size={14} /></button>;
+  if (!voiceOf(text)) return null;
+  const read = (e) => startReading({ agent, conversation: sessionId, msg, text, elements: e.currentTarget.closest('.msg').querySelectorAll('[data-reply-text]') });
+  return <button class="btn icon tiny" data-action="read-aloud" title={t('Read aloud')} aria-label={t('Read aloud')} onClick={read}><IconSpeaker size={14} /></button>;
 }
 
 const IconBranch = () => (

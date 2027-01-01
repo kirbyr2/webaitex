@@ -2381,4 +2381,6 @@ export default {
   "The recording could not be uploaded.": "錄音無法上傳。",
   "Prompt: Record a voice message": "提示：錄語音訊息",
   "The Note that is open, else the current agent panel’s prompt; press it again to end the recording": "開啟的 Note，否則為目前代理程式面板的輸入框；再按一次結束錄音",
+  "Read aloud": "朗讀",
+  "This device could not read the reply aloud.": "此裝置無法朗讀這則回覆。",
 };

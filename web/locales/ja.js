@@ -2381,4 +2381,6 @@ export default {
   "The recording could not be uploaded.": "録音をアップロードできませんでした。",
   "Prompt: Record a voice message": "プロンプト：ボイスメッセージを録音",
   "The Note that is open, else the current agent panel’s prompt; press it again to end the recording": "開いている Note、なければ現在のエージェントパネルのプロンプト。もう一度押すと録音を終了",
+  "Read aloud": "読み上げる",
+  "This device could not read the reply aloud.": "この端末ではこの返信を読み上げられませんでした。",
 };

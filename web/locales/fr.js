@@ -2381,4 +2381,6 @@ export default {
   "The recording could not be uploaded.": "L’enregistrement n’a pas pu être envoyé au serveur.",
   "Prompt: Record a voice message": "Prompt : enregistrer un message vocal",
   "The Note that is open, else the current agent panel’s prompt; press it again to end the recording": "La Note ouverte, sinon le prompt du panneau d’agent actuel ; une nouvelle pression termine l’enregistrement",
+  "Read aloud": "Lire à voix haute",
+  "This device could not read the reply aloud.": "Cet appareil n’a pas pu lire la réponse à voix haute.",
 };

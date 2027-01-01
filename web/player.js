@@ -7,6 +7,7 @@
 import { getState, setState } from './store.js';
 import { contentOf, isCalled, knownAs, localCopy } from './pictures.js';
 import { AUDIO_MIME, wavParts } from '../shared/recording.js';
+import { stopReading } from './readaloud.js';
 
 const fetched = new Map(); // content or address → Promise of { url }
 let audio = null;
@@ -64,10 +65,13 @@ export async function playRecording(p, { from = null } = {}) {
   const now = playingOf(p);
   if (now && ['playing', 'paused'].includes(now.state)) {
     if (from != null) a.currentTime = from;
-    if (now.state === 'playing' && from == null) a.pause(); else a.play().catch(() => show({ state: 'failed' }));
+    if (now.state === 'playing' && from == null) { a.pause(); return; }
+    stopReading();
+    a.play().catch(() => show({ state: 'failed' }));
     return;
   }
   if (now && now.state === 'loading') return;
+  stopReading();
   real = false;
   a.pause();
   want = key;

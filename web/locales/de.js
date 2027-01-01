@@ -2381,4 +2381,6 @@ export default {
   "The recording could not be uploaded.": "Die Aufnahme konnte nicht hochgeladen werden.",
   "Prompt: Record a voice message": "Prompt: Sprachnachricht aufnehmen",
   "The Note that is open, else the current agent panel’s prompt; press it again to end the recording": "Die geöffnete Notiz, sonst der Prompt des aktuellen Agentenbereichs; erneutes Drücken beendet die Aufnahme",
+  "Read aloud": "Vorlesen",
+  "This device could not read the reply aloud.": "Dieses Gerät konnte die Antwort nicht vorlesen.",
 };
