@@ -2383,4 +2383,11 @@ export default {
   "The Note that is open, else the current agent panel’s prompt; press it again to end the recording": "開いている Note、なければ現在のエージェントパネルのプロンプト。もう一度押すと録音を終了",
   "Read aloud": "読み上げる",
   "This device could not read the reply aloud.": "この端末ではこの返信を読み上げられませんでした。",
+  "Show all": "すべて表示",
+  "Show less": "折りたたむ",
+  "Ask a follow-up": "追加で質問",
+  "Mark in the document": "文書に印を付ける",
+  "Hide marks": "印を隠す",
+  "1 place was not found": "1 か所は見つかりませんでした",
+  "{n} places were not found": "{n} か所は見つかりませんでした",
 };

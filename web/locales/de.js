@@ -2383,4 +2383,11 @@ export default {
   "The Note that is open, else the current agent panel’s prompt; press it again to end the recording": "Die geöffnete Notiz, sonst der Prompt des aktuellen Agentenbereichs; erneutes Drücken beendet die Aufnahme",
   "Read aloud": "Vorlesen",
   "This device could not read the reply aloud.": "Dieses Gerät konnte die Antwort nicht vorlesen.",
+  "Show all": "Alles anzeigen",
+  "Show less": "Weniger anzeigen",
+  "Ask a follow-up": "Nachfragen",
+  "Mark in the document": "Im Dokument markieren",
+  "Hide marks": "Markierungen ausblenden",
+  "1 place was not found": "1 Stelle wurde nicht gefunden",
+  "{n} places were not found": "{n} Stellen wurden nicht gefunden",
 };

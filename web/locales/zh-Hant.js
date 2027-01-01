@@ -2383,4 +2383,11 @@ export default {
   "The Note that is open, else the current agent panel’s prompt; press it again to end the recording": "開啟的 Note，否則為目前代理程式面板的輸入框；再按一次結束錄音",
   "Read aloud": "朗讀",
   "This device could not read the reply aloud.": "此裝置無法朗讀這則回覆。",
+  "Show all": "顯示全部",
+  "Show less": "收合",
+  "Ask a follow-up": "追問",
+  "Mark in the document": "在文件中標出",
+  "Hide marks": "隱藏標記",
+  "1 place was not found": "有 1 處沒有找到",
+  "{n} places were not found": "有 {n} 處沒有找到",
 };

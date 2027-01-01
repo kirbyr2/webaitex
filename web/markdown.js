@@ -11,6 +11,7 @@ import { parseReplyRef, shortReplyLabel } from '../shared/replyref.js';
 import { replyGone } from './replystatus.js';
 import { tableAt } from './mdrender.js';
 import { isDiagram, diagramView, TOGGLE } from './diagramblock.js';
+import { quotingLinks, splitLabel } from './marklinks.js';
 import { t } from './i18n.js';
 
 const unesc = (s) => s.replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
@@ -43,12 +44,59 @@ function replyLink(src, label, target, ref) {
   return `<a href="#" class="file-ref reply-link${gone ? ' gone' : ''}" data-reply-link="${esc(target)}" data-label="${esc(label)}" data-tex="${esc(src)}" aria-label="${esc(label)}"${gone ? ` aria-disabled="true" title="${esc(t('This reply can no longer be found'))}"` : ''}>${esc(shortReplyLabel(label))}</a>`;
 }
 
-function inline(src) {
+// Links that quote words of the document (update46, marklinks.js) are taken
+// out of a text before anything in it is read, whatever their label and words
+// hold, and come back in the line they stand on.
+let quoting = null; // their list, while a text that has any renders
+const QUOTING = /\u0001(\d+)\u0001/g;
+/** A text as it was written, its links with it (what copying a table or a quote gives). */
+const written = (s) => (quoting ? s.replace(QUOTING, (_, i) => quoting[Number(i)].src) : s);
+/**
+ * Such a link: what it leads to, then its explanation in pieces (a word, a
+ * formula), so that the chat can show as many as fit on a line
+ * (marknotes.js); all of them stay in the text.
+ */
+function quotingLink({ label, target, words, src, k }) {
+  const { link, colon, note } = splitLabel(label);
+  if (/^(?:javascript|data):/i.test(target)) return esc(src);
+  const inner = (x) => inline(x, true);
+  if (k == null) return `<a href="${esc(target)}" target="_blank" rel="noopener noreferrer">${inLink(inner(label).html)}</a>`;
+  const short = compactLabel(label.replace(/^`(.*)`$/, '$1').replace(/\\([[\]\\])/g, '$1'), target); // (the path and its lines as the label: the file's name, as in other links)
+  const a = `<a href="#" class="file-ref" data-file-ref="${esc(target)}" data-words="${esc(words)}" data-mark="${k}" data-label="${esc(label)}"${short ? ` data-tex="${esc(src)}" aria-label="${esc(label)}"` : ''}>${short ? esc(short) : inLink(inner(link).html)}</a>`;
+  if (!note) return a;
+  return `${a}<span class="mark-note" data-note="${k}" data-src="${esc(src)}">${colon === '：' ? '：' : ': '}${inner(note).pieces}<span class="mark-more" role="button" tabindex="0" data-ui data-mark-more title="${esc(t('Show all'))}" aria-label="${esc(t('Show all'))}" hidden>…</span><span class="mark-less" data-ui hidden> <button type="button" class="link-btn" data-mark-less>${esc(t('Show less'))}</button> <button type="button" class="link-btn" data-mark-ask>${esc(t('Ask a follow-up'))}</button></span></span>`;
+}
+
+/** A link's label: what would be a link of its own in it (a path, a theorem's number) isn't one. */
+const inLink = (html) => html.replace(/<a\b[^>]*>/g, '<span>').replace(/<\/a>/g, '</span>');
+
+const CJK = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/u;
+/** HTML with placeholders, cut into pieces that stay whole: words with their formulas and punctuation. */
+function inPieces(out, tokens) {
+  let html = '';
+  let piece = '';
+  const end = () => { if (piece) html += `<span class="mark-piece">${piece}</span>`; piece = ''; };
+  for (const m of out.matchAll(/(<[^>]+>)|\u0000(\d+)\u0000|(\s+)|(&[a-z]+;|[^\s<\u0000&])/gu)) {
+    if (m[1]) { end(); html += m[1]; } else if (m[2]) {
+      const block = tokens[Number(m[2])].replace(/^<div class="math math-display"([\s\S]*)<\/div>$/, '<span class="math math-display"$1</span>');
+      if (block !== tokens[Number(m[2])]) { if (piece === ' ') { html += ' '; piece = ''; } end(); html += `<span class="mark-piece block">${block}</span>`; } else piece += block;
+    } else if (m[3]) { end(); piece = ' '; } else {
+      if (CJK.test(m[4]) && piece !== ' ') end();
+      piece += m[4];
+    }
+  }
+  end();
+  return html;
+}
+
+function inline(src, parts = false) {
   const tokens = [];
   const hold = (html) => { tokens.push(html); return `\u0000${tokens.length - 1}\u0000`; };
-  const fileLink = (target, labelHtml) => hold(`<a href="#" class="file-ref" data-file-ref="${target}">${labelHtml}</a>`);
+  const whole = (x) => x.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[Number(i)]);
+  const fileLink = (target, labelHtml) => hold(`<a href="#" class="file-ref" data-file-ref="${target}">${inLink(whole(labelHtml))}</a>`);
   // A code span holding just a path links the path (keeping the code style).
   const codeSpan = (_, c) => (PATH_ONLY.test(c.trim()) && linkablePath(c.trim()) ? fileLink(esc(c.trim()), `<code>${esc(c)}</code>`) : hold(`<code>${esc(c)}</code>`));
+  if (quoting && !parts) src = String(src).replace(QUOTING, (_, i) => hold(quotingLink(quoting[Number(i)])));
   let s = String(src).replace(CODE_OR_REPLY, (m, c, l, target) => {
     if (c != null) return codeSpan(m, c);
     const ref = parseReplyRef(target);
@@ -62,11 +110,11 @@ function inline(src) {
   out = out.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>');
   // A Markdown image in a reply is not displayed: it becomes a link to the image (a file link inside the project).
   out = out.replace(/!\[([^\]\n]*)\]\((?:&lt;)?([^)\s]+?)(?:&gt;)?\)/g, (m, alt, target) => {
-    if (/^https?:\/\//i.test(target)) return hold(`<a href="${target}" target="_blank" rel="noopener noreferrer">${alt || target}</a>`);
+    if (/^https?:\/\//i.test(target)) return hold(`<a href="${target}" target="_blank" rel="noopener noreferrer">${alt ? inLink(whole(alt)) : target}</a>`);
     if (/^(?:javascript|data|mailto):/i.test(target)) return m;
     return fileLink(target, alt || target);
   });
-  out = out.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`));
+  out = out.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${inLink(whole(label))}</a>`));
   // A file of the repository: [label](path), [label](/abs/path:12), [label](path#L12), [label](doc.md#anchor).
   // The angle-bracket form holds spaces and parentheses: [my file.tex](<papers/my file.tex>). Labels may escape brackets.
   const label = (l) => l.replace(/\\([[\]\\])/g, '$1');
@@ -84,8 +132,8 @@ function inline(src) {
   out = out.replace(/\[((?:\\[[\]\\]|[^\]\n])+)\]\((?:&lt;)?((?!https?:|mailto:|javascript:|data:|#)[^)\s]+?)(?:&gt;)?\)/g, labeled);
   // Bare paths in the text: /abs/repo/file.md:12, dir/file.tex, main.tex:40.
   out = out.replace(BARE_PATH, (m, pre, p) => (linkablePath(p) ? `${pre}${fileLink(p, p)}` : m));
-  out = out.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[Number(i)]);
-  return out;
+  if (parts) out = out.replace(/\\([[\]\\])/g, '$1');
+  return parts ? { html: whole(out).replace(/<div class="math math-display"([\s\S]*?)<\/div>/g, '<span class="math math-display"$1</span>'), pieces: inPieces(out, tokens) } : whole(out);
 }
 
 const COPY_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
@@ -160,7 +208,7 @@ function renderQuote(buf, opts, state) {
   if (!fold) return `<blockquote>${inner(buf)}</blockquote>`;
   const key = `${opts.foldKey || ''}#${state.quotes}`;
   const open = expandedQuotes.has(key);
-  const src = buf.map((l) => `> ${l}`).join('\n');
+  const src = written(buf.map((l) => `> ${l}`).join('\n'));
   return `<blockquote class="quote-fold${open ? ' expanded' : ''}" data-fold-key="${esc(key)}" data-quote-src="${esc(src)}">`
     + `<div class="qf-head">${inner(buf.slice(0, fold.head))}</div>`
     + `<button type="button" class="quote-more" data-quote-toggle data-ui aria-expanded="${open}"><span class="qf-more">${esc(t('… {n} more lines', { n: fold.hidden }))}</span><span class="qf-less">${esc(t('Show fewer lines'))}</span></button>`
@@ -177,8 +225,12 @@ function renderQuote(buf, opts, state) {
  */
 export function renderMarkdown(src, opts = {}) {
   roots = opts.roots || [];
-  const lines = String(src || '').replace(/\r\n/g, '\n').split('\n');
   const state = { quotes: 0 };
+  let text = String(src || '').replace(/\r\n/g, '\n');
+  const links = quotingLinks(text);
+  quoting = links.length ? links.map((l) => ({ ...l, src: text.slice(l.s, l.e) })) : null;
+  if (quoting) { let at = 0; text = links.map((l, i) => { const before = text.slice(at, l.s); at = l.e; return `${before}\u0001${i}\u0001`; }).join('') + text.slice(at); }
+  const lines = text.split('\n');
   if (!opts.notes) return renderBlocks(lines, opts, state);
   return sections(lines).map((ls) => forNote(noteSource(ls.find((l) => l.trim())), () => renderBlocks(ls, opts, state))).join('<hr>');
 }
@@ -202,7 +254,7 @@ function renderBlocks(src, opts, state) {
   const html = [];
   let i = 0;
   let para = [];
-  const flush = () => { if (para.length) { html.push(`<p>${para.map(inline).join('<br>')}</p>`); para = []; } };
+  const flush = () => { if (para.length) { html.push(`<p>${para.map((l) => inline(l)).join('<br>')}</p>`); para = []; } };
   while (i < lines.length) {
     const l = lines[i];
     // A fence of three or more backticks or tildes (indented up to three
@@ -235,7 +287,7 @@ function renderBlocks(src, opts, state) {
     if (tbl) {
       flush();
       const cell = (tag, c, k) => `<${tag}${tbl.align[k] ? ` style="text-align:${tbl.align[k]}"` : ''}>${inline(c)}</${tag}>`;
-      html.push(`<div class="chat-table" data-md="${esc(lines.slice(i, tbl.next).join('\n'))}"><table><thead><tr>${tbl.head.map((c, k) => cell('th', c, k)).join('')}</tr></thead><tbody>${tbl.rows.map((r) => `<tr>${tbl.head.map((_, k) => cell('td', r.cells[k] || '', k)).join('')}</tr>`).join('')}</tbody></table></div>`);
+      html.push(`<div class="chat-table" data-md="${esc(written(lines.slice(i, tbl.next).join('\n')))}"><table><thead><tr>${tbl.head.map((c, k) => cell('th', c, k)).join('')}</tr></thead><tbody>${tbl.rows.map((r) => `<tr>${tbl.head.map((_, k) => cell('td', r.cells[k] || '', k)).join('')}</tr>`).join('')}</tbody></table></div>`);
       i = tbl.next;
       continue;
     }
@@ -243,7 +295,7 @@ function renderBlocks(src, opts, state) {
     if (h) { flush(); html.push(`<h${h[1].length + 2}>${inline(h[2])}</h${h[1].length + 2}>`); i += 1; continue; }
     if (/^\s*([-*+]|\d+\.)\s+/.test(l)) {
       flush();
-      const ordered = /^\s*\d+\./.test(l);
+      const ordered = /^\s*(\d+)\./.exec(l);
       const items = [];
       while (i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i])) {
         let item = lines[i].replace(/^\s*([-*+]|\d+\.)\s+/, '');
@@ -251,7 +303,7 @@ function renderBlocks(src, opts, state) {
         while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+\.)\s+/.test(lines[i])) { item += ` ${lines[i].trim()}`; i += 1; }
         items.push(`<li>${inline(item)}</li>`);
       }
-      html.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
+      html.push(ordered ? `<ol${Number(ordered[1]) > 1 ? ` start="${Number(ordered[1])}"` : ''}>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
       continue;
     }
     if (/^>\s?/.test(l)) {

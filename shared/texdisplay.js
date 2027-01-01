@@ -46,7 +46,7 @@ export function preambleOf(text) {
 const DEF_CMDS = 'newcommand|renewcommand|providecommand|DeclareRobustCommand|def|gdef|let|DeclareMathOperator|DeclarePairedDelimiterX|DeclarePairedDelimiter';
 
 /** The definition that a defining command makes (`i`: just after the command and its star): { def, end }, or null. */
-function definitionAt(s, kind, starred, i) {
+export function definitionAt(s, kind, starred, i) {
   const nm = nameAt(s, i);
   if (!nm) return null;
   i = nm.end;

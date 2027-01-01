@@ -17,7 +17,7 @@ import { openLightbox } from './Chrome.jsx';
 import { Picture } from './Picture.jsx';
 import { FileRefMarkdown, SuggestionText } from './ChatMessages.jsx';
 import { restoreNoteSelection, locateNote, screenshotNote } from '../notes.js';
-import { openReplyAnnotation } from '../replynotes.jsx';
+import { justAsked, openReplyAnnotation } from '../replynotes.jsx';
 import { IconClose, IconEdit } from './icons.jsx';
 import { isAttachment } from '../../shared/recording.js';
 import { noteQuote } from '../../shared/message.js';
@@ -136,7 +136,7 @@ export function DraftComposer({ agent, big = false, onSend, suggestion = null, o
   const here = (r) => r.agent === agent && r.sessionId === currentConversation(agent);
   const onLocate = (note, opts) => {
     if (!note.reply) return locateNote(note, opts);
-    if (opts && opts.keepFocus && !here(note.reply)) { setState({ activeNoteId: note.id }); return undefined; }
+    if (opts && opts.keepFocus && (justAsked(note) || !here(note.reply))) { setState({ activeNoteId: note.id }); return undefined; }
     return openReplyAnnotation(note);
   };
 

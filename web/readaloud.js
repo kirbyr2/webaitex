@@ -10,6 +10,7 @@ import { t } from './i18n.js';
 import { chatKey, shownConversation, toast } from './actions.js';
 import { stopPlaying } from './player.js';
 import { AGENT_IDS } from '../shared/activity.js';
+import { sameReply } from './samereply.js';
 import { languageOf, pieces, readText, voiceFor } from './speech.js';
 
 const synth = typeof window !== 'undefined' && window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null;
@@ -35,7 +36,6 @@ export function voiceOf(text) {
 }
 
 let now = null; // { rest: the pieces still to come, utterance, unwatch, gone: a timer }
-const textOf = (m) => m.items.filter((it) => it.kind === 'assistant').map((it) => it.text).join('\n\n');
 
 /** Is this the reply being read? */
 export const isRead = (agent, conversation, msg, s = getState()) => !!s.reading && s.reading.agent === agent && s.reading.conversation === conversation && s.reading.id === msg.id;
@@ -97,14 +97,11 @@ function watch(mine) {
   clearTimeout(mine.gone);
   if (!here(mine, r, chat)) mine.gone = setTimeout(() => { if (now === mine && !here(mine, getState().reading, mine.chat)) stopReading(); }, 1000); // (rewound: its Stop is gone too)
 }
-/** A reply gets another id once it comes from the agent's history; one that scrolling unloaded is still there. */
+/** Is the reply still there? It gets another id once it comes from the agent's history. */
 function here(mine, r, chat) {
-  const list = chat?.messages || [];
-  const same = list.find((m) => m.id === r.id) || list.findLast((m) => m.role !== 'user' && m.items && textOf(m) === r.text && (mine.seq == null || m.seq == null || m.seq === mine.seq));
-  if (same) {
-    mine.seq = same.seq ?? mine.seq;
-    if (same.id !== r.id) setState({ reading: { ...r, id: same.id } });
-    return true;
-  }
-  return !chat || !chat.loaded || chat.start == null || (mine.seq != null && (mine.seq < chat.start || (chat.bottomCollapsed && mine.seq >= chat.end)));
+  const same = sameReply(chat, { id: r.id, text: r.text, seq: mine.seq });
+  if (!same || same === true) return !!same;
+  mine.seq = same.seq ?? mine.seq;
+  if (same.id !== r.id) setState({ reading: { ...r, id: same.id } });
+  return true;
 }

@@ -214,6 +214,7 @@ export function PdfViewer({
   renderPopup, onCreateNote, onNoteClick, onReverse, onPopupDismiss, highlights = [], scrollRequest, apiRef, className = '', emptyMessage, onUserScroll,
   onLinkJump, onFileLink, onLinkNewTab, notesDraggable = false, pickedIds = [], rotation = 0, initialFrac = 0, onPosition, positionId = null,
   trim = false, margins = null, marginsReady = false, onMargins = null, onLoadResult = null, renderError = null,
+  marks = null, // a reply's marks (update46): { url: the PDF they were found in, spots, on(id), bubbles(items, room) } (DocMarks.jsx)
   layoutOf = null, // (page) → a compiled page's head, foot and floats (server/pagelayout.js)
   bar = null, // on its scroll bar: the navigation rail's button (BarColumn.jsx)
 }) {
@@ -1735,6 +1736,30 @@ export function PdfViewer({
   // A Note rebuilt after its code was edited has no place on this PDF any more (no box, no marker).
   const markerNotes = (p) => notes.filter((n) => n.page === p && !n.pdfRebuilt);
 
+  // A reply's marks: of the PDF that is drawn, until a new build's are found.
+  const spots = marks && doc && marks.url === docUrlRef.current ? marks.spots : [];
+  /** The bubbles of the marks that begin on a page, in its margin, clear of the Notes' numbers and of a navigation rail. */
+  const pageBubbles = (p) => {
+    const own = spots.filter((s) => s.rows[0].page === p);
+    if (!own.length) return null;
+    const size = marks.size;
+    const css = scrollRef.current ? getComputedStyle(scrollRef.current) : null;
+    const rail = (side) => (css && parseFloat(css.getPropertyValue(`--rail-${side}`))) || 0;
+    const left = pageLeft(p);
+    const all = Math.max(scrollRef.current ? scrollRef.current.clientWidth : width, maxW * scale + GUTTER * 2);
+    const room = Math.min(38, left - rail('l') - 2);
+    const items = own.map((s) => {
+      const lines = fromPage(p, frameOf(s.rows.map((r) => ({ page: r.page, x: r.x, y: r.top, w: r.w, h: r.bottom - r.top }))));
+      const first = rectView(p, { x: s.beside.x, y: s.rows[0].top, w: 0, h: s.rows[0].bottom - s.rows[0].top });
+      const edge = Math.max(0, Math.min(shown(p).w, first.x)) * scale;
+      return { id: s.id, i: s.i, side: s.beside.side, lines, x: s.beside.side === 'left' ? edge - 7 - size : edge + 7, y: (first.y + first.h / 2) * scale - size / 2 };
+    });
+    return marks.bubbles(items, {
+      taken: markerNotes(p).map((n) => noteBounds(n)).filter(Boolean).map((b) => ({ x: -room, y: rectView(p, b).y * scale, w: Math.max(14, Math.min(26, room - 2)), h: 24 })),
+      min: rail('l') + 3 - left, max: all - left - Math.max(rail('r'), 2) - size - 1, areaRef: scrollRef,
+    });
+  };
+
   if (!url) return <div class={`pdf-viewer empty ${className}`}><div class="pdf-empty">{emptyMessage || ''}</div>{bar}</div>;
 
   return (
@@ -1779,6 +1804,7 @@ export function PdfViewer({
                       onClick={(e) => { if (notesDraggable && (isMac ? e.metaKey : e.ctrlKey)) { e.preventDefault(); toggleElementSelection(n.id, { enter: true }); return; } if (onNoteClick) onNoteClick(n.id); }}>{n.num}</button>
                   );
                 })}
+                {pageBubbles(p)}
                 {notes.filter((n) => n.id === popupNoteId && n.page === p).map((n) => {
                   return <NotePopup key={`p${noteKey(n.id)}`} noteId={n.id} sel={notePlace(n)} areaRef={scrollRef} onMouseDown={(e) => e.stopPropagation()} onMouseUp={(e) => e.stopPropagation()}>{renderPopup && renderPopup(n)}</NotePopup>;
                 })}
@@ -1790,6 +1816,7 @@ export function PdfViewer({
                     title={l.url || undefined} aria-label={l.url ? l.url : 'Internal link'} data-link-page={p} data-link-index={k} tabIndex={-1} draggable={false}
                     onClick={(e) => e.preventDefault()} />
                 ))}
+                {spots.map((s) => s.rows.map((r, k) => r.page === p && <div key={`${s.id}:${k}`} class={`doc-mark${marks.on(s.id) ? ' on' : ''}`} data-doc-mark={s.i} style={rectStyle({ x: r.x, y: r.top, w: r.w, h: r.y - r.top }, scale)} />))}
                 {byPage(p).map((h, k) => <div key={`h${h.at || ''}:${k}`} class={`pdf-hl pdf-hl-${h.kind || 'sync'}`} style={rectStyle(h, scale)} />)}
                 {pageNotes(p).map((n) => {
                   const color = noteColor(n.num);

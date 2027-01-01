@@ -30,7 +30,7 @@ import { createSourceNote, locateNote, restoreNoteSelection, refreshCapture } fr
 import { buildMarkdownQuote, sourceBlock } from '../../shared/mdquote.js';
 import { sentRange } from '../../shared/texquote.js';
 import { isMarkdownRect, isMarkdownText } from '../../shared/draftmodel.js';
-import { diagramPlace, lineStart, selectionSource, shownRange, shownText } from '../mdmap.js';
+import { diagramPlace, lineStart, selectionSource, shownLines, shownRange, shownText } from '../mdmap.js';
 import { captureRegion } from '../domshot.js';
 import { DRAWN, aroundDrawn, diagramSource, drawingOf } from '../diagramblock.js';
 import { TextFilePane, flushPendingSaves } from './TextFilePane.jsx';
@@ -46,6 +46,9 @@ import { lastZone } from '../focuszone.js';
 import { toggleElementSelection } from '../drafts.js';
 import { NoteMarks, sourceNotesOf } from './NoteMarks.jsx';
 import { markerOffsets } from '../notemarks.js';
+import { MarkBubbles, bubbleSize, useMarkState, useTextMarks } from './DocMarks.jsx';
+import { foundInPreview } from '../docmarks.js';
+import { wordsInMarkdown } from '../markfind.js';
 import { isMac } from '../prefs.js';
 import { captureBlock, blockScrollTop, explicitNavigation, backToTopOffered, handledRequests, doneRequest } from '../readpos.js';
 import { agentName } from '../agentnames.js';
@@ -311,6 +314,18 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
     setGeom(mine && mine.box ? { ...mine.box, first: mine.first } : null);
     setOthers(rest);
   }, [marksKey, html, textZoom, size.w, size.h, drawings]);
+  // The places a reply talks about (update46): their lines, in the same coordinates.
+  const markPlaces = useTextMarks(tab, text);
+  const markState = useMarkState();
+  const [drawnMarks, setMarked] = useState({ key: 0, list: [] }); // list: [{ id, i, rows: [{ x, y, w, h }] }]
+  const marked = drawnMarks.key === markState.key ? drawnMarks.list : []; // (not those of the reply marked before)
+  const linesOf = (a, b) => { const o = docRef.current.getBoundingClientRect(); return shownLines(docRef.current, text, a, b).map((r) => ({ x: (r.left - o.left) / zoom, y: (r.top - o.top) / zoom, w: (r.right - r.left) / zoom, h: (r.bottom - r.top) / zoom })); };
+  useLayoutEffect(() => {
+    if (!docRef.current || html == null || tab.readOnly) return;
+    const next = markPlaces.map((m) => ({ id: `${m.i}`, i: m.i, rows: linesOf(m.a, m.b) })).filter((m) => m.rows.length);
+    if (next.length || drawnMarks.list.length) setMarked({ key: markState.key, list: next });
+    foundInPreview(tab.path, next.map((m) => m.i));
+  }, [markPlaces, html, textZoom, size.w, size.h, drawings]);
   useEffect(() => () => { if (window.CSS && CSS.highlights) { CSS.highlights.delete('md-note'); CSS.highlights.delete('md-note-dim'); } }, []);
 
   // Reading position: saved about 150 ms after scrolling stops (the workspace
@@ -422,6 +437,11 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
       if (req.noteId || doneRequest(req)) return; // (a Note's waits for its geometry)
       handledRequests.add(req);
       if (req.block) { restore.current.user = false; applySaved(); restore.current.user = true; scrollRef.current.scrollLeft = req.left || 0; return; } // (where it was read before)
+      // The first of a reply's marks; the words of a link in the chat.
+      if (req.marks) { const top = marked.filter((m) => req.marks.includes(m.i)).map((m) => m.rows[0]).sort((a, b) => a.y - b.y)[0]; if (top) { scrollToY(top.y + top.h / 2); revealAcross(top.x, top.w); } return; }
+      const quoted = req.words && !tab.readOnly ? wordsInMarkdown(text || '', { words: req.words, line: req.line, endLine: req.endLine }) : null;
+      const rows = quoted && !quoted.missing ? linesOf(quoted.a, quoted.b) : [];
+      if (rows.length) { scrollToY(rows[0].y + rows[0].h / 2); revealAcross(rows[0].x, rows[0].w); setFlash({ rows, at: Date.now() }); setTimeout(() => setFlash(null), 1600); return; }
       if (req.anchor) {
         const el = docRef.current.querySelector(`[id="${String(req.anchor).replace(/"/g, '')}"]`);
         const l = el && Number((el.closest('[data-line]') || el).dataset.line);
@@ -848,6 +868,23 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
     return { left: `${left}px`, '--gap': `${(frameRef.current ? frameRef.current.offsetLeft : 0) + left}px`, top: `${(d.offsetTop + p.clientTop) * page.k}px`, width: `${d.offsetWidth * page.k}px` };
   };
   const shown = active && geom;
+  /** The marks' bubbles, in the margin beside their lines. */
+  const bubbles = () => {
+    const size = bubbleSize();
+    const right = docRef.current.offsetWidth * page.k;
+    return marked.map((m) => {
+      const x = Math.min(...m.rows.map((r) => r.x)) * zoom; const y = Math.min(...m.rows.map((r) => r.y)) * zoom;
+      const first = m.rows[0];
+      return { id: m.id, i: m.i, side: 'right', x: right + 5, y: (first.y + first.h / 2) * zoom - size / 2, lines: { x, y, w: Math.max(...m.rows.map((r) => r.x + r.w)) * zoom - x, h: Math.max(...m.rows.map((r) => r.y + r.h)) * zoom - y } };
+    });
+  };
+  /** How far to the right they may stand: within the view, clear of a navigation rail. */
+  const bubbleRoom = () => {
+    const el = scrollRef.current;
+    const rail = parseFloat(getComputedStyle(el).getPropertyValue('--rail-r')) || 0;
+    const end = Math.max(el.clientWidth, (frameRef.current ? frameRef.current.offsetLeft + frameRef.current.offsetWidth : 0));
+    return { min: 0, max: end - (parseFloat(overlayPlace()['--gap']) || 0) - Math.max(rail, 1) - bubbleSize() - 1 };
+  };
   const offsets = markerOffsets([...(shown ? [{ id: active.id, y: geom.y * zoom }] : []), ...others.map((o) => ({ id: o.note.id, y: o.box.y * zoom }))]);
   return (
     <div class={`md-preview tool-${tool}`} data-find-pane="preview">
@@ -862,7 +899,9 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
             <div class="md-doc" ref={docRef} style={{ fontSize: `${BASE_FONT * textZoom}px` }} dangerouslySetInnerHTML={{ __html: html }} />
           </div>
           <div class="md-overlay" style={overlayPlace()}>
-            {flash && <div class="md-flash" style={{ top: `${flash.y * zoom}px`, height: `${flash.h * zoom}px` }} />}
+            {flash && !flash.rows && <div class="md-flash" style={{ top: `${flash.y * zoom}px`, height: `${flash.h * zoom}px` }} />}
+            {flash && flash.rows && flash.rows.map((r, k) => <div key={k} class="md-flash words" style={{ left: `${r.x * zoom - 2}px`, top: `${r.y * zoom}px`, width: `${r.w * zoom + 4}px`, height: `${r.h * zoom}px` }} />)}
+            {marked.map((m) => m.rows.map((r, k) => <div key={`${m.id}:${k}`} class={`doc-mark${markState.on(m.id) ? ' on' : ''}`} data-doc-mark={m.i} style={{ left: `${r.x * zoom}px`, top: `${r.y * zoom}px`, width: `${r.w * zoom}px`, height: `${r.h * zoom}px` }} />))}
             {shown && geom.lines && <div class="md-note-lines" style={{ top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num) }} />}
             {shown && active.preview?.rect && <div class="md-note-rect" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, width: `${geom.w * zoom}px`, height: `${geom.h * zoom}px`, borderColor: noteColor(active.num), background: `${noteColor(active.num)}22` }} />}
             {shown && active.preview?.caret && <div class="md-note-caret" style={{ left: `${geom.x * zoom}px`, top: `${geom.y * zoom}px`, height: `${geom.h * zoom}px`, background: noteColor(active.num) }} />}
@@ -870,6 +909,7 @@ export function MarkdownPreview({ tab, text, onUserScroll, bar = null }) {
             {shown && <button class="md-marker" data-note-id={active.id} style={{ top: `${geom.y * zoom}px`, background: noteColor(active.num), ...offsets(active.id) }}
               onPointerDown={(e) => { if (!(isMac ? e.metaKey : e.ctrlKey)) e.stopPropagation(); }}
               onClick={(e) => { if (isMac ? e.metaKey : e.ctrlKey) { toggleElementSelection(active.id, { enter: true }); return; } setState({ popupNoteId: active.id }); }}>{active.num}</button>}
+            {marked.length > 0 && <MarkBubbles items={bubbles()} state={markState} {...bubbleRoom()} areaRef={scrollRef} />}
             {drag && <div class="pdf-rubber" style={{ left: `${drag.x * zoom}px`, top: `${drag.y * zoom}px`, width: `${drag.w * zoom}px`, height: `${drag.h * zoom}px` }} />}
             {shown && popupId === active.id && (active.pane === 'preview' || tab.view === 'preview') && (
               <NotePopup key={noteKey(active.id)} noteId={active.id} class="md-popup" sel={{ x: geom.first.x * zoom, y: geom.first.y * zoom, w: geom.first.w * zoom, h: geom.first.h * zoom }} areaRef={scrollRef} onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()}>

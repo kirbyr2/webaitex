@@ -7,7 +7,7 @@ import { chatKey } from '../actions.js';
 import { getState } from '../store.js';
 import { strip } from '../peekread.js';
 import { AssistantMessage, UserMessage } from './ChatMessages.jsx';
-import { replyModel } from './AgentPanel.jsx';
+import { replyModel } from '../samereply.js';
 
 const BATCH = 40;
 

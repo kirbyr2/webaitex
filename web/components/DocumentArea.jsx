@@ -35,6 +35,7 @@ import { TextFilePane } from './TextFilePane.jsx';
 import { FindBar } from './FindBar.jsx';
 import { ChangesDock, EmptyDock, changeHighlights } from './ChangesView.jsx';
 import { CompareTab } from './CompareTab.jsx';
+import { MarkBubbles, bubbleSize, useMarkState, usePdfMarks } from './DocMarks.jsx';
 import { NoteEditor } from './NoteEditor.jsx';
 import { createNote, createSourceNote, locateNote } from '../notes.js';
 import { viewerApis, editorApis } from '../panes.js';
@@ -216,6 +217,8 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
   const notes = useMemo(() => ((draft && draft.notes) || []).map((n, i) => ({ ...n, num: i + 1 })), [draft && draft.notes]);
   const apiRef = useRef(null);
   const damaged = useDamagedPdf(tab, url, tab.type === 'paper' ? status : null);
+  const spots = usePdfMarks(tab, damaged.viewUrl); // the places a reply talks about (update46)
+  const markState = useMarkState();
   const [pageInfo, setPageInfo] = useState({ page: tab.page || 1, num: 0 });
   useEffect(() => { viewerApis.set(tab.id, apiRef); return () => { if (viewerApis.get(tab.id) === apiRef) viewerApis.delete(tab.id); }; }, [tab.id]);
 
@@ -312,6 +315,7 @@ function PdfPane({ tab, url, version, pdfPath, extraHighlights = [], round, stat
         onNoteClick={(id) => setState({ popupNoteId: id, activeNoteId: id })}
         onPopupDismiss={() => setState({ popupNoteId: null })}
         onReverse={(pt) => reverseSync(tab, pt)}
+        marks={spots.length ? { url: damaged.viewUrl, spots, on: markState.on, size: bubbleSize(), bubbles: (items, room) => <MarkBubbles items={items} state={markState} paper={tab.root} {...room} /> } : null}
         layoutOf={tab.type === 'paper' ? (page) => api.post('/api/paper/page-layout', { repo: getState().repo.path, root: tab.root, page }).then((r) => (r.version === version ? r.layout : null)) : null}
         highlights={highlights}
         scrollRequest={tab.scrollRequest}

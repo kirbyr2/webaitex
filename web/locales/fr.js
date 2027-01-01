@@ -2383,4 +2383,11 @@ export default {
   "The Note that is open, else the current agent panel’s prompt; press it again to end the recording": "La Note ouverte, sinon le prompt du panneau d’agent actuel ; une nouvelle pression termine l’enregistrement",
   "Read aloud": "Lire à voix haute",
   "This device could not read the reply aloud.": "Cet appareil n’a pas pu lire la réponse à voix haute.",
+  "Show all": "Tout afficher",
+  "Show less": "Réduire",
+  "Ask a follow-up": "Poser une question",
+  "Mark in the document": "Marquer dans le document",
+  "Hide marks": "Masquer les marques",
+  "1 place was not found": "1 passage n’a pas été trouvé",
+  "{n} places were not found": "{n} passages n’ont pas été trouvés",
 };

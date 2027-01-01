@@ -178,9 +178,13 @@ export function copyMathSource(e) {
   if (drawnIn) { e.clipboardData.setData('text/plain', diagramSource(drawnIn)); e.preventDefault(); return; }
   // (Times and dates in the chat are no part of the text.)
   for (const el of frag.querySelectorAll('diagram-view, .msg-time, .chat-day')) el.remove();
+  // An explanation cut to its line copies whole, without its buttons (update46).
+  const notes = [...frag.querySelectorAll('.mark-note, .mark-piece')];
+  for (const el of frag.querySelectorAll('.mark-more, .mark-less')) el.remove();
+  for (const el of notes) el.classList.remove('off', 'cut');
   const drawn = [...frag.querySelectorAll(DRAWN)];
   for (const el of drawn) el.classList.remove('drawn');
-  if (!frag.querySelector('.math, .katex, .tex-refs, .file-ref[data-tex]') && !folded.length && !drawn.length) return;
+  if (!frag.querySelector('.math, .katex, .tex-refs, .file-ref[data-tex]') && !folded.length && !drawn.length && !notes.length) return;
   if (folded.length) {
     for (const q of folded) q.replaceWith(document.createTextNode(`${q.getAttribute('data-quote-src') || q.textContent}\n`));
     for (const m of frag.querySelectorAll('[data-tex]')) m.replaceWith(document.createTextNode(m.getAttribute('data-tex')));

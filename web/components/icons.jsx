@@ -97,6 +97,8 @@ export const IconRect = (p) => <S {...p}><rect x="4" y="5" width="16" height="14
 export const IconChanges = (p) => <S {...p}><path d="M7 3h7l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M14 3v4h4" /><path d="M11.5 9.5v5M9 12h5M9 17h5" /></S>;
 export const IconPause = ({ size = 18, ...p }) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...p}><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" fill="currentColor" /></svg>;
 export const IconMicrophone = (p) => <S {...p}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6" /></S>;
+/** Underlined lines with a bubble beside them: a reply's marks in the document. */
+export const IconMarks = (p) => <S {...p}><path d="M4 6h9M4 11.5h9M4 17h9M4 20h9" /><circle cx="18.5" cy="14.5" r="3" fill="currentColor" /></S>;
 export const IconSpeaker = (p) => <S {...p}><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" /><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" /></S>;
 export const IconPlay = ({ size = 18, ...p }) => <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...p}><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" /></svg>;
 export const IconMore = (p) => <S {...p}><circle cx="5" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="19" cy="12" r="1" fill="currentColor" /></S>;

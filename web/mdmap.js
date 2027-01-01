@@ -104,6 +104,42 @@ export function shownRange(root, text, a, b) {
   return r;
 }
 
+/**
+ * The lines on the screen that show [a, b) of a document's source: [{ left,
+ * top, right, bottom }], a formula, a picture or a diagram whole.
+ */
+export function shownLines(root, text, a, b) {
+  const rects = [];
+  let run = null;
+  const end = () => { if (run) rects.push(...run.getClientRects()); run = null; };
+  for (const block of blocksOf(root)) {
+    if (lineStart(text, Number(block.dataset.line)) >= b || lineStart(text, Number(block.dataset.lineEnd || block.dataset.line) + 1) <= a) continue;
+    for (const x of blockTokens(block, text)) {
+      if (x.s < 0 || x.s >= b || x.e <= a) continue;
+      if (x.node) {
+        if (run && run.endContainer === x.node && !/\S/.test(x.node.data.slice(run.endOffset, x.offset))) { run.setEnd(x.node, x.offset + 1); continue; }
+        end();
+        run = document.createRange();
+        run.setStart(x.node, x.offset); run.setEnd(x.node, x.offset + 1);
+        continue;
+      }
+      end();
+      const el = x.place ? drawingOf(x.el) : x.el;
+      const bases = [...el.querySelectorAll('.katex-html > .base')];
+      rects.push(...(bases.length ? bases : [el]).map((y) => y.getBoundingClientRect()));
+    }
+    end();
+  }
+  const lines = [];
+  for (const r of rects) {
+    if (r.width < 0.5) continue;
+    const l = lines[lines.length - 1];
+    const mid = (r.top + r.bottom) / 2;
+    if (l && ((mid > l.top && mid < l.bottom) || ((l.top + l.bottom) / 2 > r.top && (l.top + l.bottom) / 2 < r.bottom)) && r.left > l.left - 1) { l.top = Math.min(l.top, r.top); l.right = Math.max(l.right, r.right); l.bottom = Math.max(l.bottom, r.bottom); } else lines.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+  }
+  return lines;
+}
+
 /** The text of a Range as it is shown: a line for each block, formulas as they look. */
 export function shownText(root, range) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);

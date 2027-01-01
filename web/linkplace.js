@@ -12,6 +12,7 @@ import { loadText } from './doccache.js';
 import { renderMarkdownDocument } from './mdrender.js';
 import { labelPage } from './texdisplay.js';
 import { goToAnchor, isPage } from './pages.js';
+import { wordsInMarkdown, wordsInPdf } from './markfind.js';
 
 const tabOf = (id) => getState().tabs.find((x) => x.id === id) || null;
 const outside = (file) => file.startsWith('/');
@@ -69,7 +70,7 @@ async function goInPaper(id, source, find) {
   const pdf = r && r.pdf;
   if (pdf) {
     updateTab(id, {
-      syncHighlight: { boxes: pdf.w ? [{ page: pdf.page, x: pdf.x, y: pdf.y, w: pdf.w, h: pdf.h }] : [], at: Date.now() },
+      syncHighlight: { boxes: pdf.boxes || (pdf.w ? [{ page: pdf.page, x: pdf.x, y: pdf.y, w: pdf.w, h: pdf.h }] : []), at: Date.now() },
       scrollRequest: { page: pdf.page, y: pdf.y || 0, x: pdf.x || 0, at: Date.now(), smooth: false, waits: true },
     });
   }
@@ -83,11 +84,17 @@ async function goInPaper(id, source, find) {
   return false;
 }
 
-/** Lines of a TeX file, in the paper of this tab. */
-export function goToLines(id, { file, line, endLine = null }) {
+/** Lines of a TeX file, in the paper of this tab; words: those among them that the link quotes (near: its line, if it names one), which are marked instead of the block. */
+export function goToLines(id, { file, line, endLine = null, words = null, near = line }) {
   const { repo } = getState();
   const { root } = tabOf(id);
-  return goInPaper(id, { file, line, endLine }, () => api.post('/api/paper/line-preview', { repo: repo.path, root, file, line, endLine: endLine || line }));
+  return goInPaper(id, { file, line, endLine }, async () => {
+    const quoted = words && Promise.race([wordsInPdf(root, { file, line: near, endLine, words }).catch(() => null), new Promise((r) => { setTimeout(r, 4000); })]);
+    const block = api.post('/api/paper/line-preview', { repo: repo.path, root, file, line, endLine: endLine || line });
+    block.catch(() => {});
+    const boxes = await quoted;
+    return boxes ? { source: null, pdf: { ...boxes[0], boxes } } : block;
+  });
 }
 
 /** A reference's place: its label or bibliography entry; lookup(): the server's answer (or null). */
@@ -112,8 +119,8 @@ function anchorLine(type, text, anchor) {
 }
 
 /** Lines or an anchor of a Markdown or HTML file: its preview and its source. */
-export async function goInDocument(id, { line = null, endLine = null, anchor = null }) {
-  if (!line && !anchor) return;
+export async function goInDocument(id, { line = null, endLine = null, anchor = null, words = null }) {
+  if (!line && !anchor && !words) return;
   const { repo } = getState();
   const { type, path } = tabOf(id);
   const at = Date.now();
@@ -123,11 +130,13 @@ export async function goInDocument(id, { line = null, endLine = null, anchor = n
     return;
   }
   const to = (n) => ({ reveal: { file: path, line: n, endLine, at } });
-  updateTab(id, { previewReveal: { line: line || undefined, endLine: endLine || undefined, anchor: anchor || undefined, link: true, at }, ...(line ? to(line) : {}) });
+  updateTab(id, { previewReveal: { line: line || undefined, endLine: endLine || undefined, anchor: anchor || undefined, words: words || undefined, link: true, at }, ...(line ? to(line) : {}) });
   if (line) return;
   const f = await loadText(repo.path, path).catch(() => null);
   const tab = tabOf(id);
   if (!f || !isOpen(repo) || !tab || !tab.previewReveal || tab.previewReveal.at !== at) return;
-  const n = anchorLine(type, String(f.text || ''), anchor);
+  const text = String(f.text || '');
+  const found = words && type === 'markdown' ? wordsInMarkdown(text, { words, line: null }) : null;
+  const n = found && found.a != null ? text.slice(0, found.a).split('\n').length : anchor ? anchorLine(type, text, anchor) : null;
   if (n) updateTab(id, to(n));
 }

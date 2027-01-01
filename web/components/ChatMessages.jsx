@@ -24,42 +24,21 @@ import { Picture } from './Picture.jsx';
 import { contentOf } from '../pictures.js';
 import { renderMarkdown, codeBlockText, toggleQuoteFold } from '../markdown.js';
 import { fileRefClick, chatLinkDown } from '../filerefs.js';
+import { fitNotes, noteClick, watchNotes } from '../marknotes.js';
+import { hideMarks, isMarked, leftOut, linksToMark, markReply, marksShown } from '../docmarks.js';
 import { isMac } from '../prefs.js';
 import { replyBase } from '../replynotes.jsx';
 import { effortLabel } from './AgentPanel.jsx';
-import { IconCopy, IconInfo, IconImage, IconMicrophone, IconSpeaker, IconStop, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
-import { AGENT_NAMES, agentName, agentIcon } from '../agentnames.js';
+import { IconCopy, IconInfo, IconImage, IconMarks, IconMicrophone, IconSpeaker, IconStop, IconEdit, IconRefresh, IconGpt, IconClaude } from './icons.jsx';
+import { AGENT_NAMES } from '../agentnames.js';
 import { foldReasoning } from '../chatfold.js';
-import { AgentIcon, UploadedIcon, UserMark, userAvatar } from './AgentIcon.jsx';
+import { UserMark, userAvatar } from './AgentIcon.jsx';
+import { ReplyMark } from './ReplyMark.jsx';
 import { openSettingsAt } from '../opensettings.js';
 
-// Tiny identity marks: the user's avatar (upper right of their messages) and
-// the model's logo (upper left of replies). With the harness customized and an
-// icon uploaded, always that icon (the model name recorded with a reply is the
-// harness's view of it); otherwise guessed from the model name (Antigravity's
-// replies are Gemini's whichever model wrote them), else the agent's icon. Marks of model families (transparent PNG, built by
-// branding/build-model-icons.cjs); the OpenAI mark has a variant for dark themes.
-const MODEL_MARKS = [[/claude|opus|sonnet|haiku|fable/i, 'claude', false], [/gpt|codex|openai|^o\d/i, 'openai', true]];
 /** An avatar in the chat opens where it is set: Settings → UI → Avatar, or the settings of the agent that replied. */
 function AvatarButton({ side, label, onClick, children }) {
   return <button type="button" class={`avatar-btn ${side}`} data-action={side === 'user' ? 'avatar-settings' : 'agent-settings'} data-ui aria-label={label} onClick={(e) => { e.stopPropagation(); onClick(); }}>{children}</button>;
-}
-
-function ReplyMark({ agent, model }) {
-  const [failed, setFailed] = useState(false);
-  const custom = useStore((s) => agentIcon(agent, s));
-  const title = model || agentName(agent);
-  if (custom) return <span class={`reply-mark custom agent-${agent}`} title={title} aria-hidden="true"><UploadedIcon name={custom} size={11} /></span>;
-  const hit = model && !failed && agent !== 'antigravity' ? MODEL_MARKS.find(([re]) => re.test(model)) : null;
-  if (hit) {
-    return (
-      <span class="reply-mark" title={title} aria-hidden="true">
-        <img class={hit[2] ? 'mark-light' : ''} src={`/model-icons/${hit[1]}.png`} alt="" onError={() => setFailed(true)} />
-        {hit[2] && <img class="mark-dark" src={`/model-icons/${hit[1]}-dark.png`} alt="" />}
-      </span>
-    );
-  }
-  return <span class={`reply-mark agent-${agent}`} title={title} aria-hidden="true"><AgentIcon agent={agent} size={11} /></span>;
 }
 
 /** The images and recordings of a user message, in order: live (attachment URLs) or from native history (inline data). */
@@ -429,13 +408,19 @@ function watchCopy(on) {
 
 export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, running = false, model = null }) {
   useStore((s) => `${s.texDisplayVersion} ${s.replyLinksVersion} ${isRead(agent, sessionId, msg, s)}`); // the papers' macros and numbers (update35), links to replies that are gone, this one read aloud
+  const someLeft = useStore((s) => isMarked(agent, sessionId, msg, s) && leftOut(s.marks) > 0); // (MarkButton shows how many)
+  // The explanations in its links: as much as fits on their line (update46).
+  const own = useRef(null);
+  const explained = msg.items.some((it) => it.kind === 'assistant' && /\]\([^\n]*"/.test(it.text || ''));
+  useLayoutEffect(() => { if (explained && own.current) fitNotes(own.current); });
+  useEffect(() => (explained && own.current ? watchNotes(own.current) : undefined), [explained]);
   if (!msg.live && !msg.items.some(visibleItem)) return null;
   const original = msg.items.filter((it) => it.kind === 'assistant').map((it) => it.text).join('\n\n');
   const mdOpts = { roots: [getState().repo && getState().repo.path, cwd] };
   const done = !msg.live && !msg.items.some((it) => it.streaming);
   return (
-    <div class="msg assistant" data-chat-cwd={cwd || undefined} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined} data-time={timeMark(msg)} onCopy={copyMathSource}
-      onClick={(e) => { if (!fileRefClick(e)) markdownControls(e); }}
+    <div class="msg assistant" ref={own} data-chat-cwd={cwd || undefined} data-msg-id={msg.id} data-seq={msg.seq != null ? msg.seq : undefined} data-time={timeMark(msg)} onCopy={copyMathSource}
+      onClick={(e) => { if (!noteClick(e) && !fileRefClick(e)) markdownControls(e); }}
       onAuxClick={(e) => { if (e.button === 1) fileRefClick(e); }}
       onMouseDown={(e) => { if (e.button === 1 && e.target.closest && e.target.closest('a.file-ref, a.tex-ref, [data-texref]')) e.preventDefault(); }}
       onPointerDown={chatLinkDown}
@@ -465,14 +450,31 @@ export function AssistantMessage({ msg, agent, sessionId, cwd, later = false, ru
       })}
       {done && <BubbleTime msg={msg} />}
       {done && (original || msg.doneAt) && (
-        <div class={`msg-tools reply-tools ${original && isRead(agent, sessionId, msg) ? 'reading' : ''}`} data-ui>
+        <div class={`msg-tools reply-tools ${original && isRead(agent, sessionId, msg) ? 'reading' : ''} ${someLeft ? 'some-left' : ''}`} data-ui>
           {original && <button class="btn icon tiny" data-action="copy-reply" title={t('Copy original text')} aria-label={t('Copy original text')} onClick={() => copyText(original)}><IconCopy size={14} /></button>}
           {original && sessionId && can(agent, 'rewind') && <button class="btn icon tiny" data-action="retry" title={t('Retry')} aria-label={t('Retry')} onClick={() => setState({ retryDialog: { agent, sessionId, msgId: msg.id, later } })}><IconRefresh size={14} /></button>}
           {original && sessionId && can(agent, 'branch') && <button class="btn icon tiny" data-action="branch" title={t('Branch conversation')} aria-label={t('Branch conversation')} disabled={running && agent === 'codex'} onClick={() => branchAtReply({ agent, sessionId, msg })}><IconBranch /></button>}
+          {original && <MarkButton agent={agent} sessionId={sessionId} msg={msg} cwd={cwd} model={model} />}
           {original && <ReadAloud agent={agent} sessionId={sessionId} msg={msg} text={original} />}
         </div>
       )}
     </div>
+  );
+}
+/** Marks the places the reply's links quote in the documents, and takes the marks away while they can be seen; beside it how many weren't found (update46). */
+function MarkButton({ agent, sessionId, msg, cwd, model }) {
+  const links = linksToMark(msg, cwd);
+  const seen = useStore((s) => links.length > 0 && isMarked(agent, sessionId, msg, s) && marksShown(s));
+  const left = useStore((s) => (links.length > 0 && isMarked(agent, sessionId, msg, s) ? leftOut(s.marks) : 0));
+  if (!links.length) return null;
+  const click = (e) => (seen ? hideMarks() : markReply({ agent, conversation: sessionId, msg, model, links }, e.currentTarget));
+  const label = seen ? t('Hide marks') : t('Mark in the document');
+  const lost = left === 1 ? t('1 place was not found') : t('{n} places were not found', { n: left });
+  return (
+    <>
+      <button class="btn icon tiny" data-action={seen ? 'hide-marks' : 'mark-in-document'} title={label} aria-label={label} onClick={click}><IconMarks size={14} /></button>
+      {left > 0 && <span class="marks-left" data-marks-left={left} role="img" title={lost} aria-label={lost}>{left}</span>}
+    </>
   );
 }
 /** Reads the reply aloud, and stops (update46). Without a voice for its language on the device: nothing. */

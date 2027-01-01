@@ -32,7 +32,7 @@
 // warning, 'pieces' sends it in several chunks, 'only' sends nothing else.
 // `in` is the duration it names ("163h53m53s"; none: no reset time), `at` an
 // ISO time in the error's data. { error: '<why>' } fails the turn with it
-// before any reply.
+// before any reply. { text: '<the reply>' } answers with that.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -88,6 +88,7 @@ const nextLimit = () => {
 };
 const say = (s, text) => update(s, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
 async function runLimited(s, q) {
+  if (q.text) { say(s, q.text); return 'end_turn'; }
   if (q.error) throw Object.assign(new Error(q.error), { code: -32603 });
   const warning = `Individual quota reached. Please upgrade your subscription to increase your limits.${q.in ? ` Resets in ${q.in}.` : ''}`;
   if (q.limit !== 'before' && q.limit !== 'only') {

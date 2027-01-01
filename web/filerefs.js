@@ -91,6 +91,9 @@ async function shownTab(open, rel, background) {
   return open;
 }
 
+/** A file's document in front: its tab as it is, or opened as from Files. */
+export const openDocument = (rel) => shownTab(existingTab(rel), rel, false);
+
 /** Open a file link. background: open without focusing it. */
 export const openFileRef = (anchorEl, { background = false } = {}) => followOnPhone(anchorEl, (wanted) => goToFile(anchorEl, background, wanted));
 /** Resolves to { tab, went: whether it shows the link's place } or null. */
@@ -104,11 +107,11 @@ async function goToFile(anchorEl, background, wanted) {
   const chatCwd = anchorEl.closest('[data-chat-cwd]')?.dataset.chatCwd || s.repo.path;
   const rel = repoRelative(ref.path, s.repo.path, chatCwd);
   if (!rel || rel === '.') { toast(t('{p} is not a file of this repository', { p: ref.path }), 'error'); return null; }
-  const r = await goToPlace(ref, rel, background, wanted);
+  const r = await goToPlace({ ...ref, words: anchorEl.dataset.words || null }, rel, background, wanted);
   if (r && !background) arrived(spot, r.tab.id, fromTabId);
   return r;
 }
-/** Show a file of the repository at a link's place (shared/fileref.js). */
+/** Show a file of the repository at a link's place (shared/fileref.js; words: those the link quotes, update46). */
 async function goToPlace(ref, rel, background, wanted) {
   const s = getState();
   // A folder without Git has the interactive pages only (update46); its other files are not opened in WebAiTeX.
@@ -137,7 +140,7 @@ async function goToPlace(ref, rel, background, wanted) {
     const file = paper || rel;
     tab = await shownTab(open, file, background);
     const line = ref.line || (tab && file !== tab.root ? 1 : null);
-    if (tab && line) went = goToLines(tab.id, { file, line, endLine: ref.endLine });
+    if (tab && (line || ref.words)) went = goToLines(tab.id, { file, line: line || 1, endLine: ref.endLine, words: ref.words, near: ref.line });
   } else if (kind === 'md' || kind === 'html') {
     tab = await shownTab(open, rel, background);
     if (tab) goInDocument(tab.id, ref);

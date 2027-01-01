@@ -134,6 +134,9 @@ async function reply(blocks, pause, model = 'fake') {
         : Object.entries(b0.files).map(([rel, content]) => ['Write', { file_path: path.resolve(rel), content: String(content).slice(0, 200) }, [[rel, content]]]);
       for (const [k, [name, input, files]] of calls.entries()) {
         const b = { type: 'tool_use', id: `toolu_fake_${turn}_${step}_${k}_${Date.now().toString(36)}`, name, input };
+        const index = place++;
+        stream({ type: 'content_block_start', index, content_block: { ...b, input: {} } });
+        stream({ type: 'content_block_stop', index });
         const message = { id, type: 'message', role: 'assistant', model, content: [b], usage: { input_tokens: 1, output_tokens: 1 } };
         out({ type: 'assistant', message, session_id: sessionId, parent_tool_use_id: null });
         record({ type: 'assistant', message });

@@ -61,6 +61,7 @@ import { AgentIcon } from './AgentIcon.jsx';
 import { hint } from '../hint.js';
 import { useStripGestures, revealSelected, useAnimatedTabs, animProps, edgeScroll } from '../tabstrip.js';
 import { railTurns } from '../chatrail.js';
+import { replyModel } from '../samereply.js';
 
 
 function timeAgo(ms) {
@@ -734,19 +735,6 @@ function SessionRow({ s, agent, selected, detail, editing, onOpen, onEdit, onRen
     </div>
   );
 }
-
-/** The model of a reply without its own record: the request's model, else the conversation's current one. */
-export function replyModel(msgs, k, chat) {
-  for (let i = k - 1; i >= 0; i -= 1) {
-    const m = msgs[i];
-    if (m.role !== 'user') continue;
-    const model = (m.details && m.details.model) || (m.params && m.params.model);
-    if (model && !/^\(/.test(model)) return model;
-    break;
-  }
-  return (chat.native && chat.native.model) || null;
-}
-
 
 /**
  * The agent's conversation tabs (update28, update29): the only row at the top

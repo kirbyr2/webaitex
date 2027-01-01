@@ -2074,6 +2074,13 @@ html.phone .upload-failed .linkish { min-height: 40px; padding: 0 10px; margin-l
 /* With Read aloud there are four buttons (update46): closer together, so that the time has its room in a narrow sidebar too. */
 .reply-tools:has(> :nth-child(4)) { gap: 0; }
 .msg.assistant:has(> .reply-tools > :nth-child(4)) > .msg-time { max-width: calc(100% - 119px); }
+.msg.assistant:has(> .reply-tools > :nth-child(5)) > .msg-time { max-width: calc(100% - 143px); }
+.msg.assistant:has(> .reply-tools.some-left) > .msg-time { max-width: calc(100% - 158px); }
+/* How many places a reply's marks left out, beside their button: shown while there are any. (A class instead of :has(): with a right side that fits any element, :has() made every page of a PDF slow to draw.) */
+.marks-left { align-self: center; min-width: 14px; margin-right: 2px; font-size: 11px; line-height: 14px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; cursor: default; }
+.msg.assistant > .reply-tools.some-left { opacity: 1; }
+.msg.assistant:not(:hover, [data-tapped]) > .reply-tools.some-left:not(:focus-within) > :not(.marks-left, [data-action=mark-in-document], [data-action=hide-marks], [data-action=stop-reading]) { opacity: 0; }
+.reply-tools.some-left > :is(.marks-left, [data-action=mark-in-document], [data-action=hide-marks]) { pointer-events: auto; }
 :is(.rail-open .msg, .msg:hover, .msg[data-tapped], .msg.user:focus-within, .msg.assistant:has(> .reply-tools:focus-within)) > .msg-time { opacity: 1; }
 /* Where the day changes; floating: the date of the messages in view, while the reader scrolls. */
 .chat-day { flex: none; text-align: center; font-size: 11.5px; line-height: 20px; color: var(--muted); user-select: none; -webkit-user-select: none; }
@@ -3298,3 +3305,35 @@ html.phone .rec-track { height: 36px; }
 html.phone .rec-mark { padding: 10px 17px; font-size: 15px; }
 .mobile-app .note-popup .note-mic { width: 40px; height: 44px; margin: 0 0 5px 0; }
 @media (prefers-reduced-motion: reduce) { .rec-dot.on { animation: none; } }
+
+/* Links that quote words of a document (update46): after the link, as much of its explanation as fits on that line. */
+.mark-piece.off, .mark-more[hidden], .mark-less[hidden] { display: none; }
+.mark-note .math-display { display: block; }
+.mark-note.open .katex.wide { display: block; overflow-x: auto; overflow-y: hidden; padding: 3px 0; }
+.mark-more { display: inline-block; position: relative; padding: 0 4px; margin: 0 -1px; color: var(--accent); cursor: pointer; border-radius: 3px; user-select: none; -webkit-user-select: none; }
+.mark-more:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.mark-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.mark-less { user-select: none; -webkit-user-select: none; word-spacing: 5px; } /* (spaces between the buttons, which go at the end of a line) */
+.mark-less .link-btn { word-spacing: normal; }
+:is(.mark-less, .mark-explanation) .link-btn { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; }
+:is(.mark-less, .mark-explanation) .link-btn:hover { text-decoration: underline; }
+@media (pointer: coarse) { .mark-more::after { content: ""; position: absolute; inset: -1px -12px; } /* (the line below may have one too) */ :is(.mark-less, .mark-explanation) .link-btn { position: relative; } :is(.mark-less, .mark-explanation) .link-btn::after { content: ""; position: absolute; inset: -3px -4px; } .mark-explanation .link-btn::after { inset: -7px -4px; } }
+.mark-explanation { min-width: 0; overflow-wrap: break-word; }
+.mark-explanation > :first-child { margin-top: 0; }
+.mark-explanation > .last { margin-bottom: 0; }
+.mark-explanation > .mark-ask { display: block; margin: 7px 0 0; }
+.file-ref-preview.mark-card { max-width: min(440px, 100vw - 16px); }
+.file-ref-preview.mark-card .frp-body { overflow: auto; overscroll-behavior: contain; }
+/* The places a reply talks about, in the PDF and the Markdown preview: underlined, with a bubble in the margin. */
+.doc-mark { position: absolute; box-sizing: content-box; border-bottom: 1.5px solid var(--accent); pointer-events: none; }
+.doc-mark.on { background: color-mix(in srgb, var(--accent) 15%, transparent); border-bottom-width: 2.5px; }
+.mark-bubble { position: absolute; z-index: 5; box-sizing: border-box; display: grid; place-items: center; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--bg); box-shadow: 0 1px 3px var(--c-pdf-marker-shadow); cursor: pointer; pointer-events: auto; }
+.mark-bubble.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.mark-bubble:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mark-bubble .reply-mark { width: 60%; height: 60%; display: flex; pointer-events: none; }
+.mark-bubble .reply-mark > * { width: 100%; height: 100%; display: block; }
+.mark-bubble .reply-mark.agent-codex { color: var(--text); }
+.mark-bubble .reply-mark img.mark-dark, :root[data-scheme="dark"] .mark-bubble .reply-mark img.mark-light { display: none; }
+:root[data-scheme="dark"] .mark-bubble .reply-mark img.mark-dark { display: block; }
+.mark-popup { position: absolute; z-index: 21; box-sizing: border-box; width: max-content; overflow: auto; overscroll-behavior: contain; padding: 8px 11px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font-size: 13px; line-height: 1.5; text-align: left; cursor: auto; pointer-events: auto; user-select: text; -webkit-user-select: text; touch-action: pan-x pan-y; }
+.md-flash.words { border-radius: 2px; }

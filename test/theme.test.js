@@ -143,3 +143,13 @@ test('the terminal and the editor take the scheme from matchMedia and switch liv
   assert.match(ed, /onSchemeChange\(\(dark\) => \{[^}]*scheme\.current\.reconfigure\(schemeTheme\(dark\)\)/);
   assert.doesNotMatch(ed, /defaultHighlightStyle/);
 });
+
+// A :has() whose rule ends in something any element fits (`> *`, `> :not(…)`) makes the browser look at the whole page again
+// with every element that comes or goes: a page of a PDF took a second to draw (update46).
+test('no rule with :has() ends in any element', () => {
+  const css = read('web/styles.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const split = (s, at) => { const out = ['']; let depth = 0; for (const c of s) { if ('(['.includes(c)) depth += 1; if (')]'.includes(c)) depth -= 1; if (!depth && at.test(c)) out.push(''); else out[out.length - 1] += c; } return out.map((x) => x.trim()).filter(Boolean); };
+  const slow = [...css.matchAll(/([^{}]+)\{/g)].flatMap((m) => split(m[1], /,/)).filter((s) => s.includes(':has('))
+    .filter((s) => { const parts = split(s, /[\s>+~]/); return parts.slice(0, -1).some((x) => x.includes(':has(')) && /^(?:\*|:(?!is\(|where\(|root))/.test(parts.at(-1)); });
+  assert.deepEqual(slow, []);
+});

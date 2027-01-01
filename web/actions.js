@@ -2755,6 +2755,7 @@ function refreshFolderListing() {
   if (getState().repo?.directoryOnly) setState((s) => ({ browserVersion: (s.browserVersion || 0) + 1 }));
 }
 
+export const taskEnds = new Set(); // what else wants to know that an agent finished (docmarks.js)
 function onTaskEnd(msg) {
   const info = placeOf(msg.agent, msg.task);
   if (info && msg.sessionId) nameConversation(info, msg.agent, msg.sessionId);
@@ -2763,6 +2764,7 @@ function onTaskEnd(msg) {
   if (msg.sessionId) setTimeout(() => loadChat(msg.agent, msg.sessionId, { silent: true }), 400);
   if (msg.task) taskChats.delete(msg.task.id);
   refreshFolderListing();
+  for (const f of taskEnds) f(msg);
 }
 
 // Every agent setting belongs to one conversation (see agentsettings.js): a

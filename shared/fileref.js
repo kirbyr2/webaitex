@@ -94,7 +94,7 @@ export const fileLinkSource = (target, label = target) => `[${label.split('/').p
 /** Text for one plain line (a conversation's title, a notification): links as their labels, those to file lines compact. */
 export function plainLinks(text) {
   return String(text || '')
-    .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:<([^<>\n]+)>|([^)\s]+))\)/g, (_, l, a, b) => { const label = l.replace(/\\([[\]\\])/g, '$1'); return compactLabel(label, a || b) || label; })
+    .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:<([^<>\n]+)>|([^)\s]+))(?:\s+"[^\n]*?")?\)/g, (_, l, a, b) => { const label = l.replace(/\\([[\]\\])/g, '$1'); return compactLabel(label, a || b) || label; })
     // Cut off in the middle of its target.
     .replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:<[^<>\n]*)?$/, (_, l) => { const label = l.replace(/\\([[\]\\])/g, '$1'); return compactLabel(label, label) || label; });
 }

@@ -8,7 +8,6 @@ import { getState, setState, useStore } from './store.js';
 import { t } from './i18n.js';
 import { agentName } from './agentnames.js';
 import { saidIn, titledHere } from './voicetitle.js';
-import { plainLinks } from '../shared/fileref.js';
 
 const keyOf = (agent, id) => `${agent}:${id}`;
 
@@ -23,7 +22,7 @@ export function noteTitles(agent, sessions) {
 export function conversationTitle(agent, id, s = getState()) {
   const chat = (s.chats || {})[keyOf(agent, id)];
   const first = chat && !chat.start && (chat.messages || []).find((m) => m.role === 'user');
-  return String((s.convTitles || {})[keyOf(agent, id)] || (chat && chat.title) || (first && plainLinks(saidIn(first))) || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  return String((s.convTitles || {})[keyOf(agent, id)] || (chat && chat.title) || (first && saidIn(first)) || '').replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
 /** The label for a message to a conversation (to: { agent, sessionId }; no sessionId: a new one). */

@@ -27,6 +27,7 @@ import { chatList, chatLoaded, frames, settleChat } from './chatplace.js';
 import { usePreviewGestures, caretAt } from './gestures.js';
 import { noteColor } from './pdf/PdfViewer.jsx';
 import { DRAWN, diagramSource, drawingOf } from './diagramblock.js';
+import { unfoldIn } from './marknotes.js';
 
 const CONTEXT = 40;
 
@@ -344,13 +345,16 @@ export function ReplyMarkers({ listRef, agent, sessionId, version }) {
       const map = replyText(blocks);
       const res = resolveReply(map, n.reply, n.kind);
       const rects = [];
+      const edge = blocks[0].getBoundingClientRect().right; // (a formula wider than the chat goes on beyond it)
       for (const [a, b] of res.ranges) {
         const r = rangeOf(map, a, b);
         if (!r) continue;
         if (a === b) { const c = r.getBoundingClientRect(); rects.push({ l: c.left, t: c.top, w: 2, h: Math.max(14, c.height), caret: true }); continue; }
         // A drawn diagram: one area, not one for each of its texts.
         const drawn = map.nodes.filter((x) => x.el && x.start < b && x.start + x.len > a && x.el.matches(DRAWN)).map((x) => [x.el.getBoundingClientRect(), drawingOf(x.el).getBoundingClientRect()]);
-        for (const c of r.getClientRects()) if (c.width > 0.5 && !drawn.some(([p]) => c.top >= p.top - 1 && c.bottom <= p.bottom + 1)) rects.push({ l: c.left, t: c.top, w: c.width, h: c.height });
+        // (an element within the passage has a box, and its text another one in it, soon after it)
+        const all = [...r.getClientRects()].filter((c, i, list) => !list.slice(Math.max(0, i - 100), i + 100).some((d, j) => { const k = Math.max(0, i - 100) + j; return k !== i && c.left >= d.left - 0.5 && c.right <= d.right + 0.5 && c.top >= d.top - 0.5 && c.bottom <= d.bottom + 0.5 && (k < i || d.width > c.width + 0.5 || d.height > c.height + 0.5); }));
+        for (const c of all) { const w = Math.min(c.right, edge) - c.left; if (w > 0.5 && !drawn.some(([p]) => c.top >= p.top - 1 && c.bottom <= p.bottom + 1)) rects.push({ l: c.left, t: c.top, w, h: c.height }); }
         for (const [, c] of drawn) rects.push({ l: c.left, t: c.top, w: c.width, h: c.height });
         if (drawn.length) rects.sort((x, y) => x.t - y.t);
       }
@@ -401,6 +405,36 @@ export async function currentReplyText({ agent, sessionId, base }) {
   if (shown.length) return replyText(shown).text;
   const found = await findReply(base);
   return found.status === 'ok' && found.texts ? replyText(renderedReply(found.texts)).text : null;
+}
+
+let asked = null; // the Note askFollowUp just made: its question field gets the focus without going to the passage
+export const justAsked = (note) => { const yes = asked === note.id; if (yes) asked = null; return yes; };
+/**
+ * A follow-up question on what a link of a reply explains (update46): a Note
+ * that quotes its text, as if the reader had selected it there. block: which
+ * text of that reply, mark: which of its links with quoted words.
+ */
+export async function askFollowUp({ base, block, mark }) {
+  const { agent, sessionId } = parseReplyRef(base, { sure: true });
+  const linkIn = (list) => list[block]?.querySelector(`a[data-mark="${mark}"]`);
+  let own = base;
+  let blocks = replyBlocks(chatList(agent, sessionId), base);
+  if (!linkIn(blocks)) {
+    const found = await findReply(base);
+    if (found.status !== 'ok' || !found.texts) { toast(t('This reply can no longer be found'), 'info', 4000); return null; }
+    own = found.base || base;
+    blocks = renderedReply(found.texts);
+  }
+  const link = linkIn(blocks);
+  if (!link) return null;
+  const note = link.nextElementSibling?.matches('.mark-note') ? link.nextElementSibling : null;
+  const map = replyText(blocks);
+  const nodes = map.nodes.filter((x) => link.contains(unitNode(x)) || (note && note.contains(unitNode(x))));
+  if (!nodes.length) return null;
+  const last = nodes[nodes.length - 1];
+  const id = addReplyNote(agent, sessionId, own, 'text', [[nodes[0].start, last.start + unitLen(last)]], map);
+  if (id) { asked = id; openNoteAgent(); if (getState().mobile) setState({ mobileDrawer: true, mobilePane: 'agent' }); }
+  return id;
 }
 
 /** What a move of a reply Note's handles changes: the first piece's start and the last one's end; first: as it was quoted, for Reset. */
@@ -474,6 +508,7 @@ export async function goToReply(reply, { kind = 'text', noteId = null } = {}) {
       const map = replyText(blocks);
       const res = resolveReply(map, { ...reply, base }, kind);
       const range = res.ranges.length ? rangeOf(map, res.ranges[0][0], res.ranges[0][1]) : null;
+      if (range) unfoldIn(range); // (an explanation cut to its line)
       if (!shown && range) flashPassage({ agent, sessionId, kind, reply: { ...reply, base } });
       shown = true;
       status = res.status;

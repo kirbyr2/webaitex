@@ -64,6 +64,7 @@ import * as notify from './notify.js';
 import { watchAgents } from './notify-agents.js';
 import { startMarkdownRound, endMarkdownRound, markdownChange, markdownSources, markdownCounts, markMarkdownSeen } from './mdrounds.js';
 import { refPreview, linePreview } from './texrefpreview.js';
+import { markPlaces, MAX_LINKS } from './markplaces.js';
 import { pageLayout } from './pagelayout.js';
 import { paperOutline } from './outline.js';
 import { displayTable, noteTables } from './texdisplay.js';
@@ -1695,6 +1696,32 @@ route('POST', '/api/paper/line-preview', async ({ body }) => {
   const ctx = getRepoContext(repo);
   const p = await ctx.getPaper(root);
   return { root, ...(await linePreview(repo, p, abs, body.line, body.endLine)) };
+});
+// The places a reply's links quote (update46): in one paper (root), or each in the paper it belongs to, those in `roots` (open ones) first.
+route('POST', '/api/paper/mark-places', async ({ body }) => {
+  const repo = repoOf(body.repo);
+  const ctx = getRepoContext(repo);
+  const links = (Array.isArray(body.links) ? body.links : []).slice(0, MAX_LINKS);
+  const places = links.map(() => ({ elsewhere: true }));
+  const papers = {};
+  const look = async (root, which) => {
+    const r = await markPlaces(repo, await ctx.getPaper(root), ctx.texIndex, which.map((k) => links[k]));
+    papers[root] = { version: r.version, building: r.building, slides: r.slides };
+    r.places.forEach((x, i) => { places[which[i]] = { root, ...x }; });
+  };
+  if (body.root) { await look(relPath(repo, repoPath(repo, String(body.root))), links.map((_, k) => k)); return { papers, places }; }
+  const left = () => links.map((_, k) => k).filter((k) => places[k].elsewhere);
+  for (const root of (Array.isArray(body.roots) ? body.roots : []).slice(0, 20)) if (left().length) await look(relPath(repo, repoPath(repo, String(root))), left());
+  const tried = new Set();
+  for (const k of left()) {
+    const file = path.normalize(String(links[k].file || ''));
+    if (!places[k].elsewhere || tried.has(file)) continue;
+    tried.add(file);
+    const root = fs.existsSync(repoPath(repo, file)) ? await findRoot(repo, file).catch(() => null) : null;
+    const same = left().filter((i) => path.normalize(String(links[i].file || '')) === file);
+    if (root) await look(root, same); else for (const i of same) places[i] = { missing: 'none' };
+  }
+  return { papers, places };
 });
 route('POST', '/api/paper/math-preview', async ({ body }) => {
   const repo = repoOf(body.repo);

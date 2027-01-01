@@ -379,9 +379,9 @@ export async function launchBrowser(exe = findChrome(), { args = [] } = {}) {
         await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F13', code: 'F13', windowsVirtualKeyCode: 124, commands: [command] });
         await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F13', code: 'F13', windowsVirtualKeyCode: 124 });
       },
-      async key(key, code = key, keyCode = 0, modifiers = 0) {
+      async key(key, code = key, keyCode = 0, modifiers = 0, text = null) { // (text: what the key writes; the browser presses a focused button only with it)
         await toFront();
-        await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers });
+        await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers, ...(text ? { text } : {}) });
         await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers });
       },
     };

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFileRef, repoRelative, compactLabel, shortName, plainLinks } from '../shared/fileref.js';
+import { saidIn } from '../web/voicetitle.js';
 import { formatLocation, noteSource } from '../shared/message.js';
 
 const { renderMarkdown } = await import('../web/markdown.js');
@@ -66,4 +67,6 @@ test('a link whose label is the path with its line or page shows the file name; 
   assert.equal(noteSource('[the site](https://x.org)'), null);
   assert.equal(plainLinks(`${both} > Why`), '!!!引 言.tex · out.pdf > Why');
   assert.equal(plainLinks('[d/main.tex:2-9](<d/mai'), 'main.tex');
+  // A conversation named after its first message, before the server's list has its title (update46).
+  assert.equal(saidIn({ text: '[main.tex:2-9](<d/main.tex:2-9>)\n> x\n\nWhy?' }), 'main.tex\n> x\n\nWhy?');
 });
