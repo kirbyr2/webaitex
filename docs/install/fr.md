@@ -16,7 +16,7 @@ Un agent de programmation peut aussi installer le serveur : le prompt est en tê
 
 | **App de bureau (facultative)** | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.5.8/WebAiTeX-0.5.8-linux-aarch64.tar.gz) |
+| | [Apple Silicon](https://github.com/kirbyr2/webaitex/releases/download/v0.6.0/WebAiTeX-0.6.0-mac-arm64.zip) · [Intel](https://github.com/kirbyr2/webaitex/releases/download/v0.6.0/WebAiTeX-0.6.0-mac-x64.zip) | [x64](https://github.com/kirbyr2/webaitex/releases/download/v0.6.0/WebAiTeX-0.6.0-win-x64-setup.exe) · [arm64](https://github.com/kirbyr2/webaitex/releases/download/v0.6.0/WebAiTeX-0.6.0-win-arm64-setup.exe) | [x86_64](https://github.com/kirbyr2/webaitex/releases/download/v0.6.0/WebAiTeX-0.6.0-linux-x86_64.tar.gz) · [aarch64](https://github.com/kirbyr2/webaitex/releases/download/v0.6.0/WebAiTeX-0.6.0-linux-aarch64.tar.gz) |
 
 Lequel choisir : sur un Mac, **menu Pomme → À propos de ce Mac** indique la puce (*Apple M…* : Apple Silicon) ; sous Windows, **Paramètres → Système → Informations système → Type du système** indique *processeur x64* ou *processeur ARM* ; sous Linux, `uname -m` affiche `x86_64` ou `aarch64`.
 <!-- /install-table -->
