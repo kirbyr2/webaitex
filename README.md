@@ -26,6 +26,9 @@ The interface is available in English, 简体中文, 繁體中文, 日本語, Fr
 ![Ask where you point, in the paper and in the reply](https://github.com/kirbyr2/webaitex/raw/demo/note.gif)
 Ask where you point, in the paper and in the reply: a box around the matrix formula (2) quotes its TeX source, and the quotation's handles trim it to the whole formula; in the chat, formulas show typeset, with the paper's own macros. Then a phrase of the agent's reply, quoted in a Note, asks the next question.
 
+![Speaking a question instead of typing it](https://github.com/kirbyr2/webaitex/raw/demo/voice.gif)
+Speaking a question instead of typing it, here to Codex: each Note gets its own recording, on Lemma 1 and on Theorem 2, and the reply answers place by place. With nothing written, the Send button is a microphone: one click records, the next sends. The recordings stay in the conversation and can be played. (The subtitles are only in the animation, which has no sound.)
+
 ![The review](https://github.com/kirbyr2/webaitex/raw/demo/review.gif)
 The review: the agent's edit of formula (1) is built and shown before and after, side by side, and one click accepts it.
 
@@ -35,13 +38,22 @@ Several Notes across draft tabs, and the agent's suggestion as a new tab: two No
 ![Dragging along the two navigation rails, and returning to the text](https://github.com/kirbyr2/webaitex/raw/demo/navigation.gif)
 Dragging along the two navigation rails: one press from a rail's button onto the rail lists what is there, and the view follows until you let go. First the prompts of a long conversation, to a reply whose link moves the PDF to Theorem 2; then the paper's sections and theorems, back to Theorem 1. The return control comes back to the line you were reading.
 
+![A reply's explanations in the PDF](https://github.com/kirbyr2/webaitex/raw/demo/explain.gif)
+A reply's explanations in the PDF: asked how Section 2 proves Theorem 1, Claude names three places, and the words it quotes are underlined, each with a small bubble beside it. Resting on a link or on the end of its line shows the whole explanation, a click on the link leads to the words, and a click on a bubble opens the explanation next to the lines it is about. **Ask a follow-up** quotes it in a Note.
+
 ![A Mermaid diagram in the chat, with formulas in its labels](https://github.com/kirbyr2/webaitex/raw/demo/diagram.gif)
 A Mermaid diagram of how the paper's results depend on each other, with formulas in its labels: the source turns into a drawing as soon as the reply has it complete, a button switches between the two, and a click enlarges it.
+
+![An interactive page that explains a formula](https://github.com/kirbyr2/webaitex/raw/demo/interactive.gif)
+An interactive page that explains a formula: asked how the map (3) opens the slit, Claude writes a page and links it, and a click runs it beside the chat. The slider lengthens the piece of the slit and its image on the circle together, the arc length and the harmonic measure are computed as it moves, and the page's link to formula (3) leads to the PDF.
+
+![All projects in one table](https://github.com/kirbyr2/webaitex/raw/demo/projects.gif)
+All projects in one table, whatever folder they are in: three get a tag at once, a click on the tag and one more condition leave two papers, and the filter is saved as a file that stands with the recently opened repositories. Then the paper opens, and the small button between TeX and PDF shows both.
 
 ![One backend, several devices and agents](https://github.com/kirbyr2/webaitex/raw/demo/devices.gif)
 The backend runs apart from its windows: a question to GPT (Codex) from the phone shows on the computer at once, and Claude keeps its own conversation.
 
-The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm run demo-gifs`) on a generated demo paper, with the agents' replies replayed from fixed scripts and the long conversation written as a fixed transcript. They live on the `demo` branch, not on `main` (see [Development](#development)).
+The animations are recorded by `scripts/demo-gifs.mjs` (`npm run build && npm run demo-gifs`) on a generated demo paper among made-up projects, with the agents' replies and the interactive page replayed from fixed scripts, the long conversation written as a fixed transcript, and a synthetic sound in place of a voice. They live on the `demo` branch, not on `main` (see [Development](#development)).
 
 ## Features
 
@@ -736,7 +748,7 @@ WEBAITEX_SERVICE_NAME=webaitex-dev WEBAITEX_CONFIG_DIR=~/.cache/wtx-dev scripts/
 WEBAITEX_SERVICE_NAME=webaitex-dev scripts/service.sh uninstall
 ```
 
-The README's animations (`docs/demo/*.gif`, ignored on `main`) are kept on the orphan branch `demo`, in a single commit that each new recording replaces, so the branch never holds more than the current six. To record them and replace that commit:
+The README's animations (`docs/demo/*.gif`, ignored on `main`) are kept on the orphan branch `demo`, in a single commit that each new recording replaces, so the branch never holds more than the current ten. To record them and replace that commit:
 
 ```sh
 npm run build && npm run demo-gifs             # into docs/demo/ (scripts/demo-gifs.mjs)
@@ -762,7 +774,7 @@ Code layout:
 - `bin/webaitex.js`: the command-line entry point.
 - `scripts/install.sh`, `scripts/service.sh`: the installer and the systemd/launchd service management.
 - `scripts/releasenotes.mjs`: the release notes of every GitHub Release, and the install table of README and the install guides.
-- `scripts/demo-gifs.mjs`: the README's animations.
+- `scripts/demo-gifs.mjs`: the README's animations (`scripts/demo-slit-map.html` is the interactive page in one of them).
 - `test/`: automated tests (`npm test`).
 - `electron/`: the desktop app (a separate npm project): `src/shared/` (the app, saved servers, running a server, menus, languages, window and security policy, preload), `src/pages/` (the server list and Set Up a Server), `scripts/` (packaging, icons, the Windows installer).
 - `INSTALL_AGENT.md`: installation, update and verification steps for coding agents.

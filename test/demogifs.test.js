@@ -1,4 +1,4 @@
-// update22 §11, update33: scripts/demo-gifs.mjs records the README's six demo clips.
+// update22 §11, update33, update46 §9: scripts/demo-gifs.mjs records the README's ten demo clips.
 // Written to a temporary directory (DEMO_OUT), never over docs/demo/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,12 +15,14 @@ const skip = !findChrome() ? 'no Chrome or Chromium on this machine (set CHROME 
   : !fs.existsSync(path.join(ROOT, 'dist', 'index.html')) ? 'the web app is not built (npm run build)'
   : !LATEXMK ? 'latexmk is not installed' : false;
 
-test('running scripts/demo-gifs.mjs produces note, review, navigation, diagram, devices and drafts as looping GIFs, each 12–30 s and under 3 MB', { skip, timeout: 900000 }, () => {
+test('running scripts/demo-gifs.mjs produces the README\'s ten clips as looping GIFs, each 12–30 s and under 3 MB', { skip, timeout: 1500000 }, () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-demo-out-'));
   try {
-    const log = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'demo-gifs.mjs')], { env: { ...process.env, DEMO_OUT: out }, encoding: 'utf8', timeout: 890000 });
-    assert.deepEqual(fs.readdirSync(out).sort(), ['devices.gif', 'diagram.gif', 'drafts.gif', 'navigation.gif', 'note.gif', 'review.gif']);
-    for (const clip of ['note', 'review', 'navigation', 'diagram', 'devices', 'drafts']) {
+    const log = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'demo-gifs.mjs')], { env: { ...process.env, DEMO_OUT: out }, encoding: 'utf8', timeout: 1490000 });
+    const clips = ['note', 'review', 'voice', 'navigation', 'explain', 'diagram', 'interactive', 'projects', 'devices', 'drafts'];
+    assert.deepEqual(fs.readdirSync(out).sort(), clips.map((c) => `${c}.gif`).sort());
+    assert.deepEqual([...fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').matchAll(/raw\/demo\/([\w-]+\.gif)/g)].map((m) => m[1]).sort(), clips.map((c) => `${c}.gif`).sort(), 'the README shows each of them');
+    for (const clip of clips) {
       const file = path.join(out, `${clip}.gif`);
       assert.ok(fs.existsSync(file), `${clip}.gif`);
       const buf = fs.readFileSync(file);

@@ -4,20 +4,23 @@
 //   npm run build && node scripts/demo-gifs.mjs [clip …]
 //
 // Starts a temporary WebAiTeX in local mode the way the e2e tests do (a
-// temporary config, repository and demo paper; Claude Code and Codex replaced
-// by test/fixtures/fake-claude.mjs and fake-codex.mjs, whose replies and edit
-// come from a fixed script, and a long conversation written as a fixed
-// transcript, so every run gives the same result), opens it in the headless
-// Chrome of test/fixtures/browser.mjs at 1280×800 in the light theme, and
-// plays each clip with a drawn pointer (a ring on each click). Frames are
+// temporary config, a folder of made-up projects with the demo paper's
+// repository among them; Claude Code and Codex replaced by
+// test/fixtures/fake-claude.mjs and fake-codex.mjs, whose replies, edit and
+// interactive page come from a fixed script, and a long conversation written as
+// a fixed transcript, so every run gives the same result), opens it in the
+// headless Chrome of test/fixtures/browser.mjs at 1280×800 in the light theme,
+// and plays each clip with a drawn pointer (a ring on each click). Where
+// something is spoken, Chrome's own stand-in for a microphone hears a synthetic
+// sound, and a drawn subtitle shows the words. Frames are
 // screenshots; they are assembled into a looping GIF with gifenc (one
 // palette for the clip, unchanged pixels left transparent so the files stay
 // small). The devices clip records a computer page and a phone page at once
 // and joins each pair of frames side by side. Needs latexmk, Chrome or
 // Chromium (CHROME=…) and the dev dependencies gifenc and pngjs.
-// Clips: note, review, navigation, diagram, devices, drafts (all by default, in
-// this order: review continues note's conversation, whose last message it waits
-// for; diagram and drafts are independent of the others).
+// Clips: note, review, voice, navigation, explain, diagram, interactive, projects,
+// devices, drafts (all by default, in this order: review continues note's
+// conversation, whose last message it waits for; the others are independent).
 // DEMO_FRAMES=dir also saves six frames of each clip there as PNG (DEMO_FRAMES_N: how many);
 // DEMO_DEBUG=dir prints the time of each step and saves a few extra screenshots there.
 import '../test/fixtures/pageaddress.mjs';
@@ -28,7 +31,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import gifenc from 'gifenc';
-import { findChrome, launchBrowser } from '../test/fixtures/browser.mjs';
+import { findChrome, launchBrowser, pageUrl } from '../test/fixtures/browser.mjs';
+import { makeProject } from '../test/fixtures/projects.mjs';
 import { writeAddress } from '../shared/links.js';
 
 const { GIFEncoder, quantize, applyPalette } = gifenc;
@@ -109,7 +113,7 @@ slit to $-1$ and opens it like a square root.
 
 \begin{lemma}\label{lem:tip}
 For $|z| < 1/2$ we have
-$\tfrac{1}{2}\sqrt{|z|} \le |\varphi(z) + 1| \le 3\sqrt{|z|}$.
+$2\sqrt{|z|} \le |\varphi(z) + 1| \le 4\sqrt{|z|}$.
 \end{lemma}
 
 The harmonic measure of an arc $I$ of the unit circle seen from $w$ is the
@@ -117,7 +121,7 @@ Poisson integral
 \begin{equation}\label{eq:poisson}
   \omega(w, I, \{|w| > 1\}) = \frac{1}{2\pi} \int_I \frac{|w|^2 - 1}{|w - \zeta|^2} \, |d\zeta|.
 \end{equation}
-The image of $[0, \varepsilon]$ is an arc of length at most $4\sqrt{\varepsilon}$
+The image of $[0, \varepsilon]$ is an arc of length at most $2\pi\sqrt{\varepsilon}$
 around $-1$, and Lemma~\ref{lem:tip} bounds $|w - \zeta|$ from below on it.
 Inserting both into \eqref{eq:poisson} gives \eqref{eq:main}.
 
@@ -159,7 +163,8 @@ two slits; only the rescaling in the last step changes.
 const EDITED = PAPER.replace('\\le C \\sqrt{\\varepsilon / |z|}', '\\le \\tfrac{4}{\\pi} \\sqrt{\\varepsilon / |z|}');
 if (EDITED === PAPER) throw new Error('the review edit does not apply');
 /** The line of the several-slit estimate (5), cited by the long conversation's reply. */
-const SEVERAL_LINE = PAPER.split('\n').findIndex((l) => l.includes('C_n \\sqrt')) + 1;
+const lineOf = (text) => { const i = PAPER.split('\n').findIndex((l) => l.includes(text)); if (i < 0) throw new Error(`not in the paper: ${text}`); return i + 1; };
+const SEVERAL_LINE = lineOf('C_n \\sqrt');
 
 const NOTE_REPLY = 'Because φ is conformal: the Cauchy–Riemann equations u_x = v_y, u_y = −v_x make Dφ a multiple of a rotation, so the map keeps angles. That is also why C depends only on the slit: the bound comes from comparing the conformal images of [0, ε] and of the circle |z| = r, so it does not depend on z or ε.';
 
@@ -175,14 +180,14 @@ const LONG_TURNS = [
   ['Why do we restrict Theorem 1 to |z| < 1/2?', 'Two reasons.\n\nFirst, Lemma 1 needs it: the square-root behaviour of φ near 0 holds with the stated constants only while z stays away from the other tip at 1.\n\nSecond, far from the tip the estimate is not interesting: for |z| ≥ 1/2 the harmonic measure of [0, ε] is already of order √ε, and the factor 1/√|z| is bounded.\n\nAny radius below 1 would do with worse constants; 1/2 keeps Lemma 1 clean.'],
   ['Should Ω be called a slit domain or a slit plane?', '"Slit plane" is more precise for ℂ ∖ [0, 1]. Keep "slit domains" in the title, since Section 3 treats several slits.'],
   ['Check the formula for φ in (3). Is the branch of the square root clear?', 'It is now. The sentence after (3) fixes the branch that behaves like z − 1/2 at infinity, so φ(z) ≈ 4z there and |φ| > 1 on all of Ω. Without it, the other branch would map Ω into the disc.'],
-  ['Is the constant 1/2 in Lemma 1 right?', 'It is safe but not tight. Near 0, φ(z) + 1 = 2√(−z) + O(|z|), so both constants tend to 2 as z → 0. For |z| < 1/2 the error term can be as large as the main term, and 1/2 and 3 cover that.'],
+  ['Are the constants 2 and 4 in Lemma 1 right?', 'Yes. φ(z) + 1 = 2√z (√z + √(z − 1)), and the square of |√z + √(z − 1)| is |φ(z)| > 1: this is the lower bound, and 2 cannot be larger, since φ(z) + 1 ≈ 2√(−z) near 0. For |z| < 1/2 that factor is at most √(1/2) + √(3/2) < 2, which gives the 4.'],
   ['Would sharper constants in Lemma 1 change anything?', 'Only the value of C. The exponent comes from the square root alone.'],
   ['Does the Carleson citation fit here?', 'It fits as background for estimates of harmonic measure near the boundary, but the 1985 paper is about Cantor-type sets. If you want a citation for the slit case itself, a textbook such as Garnett and Marshall is closer.'],
   ['What year is the Jones and Wolff paper?', '1988, Acta Mathematica 161. The bibliography already says 1988.'],
   ['Is the figure needed?', 'It helps a reader who skims: it shows that the tip at 0 is where everything happens. It is small, so I would keep it.'],
   ['Make the caption say where the tip is.', 'Suggested caption: "The slit [0, 1] in the plane; the estimate concerns points near its tip at 0." It is longer, so it is up to you; I have not changed the file.'],
   ['Explain the Poisson integral step in (4) in plain words.', 'After the map, the slit becomes the unit circle and the first ε of the slit becomes a short arc around −1.\n\nThe harmonic measure of an arc, seen from w outside the disc, is the Poisson integral (4): roughly the arc length times (|w|² − 1) / |w − ζ|².\n\nThe arc has length about 4√ε. The point w = φ(z) is at distance about 2√|z| from −1 by Lemma 1, and |w|² − 1 is of the same order. Putting these together leaves √ε / √|z| times a constant, which is (1).'],
-  ['Is the arc length bound 4√ε correct?', 'Yes. Each side of [0, ε] maps to an arc of length about 2√ε, and the two sides together give at most 4√ε for ε < 1/4.'],
+  ['Is the arc length bound 2π√ε correct?', 'Yes. Each side of [0, ε] maps to an arc of length 2 arcsin √ε, and arcsin x ≤ πx/2, so the two sides together give at most 2π√ε. For small ε the length is about 4√ε.'],
   ['Where do both sides of the slit enter?', 'Only in the arc length: [0, ε] has two sides as a boundary set, and both map to the circle, one on each side of −1.'],
   ['Could Theorem 1 hold for every z, not just near the tip?', 'With 1/√|z| replaced by 1/√dist(z, tip) it holds everywhere with a larger constant, but the statement gets heavier for little gain. I would leave it.'],
   ['What happens at the other tip, z = 1?', 'The same by symmetry: z ↦ 1 − z swaps the tips.'],
@@ -233,8 +238,7 @@ function writeLongConversation(tmp, repo) {
 }
 
 /** A Codex thread with one earlier exchange (fake-codex's storage); its id. */
-function writeCodexThread(dir, repo) {
-  const id = 'thread-demo-codex';
+function writeCodexThread(dir, repo, id = 'thread-demo-codex') {
   const at = Math.floor(Date.now() / 1000) - 600;
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({
@@ -259,21 +263,57 @@ async function retryFetch(url, opts) {
   }
 }
 
+/** The projects beside the demo paper in the projects clip: [path, kind, tags, days since a change, since opened (null: never)]. */
+const PROJECTS = [
+  ['papers/cantor-capacity', 'paper', ['potential theory'], 2, 1],
+  ['notes/brownian-motion', 'notes', ['probability'], 1, 1],
+  ['code/walk-on-spheres', 'code', ['probability', 'numerics'], 3, 4],
+  ['papers/rough-paths', 'paper', ['probability', 'survey'], 5, 3],
+  ['notes/complex-analysis', 'notes', ['teaching'], 6, 6],
+  ['talks/seminar-autumn', 'paper', ['talk'], 9, 8],
+  ['papers/old/riesz-potentials', 'paper', ['potential theory'], 210, 90],
+  ['code/conformal-maps', 'code', ['numerics'], 14, 12],
+  ['notes/reading-group', 'notes', [], 20, 15],
+  ['teaching/exercises', 'notes', ['teaching'], 26, 25],
+  ['thesis', 'paper', [], 120, 60],
+  ['code/figures', 'code', [], 45, null],
+];
+
+/** A sound like speech without words, to move the level: a buzz in syllables. 48 kHz, mono. */
+function writeSound(file) {
+  const RATE = 48000; const SECONDS = 6;
+  const wav = Buffer.alloc(44 + 2 * RATE * SECONDS);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(RATE, 24); wav.writeUInt32LE(2 * RATE, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+  let phase = 0;
+  for (let i = 0; i < RATE * SECONDS; i++) {
+    const t = i / RATE;
+    const k = Math.floor(t / 0.22); const u = (t / 0.22) % 1;
+    const loud = [0.8, 0.45, 1, 0.6, 0.15, 0.9, 0.5][k % 7] * Math.sin(Math.PI * u) ** 1.5;
+    phase += (2 * Math.PI * (150 + 35 * Math.sin(2 * Math.PI * 0.4 * t) + 12 * (k % 3))) / RATE;
+    const s = Math.sin(phase) + 0.6 * Math.sin(2 * phase) + 0.45 * Math.sin(4 * phase) + 0.25 * Math.sin(7 * phase);
+    wav.writeInt16LE(Math.round(9000 * loud * s), 44 + 2 * i);
+  }
+  fs.writeFileSync(file, wav);
+}
+
 async function startServer(tmp) {
-  const repo = path.join(tmp, 'demo');
+  const root = path.join(tmp, 'research'); // (what the repository browser shows)
+  const repo = path.join(root, 'papers', 'slit-domains');
   const cfg = path.join(tmp, 'config');
   const scripts = path.join(tmp, 'scripts.json');
   const codexScript = path.join(tmp, 'codex-script.json');
   const codexDir = path.join(tmp, 'codex');
+  for (const p of PROJECTS) makeProject(root, p);
   fs.mkdirSync(path.join(repo, 'paper'), { recursive: true });
   execFileSync('git', ['init', '-q', repo]);
   fs.writeFileSync(path.join(repo, 'paper', 'paper.tex'), PAPER);
   fs.mkdirSync(cfg);
   fs.writeFileSync(scripts, '[]');
   fs.writeFileSync(codexScript, '[]');
-  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: FAKE, codexPath: FAKE_CODEX, sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: tmp, uiAppearance: 'light', uiLanguage: 'en' }));
+  fs.writeFileSync(path.join(cfg, 'config.json'), JSON.stringify({ claudePath: FAKE, codexPath: FAKE_CODEX, sandbox: 'off', predictNext: { claude: false, codex: false }, fileBrowserRoot: root, uiAppearance: 'light', uiLanguage: 'en' }));
   const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'webaitex.js'), 'serve', '--local', '--port', '0'], {
-    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', WEBAITEX_LATEST_URL: 'http://127.0.0.1:9/', WEBAITEX_NPM_REGISTRY: 'http://127.0.0.1:9', WEBAITEX_AGY_MANIFESTS: 'http://127.0.0.1:9' /* no update checks */, FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CODEX_DIR: codexDir, FAKE_CODEX_SCRIPT: codexScript },
+    env: { ...process.env, WEBAITEX_CONFIG_DIR: cfg, CLAUDE_CONFIG_DIR: path.join(tmp, 'claude'), WEBAITEX_MODE: '', WEBAITEX_LATEST_URL: 'http://127.0.0.1:9/', WEBAITEX_NPM_REGISTRY: 'http://127.0.0.1:9', WEBAITEX_AGY_MANIFESTS: 'http://127.0.0.1:9' /* no update checks */, FAKE_CLAUDE_LIMITS: scripts, FAKE_CLAUDE_SESSION: 'unique', FAKE_CODEX_DIR: codexDir, FAKE_CODEX_SCRIPT: codexScript, FAKE_CODEX_AUDIO: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const base = await new Promise((resolve, reject) => {
@@ -292,7 +332,7 @@ async function startServer(tmp) {
   const patch = (p) => api('POST', '/api/repo/workspace/patch', { repo, patch: p });
   // The review clip starts the agent's edit of the note clip's last message by creating this file.
   const reviewGo = path.join(tmp, 'review-go');
-  return { child, base, repo, tmp, scripts, codexScript, codexDir, api, workspace, patch, reviewGo };
+  return { child, base, root, repo, tmp, scripts, codexScript, codexDir, api, workspace, patch, reviewGo };
 }
 
 async function buildPaper(srv) {
@@ -320,12 +360,21 @@ const POINTER = (touch) => `(() => {
   Object.assign(p.style, { position: 'fixed', left: '0px', top: '0px', zIndex: 2147483647, pointerEvents: 'none', transform: 'translate(-2px, -2px)' });
   const style = document.createElement('style');
   style.textContent = '.demo-ring { position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 3px solid #1a5ff0; border-radius: 50%; pointer-events: none; z-index: 2147483646; animation: demo-ring .5s ease-out forwards; } @keyframes demo-ring { from { transform: scale(.3); opacity: 1; } to { transform: scale(1); opacity: 0; } }'
-    + ' .demo-keys { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 2147483646; pointer-events: none; padding: 10px 18px; border-radius: 10px; background: rgba(20,20,24,.82); color: #fff; font: 600 22px/1.2 -apple-system, "Segoe UI", sans-serif; letter-spacing: .5px; }';
+    + ' .demo-keys { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 2147483646; pointer-events: none; padding: 10px 18px; border-radius: 10px; background: rgba(20,20,24,.82); color: #fff; font: 600 22px/1.2 -apple-system, "Segoe UI", sans-serif; letter-spacing: .5px; }'
+    // What is spoken, as a film's subtitle: no part of WebAiTeX looks like it.
+    + ' .demo-said { position: fixed; left: 0; right: 0; bottom: 34px; text-align: center; z-index: 2147483646; pointer-events: none; } .demo-said span { display: inline-block; padding: 5px 16px 7px; background: rgba(0,0,0,.86); color: #ffe14d; font: italic 700 32px/1.25 Georgia, "Liberation Serif", "Times New Roman", serif; }';
   document.documentElement.append(style, p);
   window.__demo = {
     move(x, y) { p.style.left = x + 'px'; p.style.top = y + 'px'; },
     ring(x, y) { const r = document.createElement('div'); r.className = 'demo-ring'; r.style.left = x + 'px'; r.style.top = y + 'px'; document.documentElement.append(r); setTimeout(() => r.remove(), 600); },
     keys(text, ms) { const k = document.createElement('div'); k.className = 'demo-keys'; k.textContent = text; document.documentElement.append(k); setTimeout(() => k.remove(), ms); },
+    // Spoken in ms milliseconds: word by word, and gone a moment later.
+    said(text, ms) {
+      const d = document.createElement('div'); d.className = 'demo-said'; const s = d.appendChild(document.createElement('span')); document.documentElement.append(d);
+      const words = text.split(' ');
+      words.forEach((_, i) => setTimeout(() => { s.textContent = '“' + words.slice(0, i + 1).join(' ') + (i + 1 < words.length ? ' …' : '”'); }, (ms * i) / words.length));
+      setTimeout(() => d.remove(), ms + 900);
+    },
   };
 })()`;
 
@@ -548,17 +597,34 @@ async function openPaper(browser, srv, view = 'pdf') {
   await sleep(800);
   return page;
 }
+/** The demo paper as the only tab, showing its PDF, with `more` of the tab's state. */
+async function paperTab(browser, srv, more) {
+  await (await openPaper(browser, srv)).close();
+  let tabs = [];
+  for (let i = 0; i < 40 && !tabs.some((x) => x.type === 'paper'); i++) { await sleep(100); tabs = (await srv.workspace()).tabs || []; }
+  await srv.patch({ tabs: tabs.filter((x) => x.type === 'paper').map((x) => ({ ...x, view: 'pdf', ...more })) });
+}
 const showAgent = async (page, agent) => {
   if (!(await page.eval(`!!document.querySelector(".agent-panel[data-agent=${agent}]")`))) await page.eval(`document.querySelector('[data-activity=${agent}]').click()`);
   await page.waitFor(`!!document.querySelector(".agent-panel[data-agent=${agent}] textarea.general-input")`);
 };
-/** The Claude panel with an empty new conversation. */
-const openClaude = async (page) => {
-  await showAgent(page, 'claude');
-  await page.eval(`document.querySelector('.agent-panel[data-agent=claude] [aria-label="Start a new conversation"]')?.click()`);
+/** An agent's panel with an empty new conversation. */
+const openNew = async (page, agent) => {
+  await showAgent(page, agent);
+  await page.eval(`document.querySelector('.agent-panel[data-agent=${agent}] [aria-label="Start a new conversation"]')?.click()`);
   await sleep(600);
 };
+const openClaude = (page) => openNew(page, 'claude');
 const PANEL = '.agent-panel[data-agent=claude]';
+/** Scroll the PDF until the text `re` of a page stands `at` pixels below its top; then where it is. */
+const scrollPdfTo = async (page, re, pageNo, at) => {
+  await page.eval(`(() => { const s = document.querySelector('.pdf-scroll'); s.scrollTop += document.querySelector('.pdf-page[data-page="${pageNo}"]').getBoundingClientRect().top - s.getBoundingClientRect().top; })()`);
+  const r = await spanRect(page, re, pageNo);
+  await page.eval(`(() => { const s = document.querySelector('.pdf-scroll'); s.scrollTop += ${r.top} - s.getBoundingClientRect().top - ${at}; })()`);
+  await sleep(600);
+  return spanRect(page, re, pageNo);
+};
+const centerOf = (r) => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
 /** The client rectangle of `word` in the PDF text layer of `pageNo` (its first occurrence after `after`, a regex source). */
 const wordRect = (page, word, { pageNo = 1, after = null } = {}) => page.waitFor(`(() => {
   const spans = [...document.querySelectorAll('.pdf-page[data-page="${pageNo}"] .textLayer span')];
@@ -591,6 +657,27 @@ flowchart TD
 `+'```'+String.raw`
 
 Only Theorem 2 needs the maximum principle.`;
+/** The voice clip: what is said to Codex, and its replies. */
+const SAID = ['Why does this hold?', 'And does it still work here?', 'Now say both in one sentence.'];
+const VOICE_REPLY = String.raw`**Lemma 1.** Write $\varphi(z) + 1 = 2\sqrt{z}\,(\sqrt{z} + \sqrt{z-1})$. The square of the factor in brackets has modulus $|\varphi(z)| > 1$, and for $|z| < 1/2$ the factor itself has modulus below 2. So the distance to $-1$ lies between $2\sqrt{|z|}$ and $4\sqrt{|z|}$.
+
+**Theorem 2.** Yes. Near $a_k$ only the slit $[a_k, b_k]$ matters: by the maximum principle the other slits make the measure smaller.`;
+const VOICE_ONE = 'Near its tip every slit looks like a single one, and the conformal map opens it like a square root.';
+
+/** The explain clip's reply: the steps of the proof, each at its place in the paper. */
+const place = (label, text, words) => `[${label}: ${text}](<paper/paper.tex:${lineOf(words)}> "${words}")`;
+const EXPLAIN_REPLY = [
+  'In three steps:\n',
+  `1. ${place('the map opens the tip', String.raw`near $0$ it behaves like a square root, $\varphi(z) = -1 + 2\sqrt{-z} + O(|z|)$, so $|\varphi(z)+1| \approx 2\sqrt{|z|}$`, 'opens it like a square root')}`,
+  `2. ${place('Lemma 1', String.raw`the image point $w = \varphi(z)$ lies at a distance of the order of $\sqrt{|z|}$ from $-1$; for the short arc around $-1$ this bounds $|w - \zeta|$ from below in (4)`, String.raw`$2\sqrt{|z|} \le |\varphi(z) + 1| \le 4\sqrt{|z|}$`)}`,
+  `3. ${place('the arc is short', String.raw`its length is $4\arcsin\sqrt{\varepsilon} \le 2\pi\sqrt{\varepsilon}$; with step 2, (4) is at most a constant times $\sqrt{\varepsilon} \cdot \sqrt{|z|} / |z|$, and this is (1)`, String.raw`an arc of length at most $2\pi\sqrt{\varepsilon}$`)}`,
+].join('\n');
+
+/** The interactive clip's page and reply. */
+const SLIT_PAGE = '.webaitex-local/explain/slit-map.html';
+const slitPage = () => fs.readFileSync(path.join(ROOT, 'scripts', 'demo-slit-map.html'), 'utf8').replace('@MAP@', lineOf('\\label{eq:map}')).replace('@POISSON@', lineOf('\\label{eq:poisson}'));
+const INTERACTIVE_REPLY = `The map takes a square root at the tip, so a short piece $[0, \\varepsilon]$ of the slit becomes a much longer arc around $-1$. Try it yourself: [the slit and its image](<${SLIT_PAGE}>).`;
+
 /** The navigation clip's way along the document's rail (its lines counted from 0), to Theorem 1. */
 const DOC_STOPS = [{ line: 2, ms: 500, rest: 600 }, { line: 3, ms: 500, rest: 1000 }, { line: 5, ms: 800, rest: 900 }, { line: 1, ms: 1100, rest: 1300 }];
 
@@ -741,6 +828,76 @@ const CLIPS = {
   },
 
   /**
+   * Voice messages to Codex: a Note on Lemma 1 and one on Theorem 2, each with
+   * a spoken question, are sent together and answered place by place; then a
+   * whole message, spoken with the Send button of the empty draft. The drawn
+   * subtitles show the words; the microphone hears a synthetic sound.
+   */
+  async voice(browser, srv) {
+    fs.writeFileSync(srv.codexScript, JSON.stringify([{ delay: 500, pause: 12, text: VOICE_REPLY }, { delay: 400, pause: 25, text: VOICE_ONE }]));
+    const thread = writeCodexThread(srv.codexDir, srv.repo, 'thread-demo-voice');
+    const conv = (await srv.workspace()).conversations || {};
+    await srv.patch({ draftStore: null, activity: 'codex', lastAgent: 'codex', conversations: { ...conv, repo: { ...(conv.repo || {}), codex: thread }, tabs: { ...(conv.tabs || {}), codex: [thread] } } });
+    const page = await openPaper(browser, srv);
+    await showAgent(page, 'codex');
+    const CODEX = '.agent-panel[data-agent=codex]';
+    await page.waitFor(`[...document.querySelectorAll('${CODEX} .msg')].some((m) => /right domain/.test(m.textContent))`, 20000);
+    const a = actor(page);
+    const rec = recorder(page);
+    await scrollPdfTo(page, '/^Lemma 1/', 2, 130);
+    /** Click a microphone, say it, click again. */
+    const speak = async (sel, text, ms) => {
+      await a.clickOn(sel, { ms: 450 });
+      await page.waitFor(`!!document.querySelector('.rec-strip .rec-time')`, 10000);
+      await page.eval(`window.__demo.said(${JSON.stringify(text)}, ${ms})`);
+      // (The strip above the field moved the button: the pointer follows while the words come.)
+      const at = await center(page, sel);
+      await a.to(at.x, at.y, 300);
+      await sleep(ms - 200);
+      await debugShot(page, `voice-${SAID.indexOf(text)}`);
+      await a.click(at.x, at.y, { ms: 30 });
+      await page.waitFor(`!document.querySelector('.rec-strip')`, 10000);
+    };
+    /** A box around a statement, and its question. */
+    const ask = async (from, to, text, ms) => {
+      await a.clickOn('[data-pdf-toolbar] [data-tool=rect]', { ms: 350 });
+      await a.drag(from.x, from.y, to.x, to.y, 600);
+      await page.waitFor(`!!document.querySelector('.note-popup [data-action=record]')`, 20000);
+      await sleep(200);
+      await speak('.note-popup [data-action=record]', text, ms);
+      await sleep(350);
+    };
+    await a.show();
+    rec.start();
+    await sleep(500);
+    rec.mark('first');
+    const l0 = await spanRect(page, '/^Lemma 1/', 2);
+    const l1 = await wordRect(page, 'we have', { pageNo: 2, after: '/^Lemma 1/' });
+    await ask({ x: l0.left - 8, y: l0.top - 5 }, { x: l1.right + 190, y: l1.bottom + 7 }, SAID[0], 1400);
+    rec.mark('second');
+    await page.key('Escape', 'Escape', 27);
+    const t0 = await spanRect(page, '/^Theorem 2/', 2);
+    const t1 = await wordRect(page, 'where', { pageNo: 2, after: '/^Theorem 2/' });
+    const t2 = await spanRect(page, '/^\\(5\\)$/', 2);
+    await ask({ x: t0.left - 8, y: t0.top - 5 }, { x: t2.right + 6, y: t1.bottom + 7 }, SAID[1], 1600);
+    rec.mark('send');
+    await a.clickOn(`${CODEX} [data-action=send]`, { ms: 600 });
+    await page.waitFor(`[...document.querySelectorAll('${CODEX} .msg')].some((m) => /measure smaller/.test(m.textContent))`, 30000);
+    await page.waitFor(`!document.querySelector('${CODEX} .running-line')`, 20000);
+    await sleep(1500);
+    await debugShot(page, 'voice-answer');
+    rec.mark('whole');
+    await speak(`${CODEX} [data-action=send]`, SAID[2], 1600);
+    await page.waitFor(`[...document.querySelectorAll('${CODEX} .msg')].some((m) => /like a square root/.test(m.textContent))`, 30000);
+    await sleep(1700);
+    await debugShot(page, 'voice-end');
+    rec.mark('end');
+    const frames = await rec.stop();
+    await page.close();
+    return frames;
+  },
+
+  /**
    * Both navigation rails, and the way back. One press from the button of the
    * chat's rail onto it, past the prompts of a long conversation to the one
    * about Theorem 2; its reply's link moves the PDF there. The same with the
@@ -751,10 +908,8 @@ const CLIPS = {
     const longId = writeLongConversation(srv.tmp, srv.repo);
     // The PDF as wide as its pane, the margins trimmed: easy to read.
     await srv.api('PUT', '/api/settings', { trimDefault: 'auto' });
-    await (await openPaper(browser, srv)).close();
-    let tabs = [];
-    for (let i = 0; i < 40 && !tabs.some((x) => x.type === 'paper'); i++) { await sleep(100); tabs = (await srv.workspace()).tabs || []; }
-    await srv.patch({ draftStore: null, tabs: tabs.map((x) => (x.type === 'paper' ? { ...x, view: 'pdf', zoom: 'fit-width' } : x)) });
+    await paperTab(browser, srv, { zoom: 'fit-width' });
+    await srv.patch({ draftStore: null });
     const page = await openPaper(browser, srv);
     await openClaude(page);
     const list = `${PANEL} .messages`;
@@ -883,6 +1038,217 @@ const CLIPS = {
     await sleep(900);
     rec.mark('end');
     const frames = await rec.stop();
+    await page.close();
+    return frames;
+  },
+
+  /**
+   * A reply that marks what it talks about in the PDF: the steps of the proof,
+   * each underlined there with a bubble as soon as the reply is complete. In
+   * the chat the end of an explanation opens on hovering, the link previews its
+   * place and a click leads there; in the PDF a bubble emphasizes its lines and
+   * opens the explanation beside them; a follow-up quotes it in a Note.
+   */
+  async explain(browser, srv) {
+    fs.writeFileSync(srv.scripts, JSON.stringify([{ pause: 40, blocks: [{ type: 'text', pieces: EXPLAIN_REPLY.match(/[\s\S]{1,30}/g), every: 55 }] }]));
+    await srv.patch({ draftStore: null });
+    const page = await openPaper(browser, srv);
+    await openClaude(page);
+    await scrollPdfTo(page, '/conformal map$/', 2, 60);
+    const a = actor(page);
+    const rec = recorder(page);
+    await a.show();
+    rec.start();
+    await sleep(500);
+    rec.mark('ask');
+    await a.clickOn(`${PANEL} textarea.general-input`, { ms: 400 });
+    await a.type('How does Section 2 prove Theorem 1?', 5);
+    await a.clickOn(`${PANEL} [data-action=send]`, { ms: 400 });
+    await page.waitFor(`new Set([...document.querySelectorAll('[data-mark-bubble]')].map((e) => e.dataset.markBubble)).size === 3`, 30000);
+    rec.mark('marked');
+    await sleep(1400);
+    await debugShot(page, 'explain-marked');
+    // The whole explanation of the second step, over the chat; then the link's own card.
+    const more = await page.waitFor(`(() => { const e = document.querySelectorAll('${PANEL} .msg.assistant [data-mark-more]')[1]; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await a.to(more.x, more.y, 600);
+    await sleep(2400);
+    await debugShot(page, 'explain-more');
+    rec.mark('link');
+    const link = `${PANEL} .msg.assistant li:nth-child(2) a.file-ref`;
+    const at = await center(page, link);
+    await a.to(at.x, at.y, 500);
+    await sleep(1700);
+    await debugShot(page, 'explain-peek');
+    await a.click(at.x, at.y, { ms: 60 });
+    await sleep(1100);
+    await debugShot(page, 'explain-jump');
+    rec.mark('bubble');
+    const bubble = (k) => `[data-mark-bubble="${k}"]`;
+    const b = await center(page, bubble(1));
+    await a.to(b.x, b.y, 800);
+    await sleep(1000);
+    await debugShot(page, 'explain-hover');
+    await a.click(b.x, b.y, { ms: 60 });
+    await page.waitFor(`!!document.querySelector('.mark-popup')`, 5000);
+    await a.to(260, 560, 600); // (an empty part of the chat)
+    await sleep(2300);
+    await debugShot(page, 'explain-open');
+    rec.mark('switch');
+    await a.clickOn(bubble(2), { ms: 600 });
+    await sleep(2200);
+    await debugShot(page, 'explain-other');
+    rec.mark('follow-up');
+    await a.clickOn('.mark-popup .mark-ask', { ms: 500 });
+    await page.waitFor(`!!document.querySelector('${PANEL} .note-card .note-input')`, 10000);
+    await sleep(400);
+    await a.type('Is the constant sharp?', 4);
+    await sleep(1500);
+    await debugShot(page, 'explain-end');
+    rec.mark('end');
+    const frames = await rec.stop();
+    await page.close();
+    return frames;
+  },
+
+  /**
+   * An interactive page the agent writes: the map of formula (3) opens the
+   * slit. It is written and linked in the reply; a click opens it beside the
+   * chat, its slider moves both pictures and the numbers, and its link to
+   * formula (3) leads to the PDF.
+   */
+  async interactive(browser, srv) {
+    fs.rmSync(path.join(srv.repo, SLIT_PAGE), { force: true });
+    fs.writeFileSync(srv.scripts, JSON.stringify([{ pause: 200, blocks: [{ type: 'edit', files: { [SLIT_PAGE]: slitPage() } }, { type: 'text', pieces: INTERACTIVE_REPLY.match(/[\s\S]{1,14}/g), every: 60 }] }]));
+    await srv.patch({ draftStore: null });
+    const page = await openPaper(browser, srv);
+    await openClaude(page);
+    const a = actor(page);
+    const rec = recorder(page);
+    await a.show();
+    rec.start();
+    await sleep(600);
+    rec.mark('ask');
+    await a.clickOn(`${PANEL} textarea.general-input`, { ms: 400 });
+    await a.type('How does the map (3) open the slit?', 4);
+    await a.clickOn(`${PANEL} [data-action=send]`, { ms: 400 });
+    const link = `${PANEL} .msg.assistant a.file-ref[data-file-ref$="slit-map.html"]`;
+    await page.waitFor(`!!document.querySelector('${link}') && !document.querySelector('${PANEL} .running-line')`, 30000);
+    await sleep(900);
+    rec.mark('open');
+    await a.clickOn(link, { ms: 600 });
+    // The page in its frame: where its elements are on the screen.
+    const box = await page.waitFor(`(() => { const f = document.querySelector('.page-frame:not(.away) iframe'); if (!f) return null; const r = f.getBoundingClientRect(); return r.width > 300 ? { x: r.left, y: r.top } : null; })()`, 15000);
+    const frame = await page.frame('explain', {});
+    const inPage = async (sel) => { const r = await frame.waitFor(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e || !window.katex || !document.querySelector('.katex')) return null; const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()`); return { left: r.left + box.x, right: r.right + box.x, top: r.top + box.y, bottom: r.bottom + box.y }; };
+    const slider = await inPage('#e');
+    await sleep(1500);
+    await debugShot(page, 'interactive-open');
+    rec.mark('slider');
+    // The handle's place for a value of the slider (its middle stays half its width inside the ends).
+    const y = (slider.top + slider.bottom) / 2;
+    const xAt = (v) => slider.left + 8 + ((slider.right - slider.left - 16) * (v - 0.002)) / 0.598;
+    await a.to(xAt(0.03), y, 700);
+    await page.eval(`window.__demo.ring(${xAt(0.03)}, ${y})`);
+    await page.mouseDown(xAt(0.03), y);
+    await a.to(xAt(0.3), y, 2200, 1);
+    await sleep(700);
+    await debugShot(page, 'interactive-large');
+    await a.to(xAt(0.56), y, 1500, 1);
+    await sleep(600);
+    await a.to(xAt(0.1), y, 1800, 1);
+    await page.mouseUp(xAt(0.1), y);
+    await sleep(1500);
+    await debugShot(page, 'interactive-small');
+    rec.mark('formula');
+    const formula = centerOf(await inPage('p a'));
+    await a.click(formula.x, formula.y, { ms: 800 });
+    await page.waitFor(`[...document.querySelectorAll('.pdf-page .textLayer span')].some((x) => { const r = x.getBoundingClientRect(); return /^\\(3\\)$/.test(x.textContent.trim()) && r.top > 60 && r.bottom < ${H}; })`, 15000);
+    await sleep(2200);
+    await debugShot(page, 'interactive-end');
+    rec.mark('end');
+    const frames = await rec.stop();
+    await page.close();
+    return frames;
+  },
+
+  /**
+   * The repository browser's table of projects: from the folders to every
+   * project below; a tag for three of them, a click on it, and the type as a
+   * second condition; the filter saved, among the recently opened; then the
+   * demo paper, with its source and PDF side by side.
+   */
+  async projects(browser, srv) {
+    // The demo paper was open before, in its PDF: it opens there again. Its margins trimmed, it can be read in half the width.
+    await srv.api('PUT', '/api/settings', { trimDefault: 'auto' });
+    await paperTab(browser, srv, { zoom: 'fit-width' });
+    const page = lastPage = await browser.newPage(`${srv.base}/`, { width: W, height: H, init: INIT });
+    await page.waitFor(`!!document.querySelector('[data-browser-view=projects]')`, 30000);
+    await sleep(1000);
+    const a = actor(page);
+    const rec = recorder(page);
+    await a.show();
+    rec.start();
+    await sleep(700);
+    await debugShot(page, 'projects-folders');
+    rec.mark('projects');
+    await a.clickOn('[data-browser-view=projects]', { ms: 500 });
+    await page.waitFor(`document.querySelector('.pj-count')?.dataset.count === '13/13' && !document.querySelector('.pj-bar .spinner')`, 15000);
+    await sleep(1100);
+    await debugShot(page, 'projects-table');
+    rec.mark('select');
+    const row = (rel) => `.pj-row[data-project="${path.join(srv.root, rel)}"]`;
+    const three = ['papers/slit-domains', 'papers/cantor-capacity', 'notes/brownian-motion'];
+    for (const rel of three) await a.clickOn(`${row(rel)} .hb-row-check`, { ms: 300 });
+    const c = await center(page, `${row(three[1])} .pj-type`);
+    await a.click(c.x, c.y, { ms: 300, button: 'right' });
+    await a.clickOn('.context-menu [data-action=edit-tags]', { ms: 350 });
+    await page.waitFor(`document.activeElement?.dataset.action === 'tag-text'`, 5000);
+    await sleep(300);
+    await a.type('harmonic measure', 4);
+    await sleep(300);
+    await debugShot(page, 'projects-tags');
+    await a.clickOn('[data-action=save-tags]', { ms: 400 });
+    await page.waitFor(`document.querySelectorAll('.pj-row [data-tag="harmonic measure"]').length === 3 && !document.querySelector('.tags-dialog')`, 10000);
+    await sleep(600);
+    rec.mark('tag');
+    await a.clickOn(`${row(three[0])} [data-tag="harmonic measure"]`, { ms: 450 });
+    await page.waitFor(`document.querySelector('.pj-count').dataset.count === '3/13'`, 5000);
+    await sleep(1000);
+    await debugShot(page, 'projects-three');
+    rec.mark('filter');
+    await a.clickOn('[data-action=projects-filter]', { ms: 450 });
+    await a.clickOn('[data-action=add-condition]', { ms: 350 });
+    // (The system draws a list's choices, which no screenshot has: chosen from script.)
+    const choose = async (sel, value) => { await a.press(sel, 350); await page.eval(`(() => { const s = document.querySelector(${JSON.stringify(sel)}); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change', { bubbles: true })); })()`); await sleep(350); };
+    await choose('[data-condition="1"] .pj-column', 'type');
+    await choose('[data-condition="1"] .pj-value', 'paper');
+    await page.waitFor(`document.querySelector('.pj-count').dataset.count === '2/13'`, 5000);
+    await sleep(800);
+    await debugShot(page, 'projects-two');
+    rec.mark('save');
+    await a.clickOn('[data-action=save-filter]', { ms: 500 });
+    await page.waitFor(`!!document.querySelector('.modal input')`, 5000);
+    await page.eval(`document.querySelector('.modal input').select()`);
+    await a.type('Harmonic measure', 4);
+    await debugShot(page, 'projects-save');
+    await a.clickOn('.modal .btn.primary', { ms: 400 });
+    await page.waitFor(`!!document.querySelector('.recent-list [data-filter]')`, 5000);
+    const saved = await center(page, '.recent-list [data-filter]');
+    await a.to(saved.x + 40, saved.y + 120, 400); // (beside it: a tooltip would cover what is below)
+    await sleep(1000);
+    await debugShot(page, 'projects-saved');
+    rec.mark('open');
+    await a.clickOn(`${row(three[0])} .pj-name-btn`, { ms: 600 });
+    await page.waitFor(`!!document.querySelector('.view-both') && !!document.querySelector('.pdf-page .textLayer span')`, 20000);
+    await sleep(500);
+    await a.clickOn('.view-both', { ms: 500 });
+    await page.waitFor(`!!document.querySelector('.pdf-page .textLayer span') && !!document.querySelector('.cm-content')`, 20000);
+    await a.to(a.at.x - 200, a.at.y + 420, 400);
+    await sleep(1600);
+    await debugShot(page, 'projects-end');
+    rec.mark('end');
+    const frames = await rec.stop();
+    await srv.api('PUT', '/api/settings', { trimDefault: 'whole' });
     await page.close();
     return frames;
   },
@@ -1097,7 +1463,10 @@ async function main() {
   if (!chrome) throw new Error('no Chrome or Chromium (set CHROME)');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'webaitex-demo-'));
   const srv = await startServer(tmp);
-  const browser = await launchBrowser(chrome);
+  // Its microphone hears the synthetic sound (voice), over and over.
+  const sound = path.join(tmp, 'sound.wav');
+  writeSound(sound);
+  const browser = await launchBrowser(chrome, { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${sound}`] });
   try {
     await buildPaper(srv);
     fs.mkdirSync(OUT, { recursive: true });
