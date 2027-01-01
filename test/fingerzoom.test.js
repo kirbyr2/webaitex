@@ -273,7 +273,7 @@ for (const file of ['doc.md', 'page.html']) {
     const page = await open(file, TABLET);
     const own = () => page.eval(`document.querySelector('.md-width, .html-width').getBoundingClientRect().width`);
     for (const view of ['Preview', 'Split']) {
-      await page.eval(`[...document.querySelectorAll('.toolbar button')].find((b) => b.textContent.trim() === ${q(view)}).click()`);
+      await page.eval(`document.querySelector('.toolbar [data-view=${view.toLowerCase()}]').click()`);
       await sleep(500);
       if (view === 'Split') await menu(page, 'reset-page-zoom');
       const fixed = await get(page, 'fixed()');
@@ -302,7 +302,7 @@ for (const file of ['doc.md', 'page.html']) {
       assert.equal(await get(page, 'fixed()'), fixed);
     }
     // Turned: the zoom and the middle; the computers have the same zoom.
-    await page.eval(`[...document.querySelectorAll('.toolbar button')].find((b) => b.textContent.trim() === 'Preview').click()`);
+    await page.eval(`document.querySelector('.toolbar [data-view=preview]').click()`);
     await sleep(500);
     await two(page, mid(await get(page, 'view()')), 200, 120);
     await center(page, 'target9');

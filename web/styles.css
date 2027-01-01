@@ -1281,7 +1281,7 @@ html.finger :is(.dock-resizer, .build-panel-grip) { top: -14px; height: 22px; }
 /* Toolbar: tool groups and adaptive overflow. */
 .tool-group { display: inline-flex; gap: 4px; flex: none; padding: 0 2px; }
 .tool-group + .tool-group { border-left: 1px solid var(--border); padding-left: 6px; }
-.toolbar > .seg + .tool-group, .toolbar > .tool-group + .pager, .toolbar > .seg + .pager { margin-left: 4px; }
+.toolbar > .views + .tool-group, .toolbar > .tool-group + .pager, .toolbar > .views + .pager { margin-left: 4px; }
 .zoom-group .zoom-step { font-size: 18px; line-height: 1; }
 .zoom-group .zoom-step.text-size { font-size: 14px; }
 .toolbar .pager { flex: none; display: inline-flex; align-items: center; }
@@ -1628,12 +1628,27 @@ html.finger :is(.dock-resizer, .build-panel-grip) { top: -14px; height: 22px; }
 @keyframes return-fade { from { opacity: 1; } to { opacity: 0; } }
 .page-input { width: 3.2em; text-align: center; }
 
-/* ===== Toolbar: split arrows, build split button ===== */
+/* ===== Toolbar: view buttons, split arrows, build split button ===== */
+/* Source and Preview, and between them, lower, the button for both (update46): a bridge that lights up with the two. It takes the click over the whole height. */
+.views { display: inline-flex; align-items: stretch; flex: none; height: 32px; }
+.views button { display: grid; place-items: center; border: 0; background: none; color: inherit; cursor: pointer; font: inherit; }
+.views .view-side { min-width: 42px; padding: 0 11px; border: 1px solid var(--border); background: var(--bg); }
+.views .view-side:first-child { border-radius: 8px 4px 4px 8px; }
+.views .view-side:last-child { border-radius: 4px 8px 8px 4px; }
+.views .view-side > span { display: flex; }
+.views .view-both { padding: 0; margin: 0 -1px; z-index: 1; }
+.views .view-both > span { display: grid; place-items: center; width: 27px; height: 20px; border: solid var(--border); border-width: 1px 0; background: var(--bg); color: var(--muted); }
+.views :is(.view-side:not(.on):hover, .view-both:not(.on):hover > span) { background: var(--bg-soft); }
+.views .view-both:hover > span { color: var(--text); }
+.views .view-side.on, .views .view-both.on > span { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--c-button-on-text); }
+.views .view-side + .view-side { margin-left: -1px; border-radius: 0 8px 8px 0; }
+.views .view-side:first-child:has(+ .view-side) { border-radius: 8px 0 0 8px; }
 .split-arrows { display: inline-flex; align-items: center; margin-left: 2px; }
 .split-arrows path { stroke: currentColor; }
 .split-arrows .arrow-source { stroke: var(--accent); }
-.btn.on .split-arrows .arrow-other, .seg button.on .split-arrows .arrow-other { stroke: var(--c-button-on-text); }
-.seg button.on .split-arrows .arrow-source { stroke: var(--c-split-arrows-arrow-source-text); }
+.btn.on .split-arrows .arrow-other, .views .split-arrows .arrow-other { stroke: var(--c-button-on-text); }
+.views .split-arrows { margin: 0; }
+.views .split-arrows .arrow-source { stroke: var(--c-split-arrows-arrow-source-text); }
 .btn.on .split-arrows .arrow-other { stroke: var(--muted); }
 .build-split { position: relative; display: inline-flex; align-items: stretch; flex: none; }
 .build-split > .build-btn { border-top-right-radius: 0; border-bottom-right-radius: 0; width: 44px; }
@@ -3124,8 +3139,8 @@ body.has-titlebar.titlebar-fullscreen .update-bar { top: 8px; }
 .doc-panes:has(> .chat-return) :is(.pdf-corner-bottom, .return-corner) { bottom: 56px; }
 .toolbar.level-6 { flex-wrap: wrap; padding: 6px 8px; }
 .toolbar.level-6 > * { order: 1; }
-.toolbar.level-6 > .seg { order: 0; flex: 0 1 auto; min-width: 0; max-width: calc(100% - 32px); }
-.toolbar.level-6 > .seg button { padding: 6px 8px; }
+.toolbar.level-6 > .views { order: 0; }
+.toolbar.level-6 > .views .view-side { padding: 0 8px; }
 .toolbar.level-6 > .rail-btn { order: 0; margin-left: auto; }
 .toolbar.level-6 > .rail-btn:first-child { margin-left: 0; }
 .toolbar.level-6 > .spacer { flex: 0 0 100%; height: 0; }

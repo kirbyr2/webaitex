@@ -29,7 +29,7 @@ for (const [name, opts] of Object.entries(IPAD)) test(`a tablet, ${name}: the si
     assert.ok(near(now.w - was.w, by + off, 4), `${off}: ${was.w} → ${now.w}`);
   }
   assert.equal(await page.eval(`document.body.classList.contains('dragging')`), false);
-  await page.eval(`[...document.querySelectorAll('.toolbar .seg button')].find((b) => b.textContent.trim() === 'Split').click()`);
+  await page.eval(`document.querySelector('.toolbar [data-view=split]').click()`);
   await page.waitFor(`!!document.querySelector('.split .splitter')`);
   const was = await box(page, '.split-a');
   const d = await box(page, '.split .splitter');

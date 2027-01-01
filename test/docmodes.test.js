@@ -229,7 +229,7 @@ for (const [locale, scheme] of [['en', 'light'], ['zh', 'dark']]) test(`the revi
   await wb.build(file);
   const page = await wb.open(file, { width: 1600, languages: locale === 'zh' ? ['zh-CN', 'zh'] : ['en'] });
   if (scheme === 'dark') await page.scheme('dark');
-  await page.eval(`[...document.querySelectorAll('.toolbar .seg button')].at(-1).click()`);
+  await page.eval(`document.querySelector('.toolbar [data-view=split]').click()`);
   await page.waitFor(`!!document.querySelector('.splitter.h')`);
   const look = async (name) => {
     for (const w of [1000, 760, 560, 430, 330]) {

@@ -5024,7 +5024,7 @@ test('a Markdown box\'s Code: edited in place and undone in the source tab; both
   const page = await openPage(['box.md']);
   await page.waitFor(`!!document.querySelector('.md-tab .md-doc p')`, 10000);
   // Source and preview side by side.
-  await page.eval(`[...document.querySelectorAll('.md-tab button')].find((b) => b.textContent.trim() === 'Split').click()`);
+  await page.eval(`document.querySelector('.md-tab [data-view=split]').click()`);
   await page.waitFor(`!!document.querySelector('.md-tab .md-source .cm-content') && !!document.querySelector('.md-tab .md-doc p')`, 10000);
   await mdBox(page, 'immediate');
   assert.equal(await sentPart(page), BOX_SENT);

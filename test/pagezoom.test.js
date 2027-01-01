@@ -211,7 +211,7 @@ test('the screenshot of a box over an image is of that image at its own size, wh
 test('in Split a pinch over the source changes its text size only; a phone shows the page at its own size', { skip, timeout: 90000 }, async () => {
   const page = await open('doc.md');
   await pinchTo(page, 900, 500, await zoomNow(page), 1.5);
-  await page.eval(`[...document.querySelectorAll('.toolbar button')].find((b) => b.textContent.trim() === 'Split').click()`);
+  await page.eval(`document.querySelector('.toolbar [data-view=split]').click()`);
   await page.waitFor(`!!document.querySelector('.md-source .cm-content')`);
   await sleep(400);
   const size = () => page.eval(`parseFloat(getComputedStyle(document.querySelector('.md-source .cm-content')).fontSize)`);

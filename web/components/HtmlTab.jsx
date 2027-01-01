@@ -516,7 +516,7 @@ export function HtmlPreview({ tab, text }) {
     ro.observe(d.documentElement);
     if (d.body) ro.observe(d.body);
     for (const img of d.images) img.addEventListener('load', fit);
-    if (keepTop.current != null && scrollRef.current) { const top = keepTop.current; requestAnimationFrame(() => { scrollRef.current.scrollTop = top; }); }
+    if (keepTop.current != null && scrollRef.current) { const top = keepTop.current; requestAnimationFrame(() => { if (scrollRef.current) scrollRef.current.scrollTop = top; }); }
     // First load: the saved reading position, after layout (and again as images load).
     if (!restore.current.done) {
       restore.current.done = true;

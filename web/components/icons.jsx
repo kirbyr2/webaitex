@@ -124,6 +124,7 @@ export const IconRepo = (p) => <S {...p}><path d="M5 4a2 2 0 0 1 2-2h12v17H7a2 2
 export const IconTerminal = (p) => <S {...p}><rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5" /></S>;
 export const IconNoteSource = (p) => <S {...p}><path d="M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" /><path d="M15 20v-5h5" /><path d="M8 9h8M8 12.5h5" /></S>;
 export const IconSidebar = (p) => <S {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M10 4v16M5 8h3M5 11h3" /></S>;
+export const IconEye = (p) => <S {...p}><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></S>;
 export const IconSplitPanes = (p) => <S {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" /></S>;
 export const IconEdit = (p) => <S {...p}><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></S>;
 export const IconShield = (p) => <S {...p}><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z" /><path d="M12 8v4.5" /><path d="M12 15.6v.3" /></S>;

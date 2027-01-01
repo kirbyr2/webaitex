@@ -107,7 +107,7 @@ describe('a page beside the chat', { skip }, () => {
   };
   const press = async (page, f, sel) => { await page.clickAt(...await at(page, f, sel)); };
   const shown = (page) => page.eval(`document.querySelector('[role=tab][data-tab-id][aria-selected=true]')?.textContent`);
-  const views = (page) => page.eval(`[...document.querySelectorAll('.html-tab .toolbar .seg [data-view]')].map((b) => b.dataset.view).join(' ')`);
+  const views = (page) => page.eval(`[...document.querySelectorAll('.html-tab .toolbar [data-view]')].map((b) => b.dataset.view).join(' ')`);
 
   test('Claude writes a page and links it: it runs in a tab, with its formulas, and its links lead to the paper', { skip: paperSkip, timeout: 120000 }, async () => {
     await wb.build('main.tex');
@@ -321,7 +321,7 @@ describe('a page beside the chat', { skip }, () => {
     await page.waitFor(`${doc}?.querySelector('#p79')`);
     assert.equal(await page.eval(`${doc}.getElementById('state').textContent`), 'static');
     assert.equal(await page.eval(`document.querySelectorAll('.html-tab .toolbar [data-tool=rect], .html-tab .toolbar [data-action=find], .html-tab .toolbar .zoom-group').length`), 3);
-    assert.equal(await views(page), 'source preview split');
+    assert.equal(await views(page), 'source split preview');
     // A Note, and a place to come back to.
     await page.eval(`document.querySelector('.html-scroll').scrollTop = 900`);
     await sleep(500);
@@ -343,7 +343,7 @@ describe('a page beside the chat', { skip }, () => {
     await page.click('.html-tab [data-action=stop-page]');
     await page.waitFor(`${doc}?.querySelector('#p79') && document.querySelector('.md-marker')`);
     await page.waitFor(`Math.abs(document.querySelector('.html-scroll').scrollTop - ${top}) < 30`);
-    assert.equal(await views(page), 'source preview split');
+    assert.equal(await views(page), 'source split preview');
     // From Split, Stop leads back to Split.
     await page.click('.html-tab [data-view=split]');
     await page.click('.html-tab [data-action=run-page]');

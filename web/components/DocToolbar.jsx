@@ -21,7 +21,7 @@ import { updateTab, buildPaper, saveRepoSettings, errorToast, toast, downloadRep
 import { trimCommand, trimKindOf, marginsWithDefault } from '../pdf/trim.js';
 import { viewerApis } from '../panes.js';
 import {
-  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconTrimNone, IconOutline, IconWarning, IconStop,
+  IconPointer, IconTextCursor, IconRect, IconChevronLeft, IconChevronRight, IconChevronDown, IconSearch, IconChanges, IconPlay, IconMore, IconCheck, IconEdit, IconNoteSource, IconDownload, IconPrint, IconExternal, IconPin, IconLink, IconShare, IconRotate, IconUndo, IconRedo, IconTrimTopBottom, IconTrimAllSides, IconTrimNone, IconOutline, IconWarning, IconStop, IconCode, IconEye, IconSplitPanes,
 } from './icons.jsx';
 import { openContextMenu, SwitchRow } from './ContextMenu.jsx';
 import { openDefaultOf } from '../opensettings.js';
@@ -471,20 +471,20 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
     </>
   );
   const renderedName = md ? t('preview') : 'PDF';
-  const views = kind === 'paper' ? [['tex', 'TeX', t('Show only the TeX source')], ['pdf', 'PDF', t('Show only the PDF')], ['split', t('Split')]]
-    : kind === 'markdown' ? [['source', t('Source'), t('Show only the Markdown source')], ['preview', t('Preview'), t('Show only the preview')], ['split', t('Split')]]
-      : kind === 'html' ? [['source', t('Source'), t('Show only the HTML source')], ['preview', t('Preview'), t('Show only the rendered page')], ['split', t('Split')]] : null;
-  if (live && views) views.pop(); // no Split
+  const sides = kind === 'paper' ? [['tex', 'TeX', t('Show only the TeX source')], ['pdf', 'PDF', t('Show only the PDF')]]
+    : kind === 'markdown' ? [['source', t('Source'), t('Show only the Markdown source')], ['preview', t('Preview'), t('Show only the preview')]]
+      : kind === 'html' ? [['source', t('Source'), t('Show only the HTML source')], ['preview', t('Preview'), t('Show only the rendered page')]] : null;
   const runButton = run && (
     <button class={mobile ? 'tb-btn run-page' : 'btn small run-page'} data-action={run.on ? 'stop-page' : 'run-page'} aria-label={run.on ? t('Stop') : t('Run')}
       {...hint(run.on ? t('Stop the page’s scripts and go back to the static preview') : t('Run the page’s scripts, shut in and without network access'))} onClick={run.toggle}>
       {run.on ? <IconStop size={mobile ? 18 : 14} /> : <IconPlay size={mobile ? 18 : 14} />}{!mobile && <> {run.on ? t('Stop') : t('Run')}</>}</button>
   );
-  const splitTip = `${view === 'split'
-    ? (swapped ? t('Move source to the left') : t('Move source to the right'))
-    : t('Show the source and the {r} side by side', { r: renderedName })} (${keyLabel(keyBinding('viewSplit'))})`;
-  // The view buttons' tooltips name their shortcut.
-  if (views) for (const v of views) if (v[2]) v[2] = `${v[2]} (${keyLabel(keyBinding(v[0] === 'tex' || v[0] === 'source' ? 'viewSource' : 'viewPreview'))})`;
+  const both = view === 'split';
+  // Split stands between the two sides and lights up with them (update46); a running page has none. Papers keep their two words, the others have icons.
+  const views = sides && [[...sides[0], 'viewSource', kind === 'paper' ? 'TeX' : <IconCode size={17} />],
+    ...(live ? [] : [['split', t('Split'), both ? (swapped ? t('Move source to the left') : t('Move source to the right')) : t('Show the source and the {r} side by side', { r: renderedName }), 'viewSplit',
+      both ? <SplitArrows sourceLeft={!swapped} /> : <IconSplitPanes size={14} />]]),
+    [...sides[1], 'viewPreview', kind === 'paper' ? 'PDF' : <IconEye size={18} />]];
 
   const resetPageZoom = md && showRendered && !closed && <MenuItem role="menuitem" data-action="reset-page-zoom" disabled={pageZoom === 1} onClick={() => { setMenu(false); setPageZoom(tab, 1); }}>{t('Reset page zoom')}</MenuItem>;
 
@@ -534,20 +534,14 @@ export function Toolbar({ tab, kind, status, pdfUrl, pageInfo, onFind, round, co
     <div class={`toolbar level-${level}`} ref={ref} data-level={level}>
       {railLeft && rail}
       {views && (
-        <div class="seg" role="tablist" aria-label={t('View')}>
-          {views.map(([v, label, tip]) => {
-            const isSplit = v === 'split';
-            const tt = isSplit ? splitTip : tip;
-            return (
-              <button key={v} role="tab" aria-selected={view === v} class={`${view === v ? 'on' : ''} ${isSplit ? 'split-tab' : ''}`} title={tt} aria-label={isSplit ? tt : undefined} data-view={v}
-                onClick={() => {
-                  if (isSplit && view === 'split') updateTab(tab.id, { splitSwap: !tab.splitSwap });
-                  else updateTab(tab.id, { view: v });
-                }}>
-                {label}{isSplit && view === 'split' && <SplitArrows sourceLeft={!swapped} />}
-              </button>
-            );
-          })}
+        <div class={`views${both ? ' both' : ''}`} role="tablist" aria-label={t('View')}>
+          {views.map(([v, name, tip, key, face]) => (
+            <button key={v} role="tab" aria-selected={view === v} class={`${v === 'split' ? 'view-both' : 'view-side'}${view === v || both ? ' on' : ''}`} data-view={v}
+              {...hint(`${name} (${keyLabel(keyBinding(key))})\n${tip}`)} aria-label={name}
+              onClick={() => updateTab(tab.id, v === 'split' && both ? { splitSwap: !tab.splitSwap } : { view: v })}>
+              <span>{face}</span>
+            </button>
+          ))}
         </div>
       )}
       {editable && level < 5 && <UndoRedo tab={tab} />}
